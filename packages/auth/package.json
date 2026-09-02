@@ -2,8 +2,11 @@
   "name": "@concord/auth",
   "version": "0.0.0",
   "type": "module",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "exports": {
+    ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" },
+    "./workspace-roles": { "types": "./dist/workspace-roles.d.ts", "default": "./dist/workspace-roles.js" }
+  },
   "scripts": { "build": "tsc -p tsconfig.json", "check": "tsc -p tsconfig.json --noEmit", "test": "vitest run --passWithNoTests", "bootstrap": "tsx src/bootstrap.ts" },
-  "dependencies": { "@concord/database": "workspace:*", "argon2": "^0.44.0", "drizzle-orm": "^0.44.5" },
+  "dependencies": { "@concord/contracts": "workspace:*", "@concord/database": "workspace:*", "argon2": "^0.44.0", "drizzle-orm": "^0.44.5" },
   "devDependencies": { "tsx": "^4.20.5", "typescript": "^5.9.2", "vitest": "^3.2.4" }
 }

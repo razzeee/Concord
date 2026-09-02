@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createWorkspaceSchema } from "./index.js";
+import { addWorkspaceMemberSchema, createWorkspaceSchema, workspaceJobSchema, workspaceRoleSchema } from "./index.js";
 
 describe("workspace contract", () => {
   it("requires the core capability", () => {
@@ -9,5 +9,22 @@ describe("workspace contract", () => {
       capabilities: ["product"],
     });
     expect(result.success).toBe(false);
+  });
+
+  it("rejects duplicate capabilities", () => {
+    expect(createWorkspaceSchema.safeParse({ name: "Concord", slug: "concord", capabilities: ["core", "core"] }).success).toBe(false);
+  });
+
+  it("defines every workspace role", () => {
+    expect(workspaceRoleSchema.options).toEqual(["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
+  });
+
+  it("normalizes member email addresses", () => {
+    expect(addWorkspaceMemberSchema.parse({ email: " Member@Example.com ", role: "viewer" }).email).toBe("member@example.com");
+  });
+
+  it("requires the requesting user in workspace jobs", () => {
+    expect(workspaceJobSchema.safeParse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), action: "workspace.setup" }).success).toBe(false);
+    expect(workspaceJobSchema.safeParse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "product.use" }).success).toBe(false);
   });
 });

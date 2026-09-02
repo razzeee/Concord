@@ -1,4 +1,5 @@
 import { hash } from "argon2";
+import { sql } from "drizzle-orm";
 import { users, type createDatabase } from "@concord/database";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -8,10 +9,12 @@ export async function bootstrapAdministrator(db: Database, email: string, passwo
   if (!normalizedEmail || password.length < 12) {
     throw new Error("A valid email and password of at least 12 characters are required");
   }
-  const inserted = await db.insert(users).values({
-    email: normalizedEmail,
-    name: "Administrator",
-    passwordHash: await hash(password),
-  }).onConflictDoNothing().returning({ id: users.id });
-  return inserted.length === 1;
+  const passwordHash = await hash(password);
+  const result = await db.execute<{ created: boolean }>(sql`
+    insert into ${users} (email, name, password_hash, is_administrator)
+    values (${normalizedEmail}, 'Administrator', ${passwordHash}, true)
+    on conflict (lower(email)) do update set is_administrator = true
+    returning xmax = 0 as created
+  `);
+  return result.rows[0]?.created ?? false;
 }

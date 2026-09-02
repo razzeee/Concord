@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
 
@@ -8,6 +8,7 @@ export const users = pgTable("users", {
   email: text("email").notNull(),
   name: text("name").notNull(),
   passwordHash: text("password_hash").notNull(),
+  isAdministrator: boolean("is_administrator").notNull().default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [uniqueIndex("users_email_unique").on(sql`lower(${table.email})`)]);
 
@@ -25,7 +26,16 @@ export const workspaces = pgTable("workspaces", {
   slug: text("slug").notNull().unique(),
   capabilities: text("capabilities").array().notNull().default(sql`ARRAY['core']::text[]`),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-});
+}, (table) => [
+  check("workspace_capabilities_valid", sql`
+    ${table.capabilities} @> ARRAY['core']::text[]
+    and cardinality(${table.capabilities}) =
+      (case when 'core' = any(${table.capabilities}) then 1 else 0 end) +
+      (case when 'product' = any(${table.capabilities}) then 1 else 0 end) +
+      (case when 'design' = any(${table.capabilities}) then 1 else 0 end) +
+      (case when 'delivery' = any(${table.capabilities}) then 1 else 0 end)
+  `),
+]);
 
 export const workspaceMemberships = pgTable("workspace_memberships", {
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),

@@ -5,6 +5,7 @@ export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-concord-acceptance}"
 export RUNNER_TOKEN="${RUNNER_TOKEN:-acceptance-runner-token-long-enough}"
 export BOOTSTRAP_EMAIL="${BOOTSTRAP_EMAIL:-admin@example.com}"
 export BOOTSTRAP_PASSWORD="${BOOTSTRAP_PASSWORD:-acceptance-password}"
+export MEMBER_EMAIL="${MEMBER_EMAIL:-member@example.com}"
 export TEST_DATABASE_URL="postgres://concord:concord@localhost:5432/concord"
 
 cleanup() {
@@ -24,6 +25,10 @@ for attempt in 1 2; do
 done
 
 test "$(docker compose exec -T postgres psql -U concord -d concord -tAc "select count(*) from users where lower(email) = lower('$BOOTSTRAP_EMAIL')")" -eq 1
+docker compose run --rm \
+  -e BOOTSTRAP_EMAIL="$MEMBER_EMAIL" \
+  -e BOOTSTRAP_PASSWORD="$BOOTSTRAP_PASSWORD" \
+  api node packages/auth/dist/bootstrap.js
 pnpm test:e2e
 
 docker compose stop worker api web runner

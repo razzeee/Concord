@@ -1,32 +1,40 @@
 import Fastify from "fastify";
 import { PgBoss } from "pg-boss";
-import { and, asc, eq, isNull } from "drizzle-orm";
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
+import { loadWorkspaceAccess } from "@concord/auth";
+import { workspaceJobSchema, type WorkspaceJob } from "@concord/contracts";
 import { createDatabase, jobOutbox, sessionEvents } from "@concord/database";
+import { decideWorkspaceAction } from "@concord/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
-type WorkspaceCreatedJob = { workspaceId: string; operationId: string };
 type JobSender = {
   send(name: string, data: object, options: { singletonKey: string }): Promise<string | null>;
 };
 
-export async function recordWorkspaceReady(db: Database, data: WorkspaceCreatedJob, jobId: string) {
+export async function processWorkspaceCreated(db: Database, input: WorkspaceJob, jobId: string) {
+  const data = workspaceJobSchema.parse(input);
   await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
+    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
+    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+    const allowed = decision.outcome === "allow";
     const inserted = await tx.insert(sessionEvents).values({
       workspaceId: data.workspaceId,
-      type: "workspace.ready",
+      type: allowed ? "workspace.ready" : "workspace.setup_denied",
       operationKey: `workspace-created:${data.operationId}`,
-      payload: { jobId, operationId: data.operationId },
+      payload: allowed ? { jobId, operationId: data.operationId } : { jobId, operationId: data.operationId, reason: decision.reason },
     }).onConflictDoNothing({ target: sessionEvents.operationKey }).returning({ id: sessionEvents.id });
     if (inserted.length === 0) return;
     await recordAudit(tx, {
       workspaceId: data.workspaceId,
-      action: "workspace.ready",
+      actorId: data.requestedByUserId,
+      action: allowed ? "workspace.ready" : data.action,
       targetType: "workspace",
       targetId: data.workspaceId,
       requestId: jobId,
-      outcome: "succeeded",
-      metadata: { operationId: data.operationId },
+      outcome: allowed ? "succeeded" : "denied",
+      metadata: allowed ? { operationId: data.operationId } : { operationId: data.operationId, reason: decision.reason },
     });
   });
 }
@@ -58,9 +66,9 @@ export async function startWorker(databaseUrl: string, port: number) {
   const { db, pool } = createDatabase(databaseUrl);
   await boss.start();
   await boss.createQueue("workspace-created");
-  await boss.work<WorkspaceCreatedJob>("workspace-created", async (jobs) => {
+  await boss.work<WorkspaceJob>("workspace-created", async (jobs) => {
     const job = jobs[0];
-    if (job) await recordWorkspaceReady(db, job.data, job.id);
+    if (job) await processWorkspaceCreated(db, job.data, job.id);
   });
   await dispatchOutbox(db, boss);
   let dispatchError: unknown;

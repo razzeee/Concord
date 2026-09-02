@@ -3,9 +3,10 @@ import cors from "@fastify/cors";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { and, asc, eq, gt, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
-import { authenticatePassword, createSession, getSessionUser, revokeSession, sessionCookieName } from "@concord/auth";
-import { createWorkspaceSchema, loginSchema } from "@concord/contracts";
-import { createDatabase, jobOutbox, loginAttempts, sessionEvents, workspaceMemberships, workspaces } from "@concord/database";
+import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
+import { addWorkspaceMemberSchema, changeWorkspaceMemberRoleSchema, createWorkspaceSchema, idSchema, loginSchema, workspaceModuleSchema, type Capability, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { createDatabase, jobOutbox, loginAttempts, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
 
 export type AppOptions = {
   databaseUrl: string;
@@ -13,6 +14,25 @@ export type AppOptions = {
   cookieSecure: boolean;
   logger?: boolean;
 };
+
+class HttpError extends Error {
+  constructor(public statusCode: number, public errorCode: string, message: string) {
+    super(message);
+  }
+}
+
+type Database = ReturnType<typeof createDatabase>["db"];
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+type SqlExecutor = Database | Transaction;
+
+async function authorizeWorkspace(executor: SqlExecutor, userId: string, workspaceId: string, action: WorkspaceAction) {
+  if (!idSchema.safeParse(workspaceId).success) throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
+  const access = await loadWorkspaceAccess(executor, userId, workspaceId);
+  if (!access) throw new HttpError(404, "not_found", "Workspace was not found");
+  const decision = decideWorkspaceAction(access.role, access.capabilities, action);
+  if (decision.outcome !== "allow") throw new HttpError(403, decision.reason, "You do not have permission to perform this action");
+  return access;
+}
 
 export async function createApp(options: AppOptions) {
   const { db, pool } = createDatabase(options.databaseUrl);
@@ -31,8 +51,20 @@ export async function createApp(options: AppOptions) {
   app.setErrorHandler((error, request, reply) => {
     request.log.error(error);
     const knownError = error instanceof Error ? error : new Error("Unknown request error");
-    const status = "statusCode" in knownError && typeof knownError.statusCode === "number" ? knownError.statusCode : 500;
-    reply.code(status).send({ error: { code: status === 500 ? "internal_error" : "request_error", message: status === 500 ? "The request could not be completed" : knownError.message, requestId: request.id } });
+    const cause = "cause" in knownError && typeof knownError.cause === "object" && knownError.cause ? knownError.cause : null;
+    const databaseCode = "code" in knownError ? knownError.code : cause && "code" in cause ? cause.code : undefined;
+    const status = knownError.name === "ZodError" || databaseCode === "22P02" ? 400
+      : databaseCode === "23505" ? 409
+      : "statusCode" in knownError && typeof knownError.statusCode === "number" ? knownError.statusCode
+      : 500;
+    const code = "errorCode" in knownError && typeof knownError.errorCode === "string" ? knownError.errorCode
+      : status === 500 ? "internal_error"
+      : status === 409 ? "conflict"
+      : "request_error";
+    const message = status === 500 ? "The request could not be completed"
+      : databaseCode === "23505" ? "The requested resource already exists"
+      : knownError.message;
+    reply.code(status).send({ error: { code, message, requestId: request.id } });
   });
 
   async function requireUser(request: FastifyRequest, reply: FastifyReply) {
@@ -75,7 +107,7 @@ export async function createApp(options: AppOptions) {
     await revokeSession(db, request.cookies[sessionCookieName]);
     const session = await createSession(db, user.id);
     reply.setCookie(sessionCookieName, session.token, { httpOnly: true, secure: options.cookieSecure, sameSite: "lax", path: "/", expires: session.expiresAt });
-    return { user: { id: user.id, email: user.email, name: user.name } };
+    return { user: { id: user.id, email: user.email, name: user.name, isAdministrator: user.isAdministrator } };
   });
 
   app.post("/api/auth/logout", async (request, reply) => {
@@ -97,10 +129,11 @@ export async function createApp(options: AppOptions) {
       name: workspaces.name,
       slug: workspaces.slug,
       capabilities: workspaces.capabilities,
+      role: workspaceMemberships.role,
       createdAt: workspaces.createdAt,
     }).from(workspaces).innerJoin(workspaceMemberships, eq(workspaceMemberships.workspaceId, workspaces.id))
       .where(eq(workspaceMemberships.userId, user.id)).orderBy(asc(workspaces.name));
-    return rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() }));
+    return rows.map((row) => ({ ...row, actions: getWorkspaceActions(row.role, row.capabilities as Capability[]), createdAt: row.createdAt.toISOString() }));
   });
 
   app.post("/api/workspaces", async (request, reply) => {
@@ -114,19 +147,101 @@ export async function createApp(options: AppOptions) {
       await tx.insert(workspaceMemberships).values({ workspaceId: created.id, userId: user.id, role: "owner" });
       await recordAudit(tx, { workspaceId: created.id, actorId: user.id, action: "workspace.created", targetType: "workspace", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { capabilities: input.capabilities } });
       await tx.insert(sessionEvents).values({ workspaceId: created.id, type: "workspace.created", payload: { name: created.name, actorId: user.id } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "workspace-created", payload: { workspaceId: created.id, operationId } });
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "workspace-created", payload: { workspaceId: created.id, operationId, requestedByUserId: user.id, action: "workspace.setup" } });
       return created;
     });
-    return reply.code(201).send({ ...workspace, createdAt: workspace.createdAt.toISOString() });
+    return reply.code(201).send({ ...workspace, role: "owner", actions: getWorkspaceActions("owner", workspace.capabilities as Capability[]), createdAt: workspace.createdAt.toISOString() });
+  });
+
+  app.get("/api/workspaces/:workspaceId/members", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    await authorizeWorkspace(db, user.id, workspaceId, "members.manage");
+    return db.select({ id: users.id, email: users.email, name: users.name, role: workspaceMemberships.role })
+      .from(workspaceMemberships).innerJoin(users, eq(users.id, workspaceMemberships.userId))
+      .where(eq(workspaceMemberships.workspaceId, workspaceId)).orderBy(asc(users.name), asc(users.email));
+  });
+
+  app.post("/api/workspaces/:workspaceId/members", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    const input = addWorkspaceMemberSchema.parse(request.body);
+    const member = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`);
+      await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
+      const [target] = await tx.select({ id: users.id, email: users.email, name: users.name }).from(users)
+        .where(eq(sql`lower(${users.email})`, input.email)).limit(1);
+      if (!target) throw new HttpError(404, "user_not_found", "No local account has that email address");
+      await tx.insert(workspaceMemberships).values({ workspaceId, userId: target.id, role: input.role });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.member_added", targetType: "user", targetId: target.id, requestId: request.id, outcome: "succeeded", metadata: { newRole: input.role } });
+      return { ...target, role: input.role };
+    });
+    return reply.code(201).send(member);
+  });
+
+  app.patch("/api/workspaces/:workspaceId/members/:memberId", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, memberId } = request.params as { workspaceId: string; memberId: string };
+    if (!idSchema.safeParse(memberId).success) throw new HttpError(400, "invalid_user_id", "User ID is invalid");
+    const input = changeWorkspaceMemberRoleSchema.parse(request.body);
+    const member = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`);
+      await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
+      const [current] = await tx.select({ id: users.id, email: users.email, name: users.name, role: workspaceMemberships.role })
+        .from(workspaceMemberships).innerJoin(users, eq(users.id, workspaceMemberships.userId))
+        .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId))).limit(1);
+      if (!current) throw new HttpError(404, "member_not_found", "Workspace member was not found");
+      if (current.role === input.role) return current;
+      if (current.role === "owner" && input.role !== "owner") {
+        const owners = await tx.execute<{ count: string }>(sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.role} = 'owner'`);
+        if (Number(owners.rows[0]?.count) <= 1) throw new HttpError(409, "last_owner", "A workspace must retain at least one owner");
+      }
+      await tx.update(workspaceMemberships).set({ role: input.role }).where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId)));
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.member_role_changed", targetType: "user", targetId: memberId, requestId: request.id, outcome: "succeeded", metadata: { oldRole: current.role, newRole: input.role } });
+      return { id: current.id, email: current.email, name: current.name, role: input.role };
+    });
+    return member;
+  });
+
+  app.delete("/api/workspaces/:workspaceId/members/:memberId", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, memberId } = request.params as { workspaceId: string; memberId: string };
+    if (!idSchema.safeParse(memberId).success) throw new HttpError(400, "invalid_user_id", "User ID is invalid");
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`);
+      await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
+      const [current] = await tx.select({ role: workspaceMemberships.role }).from(workspaceMemberships)
+        .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId))).limit(1);
+      if (!current) throw new HttpError(404, "member_not_found", "Workspace member was not found");
+      if (current.role === "owner") {
+        const owners = await tx.execute<{ count: string }>(sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.role} = 'owner'`);
+        if (Number(owners.rows[0]?.count) <= 1) throw new HttpError(409, "last_owner", "A workspace must retain at least one owner");
+      }
+      await tx.delete(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId)));
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.member_removed", targetType: "user", targetId: memberId, requestId: request.id, outcome: "succeeded", metadata: { oldRole: current.role } });
+    });
+    return reply.code(204).send();
+  });
+
+  app.get("/api/workspaces/:workspaceId/modules/:module", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, module } = request.params as { workspaceId: string; module: string };
+    const parsedModule = workspaceModuleSchema.parse(module);
+    const action = `${parsedModule}.use` as WorkspaceAction;
+    await authorizeWorkspace(db, user.id, workspaceId, action);
+    return { module: parsedModule, status: "available" };
   });
 
   app.get("/api/workspaces/:workspaceId/events", async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId } = request.params as { workspaceId: string };
-    const membership = await db.select({ userId: workspaceMemberships.userId }).from(workspaceMemberships)
-      .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, user.id))).limit(1);
-    if (!membership[0]) return reply.code(404).send({ error: { code: "not_found", message: "Workspace was not found", requestId: request.id } });
+    await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
 
     const lastEventId = Number(request.headers["last-event-id"] ?? 0);
     if (!Number.isSafeInteger(lastEventId) || lastEventId < 0) {
@@ -135,22 +250,35 @@ export async function createApp(options: AppOptions) {
     reply.hijack();
     reply.raw.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" });
     let cursor = lastEventId;
-    const writeEvents = async () => {
-      const events = await db.select().from(sessionEvents).where(and(eq(sessionEvents.workspaceId, workspaceId), gt(sessionEvents.id, cursor))).orderBy(asc(sessionEvents.id)).limit(100);
-      for (const event of events) {
-        cursor = event.id;
-        reply.raw.write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify({ ...event, createdAt: event.createdAt.toISOString() })}\n\n`);
-      }
+    let interval: NodeJS.Timeout | undefined;
+    let heartbeat: NodeJS.Timeout | undefined;
+    const stopStream = () => {
+      if (interval) clearInterval(interval);
+      if (heartbeat) clearInterval(heartbeat);
+      if (!reply.raw.writableEnded) reply.raw.end();
     };
-    await writeEvents();
+    const writeEvents = async () => {
+      return db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${workspaceId}))`);
+        const access = await loadWorkspaceAccess(tx, user.id, workspaceId);
+        if (!access || decideWorkspaceAction(access.role, access.capabilities, "workspace.view").outcome !== "allow") return false;
+        const events = await tx.select().from(sessionEvents).where(and(eq(sessionEvents.workspaceId, workspaceId), gt(sessionEvents.id, cursor))).orderBy(asc(sessionEvents.id)).limit(100);
+        for (const event of events) {
+          cursor = event.id;
+          reply.raw.write(`id: ${event.id}\nevent: ${event.type}\ndata: ${JSON.stringify({ ...event, createdAt: event.createdAt.toISOString() })}\n\n`);
+        }
+        return true;
+      });
+    };
+    if (!await writeEvents()) return stopStream();
     let writing = false;
-    const interval = setInterval(() => {
+    interval = setInterval(() => {
       if (writing) return;
       writing = true;
-      void writeEvents().catch((error) => request.log.error(error)).finally(() => { writing = false; });
+      void writeEvents().then((allowed) => { if (!allowed) stopStream(); }).catch((error) => request.log.error(error)).finally(() => { writing = false; });
     }, 1000);
-    const heartbeat = setInterval(() => reply.raw.write(": keepalive\n\n"), 15_000);
-    request.raw.on("close", () => { clearInterval(interval); clearInterval(heartbeat); });
+    heartbeat = setInterval(() => reply.raw.write(": keepalive\n\n"), 15_000);
+    request.raw.on("close", stopStream);
   });
 
   app.addHook("onClose", async () => pool.end());

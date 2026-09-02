@@ -1,11 +1,13 @@
 import { createHash, randomBytes } from "node:crypto";
 import { verify } from "argon2";
 import { and, eq, gt, sql } from "drizzle-orm";
-import { sessions, users, type createDatabase } from "@concord/database";
+import type { Capability, WorkspaceRole } from "@concord/contracts";
+import { sessions, users, workspaceMemberships, workspaces, type createDatabase } from "@concord/database";
 
 export { bootstrapAdministrator } from "./bootstrap-administrator.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
+type SqlExecutor = Pick<Database, "execute">;
 const sessionLifetimeMs = 1000 * 60 * 60 * 24 * 14;
 export const sessionCookieName = "concord_session";
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -25,12 +27,27 @@ export async function createSession(db: Database, userId: string) {
 
 export async function getSessionUser(db: Database, token: string | undefined) {
   if (!token) return null;
-  const [result] = await db.select({ id: users.id, email: users.email, name: users.name })
+  const [result] = await db.select({ id: users.id, email: users.email, name: users.name, isAdministrator: users.isAdministrator })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, new Date())))
     .limit(1);
   return result ?? null;
+}
+
+export async function loadWorkspaceAccess(executor: SqlExecutor, userId: string, workspaceId: string, options: { forUpdate?: boolean } = {}) {
+  const lock = options.forUpdate ? sql` for update` : sql``;
+  const workspace = await executor.execute<{ capabilities: Capability[] }>(sql`
+    select ${workspaces.capabilities} as capabilities from ${workspaces}
+    where ${workspaces.id} = ${workspaceId} limit 1${lock}
+  `);
+  if (!workspace.rows[0]) return null;
+  const membership = await executor.execute<{ role: WorkspaceRole }>(sql`
+    select ${workspaceMemberships.role} as role from ${workspaceMemberships}
+    where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.userId} = ${userId}
+    limit 1${lock}
+  `);
+  return membership.rows[0] ? { role: membership.rows[0].role, capabilities: workspace.rows[0].capabilities } : null;
 }
 
 export async function revokeSession(db: Database, token: string | undefined) {

@@ -1,0 +1,28 @@
+import type { Capability, SystemAction, WorkspaceAction, WorkspaceRole } from "@concord/contracts";
+import { getRoleActions, roleAllowsAction } from "@concord/auth/workspace-roles";
+
+const actionCapabilities: Record<WorkspaceAction, Capability> = {
+  "workspace.view": "core",
+  "workspace.setup": "core",
+  "members.manage": "core",
+  "product.use": "product",
+  "design.use": "design",
+  "delivery.use": "delivery",
+  "engineering.use": "core",
+  "reviews.manage": "core",
+};
+
+export function decideWorkspaceAction(role: WorkspaceRole | null, capabilities: Capability[], action: WorkspaceAction) {
+  if (!role) return { outcome: "deny", reason: "membership_required" } as const;
+  if (!roleAllowsAction(role, action)) return { outcome: "deny", reason: "role_forbidden" } as const;
+  if (!capabilities.includes(actionCapabilities[action])) return { outcome: "deny", reason: "capability_disabled" } as const;
+  return { outcome: "allow" } as const;
+}
+
+export function getWorkspaceActions(role: WorkspaceRole, capabilities: Capability[]) {
+  return getRoleActions(role).filter((action) => decideWorkspaceAction(role, capabilities, action).outcome === "allow");
+}
+
+export function decideSystemAction(isAdministrator: boolean, _action: SystemAction) {
+  return isAdministrator ? { outcome: "allow" } as const : { outcome: "deny", reason: "role_forbidden" } as const;
+}

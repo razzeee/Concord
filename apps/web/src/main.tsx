@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
-import type { CreateWorkspace, Event, Session, Workspace } from "@concord/contracts";
+import type { AddWorkspaceMember, CreateWorkspace, Event, Session, Workspace, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import "./styles.css";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
@@ -32,7 +32,9 @@ const appRoute = createRoute({
 });
 const workspacesRoute = createRoute({ getParentRoute: () => appRoute, path: "/", component: WorkspacesPage });
 const workspaceRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId", component: WorkspacePage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute])]);
+const membersRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/members", component: MembersPage });
+const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/modules/$module", component: ModulePage });
+const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, moduleRoute])]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
@@ -110,6 +112,7 @@ function WorkspacePage() {
     };
     source.addEventListener("workspace.created", receive as EventListener);
     source.addEventListener("workspace.ready", receive as EventListener);
+    source.addEventListener("workspace.setup_denied", receive as EventListener);
     source.onerror = () => { void api<Session>("/api/session").catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
     return () => source.close();
   }, [workspaceId]);
@@ -117,12 +120,78 @@ function WorkspacePage() {
   const eventCopy: Record<string, { title: string; description: string }> = {
     "workspace.created": { title: "Workspace recorded", description: "The context boundary and owner membership committed together." },
     "workspace.ready": { title: "Workspace is ready", description: "The background worker accepted the PostgreSQL-backed setup job." },
+    "workspace.setup_denied": { title: "Workspace setup denied", description: "The requesting user no longer has permission to complete setup." },
   };
-  return <main className="workspace-view"><aside><Link to="/">← All workspaces</Link><nav><a className="active">Activity</a><a>Artifacts</a><a>Relationships</a><a>Sessions</a></nav></aside><section className="workspace-main"><p className="eyebrow">Pinned context</p><h1>{workspace?.name ?? "Workspace"}</h1><div className="revision-rail">
+  return <WorkspaceShell workspace={workspace} active="activity"><section className="workspace-main"><p className="eyebrow">Pinned context</p><h1>{workspace?.name ?? "Workspace"}</h1><div className="revision-rail">
     {events.map((event) => <article key={event.id}><time>{new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time><div><span className="event-dot" /><h2>{eventCopy[event.type]?.title ?? event.type}</h2><p>{eventCopy[event.type]?.description ?? "A durable workspace event was recorded."}</p><code>event {event.id}</code></div></article>)}
     {events.length === 0 ? <article><time>Now</time><div><span className="event-dot" /><h2>Loading activity</h2><p>Replaying the durable event log.</p></div></article> : null}
     <article className="muted"><time>Next</time><div><span className="event-dot" /><h2>Connect repositories</h2><p>Canonical context begins with pinned Git revisions.</p></div></article>
-  </div></section></main>;
+  </div></section></WorkspaceShell>;
+}
+
+function WorkspaceShell({ workspace, active, children }: { workspace: Workspace | undefined; active: string; children: React.ReactNode }) {
+  const workspaceId = workspace?.id ?? "";
+  return <main className="workspace-view"><aside><Link to="/">← All workspaces</Link><nav>
+    <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={active === "activity" ? "active" : undefined}>Activity</Link>
+    <a>Artifacts</a><a>Relationships</a><a>Sessions</a>
+    {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} className={active === "product" ? "active" : undefined}>Product</Link> : null}
+    {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={active === "design" ? "active" : undefined}>Design</Link> : null}
+    {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={active === "delivery" ? "active" : undefined}>Delivery</Link> : null}
+    {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={active === "members" ? "active" : undefined}>Members</Link> : null}
+  </nav></aside>{children}</main>;
+}
+
+const roleOptions: { value: WorkspaceRole; label: string }[] = [
+  { value: "owner", label: "Owner" },
+  { value: "product_contributor", label: "Product contributor" },
+  { value: "designer", label: "Designer" },
+  { value: "engineer", label: "Engineer" },
+  { value: "reviewer", label: "Reviewer" },
+  { value: "viewer", label: "Viewer" },
+];
+
+function MembersPage() {
+  const { workspaceId } = membersRoute.useParams();
+  const client = useQueryClient();
+  const session = useQuery(sessionQuery());
+  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
+  const workspace = workspaces.data?.find((item) => item.id === workspaceId);
+  const canManageMembers = workspace?.actions.includes("members.manage") ?? false;
+  const members = useQuery({ queryKey: ["workspaces", workspaceId, "members"], queryFn: () => api<WorkspaceMember[]>(`/api/workspaces/${workspaceId}/members`), enabled: canManageMembers });
+  const refreshMembers = () => client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "members"] });
+  const refreshAccess = () => Promise.all([refreshMembers(), client.invalidateQueries({ queryKey: ["workspaces"] })]);
+  const add = useMutation({ mutationFn: (input: AddWorkspaceMember) => api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members`, { method: "POST", body: JSON.stringify(input) }), onSuccess: refreshMembers });
+  const changeRole = useMutation({ mutationFn: ({ userId, role }: { userId: string; role: WorkspaceRole }) => api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "PATCH", body: JSON.stringify({ role }) }), onSuccess: async (_member, input) => {
+    await refreshAccess();
+    if (input.userId === session.data?.user.id && input.role !== "owner") await router.navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } });
+  } });
+  const remove = useMutation({ mutationFn: (userId: string) => api<void>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "DELETE" }), onSuccess: async (_result, userId) => {
+    await refreshAccess();
+    if (userId === session.data?.user.id) await router.navigate({ to: "/" });
+  } });
+  const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
+  return <WorkspaceShell workspace={workspace} active="members"><section className="workspace-main members-page">
+    <p className="eyebrow">Workspace access</p><h1>Members</h1>
+    {workspaces.isSuccess && !canManageMembers ? <p className="error" role="alert">You do not have permission to manage this workspace.</p> : null}
+    {error ? <p className="error" role="alert">{error.message}</p> : null}
+    {canManageMembers ? <><form className="member-form" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); add.mutate({ email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole }, { onSuccess: () => form.reset() }); }}>
+      <label>Email<input name="email" type="email" required /></label>
+      <label>Role<select name="role" defaultValue="viewer">{roleOptions.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}</select></label>
+      <button disabled={add.isPending}>Add member</button>
+    </form>
+    <div className="member-list">
+      {members.data?.map((member) => <article key={member.id}><div><h2>{member.name}</h2><p>{member.email}</p></div><label>Role<select aria-label={`Role for ${member.email}`} value={member.role} disabled={changeRole.isPending} onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })}>{roleOptions.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}</select></label><button className="secondary" disabled={remove.isPending} onClick={() => remove.mutate(member.id)}>Remove</button></article>)}
+    </div>
+    </> : null}
+  </section></WorkspaceShell>;
+}
+
+function ModulePage() {
+  const { workspaceId, module } = moduleRoute.useParams();
+  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
+  const workspace = workspaces.data?.find((item) => item.id === workspaceId);
+  const availability = useQuery({ queryKey: ["workspaces", workspaceId, "modules", module], queryFn: () => api<{ module: string; status: "available" }>(`/api/workspaces/${workspaceId}/modules/${module}`) });
+  return <WorkspaceShell workspace={workspace} active={module}><section className="workspace-main"><p className="eyebrow">Enabled capability</p><h1>{module[0]?.toUpperCase()}{module.slice(1)}</h1>{availability.isError ? <p className="error" role="alert">{availability.error.message}</p> : <p>{availability.data ? "This workspace capability is available." : "Checking workspace access..."}</p>}</section></WorkspaceShell>;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider></StrictMode>);

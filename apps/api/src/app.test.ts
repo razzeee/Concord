@@ -36,13 +36,13 @@ integration("walking-skeleton API", () => {
     await database.pool.end();
   });
 
-  async function signIn() {
-    await bootstrapAdministrator(database.db, "admin@example.com", password);
+  async function signIn(email = "admin@example.com") {
+    await bootstrapAdministrator(database.db, email, password);
     const response = await app.inject({
       method: "POST",
       url: "/api/auth/login",
       headers: { origin },
-      payload: { email: "admin@example.com", password },
+      payload: { email, password },
     });
     expect(response.statusCode).toBe(200);
     const setCookie = response.headers["set-cookie"];
@@ -52,7 +52,7 @@ integration("walking-skeleton API", () => {
   test("bootstrap is idempotent and its administrator can sign in", async () => {
     expect(await bootstrapAdministrator(database.db, "Admin@example.com", password)).toBe(true);
     expect(await bootstrapAdministrator(database.db, "admin@example.com", password)).toBe(false);
-    expect(await database.db.select().from(users)).toHaveLength(1);
+    expect(await database.db.select().from(users)).toMatchObject([{ email: "admin@example.com", isAdministrator: true }]);
 
     const response = await app.inject({
       method: "POST",
@@ -152,5 +152,66 @@ integration("walking-skeleton API", () => {
     expect(response.status).toBe(200);
     expect(chunk).toContain(`id: ${second!.id}`);
     expect(chunk).not.toContain(`id: ${first!.id}\n`);
+  });
+
+  test("owners manage members while role and capability policy remains authoritative", async () => {
+    const ownerCookie = await signIn();
+    await signIn("member@example.com");
+    const member = (await database.db.select().from(users).where(eq(users.email, "member@example.com")))[0]!;
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie: ownerCookie, origin },
+      payload: { name: "Policy", slug: "policy", capabilities: ["core", "product", "design", "delivery"] },
+    });
+    const workspaceId = created.json<{ id: string }>().id;
+
+    const added = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/members`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { email: " Member@Example.com ", role: "viewer" },
+    });
+    expect(added.statusCode).toBe(201);
+    expect(added.json()).toMatchObject({ id: member.id, role: "viewer" });
+    const duplicate = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/members`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { email: "member@example.com", role: "viewer" },
+    });
+    expect(duplicate.statusCode).toBe(409);
+
+    const memberCookie = await signIn("member@example.com");
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/modules/product`, headers: { cookie: memberCookie } })).statusCode).toBe(403);
+
+    const changed = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/members/${member.id}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { role: "product_contributor" },
+    });
+    expect(changed.statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/modules/product`, headers: { cookie: memberCookie } })).statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/modules/design`, headers: { cookie: memberCookie } })).statusCode).toBe(403);
+    const outsiderCookie = await signIn("outsider@example.com");
+    const outsiderWorkspace = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: outsiderCookie, origin }, payload: { name: "Other", slug: "other", capabilities: ["core"] } });
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${outsiderWorkspace.json<{ id: string }>().id}/members`, headers: { cookie: memberCookie } })).statusCode).toBe(404);
+
+    const removed = await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/members/${member.id}`, headers: { cookie: ownerCookie, origin } });
+    expect(removed.statusCode).toBe(204);
+    const audits = await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId));
+    expect(audits.map((event) => event.action)).toEqual(["workspace.created", "workspace.member_added", "workspace.member_role_changed", "workspace.member_removed"]);
+  });
+
+  test("a workspace cannot lose its final owner", async () => {
+    const cookie = await signIn();
+    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Owned", slug: "owned", capabilities: ["core"] } });
+    const workspaceId = created.json<{ id: string }>().id;
+    const owner = (await database.db.select().from(users).where(eq(users.email, "admin@example.com")))[0]!;
+
+    const response = await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/members/${owner.id}`, headers: { cookie, origin } });
+    expect(response.statusCode).toBe(409);
+    expect(await database.db.select().from(workspaceMemberships).where(eq(workspaceMemberships.workspaceId, workspaceId))).toMatchObject([{ role: "owner" }]);
   });
 });
