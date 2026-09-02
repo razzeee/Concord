@@ -1,0 +1,14 @@
+# 16: Produce an implementation plan
+
+**What to build:** Let users turn approved requirements and available designs into a reviewable implementation plan tied to affected code, tests, dependencies, acceptance evidence, and exact source revisions.
+
+**Blocked by:** 15: Validate a feature proposal.
+
+**Status:** ready-for-agent
+
+- [ ] A user can start planning from approved canonical requirements and select the applicable design context.
+- [ ] The plan records affected files and symbols, dependencies, required tests, acceptance evidence, risks, gaps, and source revisions.
+- [ ] Missing or unavailable capabilities reduce stated evidence coverage instead of blocking code-only planning or implying completeness.
+- [ ] The generated plan remains a draft until a human reviews and publishes it to the context repository.
+- [ ] Workspace policy may create one linked Forgejo issue or pull request without duplicate effects after retry.
+- [ ] End-to-end tests cover approval state, changed inputs, stale plans, unavailable design context, publication, and Forgejo failure recovery.

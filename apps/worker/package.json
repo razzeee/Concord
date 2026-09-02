@@ -1,0 +1,9 @@
+{
+  "name": "@concord/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "tsc -p tsconfig.json", "check": "tsc -p tsconfig.json --noEmit", "dev": "tsx watch src/worker.ts", "start": "node dist/worker.js", "test": "vitest run --passWithNoTests" },
+  "dependencies": { "@concord/database": "workspace:*", "drizzle-orm": "^0.44.5", "pg-boss": "^12.8.0" },
+  "devDependencies": { "tsx": "^4.20.5", "typescript": "^5.9.2", "vitest": "^3.2.4" }
+}

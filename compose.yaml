@@ -1,0 +1,88 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: concord
+      POSTGRES_USER: concord
+      POSTGRES_PASSWORD: concord
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U concord -d concord"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  minio:
+    image: minio/minio:RELEASE.2025-07-23T15-54-02Z
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: concord
+      MINIO_ROOT_PASSWORD: replace-with-a-long-random-value
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      DATABASE_URL: postgres://concord:concord@postgres:5432/concord
+      API_PORT: 4100
+      WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:4180}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    ports:
+      - "4100:4100"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4100/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  worker:
+    build:
+      context: .
+      target: worker
+    environment:
+      DATABASE_URL: postgres://concord:concord@postgres:5432/concord
+    depends_on:
+      api:
+        condition: service_healthy
+
+  runner:
+    build:
+      context: .
+      target: runner
+    environment:
+      RUNNER_HOST: 0.0.0.0
+      RUNNER_PORT: 4102
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?Set RUNNER_TOKEN in .env}
+    expose:
+      - "4102"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4102/health',{headers:{authorization:'Bearer ${RUNNER_TOKEN}'}}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "${WEB_PORT:-4180}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  minio-data:

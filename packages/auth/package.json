@@ -1,0 +1,9 @@
+{
+  "name": "@concord/auth",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
+  "scripts": { "build": "tsc -p tsconfig.json", "check": "tsc -p tsconfig.json --noEmit", "test": "vitest run --passWithNoTests" },
+  "dependencies": { "@concord/database": "workspace:*", "argon2": "^0.44.0", "drizzle-orm": "^0.44.5" },
+  "devDependencies": { "typescript": "^5.9.2", "vitest": "^3.2.4" }
+}
