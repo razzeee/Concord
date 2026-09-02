@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { auditEvents, createDatabase, jobOutbox, migrateDatabase, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
-import { dispatchOutbox, processWorkspaceCreated, startWorker } from "./service.js";
+import { auditEvents, createDatabase, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { encryptRepositoryCredential, type RepositoryResolver } from "@concord/git";
+import { dispatchOutbox, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -10,11 +11,16 @@ integration("workspace worker durability", () => {
   const database = createDatabase(databaseUrl ?? "postgres://unused:unused@127.0.0.1:1/unused");
   let workspaceId: string;
   let userId: string;
+  const encryptionKey = Buffer.alloc(32, 9).toString("base64");
 
   beforeAll(() => migrateDatabase(databaseUrl!));
   beforeEach(async () => {
-    await database.db.execute(sql`delete from pgboss.job where name = 'workspace-created'`);
-    await database.db.execute(sql`truncate table job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    try {
+      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize')`);
+    } catch (error) {
+      if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
+    }
+    await database.db.execute(sql`truncate table repository_revisions, repository_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
     const [user] = await database.db.insert(users).values({ email: "worker@example.com", name: "Worker", passwordHash: "unused" }).returning();
     const [workspace] = await database.db.insert(workspaces).values({ name: "Worker", slug: "worker", capabilities: ["core"] }).returning();
     await database.db.insert(workspaceMemberships).values({ workspaceId: workspace!.id, userId: user!.id, role: "owner" });
@@ -99,5 +105,70 @@ integration("workspace worker durability", () => {
     } finally {
       await stop();
     }
+  });
+
+  test("repository synchronization records one exact revision without exposing its credential", async () => {
+    const secret = "worker-repository-secret";
+    const [connection] = await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      credentialEncrypted: encryptRepositoryCredential({ token: secret }, encryptionKey),
+    }).returning();
+    const operationId = crypto.randomUUID();
+    const data = { workspaceId, connectionId: connection!.id, generation: 1, operationId, requestedByUserId: userId, action: "repositories.manage" as const };
+    const resolver = vi.fn<RepositoryResolver>(async () => ({ revision: "a".repeat(40), sourceTimestamp: "2026-09-03T10:30:00.000Z" }));
+
+    await processRepositorySynchronization(database.db, data, "first-job", resolver, encryptionKey);
+    await processRepositorySynchronization(database.db, data, "retry-job", resolver, encryptionKey);
+
+    expect(resolver).toHaveBeenCalledOnce();
+    expect(resolver.mock.calls[0]?.[0]).toMatchObject({ credential: { token: secret } });
+    expect(await database.db.select().from(repositoryRevisions)).toMatchObject([{ operationId, revision: "a".repeat(40), sourceTimestamp: new Date("2026-09-03T10:30:00.000Z") }]);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "current", currentRevision: "a".repeat(40), errorCode: null }]);
+    const events = await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `repository-synchronize:${operationId}`));
+    expect(events).toHaveLength(1);
+    expect(JSON.stringify(events)).not.toContain(secret);
+    expect(JSON.stringify(await database.db.select().from(auditEvents))).not.toContain(secret);
+  });
+
+  test("repository synchronization preserves its last revision when access becomes unavailable", async () => {
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/app.git", ref: "main", status: "current", currentRevision: "b".repeat(40), sourceTimestamp: new Date("2026-09-02T10:00:00.000Z"), synchronizedAt: new Date("2026-09-02T10:01:00.000Z") }).returning();
+    const data = { workspaceId, connectionId: connection!.id, generation: 1, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" as const };
+
+    await processRepositorySynchronization(database.db, data, "failed-job", async () => { throw new Error("remote included a secret"); }, encryptionKey);
+
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "unavailable", currentRevision: "b".repeat(40), errorCode: "repository_unavailable" }]);
+    expect(JSON.stringify(await database.db.select().from(sessionEvents))).not.toContain("remote included a secret");
+  });
+
+  test("an inaccessible update does not replace the verified repository", async () => {
+    const [connection] = await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/verified.git",
+      ref: "main",
+      status: "stale",
+      currentRevision: "c".repeat(40),
+      sourceTimestamp: new Date("2026-09-01T10:00:00.000Z"),
+      synchronizedAt: new Date("2026-09-01T10:01:00.000Z"),
+      pendingUrl: "https://git.example/unavailable.git",
+      pendingRef: "main",
+      generation: 2,
+    }).returning();
+    const data = { workspaceId, connectionId: connection!.id, generation: 2, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" as const };
+
+    await processRepositorySynchronization(database.db, data, "failed-update", async () => { throw new Error("unavailable"); }, encryptionKey);
+
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{
+      url: "https://git.example/verified.git",
+      ref: "main",
+      currentRevision: "c".repeat(40),
+      pendingUrl: null,
+      pendingRef: null,
+      status: "current",
+      errorCode: "repository_unavailable",
+    }]);
   });
 });

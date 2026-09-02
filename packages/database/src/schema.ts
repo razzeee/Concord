@@ -2,6 +2,8 @@ import { sql } from "drizzle-orm";
 import { bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
+export const repositoryKind = pgEnum("repository_kind", ["context", "primary_application"]);
+export const repositoryStatus = pgEnum("repository_status", ["current", "stale", "unavailable", "never_synchronized"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -76,6 +78,41 @@ export const jobOutbox = pgTable("job_outbox", {
   dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("job_outbox_pending_idx").on(table.dispatchedAt, table.createdAt)]);
+
+export const repositoryConnections = pgTable("repository_connections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  kind: repositoryKind("kind").notNull(),
+  url: text("url"),
+  ref: text("ref"),
+  credentialEncrypted: text("credential_encrypted"),
+  pendingUrl: text("pending_url"),
+  pendingRef: text("pending_ref"),
+  pendingCredentialEncrypted: text("pending_credential_encrypted"),
+  generation: integer("generation").notNull().default(1),
+  status: repositoryStatus("status").notNull().default("never_synchronized"),
+  currentRevision: text("current_revision"),
+  sourceTimestamp: timestamp("source_timestamp", { withTimezone: true }),
+  synchronizedAt: timestamp("synchronized_at", { withTimezone: true }),
+  errorCode: text("error_code"),
+  deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [uniqueIndex("repository_connection_workspace_kind_unique").on(table.workspaceId, table.kind)]);
+
+export const repositoryRevisions = pgTable("repository_revisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  connectionId: uuid("connection_id").notNull().references(() => repositoryConnections.id, { onDelete: "cascade" }),
+  operationId: uuid("operation_id").notNull(),
+  revision: text("revision").notNull(),
+  url: text("url").notNull(),
+  ref: text("ref").notNull(),
+  sourceTimestamp: timestamp("source_timestamp", { withTimezone: true }).notNull(),
+  synchronizedAt: timestamp("synchronized_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("repository_revision_operation_unique").on(table.operationId),
+  index("repository_revision_connection_idx").on(table.connectionId, table.synchronizedAt),
+]);
 
 export const loginAttempts = pgTable("login_attempts", {
   key: text("key").primaryKey(),

@@ -24,5 +24,7 @@ FROM runtime AS worker
 CMD ["node", "apps/worker/dist/worker.js"]
 
 FROM runtime AS runner
+RUN apk add --no-cache git && mkdir -p /var/lib/concord-runner && chown node:node /var/lib/concord-runner
+USER node
 EXPOSE 4102
 CMD ["node", "apps/runner/dist/server.js"]

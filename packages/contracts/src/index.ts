@@ -30,7 +30,7 @@ export const loginSchema = z.object({
 
 export const capabilitySchema = z.enum(["core", "product", "design", "delivery"]);
 export const workspaceRoleSchema = z.enum(["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
-export const workspaceActionSchema = z.enum(["workspace.view", "workspace.setup", "members.manage", "product.use", "design.use", "delivery.use", "engineering.use", "reviews.manage"]);
+export const workspaceActionSchema = z.enum(["workspace.view", "workspace.setup", "members.manage", "repositories.manage", "product.use", "design.use", "delivery.use", "engineering.use", "reviews.manage"]);
 export const workspaceModuleSchema = z.enum(["product", "design", "delivery"]);
 export const systemActionSchema = z.literal("system.operate");
 export const policyDecisionSchema = z.discriminatedUnion("outcome", [
@@ -72,6 +72,59 @@ export const workspaceJobSchema = z.object({
   action: z.literal("workspace.setup"),
 });
 
+export const repositoryKindSchema = z.enum(["context", "primary_application"]);
+export const repositoryStatusSchema = z.enum(["current", "stale", "unavailable", "never_synchronized"]);
+export const repositoryCredentialSchema = z.object({
+  username: z.string().trim().min(1).max(200).optional(),
+  token: z.string().min(1).max(4096),
+}).strict();
+export const saveRepositoryConnectionSchema = z.object({
+  url: z.string().trim().min(1).max(2048).refine((value) => !/^[a-z][a-z\d+.-]*:\/\/[^/]*@/i.test(value), "Repository URL must not contain credentials"),
+  ref: z.string().trim().min(1).max(255).default("HEAD"),
+  credential: repositoryCredentialSchema.optional(),
+  clearCredential: z.boolean().optional(),
+}).strict();
+export const repositoryConnectionSchema = z.object({
+  id: idSchema,
+  workspaceId: idSchema,
+  kind: repositoryKindSchema,
+  url: z.string(),
+  ref: z.string(),
+  status: repositoryStatusSchema,
+  revision: z.string().nullable(),
+  sourceTimestamp: z.string().datetime().nullable(),
+  synchronizedAt: z.string().datetime().nullable(),
+  errorCode: z.string().nullable(),
+}).strict();
+export const repositorySynchronizationJobSchema = z.object({
+  workspaceId: idSchema,
+  connectionId: idSchema,
+  generation: z.number().int().positive(),
+  operationId: idSchema,
+  requestedByUserId: idSchema,
+  action: z.literal("repositories.manage"),
+}).strict();
+export const repositoryRevisionSchema = z.object({
+  id: idSchema,
+  connectionId: idSchema,
+  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  url: z.string(),
+  ref: z.string(),
+  sourceTimestamp: z.string().datetime(),
+  synchronizedAt: z.string().datetime(),
+}).strict();
+export const runnerRepositorySchema = saveRepositoryConnectionSchema.pick({ url: true, ref: true, credential: true }).strict();
+export const runnerResolveResponseSchema = z.object({
+  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  sourceTimestamp: z.string().datetime(),
+}).strict();
+export const runnerCheckoutSchema = z.object({
+  url: saveRepositoryConnectionSchema.shape.url,
+  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  credential: repositoryCredentialSchema.optional(),
+}).strict();
+export const runnerCheckoutResponseSchema = z.object({ checkoutId: idSchema, revision: z.string().regex(/^[0-9a-f]{40,64}$/) }).strict();
+
 export const eventSchema = z.object({
   id: z.coerce.number().int().positive(),
   workspaceId: idSchema,
@@ -91,4 +144,11 @@ export type AddWorkspaceMember = z.infer<typeof addWorkspaceMemberSchema>;
 export type Workspace = z.infer<typeof workspaceSchema>;
 export type CreateWorkspace = z.infer<typeof createWorkspaceSchema>;
 export type WorkspaceJob = z.infer<typeof workspaceJobSchema>;
+export type RepositoryKind = z.infer<typeof repositoryKindSchema>;
+export type RepositoryStatus = z.infer<typeof repositoryStatusSchema>;
+export type RepositoryCredential = z.infer<typeof repositoryCredentialSchema>;
+export type SaveRepositoryConnection = z.infer<typeof saveRepositoryConnectionSchema>;
+export type RepositoryConnection = z.infer<typeof repositoryConnectionSchema>;
+export type RepositorySynchronizationJob = z.infer<typeof repositorySynchronizationJobSchema>;
+export type RepositoryRevision = z.infer<typeof repositoryRevisionSchema>;
 export type Event = z.infer<typeof eventSchema>;

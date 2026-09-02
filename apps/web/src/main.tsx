@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
-import type { AddWorkspaceMember, CreateWorkspace, Event, Session, Workspace, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import type { AddWorkspaceMember, CreateWorkspace, Event, RepositoryConnection, RepositoryKind, SaveRepositoryConnection, Session, Workspace, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import "./styles.css";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
@@ -33,8 +33,9 @@ const appRoute = createRoute({
 const workspacesRoute = createRoute({ getParentRoute: () => appRoute, path: "/", component: WorkspacesPage });
 const workspaceRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId", component: WorkspacePage });
 const membersRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/members", component: MembersPage });
+const repositoriesRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/repositories", component: RepositoriesPage });
 const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/modules/$module", component: ModulePage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, moduleRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, moduleRoute])]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
@@ -133,12 +134,68 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
   const workspaceId = workspace?.id ?? "";
   return <main className="workspace-view"><aside><Link to="/">← All workspaces</Link><nav>
     <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={active === "activity" ? "active" : undefined}>Activity</Link>
+    <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={active === "repositories" ? "active" : undefined}>Sources</Link>
     <a>Artifacts</a><a>Relationships</a><a>Sessions</a>
     {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} className={active === "product" ? "active" : undefined}>Product</Link> : null}
     {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={active === "design" ? "active" : undefined}>Design</Link> : null}
     {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={active === "delivery" ? "active" : undefined}>Delivery</Link> : null}
     {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={active === "members" ? "active" : undefined}>Members</Link> : null}
   </nav></aside>{children}</main>;
+}
+
+const repositoryKinds: { kind: RepositoryKind; title: string; description: string }[] = [
+  { kind: "context", title: "Context repository", description: "Canonical product and design context." },
+  { kind: "primary_application", title: "Primary application", description: "The V1 implementation repository." },
+];
+const repositoryStatusCopy = {
+  current: "Current",
+  stale: "Stale",
+  unavailable: "Unavailable",
+  never_synchronized: "Never synchronized",
+} as const;
+
+function RepositoriesPage() {
+  const { workspaceId } = repositoriesRoute.useParams();
+  const client = useQueryClient();
+  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
+  const workspace = workspaces.data?.find((item) => item.id === workspaceId);
+  const canManage = workspace?.actions.includes("repositories.manage") ?? false;
+  const repositories = useQuery({ queryKey: ["workspaces", workspaceId, "repositories"], queryFn: () => api<RepositoryConnection[]>(`/api/workspaces/${workspaceId}/repositories`), refetchInterval: 2_000 });
+  const refresh = () => client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "repositories"] });
+  const save = useMutation({ mutationFn: ({ kind, input }: { kind: RepositoryKind; input: SaveRepositoryConnection }) => api<RepositoryConnection>(`/api/workspaces/${workspaceId}/repositories/${kind}`, { method: "PUT", body: JSON.stringify(input) }), onSuccess: refresh });
+  const synchronize = useMutation({ mutationFn: (kind: RepositoryKind) => api<RepositoryConnection>(`/api/workspaces/${workspaceId}/repositories/${kind}/synchronize`, { method: "POST" }), onSuccess: refresh });
+  const remove = useMutation({ mutationFn: (kind: RepositoryKind) => api<void>(`/api/workspaces/${workspaceId}/repositories/${kind}`, { method: "DELETE" }), onSuccess: refresh });
+  const error = repositories.error ?? save.error ?? synchronize.error ?? remove.error;
+
+  return <WorkspaceShell workspace={workspace} active="repositories"><section className="workspace-main repositories-page">
+    <p className="eyebrow">Pinned Git inputs</p><h1>Sources</h1>
+    <p className="page-intro">Each operation uses the recorded commit, even if its branch moves later.</p>
+    {error ? <p className="error" role="alert">{error.message}</p> : null}
+    <div className="repository-grid">{repositoryKinds.map(({ kind, title, description }) => {
+      const connection = repositories.data?.find((item) => item.kind === kind);
+      return <article className="repository-card" key={kind}>
+        <div className="repository-heading"><div><p className="eyebrow">{kind === "context" ? "Authority" : "Implementation"}</p><h2>{title}</h2><p>{description}</p></div><span className={`source-status status-${connection?.status ?? "empty"}`}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</span></div>
+        {connection ? <dl><div><dt>Repository</dt><dd>{connection.url}</dd></div><div><dt>Reference</dt><dd>{connection.ref}</dd></div><div><dt>Pinned revision</dt><dd><code>{connection.revision ?? "Pending first synchronization"}</code></dd></div><div><dt>Source time</dt><dd>{connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"}</dd></div><div><dt>Last checked</dt><dd>{connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"}</dd></div></dl> : <p className="empty-source">Register this source to verify access and record its first immutable revision.</p>}
+        {canManage ? <><RepositoryForm kind={kind} connection={connection} save={save} />{connection ? <div className="source-actions"><button className="secondary" disabled={synchronize.isPending} onClick={() => synchronize.mutate(kind)}>Synchronize</button><button className="text-button danger" disabled={remove.isPending} onClick={() => remove.mutate(kind)}>Remove</button></div> : null}</> : null}
+      </article>;
+    })}</div>
+  </section></WorkspaceShell>;
+}
+
+function RepositoryForm({ kind, connection, save }: { kind: RepositoryKind; connection: RepositoryConnection | undefined; save: ReturnType<typeof useMutation<RepositoryConnection, Error, { kind: RepositoryKind; input: SaveRepositoryConnection }>> }) {
+  return <form className="repository-form" onSubmit={(event) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const token = String(data.get("token") ?? "");
+    const username = String(data.get("username") ?? "");
+    save.mutate({ kind, input: { url: String(data.get("url")), ref: String(data.get("ref")), credential: token ? { token, ...(username ? { username } : {}) } : undefined, clearCredential: data.get("clearCredential") === "on" } });
+  }}>
+    <label>Repository URL<input name="url" defaultValue={connection?.url} placeholder="https://git.example/team/repository.git" required /></label>
+    <label>Reference<input name="ref" defaultValue={connection?.ref ?? "main"} required /></label>
+    <div className="credential-fields"><label>Username, optional<input name="username" autoComplete="username" /></label><label>{connection ? "New token, optional" : "Access token, optional"}<input name="token" type="password" autoComplete="new-password" /></label></div>
+    {connection ? <label className="inline-control"><input name="clearCredential" type="checkbox" /> Remove stored credential</label> : null}
+    <button disabled={save.isPending}>{save.isPending ? "Saving..." : connection ? "Update connection" : "Register source"}</button>
+  </form>;
 }
 
 const roleOptions: { value: WorkspaceRole; label: string }[] = [

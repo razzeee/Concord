@@ -36,6 +36,13 @@
       "when": 1788386914233,
       "tag": "0004_real_blonde_phantom",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1788390792148,
+      "tag": "0005_clever_nova",
+      "breakpoints": true
     }
   ]
 }

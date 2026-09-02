@@ -1,0 +1,37 @@
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { runnerResolveResponseSchema, type RepositoryCredential } from "@concord/contracts";
+
+function encryptionKey(encoded: string) {
+  const key = Buffer.from(encoded, "base64");
+  if (key.length !== 32) throw new Error("REPOSITORY_ENCRYPTION_KEY must be a base64-encoded 32-byte key");
+  return key;
+}
+
+export function encryptRepositoryCredential(credential: RepositoryCredential, encodedKey: string) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", encryptionKey(encodedKey), nonce);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(credential), "utf8"), cipher.final()]);
+  return ["v1", nonce.toString("base64url"), cipher.getAuthTag().toString("base64url"), ciphertext.toString("base64url")].join(".");
+}
+
+export function decryptRepositoryCredential(value: string, encodedKey: string): RepositoryCredential {
+  const [version, nonce, tag, ciphertext] = value.split(".");
+  if (version !== "v1" || !nonce || !tag || !ciphertext) throw new Error("Stored repository credential is invalid");
+  const decipher = createDecipheriv("aes-256-gcm", encryptionKey(encodedKey), Buffer.from(nonce, "base64url"));
+  decipher.setAuthTag(Buffer.from(tag, "base64url"));
+  return JSON.parse(Buffer.concat([decipher.update(Buffer.from(ciphertext, "base64url")), decipher.final()]).toString("utf8")) as RepositoryCredential;
+}
+
+export type RepositoryResolver = (input: { url: string; ref: string; credential?: RepositoryCredential }) => Promise<{ revision: string; sourceTimestamp: string }>;
+
+export function createRunnerRepositoryResolver(runnerUrl: string, token: string): RepositoryResolver {
+  return async (input) => {
+    const response = await fetch(new URL("/repositories/resolve", runnerUrl), {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) throw new Error("repository_unavailable");
+    return runnerResolveResponseSchema.parse(await response.json());
+  };
+}

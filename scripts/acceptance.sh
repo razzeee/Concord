@@ -3,6 +3,7 @@ set -euo pipefail
 
 export COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-concord-acceptance}"
 export RUNNER_TOKEN="${RUNNER_TOKEN:-acceptance-runner-token-long-enough}"
+export REPOSITORY_ENCRYPTION_KEY="${REPOSITORY_ENCRYPTION_KEY:-MDEyMzQ1Njc4OTAxMjM0NTY3ODkwMTIzNDU2Nzg5MDE=}"
 export BOOTSTRAP_EMAIL="${BOOTSTRAP_EMAIL:-admin@example.com}"
 export BOOTSTRAP_PASSWORD="${BOOTSTRAP_PASSWORD:-acceptance-password}"
 export MEMBER_EMAIL="${MEMBER_EMAIL:-member@example.com}"

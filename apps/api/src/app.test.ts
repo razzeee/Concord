@@ -6,6 +6,7 @@ import {
   createDatabase,
   jobOutbox,
   migrateDatabase,
+  repositoryConnections,
   sessionEvents,
   users,
   workspaceMemberships,
@@ -24,11 +25,11 @@ integration("walking-skeleton API", () => {
 
   beforeAll(async () => {
     await migrateDatabase(databaseUrl!);
-    app = await createApp({ databaseUrl: databaseUrl!, webOrigin: origin, cookieSecure: false, logger: false });
+    app = await createApp({ databaseUrl: databaseUrl!, webOrigin: origin, cookieSecure: false, repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"), logger: false });
   });
 
   beforeEach(async () => {
-    await database.db.execute(sql`truncate table login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table repository_revisions, repository_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
   });
 
   afterAll(async () => {
@@ -213,5 +214,49 @@ integration("walking-skeleton API", () => {
     const response = await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/members/${owner.id}`, headers: { cookie, origin } });
     expect(response.statusCode).toBe(409);
     expect(await database.db.select().from(workspaceMemberships).where(eq(workspaceMemberships.workspaceId, workspaceId))).toMatchObject([{ role: "owner" }]);
+  });
+
+  test("owners manage repository connections without exposing credentials", async () => {
+    const ownerCookie = await signIn();
+    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Sources", slug: "sources", capabilities: ["core"] } });
+    const workspaceId = created.json<{ id: string }>().id;
+    await signIn("viewer@example.com");
+    const viewer = (await database.db.select().from(users).where(eq(users.email, "viewer@example.com")))[0]!;
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer.id, role: "viewer" });
+    const viewerCookie = await signIn("viewer@example.com");
+    const secret = "repository-token-that-must-not-leak";
+
+    const saved = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/repositories/context`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { url: "https://git.example/context.git", ref: "main", credential: { username: "git", token: secret } },
+    });
+    expect(saved.statusCode).toBe(202);
+    expect(saved.body).not.toContain(secret);
+    expect(saved.json()).toMatchObject({ workspaceId, kind: "context", status: "never_synchronized", revision: null });
+
+    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/repositories`, headers: { cookie: viewerCookie } });
+    expect(listed.statusCode).toBe(200);
+    expect(listed.body).not.toContain(secret);
+    expect(listed.json()).toMatchObject([{ kind: "context", url: "https://git.example/context.git" }]);
+    expect((await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/primary_application`, headers: { cookie: viewerCookie, origin }, payload: { url: "https://git.example/app.git", ref: "main" } })).statusCode).toBe(403);
+
+    const [stored] = await database.db.select().from(repositoryConnections);
+    expect(stored?.pendingCredentialEncrypted).toBeTruthy();
+    expect(stored).toMatchObject({ url: null, ref: null, pendingUrl: "https://git.example/context.git", pendingRef: "main" });
+    expect(JSON.stringify(stored)).not.toContain(secret);
+    const audits = await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId));
+    const outbox = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "repository-synchronize"));
+    expect(JSON.stringify(audits)).not.toContain(secret);
+    expect(JSON.stringify(outbox)).not.toContain(secret);
+    expect(outbox).toHaveLength(1);
+
+    const updated = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/context`, headers: { cookie: ownerCookie, origin }, payload: { url: "https://git.example/context.git", ref: "stable" } });
+    expect(updated.statusCode).toBe(202);
+    expect(updated.json()).toMatchObject({ ref: "stable" });
+    expect((await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/repositories/context`, headers: { cookie: ownerCookie, origin } })).statusCode).toBe(204);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/repositories`, headers: { cookie: ownerCookie } })).json()).toEqual([]);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ credentialEncrypted: null, pendingCredentialEncrypted: null, deletedAt: expect.any(Date) }]);
   });
 });

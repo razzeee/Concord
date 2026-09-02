@@ -74,6 +74,29 @@ nav .active { color: var(--ink); border-left: 2px solid var(--blue); }
 .member-list h2 { font: 500 1.3rem Newsreader, serif; }
 .member-list p { color: var(--quiet); font-size: .8rem; }
 .member-list label { margin: 0; }
+.page-intro { max-width: 650px; color: var(--quiet); line-height: 1.6; }
+.repository-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; margin-top: 2.5rem; }
+.repository-card { min-width: 0; padding: 1.5rem; background: var(--paper); border-top: 4px solid var(--blue); box-shadow: 0 12px 30px #25343d0c; }
+.repository-heading { display: flex; align-items: start; justify-content: space-between; gap: 1rem; padding-bottom: 1.3rem; border-bottom: 1px solid var(--line); }
+.repository-heading h2 { margin-bottom: .4rem; font: 500 1.7rem Newsreader, serif; }
+.repository-heading p:last-child { margin: 0; color: var(--quiet); font-size: .85rem; }
+.source-status { flex: 0 0 auto; padding: .35rem .5rem; border: 1px solid currentColor; color: var(--quiet); font: 500 .65rem 'IBM Plex Mono'; text-transform: uppercase; }
+.status-current { color: #28704b; }
+.status-stale { color: #8a5a20; }
+.status-unavailable { color: #8b2f24; }
+.repository-card dl { margin: 1.3rem 0; }
+.repository-card dl div { display: grid; grid-template-columns: 115px minmax(0, 1fr); gap: .7rem; padding: .45rem 0; }
+.repository-card dt { color: var(--quiet); font-size: .72rem; }
+.repository-card dd { min-width: 0; margin: 0; overflow-wrap: anywhere; font-size: .78rem; }
+.repository-card code { color: var(--blue); font: .72rem 'IBM Plex Mono'; }
+.empty-source { min-height: 80px; margin: 1.5rem 0; color: var(--quiet); font-size: .85rem; line-height: 1.6; }
+.repository-form { padding-top: 1rem; border-top: 1px solid var(--line); }
+.repository-form label { margin: .8rem 0; }
+.credential-fields { display: grid; grid-template-columns: 1fr 1fr; gap: .8rem; }
+.repository-form .inline-control { display: flex; align-items: center; gap: .5rem; }
+.repository-form .inline-control input { width: auto; }
+.source-actions { display: flex; align-items: center; gap: 1rem; margin-top: 1rem; }
+.source-actions .danger { color: #8b2f24; }
 
 @media (max-width: 720px) {
   .login-shell { grid-template-columns: 1fr; }
@@ -89,7 +112,10 @@ nav .active { color: var(--ink); border-left: 2px solid var(--blue); }
   nav { width: 100%; min-width: 0; display: flex; overflow-x: auto; margin-top: 1.5rem; }
   nav a { flex: 0 0 auto; white-space: nowrap; }
   .workspace-main { min-width: 0; padding: 2rem 1.2rem; }
-  .member-form, .member-list article { grid-template-columns: 1fr; align-items: stretch; }
+  .member-form, .member-list article, .repository-grid, .credential-fields { grid-template-columns: 1fr; align-items: stretch; }
+  .repository-card dl div { grid-template-columns: 1fr; gap: .2rem; }
+  .repository-heading { align-items: stretch; flex-direction: column; }
+  .source-status { align-self: start; }
 }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; } }

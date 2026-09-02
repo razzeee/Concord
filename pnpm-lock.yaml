@@ -35,6 +35,9 @@ importers:
       '@concord/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@concord/git':
+        specifier: workspace:*
+        version: link:../../packages/git
       '@concord/policy':
         specifier: workspace:*
         version: link:../../packages/policy
@@ -63,6 +66,9 @@ importers:
 
   apps/runner:
     dependencies:
+      '@concord/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       fastify:
         specifier: ^5.6.0
         version: 5.12.1
@@ -137,6 +143,9 @@ importers:
       '@concord/database':
         specifier: workspace:*
         version: link:../../packages/database
+      '@concord/git':
+        specifier: workspace:*
+        version: link:../../packages/git
       '@concord/policy':
         specifier: workspace:*
         version: link:../../packages/policy
@@ -229,6 +238,19 @@ importers:
       tsx:
         specifier: ^4.20.5
         version: 4.23.13
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@24.13.3)(tsx@4.23.13)
+
+  packages/git:
+    dependencies:
+      '@concord/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
       typescript:
         specifier: ^5.9.2
         version: 5.9.3

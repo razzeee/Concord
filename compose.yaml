@@ -41,6 +41,7 @@ services:
       API_PORT: 4100
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:4180}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      REPOSITORY_ENCRYPTION_KEY: ${REPOSITORY_ENCRYPTION_KEY:?Set REPOSITORY_ENCRYPTION_KEY in .env}
     ports:
       - "4100:4100"
     depends_on:
@@ -59,8 +60,13 @@ services:
     environment:
       DATABASE_URL: postgres://concord:concord@postgres:5432/concord
       WORKER_PORT: 4101
+      RUNNER_URL: http://runner:4102
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?Set RUNNER_TOKEN in .env}
+      REPOSITORY_ENCRYPTION_KEY: ${REPOSITORY_ENCRYPTION_KEY:?Set REPOSITORY_ENCRYPTION_KEY in .env}
     depends_on:
       api:
+        condition: service_healthy
+      runner:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4101/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
@@ -76,8 +82,11 @@ services:
       RUNNER_HOST: 0.0.0.0
       RUNNER_PORT: 4102
       RUNNER_TOKEN: ${RUNNER_TOKEN:?Set RUNNER_TOKEN in .env}
+      RUNNER_CHECKOUT_ROOT: /var/lib/concord-runner
     expose:
       - "4102"
+    volumes:
+      - runner-cache:/var/lib/concord-runner
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4102/health',{headers:{authorization:'Bearer ${RUNNER_TOKEN}'}}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 3s
@@ -102,3 +111,4 @@ services:
 volumes:
   postgres-data:
   minio-data:
+  runner-cache:

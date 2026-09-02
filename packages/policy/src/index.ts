@@ -5,6 +5,7 @@ const actionCapabilities: Record<WorkspaceAction, Capability> = {
   "workspace.view": "core",
   "workspace.setup": "core",
   "members.manage": "core",
+  "repositories.manage": "core",
   "product.use": "product",
   "design.use": "design",
   "delivery.use": "delivery",

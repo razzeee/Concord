@@ -1,17 +1,19 @@
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
-import { and, asc, eq, gt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, changeWorkspaceMemberRoleSchema, createWorkspaceSchema, idSchema, loginSchema, workspaceModuleSchema, type Capability, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
-import { createDatabase, jobOutbox, loginAttempts, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { addWorkspaceMemberSchema, changeWorkspaceMemberRoleSchema, createWorkspaceSchema, idSchema, loginSchema, repositoryKindSchema, saveRepositoryConnectionSchema, workspaceModuleSchema, type Capability, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { createDatabase, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { encryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
 
 export type AppOptions = {
   databaseUrl: string;
   webOrigin: string;
   cookieSecure: boolean;
+  repositoryEncryptionKey: string;
   logger?: boolean;
 };
 
@@ -74,6 +76,21 @@ export async function createApp(options: AppOptions) {
       return null;
     }
     return user;
+  }
+
+  function publicRepository(connection: typeof repositoryConnections.$inferSelect) {
+    return {
+      id: connection.id,
+      workspaceId: connection.workspaceId,
+      kind: connection.kind,
+      url: connection.pendingUrl ?? connection.url ?? "",
+      ref: connection.pendingRef ?? connection.ref ?? "",
+      status: connection.status,
+      revision: connection.currentRevision,
+      sourceTimestamp: connection.sourceTimestamp?.toISOString() ?? null,
+      synchronizedAt: connection.synchronizedAt?.toISOString() ?? null,
+      errorCode: connection.errorCode,
+    };
   }
 
   app.get("/health/live", async () => ({ status: "ok", service: "api" }));
@@ -235,6 +252,111 @@ export async function createApp(options: AppOptions) {
     const action = `${parsedModule}.use` as WorkspaceAction;
     await authorizeWorkspace(db, user.id, workspaceId, action);
     return { module: parsedModule, status: "available" };
+  });
+
+  app.get("/api/workspaces/:workspaceId/repositories", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+    const rows = await db.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), isNull(repositoryConnections.deletedAt))).orderBy(asc(repositoryConnections.kind));
+    return rows.map(publicRepository);
+  });
+
+  app.put("/api/workspaces/:workspaceId/repositories/:kind", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, kind: rawKind } = request.params as { workspaceId: string; kind: string };
+    const kind = repositoryKindSchema.parse(rawKind);
+    const input = saveRepositoryConnectionSchema.parse(request.body);
+    const connection = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`);
+      await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
+      const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind))).limit(1);
+      const reusableCredential = existing?.pendingUrl === input.url ? existing.pendingCredentialEncrypted
+        : existing?.url === input.url ? existing.credentialEncrypted
+        : null;
+      const pendingCredentialEncrypted = input.credential ? encryptRepositoryCredential(input.credential, options.repositoryEncryptionKey)
+        : input.clearCredential ? null
+        : reusableCredential;
+      const generation = (existing?.generation ?? 0) + 1;
+      const values = {
+        workspaceId,
+        kind,
+        url: existing?.url ?? null,
+        ref: existing?.ref ?? null,
+        credentialEncrypted: existing?.credentialEncrypted ?? null,
+        pendingUrl: input.url,
+        pendingRef: input.ref,
+        pendingCredentialEncrypted,
+        generation,
+        status: existing?.currentRevision ? "stale" as const : "never_synchronized" as const,
+        currentRevision: existing?.currentRevision ?? null,
+        sourceTimestamp: existing?.sourceTimestamp ?? null,
+        synchronizedAt: existing?.synchronizedAt ?? null,
+        errorCode: null,
+        deletedAt: null,
+        updatedAt: new Date(),
+      };
+      const [saved] = existing
+        ? await tx.update(repositoryConnections).set(values).where(eq(repositoryConnections.id, existing.id)).returning()
+        : await tx.insert(repositoryConnections).values(values).returning();
+      if (!saved) throw new Error("Repository connection was not saved");
+      const operationId = crypto.randomUUID();
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: existing && !existing.deletedAt ? "repository.update_requested" : "repository.registration_requested", targetType: "repository", targetId: saved.id, requestId: request.id, outcome: "succeeded", metadata: { kind, url: input.url, ref: input.ref, generation } });
+      await tx.insert(sessionEvents).values({ workspaceId, type: "repository.synchronization_requested", payload: { connectionId: saved.id, kind, generation } });
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "repository-synchronize", payload: { workspaceId, connectionId: saved.id, generation, operationId, requestedByUserId: user.id, action: "repositories.manage" } });
+      return saved;
+    });
+    return reply.code(202).send(publicRepository(connection));
+  });
+
+  app.get("/api/workspaces/:workspaceId/repositories/:kind/revisions", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, kind: rawKind } = request.params as { workspaceId: string; kind: string };
+    const kind = repositoryKindSchema.parse(rawKind);
+    await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+    const [connection] = await db.select({ id: repositoryConnections.id }).from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind))).limit(1);
+    if (!connection) throw new HttpError(404, "repository_not_found", "Repository connection was not found");
+    const revisions = await db.select().from(repositoryRevisions).where(eq(repositoryRevisions.connectionId, connection.id)).orderBy(desc(repositoryRevisions.synchronizedAt));
+    return revisions.map((revision) => ({ id: revision.id, connectionId: revision.connectionId, revision: revision.revision, url: revision.url, ref: revision.ref, sourceTimestamp: revision.sourceTimestamp.toISOString(), synchronizedAt: revision.synchronizedAt.toISOString() }));
+  });
+
+  app.post("/api/workspaces/:workspaceId/repositories/:kind/synchronize", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, kind: rawKind } = request.params as { workspaceId: string; kind: string };
+    const kind = repositoryKindSchema.parse(rawKind);
+    const connection = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`);
+      await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
+      const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).limit(1);
+      if (!current) throw new HttpError(404, "repository_not_found", "Repository connection was not found");
+      const operationId = crypto.randomUUID();
+      const status = current.currentRevision ? "stale" as const : "never_synchronized" as const;
+      const generation = current.generation + 1;
+      const [updated] = await tx.update(repositoryConnections).set({ status, generation, errorCode: null, updatedAt: new Date() }).where(eq(repositoryConnections.id, current.id)).returning();
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "repository-synchronize", payload: { workspaceId, connectionId: current.id, generation, operationId, requestedByUserId: user.id, action: "repositories.manage" } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "repository.synchronization_requested", targetType: "repository", targetId: current.id, requestId: request.id, outcome: "succeeded", metadata: { kind, generation } });
+      return updated!;
+    });
+    return reply.code(202).send(publicRepository(connection));
+  });
+
+  app.delete("/api/workspaces/:workspaceId/repositories/:kind", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, kind: rawKind } = request.params as { workspaceId: string; kind: string };
+    const kind = repositoryKindSchema.parse(rawKind);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`);
+      await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
+      const [connection] = await tx.update(repositoryConnections).set({ credentialEncrypted: null, pendingCredentialEncrypted: null, pendingUrl: null, pendingRef: null, deletedAt: new Date(), generation: sql`${repositoryConnections.generation} + 1`, updatedAt: new Date() }).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).returning();
+      if (!connection) throw new HttpError(404, "repository_not_found", "Repository connection was not found");
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "repository.removed", targetType: "repository", targetId: connection.id, requestId: request.id, outcome: "succeeded", metadata: { kind } });
+    });
+    return reply.code(204).send();
   });
 
   app.get("/api/workspaces/:workspaceId/events", async (request, reply) => {
