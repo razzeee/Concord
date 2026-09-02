@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
@@ -8,7 +8,9 @@ import "./styles.css";
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(path, { credentials: "include", headers: { "Content-Type": "application/json", ...init?.headers }, ...init });
+  const headers = new Headers(init?.headers);
+  if (init?.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const response = await fetch(path, { ...init, credentials: "include", headers });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { error?: { message?: string } } | null;
     throw new Error(body?.error?.message ?? `Request failed with status ${response.status}`);
@@ -56,7 +58,7 @@ function LoginPage() {
 function AppLayout() {
   const { data } = useQuery(sessionQuery());
   return <div className="app-shell">
-    <header><Link to="/" className="wordmark">Concord</Link><span className="system-state"><i /> Local system</span><div className="identity"><span>{data?.user.name}</span><button className="text-button" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); await router.navigate({ to: "/login" }); }}>Sign out</button></div></header>
+    <header><Link to="/" className="wordmark">Concord</Link><span className="system-state"><i /> Local system</span><div className="identity"><span>{data?.user.name}</span><button className="text-button" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</button></div></header>
     <Outlet />
   </div>;
 }
@@ -64,10 +66,11 @@ function AppLayout() {
 function WorkspacesPage() {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
+  const createButton = useRef<HTMLButtonElement>(null);
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
   const create = useMutation({ mutationFn: (input: CreateWorkspace) => api<Workspace>("/api/workspaces", { method: "POST", body: JSON.stringify(input) }), onSuccess: async () => { await client.invalidateQueries({ queryKey: ["workspaces"] }); setOpen(false); } });
   return <main className="workspace-index">
-    <section className="index-heading"><div><p className="eyebrow">Workspace register</p><h1>Choose the context<br />you are working in.</h1></div><button onClick={() => setOpen(true)}>New workspace</button></section>
+    <section className="index-heading"><div><p className="eyebrow">Workspace register</p><h1>Choose the context<br />you are working in.</h1></div><button ref={createButton} onClick={() => setOpen(true)}>New workspace</button></section>
     {workspaces.isError ? <p className="error" role="alert">{workspaces.error.message}</p> : null}
     <section className="workspace-grid">
       {workspaces.data?.map((workspace) => <Link key={workspace.id} to="/workspaces/$workspaceId" params={{ workspaceId: workspace.id }} className="workspace-card">
@@ -75,8 +78,23 @@ function WorkspacesPage() {
       </Link>)}
       {workspaces.data?.length === 0 ? <div className="empty"><h2>No workspaces yet</h2><p>Create one to establish its context and audit record.</p></div> : null}
     </section>
-    {open ? <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) setOpen(false); }}><form className="dialog" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ name: String(data.get("name")), slug: String(data.get("slug")), capabilities: ["core", ...data.getAll("capabilities") as ("product" | "design" | "delivery")[]] }); }}><p className="eyebrow">Context boundary</p><h2>New workspace</h2><label>Name<input name="name" required minLength={2} /></label><label>Slug<input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></label><fieldset><legend>Capabilities</legend><label><input type="checkbox" checked disabled /> Core</label><label><input type="checkbox" name="capabilities" value="product" /> Product</label><label><input type="checkbox" name="capabilities" value="design" /> Design</label><label><input type="checkbox" name="capabilities" value="delivery" /> Delivery</label></fieldset>{create.isError ? <p className="error">{create.error.message}</p> : null}<div className="actions"><button type="button" className="secondary" onClick={() => setOpen(false)}>Cancel</button><button disabled={create.isPending}>Create workspace</button></div></form></div> : null}
+    {open ? <WorkspaceDialog create={create} close={() => { setOpen(false); requestAnimationFrame(() => createButton.current?.focus()); }} /> : null}
   </main>;
+}
+
+function WorkspaceDialog({ create, close }: { create: ReturnType<typeof useMutation<Workspace, Error, CreateWorkspace>>; close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  return <dialog ref={dialog} className="dialog" aria-labelledby="new-workspace-title" onCancel={(event) => { event.preventDefault(); close(); }} onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+    <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ name: String(data.get("name")), slug: String(data.get("slug")), capabilities: ["core", ...data.getAll("capabilities") as ("product" | "design" | "delivery")[]] }); }}>
+      <p className="eyebrow">Context boundary</p><h2 id="new-workspace-title">New workspace</h2>
+      <label>Name<input name="name" required minLength={2} autoFocus /></label>
+      <label>Slug<input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></label>
+      <fieldset><legend>Capabilities</legend><label><input type="checkbox" checked disabled /> Core</label><label><input type="checkbox" name="capabilities" value="product" /> Product</label><label><input type="checkbox" name="capabilities" value="design" /> Design</label><label><input type="checkbox" name="capabilities" value="delivery" /> Delivery</label></fieldset>
+      {create.isError ? <p className="error" role="alert">{create.error.message}</p> : null}
+      <div className="actions"><button type="button" className="secondary" onClick={close}>Cancel</button><button disabled={create.isPending}>Create workspace</button></div>
+    </form>
+  </dialog>;
 }
 
 function WorkspacePage() {
@@ -92,6 +110,7 @@ function WorkspacePage() {
     };
     source.addEventListener("workspace.created", receive as EventListener);
     source.addEventListener("workspace.ready", receive as EventListener);
+    source.onerror = () => { void api<Session>("/api/session").catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
     return () => source.close();
   }, [workspaceId]);
 

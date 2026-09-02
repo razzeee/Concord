@@ -3,6 +3,8 @@ import { verify } from "argon2";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { sessions, users, type createDatabase } from "@concord/database";
 
+export { bootstrapAdministrator } from "./bootstrap-administrator.js";
+
 type Database = ReturnType<typeof createDatabase>["db"];
 const sessionLifetimeMs = 1000 * 60 * 60 * 24 * 14;
 export const sessionCookieName = "concord_session";

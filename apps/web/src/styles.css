@@ -42,8 +42,8 @@ input { width: 100%; border: 1px solid var(--line); background: white; color: va
 .workspace-card p { margin: 0; color: var(--quiet); font: .7rem 'IBM Plex Mono'; text-transform: uppercase; }
 .arrow { font-size: 1.5rem; }
 .empty { padding: 4rem 0; color: var(--quiet); }
-.dialog-backdrop { position: fixed; inset: 0; display: grid; place-items: center; padding: 1rem; background: #0e1c25aa; }
-.dialog { width: min(520px, 100%); max-height: 90vh; overflow: auto; padding: 2.3rem; background: var(--paper); border-top: 5px solid var(--blue); }
+.dialog { width: min(520px, calc(100% - 2rem)); max-height: 90vh; overflow: auto; padding: 2.3rem; color: var(--ink); background: var(--paper); border: 0; border-top: 5px solid var(--blue); }
+.dialog::backdrop { background: #0e1c25aa; }
 fieldset { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--line); }
 fieldset label { display: flex; align-items: center; gap: .6rem; margin: .55rem; }
 fieldset input { width: auto; }

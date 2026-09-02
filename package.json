@@ -7,11 +7,15 @@
     "check": "pnpm -r check",
     "dev": "pnpm --filter './packages/*' build && pnpm --parallel --filter './apps/*' dev",
     "test": "pnpm -r test",
+    "test:integration": "pnpm --filter @concord/api test && pnpm --filter @concord/worker test",
+    "test:e2e": "playwright test",
+    "test:acceptance": "bash scripts/acceptance.sh",
     "db:generate": "pnpm --filter @concord/database generate",
     "db:migrate": "pnpm --filter @concord/database migrate",
-    "db:bootstrap": "pnpm --filter @concord/database bootstrap"
+    "db:bootstrap": "pnpm --filter @concord/auth bootstrap"
   },
   "devDependencies": {
+    "@playwright/test": "^1.62.1",
     "@types/node": "^24.3.0",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"

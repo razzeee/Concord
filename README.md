@@ -24,7 +24,7 @@ To run production images instead, set `RUNNER_TOKEN`, then use `docker compose u
 docker compose run --rm \
   -e BOOTSTRAP_EMAIL=admin@example.com \
   -e BOOTSTRAP_PASSWORD='replace-with-a-long-password' \
-  api node packages/database/dist/bootstrap.js
+  api node packages/auth/dist/bootstrap.js
 ```
 
 Open `http://localhost:4180` after the stack becomes healthy. Set `WEB_PORT` and the matching `WEB_ORIGIN` to use another host port.
@@ -40,3 +40,13 @@ The API listens on port `4100`, the runner on loopback port `4102`, MinIO on `90
 ## Checks
 
 Run `pnpm check`, `pnpm test`, and `pnpm build` before submitting changes.
+
+Database-backed acceptance tests require a migrated PostgreSQL database:
+
+```sh
+TEST_DATABASE_URL=postgres://concord:concord@localhost:5432/concord pnpm test:integration
+```
+
+Run `pnpm test:e2e` against the production Compose stack. The browser suite uses desktop and narrow-screen projects and reads `BOOTSTRAP_EMAIL`, `BOOTSTRAP_PASSWORD`, and `PLAYWRIGHT_BASE_URL` when set.
+
+`pnpm test:acceptance` removes the isolated `concord-acceptance` Compose volumes, builds the full stack, waits for all six health checks, verifies bootstrap idempotency, runs the browser suite, and runs the PostgreSQL integration tests. Install Chromium once with `pnpm exec playwright install chromium` before running it.

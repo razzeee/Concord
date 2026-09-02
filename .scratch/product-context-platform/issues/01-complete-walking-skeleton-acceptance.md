@@ -6,9 +6,13 @@
 
 **Status:** ready-for-agent
 
-- [ ] A fresh Compose deployment migrates its empty PostgreSQL database and reports healthy API, worker, runner, web, PostgreSQL, and object-storage services.
-- [ ] The bootstrap command is idempotent, and the administrator can sign in through the production web origin.
-- [ ] Workspace creation atomically records the workspace, owner membership, audit event, activity event, and job outbox entry.
-- [ ] Automated tests prove successful outbox dispatch, retry safety, and one visible worker result per logical operation.
-- [ ] Automated tests prove SSE replay after a supplied event ID and rejection of unauthorized or invalid-origin requests.
-- [ ] Browser tests cover sign-in, workspace creation, activity replay, sign-out, keyboard navigation, and desktop and narrow-screen layouts.
+- [x] A fresh Compose deployment migrates its empty PostgreSQL database and reports healthy API, worker, runner, web, PostgreSQL, and object-storage services.
+- [x] The bootstrap command is idempotent, and the administrator can sign in through the production web origin.
+- [x] Workspace creation atomically records the workspace, owner membership, audit event, activity event, and job outbox entry.
+- [x] Automated tests prove successful outbox dispatch, retry safety, and one visible worker result per logical operation.
+- [x] Automated tests prove SSE replay after a supplied event ID and rejection of unauthorized or invalid-origin requests.
+- [x] Browser tests cover sign-in, workspace creation, activity replay, sign-out, keyboard navigation, and desktop and narrow-screen layouts.
+
+## Comments
+
+Implemented and verified with `pnpm check`, `pnpm test`, `pnpm build`, and the fresh-volume `pnpm test:acceptance` gate on 2026-09-02.

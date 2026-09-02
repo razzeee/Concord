@@ -9,3 +9,4 @@ export function createDatabase(connectionString = process.env.DATABASE_URL) {
 }
 
 export * from "./schema.js";
+export * from "./migrate-database.js";

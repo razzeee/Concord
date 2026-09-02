@@ -1,6 +1,5 @@
-import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { createDatabase } from "./index.js";
+import { migrateDatabase } from "./migrate-database.js";
 
-const { db, pool } = createDatabase();
-await migrate(db, { migrationsFolder: new URL("../drizzle", import.meta.url).pathname });
-await pool.end();
+const databaseUrl = process.env.DATABASE_URL;
+if (!databaseUrl) throw new Error("DATABASE_URL is required");
+await migrateDatabase(databaseUrl);

@@ -11,11 +11,9 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --passWithNoTests",
     "generate": "drizzle-kit generate",
-    "migrate": "tsx src/migrate.ts",
-    "bootstrap": "tsx src/bootstrap.ts"
+    "migrate": "tsx src/migrate.ts"
   },
   "dependencies": {
-    "argon2": "^0.44.0",
     "drizzle-orm": "^0.44.5",
     "pg": "^8.16.3"
   },
