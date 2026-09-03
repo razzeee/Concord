@@ -4,7 +4,7 @@ import { chmod, mkdir, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import Fastify from "fastify";
-import { runnerCheckoutSchema, runnerRepositorySchema, type RepositoryCredential } from "@concord/contracts";
+import { runnerCheckoutSchema, runnerRepositorySchema, runnerSnapshotSchema, type RepositoryCredential } from "@concord/contracts";
 
 const exec = promisify(execFile);
 const repositoryLocks = new Map<string, Promise<void>>();
@@ -17,7 +17,7 @@ export type RunnerAppOptions = {
 };
 
 class RepositoryError extends Error {
-  constructor(public code: "repository_unavailable" | "revision_not_found") {
+  constructor(public code: "repository_unavailable" | "revision_not_found" | "snapshot_too_large" | "invalid_snapshot") {
     super(code);
   }
 }
@@ -106,21 +106,7 @@ async function resolveRevision(root: string, url: string, ref: string, credentia
 
 async function checkoutRevision(root: string, url: string, revision: string, credential?: RepositoryCredential) {
   const mirror = await ensureMirror(root, url);
-  try {
-    await git(["--git-dir", mirror, "cat-file", "-e", `${revision}^{commit}`]);
-  } catch {
-    try {
-      await git(["--git-dir", mirror, "fetch", "--force", url, revision], { credential });
-      await git(["--git-dir", mirror, "cat-file", "-e", `${revision}^{commit}`]);
-    } catch {
-      try {
-        await git(["--git-dir", mirror, "fetch", "--force", url, "+refs/heads/*:refs/remotes/source/*"], { credential });
-        await git(["--git-dir", mirror, "cat-file", "-e", `${revision}^{commit}`]);
-      } catch {
-        throw new RepositoryError("revision_not_found");
-      }
-    }
-  }
+  await ensureRevision(mirror, url, revision, credential);
   const checkoutId = crypto.randomUUID();
   const directory = join(root, "checkouts", checkoutId);
   await mkdir(join(root, "checkouts"), { recursive: true });
@@ -136,6 +122,50 @@ async function checkoutRevision(root: string, url: string, revision: string, cre
     if (error instanceof RepositoryError) throw error;
     throw new RepositoryError("revision_not_found");
   }
+}
+
+async function ensureRevision(mirror: string, url: string, revision: string, credential?: RepositoryCredential) {
+  try {
+    await git(["--git-dir", mirror, "cat-file", "-e", `${revision}^{commit}`]);
+    return;
+  } catch {
+    // Recorded commits may no longer be advertised by the configured ref, so try the commit and then all branches.
+  }
+  try {
+    await git(["--git-dir", mirror, "fetch", "--force", url, revision], { credential });
+    await git(["--git-dir", mirror, "cat-file", "-e", `${revision}^{commit}`]);
+    return;
+  } catch {
+    // Some servers reject fetching a raw object ID.
+  }
+  try {
+    await git(["--git-dir", mirror, "fetch", "--force", url, "+refs/heads/*:refs/remotes/source/*"], { credential });
+    await git(["--git-dir", mirror, "cat-file", "-e", `${revision}^{commit}`]);
+  } catch {
+    throw new RepositoryError("revision_not_found");
+  }
+}
+
+async function readContextSnapshot(root: string, url: string, revision: string, credential?: RepositoryCredential) {
+  const mirror = await ensureMirror(root, url);
+  await ensureRevision(mirror, url, revision, credential);
+  const { stdout } = await git(["--git-dir", mirror, "ls-tree", "-r", "-z", revision, "--", "context"]);
+  const entries = stdout.split("\0").filter(Boolean).flatMap((entry) => {
+    const match = /^(\d+) blob ([0-9a-f]+)\t(.+)$/.exec(entry);
+    return match && match[1] !== "120000" && match[3]!.endsWith(".md") ? [{ object: match[2]!, path: match[3]! }] : [];
+  });
+  if (entries.length > 500) throw new RepositoryError("snapshot_too_large");
+  let totalBytes = 0;
+  const files = [];
+  for (const entry of entries) {
+    const { stdout: content } = await git(["--git-dir", mirror, "cat-file", "blob", entry.object]);
+    const bytes = Buffer.byteLength(content);
+    totalBytes += bytes;
+    if (bytes > 512 * 1024 || totalBytes > 8 * 1024 * 1024) throw new RepositoryError("snapshot_too_large");
+    if (content.includes("\0")) throw new RepositoryError("invalid_snapshot");
+    files.push({ path: entry.path, content });
+  }
+  return { revision, files };
 }
 
 export async function createRunnerApp(options: RunnerAppOptions) {
@@ -164,6 +194,11 @@ export async function createRunnerApp(options: RunnerAppOptions) {
     const input = runnerCheckoutSchema.parse(request.body);
     validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
     return reply.code(201).send(await withRepositoryLock(input.url, () => checkoutRevision(options.checkoutRoot, input.url, input.revision, input.credential)));
+  });
+  app.post("/repositories/snapshot", async (request) => {
+    const input = runnerSnapshotSchema.parse(request.body);
+    validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
+    return withRepositoryLock(input.url, () => readContextSnapshot(options.checkoutRoot, input.url, input.revision, input.credential));
   });
   return app;
 }

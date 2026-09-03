@@ -1,0 +1,50 @@
+import Markdown, { type Components } from "react-markdown";
+import { Link } from "@tanstack/react-router";
+import type { ContextArtifact } from "@concord/contracts";
+import { Children, type ReactNode } from "react";
+
+function escapedLabel(label: string) {
+  return label.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
+}
+
+function fragment(target: string) {
+  const separator = target.includes("#") ? "#" : target.includes("^") ? "^" : null;
+  if (!separator) return undefined;
+  const value = target.slice(target.indexOf(separator) + (separator === "#" ? 1 : 0));
+  return value.toLowerCase().trim().replace(/[^a-z0-9\s^-]/g, "").replace(/\s+/g, "-");
+}
+
+function headingId(children: ReactNode) {
+  return Children.toArray(children).filter((child): child is string | number => typeof child === "string" || typeof child === "number").join("").toLowerCase().trim().replace(/[^a-z0-9\s-]/g, "").replace(/\s+/g, "-");
+}
+
+function renderableMarkdown(artifact: ContextArtifact) {
+  let cursor = 0;
+  let markdown = "";
+  for (const link of artifact.links.filter((item) => item.kind === "wikilink" || item.kind === "embed" && (item.targetPath !== null || !item.target.split(/[#^]/, 1)[0]?.includes(".") || item.target.split(/[#^]/, 1)[0]?.endsWith(".md"))).toSorted((a, b) => a.start - b.start)) {
+    if (link.start < cursor) continue;
+    markdown += artifact.markdown.slice(cursor, link.start);
+    markdown += `[${escapedLabel(link.label)}](#concord-${link.kind}-${link.start})`;
+    cursor = link.end;
+  }
+  return markdown + artifact.markdown.slice(cursor);
+}
+
+export function ArtifactMarkdown({ artifact, workspaceId }: { artifact: ContextArtifact; workspaceId: string }) {
+  const components: Components = {
+    a: ({ href, children }) => {
+      const concordLink = /^#concord-(wikilink|embed)-(\d+)$/.exec(href ?? "");
+      let decodedHref = href;
+      try { decodedHref = href ? decodeURIComponent(href) : href; } catch { /* Keep malformed links visible without navigating internally. */ }
+      const link = artifact.links.find((item) => concordLink ? item.kind === concordLink[1] && item.start === Number(concordLink[2]) : item.target === decodedHref);
+       if (link?.kind === "embed") return <span className="my-2 inline-flex max-w-full flex-col gap-1 border-l-4 border-primary bg-card px-3 py-2 align-middle"><span className="font-mono text-[.62rem] tracking-[.1em] text-primary uppercase">Embedded artifact</span>{link.targetPath ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: link.targetPath }} hash={fragment(link.target)}>{children}</Link> : <span>{children}</span>}<code className="overflow-wrap-anywhere font-mono text-[.65rem] text-muted-foreground">{link.targetPath ?? `Unresolved: ${link.target}`}</code></span>;
+       if (link?.targetPath) return <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: link.targetPath }} hash={fragment(link.target)}>{children}</Link>;
+       return <a href={href} rel="noreferrer">{children}</a>;
+     },
+    h1: ({ children }) => <h1 id={headingId(children)}>{children}</h1>,
+    h2: ({ children }) => <h2 id={headingId(children)}>{children}</h2>,
+    h3: ({ children }) => <h3 id={headingId(children)}>{children}</h3>,
+    h4: ({ children }) => <h4 id={headingId(children)}>{children}</h4>,
+   };
+  return <Markdown components={components}>{renderableMarkdown(artifact)}</Markdown>;
+}

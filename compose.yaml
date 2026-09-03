@@ -42,10 +42,14 @@ services:
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:4180}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       REPOSITORY_ENCRYPTION_KEY: ${REPOSITORY_ENCRYPTION_KEY:?Set REPOSITORY_ENCRYPTION_KEY in .env}
+      RUNNER_URL: http://runner:4102
+      RUNNER_TOKEN: ${RUNNER_TOKEN:?Set RUNNER_TOKEN in .env}
     ports:
       - "4100:4100"
     depends_on:
       postgres:
+        condition: service_healthy
+      runner:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4100/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
@@ -83,6 +87,7 @@ services:
       RUNNER_PORT: 4102
       RUNNER_TOKEN: ${RUNNER_TOKEN:?Set RUNNER_TOKEN in .env}
       RUNNER_CHECKOUT_ROOT: /var/lib/concord-runner
+      RUNNER_ALLOW_LOCAL_REPOSITORIES: ${RUNNER_ALLOW_LOCAL_REPOSITORIES:-false}
     expose:
       - "4102"
     volumes:

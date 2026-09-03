@@ -21,14 +21,24 @@ integration("walking-skeleton API", () => {
   const origin = "http://localhost:4180";
   const password = "acceptance-password";
   const database = createDatabase(databaseUrl ?? "postgres://unused:unused@127.0.0.1:1/unused");
+  const pinnedRevision = "a".repeat(40);
+  let repositoryFiles: { path: string; content: string }[] = [];
   let app: Awaited<ReturnType<typeof createApp>>;
 
   beforeAll(async () => {
     await migrateDatabase(databaseUrl!);
-    app = await createApp({ databaseUrl: databaseUrl!, webOrigin: origin, cookieSecure: false, repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"), logger: false });
+    app = await createApp({
+      databaseUrl: databaseUrl!,
+      webOrigin: origin,
+      cookieSecure: false,
+      repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
+      repositorySnapshotReader: async (input) => ({ revision: input.revision, files: repositoryFiles }),
+      logger: false,
+    });
   });
 
   beforeEach(async () => {
+    repositoryFiles = [];
     await database.db.execute(sql`truncate table repository_revisions, repository_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
   });
 
@@ -258,5 +268,47 @@ integration("walking-skeleton API", () => {
     expect((await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/repositories/context`, headers: { cookie: ownerCookie, origin } })).statusCode).toBe(204);
     expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/repositories`, headers: { cookie: ownerCookie } })).json()).toEqual([]);
     expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ credentialEncrypted: null, pendingCredentialEncrypted: null, deletedAt: expect.any(Date) }]);
+  });
+
+  test("viewers browse valid and invalid artifacts from the pinned context revision", async () => {
+    const ownerCookie = await signIn();
+    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Context", slug: "context", capabilities: ["core", "product"] } });
+    const workspaceId = created.json<{ id: string }>().id;
+    await signIn("viewer@example.com");
+    const [viewer] = await database.db.select().from(users).where(eq(users.email, "viewer@example.com"));
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer!.id, role: "viewer" });
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/context.git",
+      ref: "main",
+      status: "stale",
+      currentRevision: pinnedRevision,
+    });
+    repositoryFiles = [
+      { path: "context/product/requirements/checkout.md", content: "---\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\n# Checkout\n" },
+      { path: "context/product/features/payments.md", content: "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships:\n  - type: implements\n    target: requirement-checkout\n---\nSee [[requirement-checkout]].\n" },
+      { path: "context/design/screens/broken.md", content: "---\nid: [broken\n---\nStill visible\n" },
+    ];
+    const viewerCookie = await signIn("viewer@example.com");
+
+    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: viewerCookie } });
+    expect(listed.statusCode, listed.body).toBe(200);
+    expect(listed.json()).toMatchObject({
+      revision: pinnedRevision,
+      sourceStatus: "stale",
+      artifacts: [
+        { id: "requirement-checkout", authoritative: true },
+        { id: "feature-payments", authoritative: true, relationships: [{ type: "implements", targetPath: "context/product/requirements/checkout.md" }] },
+        { path: "context/design/screens/broken.md", authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "invalid_front_matter" })]) },
+      ],
+    });
+
+    const detail = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifact?path=${encodeURIComponent("context/product/features/payments.md")}`, headers: { cookie: viewerCookie } });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json()).toMatchObject({ revision: pinnedRevision, artifact: { title: "Payments", markdown: "See [[requirement-checkout]].\n" } });
+
+    const outsiderCookie = await signIn("outsider@example.com");
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: outsiderCookie } })).statusCode).toBe(404);
   });
 });

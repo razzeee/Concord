@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { runnerResolveResponseSchema, type RepositoryCredential } from "@concord/contracts";
+import { runnerResolveResponseSchema, runnerSnapshotResponseSchema, type RepositoryCredential, type RepositorySnapshotFile } from "@concord/contracts";
 
 function encryptionKey(encoded: string) {
   const key = Buffer.from(encoded, "base64");
@@ -23,6 +23,7 @@ export function decryptRepositoryCredential(value: string, encodedKey: string): 
 }
 
 export type RepositoryResolver = (input: { url: string; ref: string; credential?: RepositoryCredential }) => Promise<{ revision: string; sourceTimestamp: string }>;
+export type RepositorySnapshotReader = (input: { url: string; revision: string; credential?: RepositoryCredential }) => Promise<{ revision: string; files: RepositorySnapshotFile[] }>;
 
 export function createRunnerRepositoryResolver(runnerUrl: string, token: string): RepositoryResolver {
   return async (input) => {
@@ -33,5 +34,17 @@ export function createRunnerRepositoryResolver(runnerUrl: string, token: string)
     });
     if (!response.ok) throw new Error("repository_unavailable");
     return runnerResolveResponseSchema.parse(await response.json());
+  };
+}
+
+export function createRunnerRepositorySnapshotReader(runnerUrl: string, token: string): RepositorySnapshotReader {
+  return async (input) => {
+    const response = await fetch(new URL("/repositories/snapshot", runnerUrl), {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) throw new Error("repository_snapshot_unavailable");
+    return runnerSnapshotResponseSchema.parse(await response.json());
   };
 }

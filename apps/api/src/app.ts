@@ -4,9 +4,10 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, changeWorkspaceMemberRoleSchema, createWorkspaceSchema, idSchema, loginSchema, repositoryKindSchema, saveRepositoryConnectionSchema, workspaceModuleSchema, type Capability, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, createWorkspaceSchema, idSchema, loginSchema, repositoryKindSchema, saveRepositoryConnectionSchema, workspaceModuleSchema, type Capability, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { parseContextSnapshot } from "@concord/context";
 import { createDatabase, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
-import { encryptRepositoryCredential } from "@concord/git";
+import { decryptRepositoryCredential, encryptRepositoryCredential, type RepositorySnapshotReader } from "@concord/git";
 import { decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
 
 export type AppOptions = {
@@ -14,6 +15,7 @@ export type AppOptions = {
   webOrigin: string;
   cookieSecure: boolean;
   repositoryEncryptionKey: string;
+  repositorySnapshotReader?: RepositorySnapshotReader;
   logger?: boolean;
 };
 
@@ -90,6 +92,31 @@ export async function createApp(options: AppOptions) {
       sourceTimestamp: connection.sourceTimestamp?.toISOString() ?? null,
       synchronizedAt: connection.synchronizedAt?.toISOString() ?? null,
       errorCode: connection.errorCode,
+    };
+  }
+
+  async function contextSnapshot(userId: string, workspaceId: string) {
+    const access = await authorizeWorkspace(db, userId, workspaceId, "workspace.view");
+    const [connection] = await db.select().from(repositoryConnections).where(and(
+      eq(repositoryConnections.workspaceId, workspaceId),
+      eq(repositoryConnections.kind, "context"),
+      isNull(repositoryConnections.deletedAt),
+    )).limit(1);
+    if (!connection?.url || !connection.currentRevision) throw new HttpError(409, "context_not_synchronized", "Synchronize a context repository before browsing artifacts");
+    if (!options.repositorySnapshotReader) throw new HttpError(503, "repository_reader_unavailable", "Artifact browsing is temporarily unavailable");
+    const credential = connection.credentialEncrypted ? decryptRepositoryCredential(connection.credentialEncrypted, options.repositoryEncryptionKey) : undefined;
+    let snapshot;
+    try {
+      snapshot = await options.repositorySnapshotReader({ url: connection.url, revision: connection.currentRevision, credential });
+    } catch {
+      throw new HttpError(502, "repository_snapshot_unavailable", "The pinned context revision could not be read");
+    }
+    if (snapshot.revision !== connection.currentRevision) throw new HttpError(502, "revision_mismatch", "The repository returned a different revision");
+    return {
+      revision: connection.currentRevision,
+      sourceStatus: connection.status,
+      sourceErrorCode: connection.errorCode,
+      artifacts: parseContextSnapshot(snapshot.files, access.capabilities as Capability[]).artifacts,
     };
   }
 
@@ -261,6 +288,25 @@ export async function createApp(options: AppOptions) {
     await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
     const rows = await db.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), isNull(repositoryConnections.deletedAt))).orderBy(asc(repositoryConnections.kind));
     return rows.map(publicRepository);
+  });
+
+  app.get("/api/workspaces/:workspaceId/artifacts", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    return artifactCollectionSchema.parse(await contextSnapshot(user.id, workspaceId));
+  });
+
+  app.get("/api/workspaces/:workspaceId/artifact", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    const path = (request.query as { path?: unknown }).path;
+    if (typeof path !== "string" || !path) throw new HttpError(400, "invalid_artifact_path", "Artifact path is required");
+    const snapshot = await contextSnapshot(user.id, workspaceId);
+    const artifact = snapshot.artifacts.find((candidate) => candidate.path === path);
+    if (!artifact) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the pinned revision");
+    return artifactDetailSchema.parse({ revision: snapshot.revision, sourceStatus: snapshot.sourceStatus, sourceErrorCode: snapshot.sourceErrorCode, artifact });
   });
 
   app.put("/api/workspaces/:workspaceId/repositories/:kind", async (request, reply) => {

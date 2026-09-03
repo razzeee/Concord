@@ -124,6 +124,51 @@ export const runnerCheckoutSchema = z.object({
   credential: repositoryCredentialSchema.optional(),
 }).strict();
 export const runnerCheckoutResponseSchema = z.object({ checkoutId: idSchema, revision: z.string().regex(/^[0-9a-f]{40,64}$/) }).strict();
+export const runnerSnapshotSchema = runnerCheckoutSchema;
+export const repositorySnapshotFileSchema = z.object({
+  path: z.string().regex(/^context\/(?:product|design|delivery)\/.+\.md$/),
+  content: z.string().max(512 * 1024),
+}).strict();
+export const runnerSnapshotResponseSchema = z.object({
+  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  files: z.array(repositorySnapshotFileSchema).max(500),
+}).strict();
+
+export const artifactTypeSchema = z.enum(["initiative", "feature", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"]);
+export const artifactStatusSchema = z.enum(["proposed", "active", "approved", "deprecated", "superseded", "archived"]);
+export const artifactRelationshipTypeSchema = z.enum(["implements", "verified-by", "represented-by", "depends-on", "supersedes"]);
+export const artifactValidationErrorSchema = z.object({ code: z.string(), field: z.string().optional(), message: z.string() }).strict();
+export const artifactLinkSchema = z.object({
+  kind: z.enum(["markdown", "markdown-image", "wikilink", "embed"]),
+  label: z.string(),
+  target: z.string(),
+  targetPath: z.string().nullable(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().positive(),
+}).strict();
+export const artifactRelationshipSchema = z.object({ type: artifactRelationshipTypeSchema, target: z.string(), targetPath: z.string().nullable() }).strict();
+export const contextArtifactSchema = z.object({
+  path: z.string(),
+  id: z.string().nullable(),
+  type: artifactTypeSchema.nullable(),
+  title: z.string().nullable(),
+  status: artifactStatusSchema.nullable(),
+  owners: z.array(z.string()),
+  capabilities: z.array(capabilitySchema),
+  properties: z.record(z.string(), z.unknown()),
+  markdown: z.string(),
+  links: z.array(artifactLinkSchema),
+  relationships: z.array(artifactRelationshipSchema),
+  errors: z.array(artifactValidationErrorSchema),
+  authoritative: z.boolean(),
+}).strict();
+export const artifactCollectionSchema = z.object({
+  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  sourceStatus: repositoryStatusSchema,
+  sourceErrorCode: z.string().nullable(),
+  artifacts: z.array(contextArtifactSchema),
+}).strict();
+export const artifactDetailSchema = artifactCollectionSchema.omit({ artifacts: true }).extend({ artifact: contextArtifactSchema }).strict();
 
 export const eventSchema = z.object({
   id: z.coerce.number().int().positive(),
@@ -151,4 +196,14 @@ export type SaveRepositoryConnection = z.infer<typeof saveRepositoryConnectionSc
 export type RepositoryConnection = z.infer<typeof repositoryConnectionSchema>;
 export type RepositorySynchronizationJob = z.infer<typeof repositorySynchronizationJobSchema>;
 export type RepositoryRevision = z.infer<typeof repositoryRevisionSchema>;
+export type RepositorySnapshotFile = z.infer<typeof repositorySnapshotFileSchema>;
+export type ArtifactType = z.infer<typeof artifactTypeSchema>;
+export type ArtifactStatus = z.infer<typeof artifactStatusSchema>;
+export type ArtifactRelationshipType = z.infer<typeof artifactRelationshipTypeSchema>;
+export type ArtifactValidationError = z.infer<typeof artifactValidationErrorSchema>;
+export type ArtifactLink = z.infer<typeof artifactLinkSchema>;
+export type ArtifactRelationship = z.infer<typeof artifactRelationshipSchema>;
+export type ContextArtifact = z.infer<typeof contextArtifactSchema>;
+export type ArtifactCollection = z.infer<typeof artifactCollectionSchema>;
+export type ArtifactDetail = z.infer<typeof artifactDetailSchema>;
 export type Event = z.infer<typeof eventSchema>;

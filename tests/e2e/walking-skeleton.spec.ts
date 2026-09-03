@@ -5,7 +5,7 @@ test("administrator creates a workspace and replays its durable activity", async
   const memberEmail = process.env.MEMBER_EMAIL ?? "member@example.com";
   const password = process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password";
   const suffix = `${testInfo.project.name}-${Date.now()}`;
-  const name = `Acceptance ${testInfo.project.name}`;
+  const name = `Acceptance ${suffix}`;
 
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
@@ -26,7 +26,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.keyboard.press("Enter");
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Slug").fill(`acceptance-${suffix}`);
-  await page.getByLabel("Product").check();
+  await page.getByRole("checkbox", { name: "Product" }).click();
   await page.getByRole("button", { name: "Create workspace" }).click();
   await expect(page.getByRole("link", { name: new RegExp(name) })).toBeVisible();
   await page.getByRole("link", { name: new RegExp(name) }).click();
@@ -39,6 +39,23 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("link", { name: "Product" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Members" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Sources" }).click();
+  const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
+  await contextSource.getByLabel("Repository URL").fill("/tmp/concord-context-fixture");
+  await contextSource.getByLabel("Reference").fill("main");
+  await contextSource.getByRole("button", { name: "Register source" }).click();
+  await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole("link", { name: "Artifacts" }).click();
+  await expect(page.getByRole("heading", { name: "Reliable payments" })).toBeVisible();
+  await expect(page.getByText(/validation errors/)).toBeVisible();
+  await page.getByRole("heading", { name: "Reliable payments" }).click();
+  await expect(page.getByText("feature-payments")).toBeVisible();
+  await expect(page.getByRole("link", { name: "requirement-checkout" })).toBeVisible();
+  await page.getByRole("link", { name: "the checkout requirement" }).click();
+  await expect(page.getByRole("heading", { name: "Checkout requirement", exact: true }).first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
   await page.getByRole("link", { name: "Members" }).click();
   await page.getByLabel("Email").fill(memberEmail);

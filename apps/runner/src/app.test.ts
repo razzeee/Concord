@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -16,7 +16,9 @@ async function fixtureRepository() {
   await exec("git", ["config", "user.email", "fixture@example.com"], { cwd: directory });
   await exec("git", ["config", "user.name", "Fixture"], { cwd: directory });
   await writeFile(join(directory, "artifact.md"), "first\n");
-  await exec("git", ["add", "artifact.md"], { cwd: directory });
+  await mkdir(join(directory, "context", "product", "features"), { recursive: true });
+  await writeFile(join(directory, "context", "product", "features", "checkout.md"), "pinned artifact\n");
+  await exec("git", ["add", "."], { cwd: directory });
   await exec("git", ["commit", "-m", "first"], { cwd: directory });
   const { stdout } = await exec("git", ["rev-parse", "HEAD"], { cwd: directory });
   return { directory, revision: stdout.trim() };
@@ -69,5 +71,36 @@ describe("repository runner", () => {
     const missing = await app.inject({ method: "POST", url: "/repositories/checkout", headers, payload: { url: fixture.directory, revision: "0".repeat(40) } });
     expect(missing.statusCode).toBe(422);
     expect(missing.body).toContain("revision_not_found");
+  });
+
+  test("reads the context snapshot from an exact recorded revision", async () => {
+    const fixture = await fixtureRepository();
+    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+
+    await writeFile(join(fixture.directory, "context", "product", "features", "checkout.md"), "moving branch\n");
+    await exec("git", ["commit", "-am", "advance"], { cwd: fixture.directory });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { url: fixture.directory, revision: fixture.revision },
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({
+      revision: fixture.revision,
+      files: [{ path: "context/product/features/checkout.md", content: "pinned artifact\n" }],
+    });
+
+    const missing = await app.inject({
+      method: "POST",
+      url: "/repositories/snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { url: fixture.directory, revision: "0".repeat(40), credential: { token: "do-not-leak" } },
+    });
+    expect(missing.statusCode).toBe(422);
+    expect(missing.body).toContain("revision_not_found");
+    expect(missing.body).not.toContain("do-not-leak");
   });
 });

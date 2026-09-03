@@ -7,6 +7,7 @@ export REPOSITORY_ENCRYPTION_KEY="${REPOSITORY_ENCRYPTION_KEY:-MDEyMzQ1Njc4OTAxM
 export BOOTSTRAP_EMAIL="${BOOTSTRAP_EMAIL:-admin@example.com}"
 export BOOTSTRAP_PASSWORD="${BOOTSTRAP_PASSWORD:-acceptance-password}"
 export MEMBER_EMAIL="${MEMBER_EMAIL:-member@example.com}"
+export RUNNER_ALLOW_LOCAL_REPOSITORIES=true
 export TEST_DATABASE_URL="postgres://concord:concord@localhost:5432/concord"
 
 cleanup() {
@@ -17,6 +18,13 @@ trap cleanup EXIT
 docker compose down --volumes --remove-orphans
 docker compose up --build --wait
 test "$(docker compose ps --status running --services | wc -l)" -eq 6
+
+docker compose exec -T runner cp -R /app/tests/fixtures/context-repository /tmp/concord-context-fixture
+docker compose exec -T runner git init --initial-branch=main /tmp/concord-context-fixture
+docker compose exec -T runner git -C /tmp/concord-context-fixture config user.email fixture@example.com
+docker compose exec -T runner git -C /tmp/concord-context-fixture config user.name "Acceptance Fixture"
+docker compose exec -T runner git -C /tmp/concord-context-fixture add .
+docker compose exec -T runner git -C /tmp/concord-context-fixture commit -m "Add canonical context fixture"
 
 for attempt in 1 2; do
   docker compose run --rm \

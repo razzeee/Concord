@@ -1,11 +1,26 @@
-import { StrictMode, useEffect, useRef, useState } from "react";
+import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
-import type { AddWorkspaceMember, CreateWorkspace, Event, RepositoryConnection, RepositoryKind, SaveRepositoryConnection, Session, Workspace, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, CreateWorkspace, Event, RepositoryConnection, RepositoryKind, SaveRepositoryConnection, Session, Workspace, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import { ArtifactMarkdown } from "@/artifact-markdown";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { Separator } from "@/components/ui/separator";
 import "./styles.css";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
+const pageTitle = "font-heading text-[clamp(2.8rem,6vw,5.8rem)] leading-[.95] font-medium tracking-[-.04em]";
+const sectionTitle = "font-heading text-2xl font-medium leading-tight";
+const eyebrow = "font-mono text-[.72rem] font-medium tracking-[.1em] text-primary uppercase";
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
@@ -34,10 +49,21 @@ const workspacesRoute = createRoute({ getParentRoute: () => appRoute, path: "/",
 const workspaceRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId", component: WorkspacePage });
 const membersRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/members", component: MembersPage });
 const repositoriesRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/repositories", component: RepositoriesPage });
+const artifactsRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/artifacts", component: ArtifactsPage });
+const artifactRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workspaces/$workspaceId/artifact",
+  validateSearch: (search: Record<string, unknown>) => ({ path: typeof search.path === "string" ? search.path : "" }),
+  component: ArtifactPage,
+});
 const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/modules/$module", component: ModulePage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, moduleRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, artifactRoute, moduleRoute])]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
+
+function ErrorAlert({ message }: { message: string }) {
+  return <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription>{message}</AlertDescription></Alert>;
+}
 
 function LoginPage() {
   const [message, setMessage] = useState("");
@@ -46,22 +72,40 @@ function LoginPage() {
     onSuccess: async (session) => { queryClient.setQueryData(["session"], session); await router.navigate({ to: "/" }); },
     onError: (error) => setMessage(error.message),
   });
-  return <main className="login-shell">
-    <section className="login-copy"><p className="wordmark">Concord</p><h1>Product decisions,<br />with their receipts.</h1><p>Connect Markdown context, source revisions, and agent work without hiding what changed or why.</p></section>
-    <form className="login-card" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); login.mutate({ email: String(data.get("email")), password: String(data.get("password")) }); }}>
-      <p className="eyebrow">Local account</p><h2>Sign in</h2>
-      <label>Email<input name="email" type="email" autoComplete="email" required /></label>
-      <label>Password<input name="password" type="password" autoComplete="current-password" minLength={12} required /></label>
-      {message ? <p className="error" role="alert">{message}</p> : null}
-      <button disabled={login.isPending}>{login.isPending ? "Signing in..." : "Sign in"}</button>
-    </form>
+  return <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.35fr_minmax(340px,.65fr)]">
+    <section className="flex min-h-[42vh] flex-col justify-between border-border bg-muted px-8 py-8 lg:min-h-dvh lg:border-r lg:px-[clamp(2rem,7vw,7rem)] lg:py-[clamp(2rem,7vw,7rem)]">
+      <p className="font-mono text-base font-medium tracking-[.08em] uppercase">Concord</p>
+      <h1 className={`${pageTitle} my-16 max-w-[850px] lg:mt-auto lg:mb-8`}>Product decisions,<br />with their receipts.</h1>
+      <p className="max-w-xl leading-7 text-muted-foreground">Connect Markdown context, source revisions, and agent work without hiding what changed or why.</p>
+    </section>
+    <Card className="m-4 self-center rounded-none border-t-4 border-t-primary bg-card lg:m-12">
+      <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); login.mutate({ email: String(data.get("email")), password: String(data.get("password")) }); }}>
+        <CardHeader className="pb-6">
+          <p className={eyebrow}>Local account</p>
+          <CardTitle><h2 className="font-heading text-4xl">Sign in</h2></CardTitle>
+          <CardDescription>Use your local Concord account.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <FieldGroup>
+            <Field><FieldLabel htmlFor="login-email">Email</FieldLabel><Input id="login-email" name="email" type="email" autoComplete="email" required /></Field>
+            <Field><FieldLabel htmlFor="login-password">Password</FieldLabel><Input id="login-password" name="password" type="password" autoComplete="current-password" minLength={12} required /></Field>
+            {message ? <ErrorAlert message={message} /> : null}
+          </FieldGroup>
+        </CardContent>
+        <CardFooter className="mt-6 bg-transparent"><Button type="submit" className="w-full rounded-sm" disabled={login.isPending}>{login.isPending ? "Signing in..." : "Sign in"}</Button></CardFooter>
+      </form>
+    </Card>
   </main>;
 }
 
 function AppLayout() {
   const { data } = useQuery(sessionQuery());
-  return <div className="app-shell">
-    <header><Link to="/" className="wordmark">Concord</Link><span className="system-state"><i /> Local system</span><div className="identity"><span>{data?.user.name}</span><button className="text-button" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</button></div></header>
+  return <div className="min-h-dvh overflow-x-hidden">
+    <header className="flex h-[68px] items-center gap-4 border-b bg-card/60 px-[clamp(1.2rem,4vw,4rem)] sm:gap-8">
+      <Link to="/" className="font-mono text-base font-medium tracking-[.08em] uppercase no-underline">Concord</Link>
+      <span className="mr-auto hidden font-mono text-xs text-muted-foreground sm:inline"><i className="mr-2 inline-block size-[7px] rounded-full bg-success" /> Local system</span>
+      <div className="flex items-center gap-3 text-xs"><span className="hidden sm:inline">{data?.user.name}</span><Button variant="link" className="h-auto px-0" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</Button></div>
+    </header>
     <Outlet />
   </div>;
 }
@@ -69,35 +113,47 @@ function AppLayout() {
 function WorkspacesPage() {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
-  const createButton = useRef<HTMLButtonElement>(null);
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
   const create = useMutation({ mutationFn: (input: CreateWorkspace) => api<Workspace>("/api/workspaces", { method: "POST", body: JSON.stringify(input) }), onSuccess: async () => { await client.invalidateQueries({ queryKey: ["workspaces"] }); setOpen(false); } });
-  return <main className="workspace-index">
-    <section className="index-heading"><div><p className="eyebrow">Workspace register</p><h1>Choose the context<br />you are working in.</h1></div><button ref={createButton} onClick={() => setOpen(true)}>New workspace</button></section>
-    {workspaces.isError ? <p className="error" role="alert">{workspaces.error.message}</p> : null}
-    <section className="workspace-grid">
-      {workspaces.data?.map((workspace) => <Link key={workspace.id} to="/workspaces/$workspaceId" params={{ workspaceId: workspace.id }} className="workspace-card">
-        <span className="workspace-mark">{workspace.name.slice(0, 2).toUpperCase()}</span><div><h2>{workspace.name}</h2><p>{workspace.capabilities.join(" · ")}</p></div><span className="arrow">↗</span>
-      </Link>)}
-      {workspaces.data?.length === 0 ? <div className="empty"><h2>No workspaces yet</h2><p>Create one to establish its context and audit record.</p></div> : null}
+  return <main className="px-[clamp(1.25rem,6vw,6rem)] py-[clamp(2rem,6vw,6rem)]">
+    <section className="flex flex-col items-start justify-between gap-8 pb-12 sm:flex-row sm:items-end">
+      <div><p className={`${eyebrow} mb-3`}>Workspace register</p><h1 className={pageTitle}>Choose the context<br />you are working in.</h1></div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogTrigger render={<Button className="rounded-sm" />}>New workspace</DialogTrigger>
+        <WorkspaceDialog create={create} />
+      </Dialog>
     </section>
-    {open ? <WorkspaceDialog create={create} close={() => { setOpen(false); requestAnimationFrame(() => createButton.current?.focus()); }} /> : null}
+    {workspaces.isError ? <ErrorAlert message={workspaces.error.message} /> : null}
+    <section className="border-t border-foreground">
+      {workspaces.data?.map((workspace) => <Link key={workspace.id} to="/workspaces/$workspaceId" params={{ workspaceId: workspace.id }} className="group block no-underline">
+        <Card className="grid min-h-[130px] grid-cols-[56px_1fr] items-center gap-6 rounded-none border-0 border-b bg-transparent px-2 py-6 shadow-none transition-[padding,background-color] hover:bg-card/60 sm:grid-cols-[72px_1fr_auto] sm:hover:pl-5">
+          <span className="grid size-14 place-items-center border border-primary font-mono text-xs font-medium text-primary">{workspace.name.slice(0, 2).toUpperCase()}</span>
+          <CardHeader className="p-0"><CardTitle className="font-heading text-3xl">{workspace.name}</CardTitle><CardDescription className="font-mono text-[.7rem] uppercase">{workspace.capabilities.join(" · ")}</CardDescription><CardAction className="hidden pr-2 text-2xl sm:block">↗</CardAction></CardHeader>
+        </Card>
+      </Link>)}
+      {workspaces.data?.length === 0 ? <Empty className="rounded-none border-0 py-16"><EmptyHeader><EmptyTitle className={sectionTitle}>No workspaces yet</EmptyTitle><EmptyDescription>Create one to establish its context and audit record.</EmptyDescription></EmptyHeader></Empty> : null}
+    </section>
   </main>;
 }
 
-function WorkspaceDialog({ create, close }: { create: ReturnType<typeof useMutation<Workspace, Error, CreateWorkspace>>; close: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  useEffect(() => { dialog.current?.showModal(); }, []);
-  return <dialog ref={dialog} className="dialog" aria-labelledby="new-workspace-title" onCancel={(event) => { event.preventDefault(); close(); }} onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
-    <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ name: String(data.get("name")), slug: String(data.get("slug")), capabilities: ["core", ...data.getAll("capabilities") as ("product" | "design" | "delivery")[]] }); }}>
-      <p className="eyebrow">Context boundary</p><h2 id="new-workspace-title">New workspace</h2>
-      <label>Name<input name="name" required minLength={2} autoFocus /></label>
-      <label>Slug<input name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></label>
-      <fieldset><legend>Capabilities</legend><label><input type="checkbox" checked disabled /> Core</label><label><input type="checkbox" name="capabilities" value="product" /> Product</label><label><input type="checkbox" name="capabilities" value="design" /> Design</label><label><input type="checkbox" name="capabilities" value="delivery" /> Delivery</label></fieldset>
-      {create.isError ? <p className="error" role="alert">{create.error.message}</p> : null}
-      <div className="actions"><button type="button" className="secondary" onClick={close}>Cancel</button><button disabled={create.isPending}>Create workspace</button></div>
+function WorkspaceDialog({ create }: { create: ReturnType<typeof useMutation<Workspace, Error, CreateWorkspace>> }) {
+  const [capabilities, setCapabilities] = useState<Array<"product" | "design" | "delivery">>([]);
+  const toggleCapability = (capability: "product" | "design" | "delivery", checked: boolean) => setCapabilities((current) => checked ? [...current, capability] : current.filter((item) => item !== capability));
+  return <DialogContent className="max-h-[90dvh] overflow-y-auto rounded-sm border-t-4 border-t-primary bg-card p-6 sm:max-w-lg">
+    <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ name: String(data.get("name")), slug: String(data.get("slug")), capabilities: ["core", ...capabilities] }); }}>
+      <DialogHeader className="mb-6"><p className={eyebrow}>Context boundary</p><DialogTitle className="font-heading text-4xl">New workspace</DialogTitle><DialogDescription>Establish a named context and its enabled capabilities.</DialogDescription></DialogHeader>
+      <FieldGroup>
+        <Field><FieldLabel htmlFor="workspace-name">Name</FieldLabel><Input id="workspace-name" name="name" required minLength={2} autoFocus /></Field>
+        <Field><FieldLabel htmlFor="workspace-slug">Slug</FieldLabel><Input id="workspace-slug" name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></Field>
+        <FieldSet className="border p-4"><FieldLegend>Capabilities</FieldLegend><FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Field orientation="horizontal" data-disabled><Checkbox id="capability-core" checked disabled /><FieldLabel htmlFor="capability-core">Core</FieldLabel></Field>
+          {(["product", "design", "delivery"] as const).map((capability) => <Field key={capability} orientation="horizontal"><Checkbox id={`capability-${capability}`} checked={capabilities.includes(capability)} onCheckedChange={(checked) => toggleCapability(capability, checked)} /><FieldLabel htmlFor={`capability-${capability}`} className="capitalize">{capability}</FieldLabel></Field>)}
+        </FieldGroup></FieldSet>
+        {create.isError ? <ErrorAlert message={create.error.message} /> : null}
+      </FieldGroup>
+      <DialogFooter className="mt-6 rounded-none bg-transparent"><DialogClose render={<Button type="button" variant="outline" />} onClick={() => setCapabilities([])}>Cancel</DialogClose><Button type="submit" disabled={create.isPending}>Create workspace</Button></DialogFooter>
     </form>
-  </dialog>;
+  </DialogContent>;
 }
 
 function WorkspacePage() {
@@ -117,29 +173,37 @@ function WorkspacePage() {
     source.onerror = () => { void api<Session>("/api/session").catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
     return () => source.close();
   }, [workspaceId]);
-
   const eventCopy: Record<string, { title: string; description: string }> = {
     "workspace.created": { title: "Workspace recorded", description: "The context boundary and owner membership committed together." },
     "workspace.ready": { title: "Workspace is ready", description: "The background worker accepted the PostgreSQL-backed setup job." },
     "workspace.setup_denied": { title: "Workspace setup denied", description: "The requesting user no longer has permission to complete setup." },
   };
-  return <WorkspaceShell workspace={workspace} active="activity"><section className="workspace-main"><p className="eyebrow">Pinned context</p><h1>{workspace?.name ?? "Workspace"}</h1><div className="revision-rail">
-    {events.map((event) => <article key={event.id}><time>{new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time><div><span className="event-dot" /><h2>{eventCopy[event.type]?.title ?? event.type}</h2><p>{eventCopy[event.type]?.description ?? "A durable workspace event was recorded."}</p><code>event {event.id}</code></div></article>)}
-    {events.length === 0 ? <article><time>Now</time><div><span className="event-dot" /><h2>Loading activity</h2><p>Replaying the durable event log.</p></div></article> : null}
-    <article className="muted"><time>Next</time><div><span className="event-dot" /><h2>Connect repositories</h2><p>Canonical context begins with pinned Git revisions.</p></div></article>
+  return <WorkspaceShell workspace={workspace} active="activity"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><p className={`${eyebrow} mb-3`}>Pinned context</p><PageHeading>{workspace?.name ?? "Workspace"}</PageHeading><div className="mt-12 max-w-[840px]">
+    {events.map((event) => <Revision key={event.id} time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} title={eventCopy[event.type]?.title ?? event.type} description={eventCopy[event.type]?.description ?? "A durable workspace event was recorded."} code={`event ${event.id}`} />)}
+    {events.length === 0 ? <Revision time="Now" title="Loading activity" description="Replaying the durable event log." /> : null}
+    <Revision time="Next" title="Connect repositories" description="Canonical context begins with pinned Git revisions." muted />
   </div></section></WorkspaceShell>;
+}
+
+function Revision({ time, title, description, code, muted = false }: { time: string; title: string; description: string; code?: string; muted?: boolean }) {
+  return <article className={`grid min-h-[150px] grid-cols-[64px_1fr] sm:grid-cols-[85px_1fr] ${muted ? "opacity-60" : ""}`}><time className="font-mono text-[.7rem] text-muted-foreground">{time}</time><div className="relative border-l pb-12 pl-7 sm:pl-9"><span className="absolute -left-1.5 size-[11px] rounded-full border-2 border-background bg-primary" /><h2 className="font-heading text-2xl font-medium">{title}</h2><p className="mt-2 text-muted-foreground">{description}</p>{code ? <code className="font-mono text-xs text-primary">{code}</code> : null}</div></article>;
+}
+
+function PageHeading({ children }: { children: React.ReactNode }) {
+  return <><h1 className={`${pageTitle} pb-8`}>{children}</h1><Separator className="bg-foreground" /></>;
 }
 
 function WorkspaceShell({ workspace, active, children }: { workspace: Workspace | undefined; active: string; children: React.ReactNode }) {
   const workspaceId = workspace?.id ?? "";
-  return <main className="workspace-view"><aside><Link to="/">← All workspaces</Link><nav>
-    <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={active === "activity" ? "active" : undefined}>Activity</Link>
-    <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={active === "repositories" ? "active" : undefined}>Sources</Link>
-    <a>Artifacts</a><a>Relationships</a><a>Sessions</a>
-    {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} className={active === "product" ? "active" : undefined}>Product</Link> : null}
-    {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={active === "design" ? "active" : undefined}>Design</Link> : null}
-    {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={active === "delivery" ? "active" : undefined}>Delivery</Link> : null}
-    {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={active === "members" ? "active" : undefined}>Members</Link> : null}
+  const navLink = (name: string) => `shrink-0 border-l-2 px-3 py-2 text-sm sm:w-full ${active === name ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`;
+  return <main className="grid min-h-[calc(100dvh-68px)] min-w-0 grid-cols-1 sm:grid-cols-[240px_minmax(0,1fr)]"><aside className="min-w-0 border-b bg-card/50 p-5 sm:border-r sm:border-b-0 sm:p-8"><Link to="/" className="text-xs">← All workspaces</Link><nav className="mt-6 flex min-w-0 gap-1 overflow-x-auto pb-2 sm:mt-16 sm:flex-col sm:overflow-visible">
+    <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Activity</Link>
+    <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Sources</Link>
+    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a><a className={navLink("")}>Sessions</a>
+    {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} className={navLink("product")}>Product</Link> : null}
+    {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>Design</Link> : null}
+    {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
+    {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={navLink("members")}>Members</Link> : null}
   </nav></aside>{children}</main>;
 }
 
@@ -147,12 +211,8 @@ const repositoryKinds: { kind: RepositoryKind; title: string; description: strin
   { kind: "context", title: "Context repository", description: "Canonical product and design context." },
   { kind: "primary_application", title: "Primary application", description: "The V1 implementation repository." },
 ];
-const repositoryStatusCopy = {
-  current: "Current",
-  stale: "Stale",
-  unavailable: "Unavailable",
-  never_synchronized: "Never synchronized",
-} as const;
+const repositoryStatusCopy = { current: "Current", stale: "Stale", unavailable: "Unavailable", never_synchronized: "Never synchronized" } as const;
+const statusVariant = (status: RepositoryConnection["status"] | "empty") => status === "unavailable" ? "destructive" : status === "current" ? "default" : "outline";
 
 function RepositoriesPage() {
   const { workspaceId } = repositoriesRoute.useParams();
@@ -166,46 +226,105 @@ function RepositoriesPage() {
   const synchronize = useMutation({ mutationFn: (kind: RepositoryKind) => api<RepositoryConnection>(`/api/workspaces/${workspaceId}/repositories/${kind}/synchronize`, { method: "POST" }), onSuccess: refresh });
   const remove = useMutation({ mutationFn: (kind: RepositoryKind) => api<void>(`/api/workspaces/${workspaceId}/repositories/${kind}`, { method: "DELETE" }), onSuccess: refresh });
   const error = repositories.error ?? save.error ?? synchronize.error ?? remove.error;
-
-  return <WorkspaceShell workspace={workspace} active="repositories"><section className="workspace-main repositories-page">
-    <p className="eyebrow">Pinned Git inputs</p><h1>Sources</h1>
-    <p className="page-intro">Each operation uses the recorded commit, even if its branch moves later.</p>
-    {error ? <p className="error" role="alert">{error.message}</p> : null}
-    <div className="repository-grid">{repositoryKinds.map(({ kind, title, description }) => {
+  return <WorkspaceShell workspace={workspace} active="repositories"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <p className={`${eyebrow} mb-3`}>Pinned Git inputs</p><PageHeading>Sources</PageHeading>
+    <p className="mt-6 max-w-[650px] leading-7 text-muted-foreground">Each operation uses the recorded commit, even if its branch moves later.</p>
+    {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
+    <div className="mt-10 grid grid-cols-1 gap-5 xl:grid-cols-2">{repositoryKinds.map(({ kind, title, description }) => {
       const connection = repositories.data?.find((item) => item.kind === kind);
-      return <article className="repository-card" key={kind}>
-        <div className="repository-heading"><div><p className="eyebrow">{kind === "context" ? "Authority" : "Implementation"}</p><h2>{title}</h2><p>{description}</p></div><span className={`source-status status-${connection?.status ?? "empty"}`}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</span></div>
-        {connection ? <dl><div><dt>Repository</dt><dd>{connection.url}</dd></div><div><dt>Reference</dt><dd>{connection.ref}</dd></div><div><dt>Pinned revision</dt><dd><code>{connection.revision ?? "Pending first synchronization"}</code></dd></div><div><dt>Source time</dt><dd>{connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"}</dd></div><div><dt>Last checked</dt><dd>{connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"}</dd></div></dl> : <p className="empty-source">Register this source to verify access and record its first immutable revision.</p>}
-        {canManage ? <><RepositoryForm kind={kind} connection={connection} save={save} />{connection ? <div className="source-actions"><button className="secondary" disabled={synchronize.isPending} onClick={() => synchronize.mutate(kind)}>Synchronize</button><button className="text-button danger" disabled={remove.isPending} onClick={() => remove.mutate(kind)}>Remove</button></div> : null}</> : null}
-      </article>;
+      return <article className="repository-card min-w-0" key={kind}><Card className="h-full rounded-sm border-0 border-t-4 border-t-primary bg-card">
+        <CardHeader className="border-b pb-5"><p className={eyebrow}>{kind === "context" ? "Authority" : "Implementation"}</p><CardTitle className="font-heading text-3xl">{title}</CardTitle><CardDescription>{description}</CardDescription><CardAction><Badge className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
+        <CardContent>{connection ? <dl className="my-1">{[["Repository", connection.url], ["Reference", connection.ref], ["Pinned revision", connection.revision ?? "Pending first synchronization"], ["Source time", connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"], ["Last checked", connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"]].map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[115px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`min-w-0 overflow-wrap-anywhere text-xs ${term === "Pinned revision" ? "font-mono text-primary" : ""}`}>{value}</dd></div>)}</dl> : <p className="my-6 min-h-20 text-sm leading-6 text-muted-foreground">Register this source to verify access and record its first immutable revision.</p>}
+          {canManage ? <RepositoryForm kind={kind} connection={connection} save={save} /> : null}
+        </CardContent>
+        {canManage && connection ? <CardFooter className="gap-3 rounded-none bg-transparent"><Button variant="outline" disabled={synchronize.isPending} onClick={() => synchronize.mutate(kind)}>Synchronize</Button><Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(kind)}>Remove</Button></CardFooter> : null}
+      </Card></article>;
     })}</div>
   </section></WorkspaceShell>;
 }
 
 function RepositoryForm({ kind, connection, save }: { kind: RepositoryKind; connection: RepositoryConnection | undefined; save: ReturnType<typeof useMutation<RepositoryConnection, Error, { kind: RepositoryKind; input: SaveRepositoryConnection }>> }) {
-  return <form className="repository-form" onSubmit={(event) => {
+  const [clearCredential, setClearCredential] = useState(false);
+  return <form className="border-t pt-5" onSubmit={(event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const token = String(data.get("token") ?? "");
     const username = String(data.get("username") ?? "");
-    save.mutate({ kind, input: { url: String(data.get("url")), ref: String(data.get("ref")), credential: token ? { token, ...(username ? { username } : {}) } : undefined, clearCredential: data.get("clearCredential") === "on" } });
+    save.mutate({ kind, input: { url: String(data.get("url")), ref: String(data.get("ref")), credential: token ? { token, ...(username ? { username } : {}) } : undefined, clearCredential } });
   }}>
-    <label>Repository URL<input name="url" defaultValue={connection?.url} placeholder="https://git.example/team/repository.git" required /></label>
-    <label>Reference<input name="ref" defaultValue={connection?.ref ?? "main"} required /></label>
-    <div className="credential-fields"><label>Username, optional<input name="username" autoComplete="username" /></label><label>{connection ? "New token, optional" : "Access token, optional"}<input name="token" type="password" autoComplete="new-password" /></label></div>
-    {connection ? <label className="inline-control"><input name="clearCredential" type="checkbox" /> Remove stored credential</label> : null}
-    <button disabled={save.isPending}>{save.isPending ? "Saving..." : connection ? "Update connection" : "Register source"}</button>
+    <FieldGroup>
+      <Field><FieldLabel htmlFor={`${kind}-url`}>Repository URL</FieldLabel><Input id={`${kind}-url`} name="url" defaultValue={connection?.url} placeholder="https://git.example/team/repository.git" required /></Field>
+      <Field><FieldLabel htmlFor={`${kind}-ref`}>Reference</FieldLabel><Input id={`${kind}-ref`} name="ref" defaultValue={connection?.ref ?? "main"} required /></Field>
+      <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2"><Field><FieldLabel htmlFor={`${kind}-username`}>Username, optional</FieldLabel><Input id={`${kind}-username`} name="username" autoComplete="username" /></Field><Field><FieldLabel htmlFor={`${kind}-token`}>{connection ? "New token, optional" : "Access token, optional"}</FieldLabel><Input id={`${kind}-token`} name="token" type="password" autoComplete="new-password" /></Field></FieldGroup>
+      {connection ? <Field orientation="horizontal"><Checkbox id={`${kind}-clear-credential`} checked={clearCredential} onCheckedChange={setClearCredential} /><FieldLabel htmlFor={`${kind}-clear-credential`}>Remove stored credential</FieldLabel></Field> : null}
+      <Button type="submit" className="w-fit rounded-sm" disabled={save.isPending}>{save.isPending ? "Saving..." : connection ? "Update connection" : "Register source"}</Button>
+    </FieldGroup>
   </form>;
 }
 
+function workspaceFor(workspaceId: string) {
+  return { queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces"), select: (workspaces: Workspace[]) => workspaces.find((workspace) => workspace.id === workspaceId) };
+}
+
+function SourceNotice({ status, errorCode, revision }: { status: ArtifactCollection["sourceStatus"]; errorCode: string | null; revision: string }) {
+  return <Alert className="my-6 grid rounded-sm border-current sm:grid-cols-[auto_1fr_auto] sm:items-center sm:gap-x-5" role={status === "current" ? undefined : "status"}>
+    <AlertTitle><Badge className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(status)}>{repositoryStatusCopy[status]}</Badge></AlertTitle>
+    <AlertDescription>{status === "current" ? "Showing the current pinned context revision." : "Showing the last pinned context revision. The source is not current."}</AlertDescription>
+    <code className="overflow-wrap-anywhere font-mono text-xs">{revision}</code>{errorCode ? <small className="font-mono text-xs sm:col-start-2 sm:col-end-4">{errorCode}</small> : null}
+  </Alert>;
+}
+
+function ArtifactsPage() {
+  const { workspaceId } = artifactsRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const artifacts = useQuery({ queryKey: ["workspaces", workspaceId, "artifacts"], queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts`) });
+  return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <p className={`${eyebrow} mb-3`}>Canonical context</p><PageHeading>Artifacts</PageHeading>
+    {artifacts.isError ? <div className="mt-6"><ErrorAlert message={artifacts.error.message} /></div> : null}
+    {artifacts.data ? <><SourceNotice status={artifacts.data.sourceStatus} errorCode={artifacts.data.sourceErrorCode} revision={artifacts.data.revision} />
+      <div className="border-t border-foreground">{artifacts.data.artifacts.map((artifact) => <Link key={artifact.path} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: artifact.path }} className="grid grid-cols-1 items-center gap-5 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-8">
+        <div className="min-w-0"><p className="font-mono text-[.67rem] text-muted-foreground uppercase">{artifact.type}</p><h2 className="my-1 font-heading text-2xl font-medium">{artifact.title ?? artifact.path.split("/").at(-1)}</h2><code className="overflow-wrap-anywhere font-mono text-[.67rem] text-muted-foreground">{artifact.path}</code></div>
+        <div className="flex flex-col items-start gap-2 text-xs text-muted-foreground sm:items-end"><Badge className="rounded-sm font-mono text-[.62rem] uppercase" variant={artifact.authoritative ? "outline" : "destructive"}>{artifact.authoritative ? "Authoritative" : `${artifact.errors.length} validation ${artifact.errors.length === 1 ? "error" : "errors"}`}</Badge><span>{artifact.status ?? "No status"}</span></div>
+      </Link>)}</div>
+      {artifacts.data.artifacts.length === 0 ? <Empty className="rounded-none border-0 py-16"><EmptyHeader><EmptyTitle className={sectionTitle}>No canonical artifacts</EmptyTitle><EmptyDescription>The pinned revision has no Markdown files in canonical context paths.</EmptyDescription></EmptyHeader></Empty> : null}
+    </> : null}
+  </section></WorkspaceShell>;
+}
+
+function propertyValue(value: unknown) {
+  if (value === null) return "null";
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
+  return JSON.stringify(value);
+}
+
+function ArtifactPage() {
+  const { workspaceId } = artifactRoute.useParams();
+  const { path } = artifactRoute.useSearch();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const detail = useQuery({ queryKey: ["workspaces", workspaceId, "artifact", path], queryFn: () => api<ArtifactDetail>(`/api/workspaces/${workspaceId}/artifact?path=${encodeURIComponent(path)}`), enabled: Boolean(path) });
+  const artifact = detail.data?.artifact;
+  return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All artifacts</Link>
+    {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
+    {detail.data && artifact ? <>
+      <p className={`${eyebrow} mb-3`}>{artifact.type}</p><PageHeading>{artifact.title ?? "Invalid artifact"}</PageHeading>
+      <SourceNotice status={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} revision={detail.data.revision} />
+      {!artifact.authoritative ? <Alert variant="destructive" className="my-8 rounded-sm border-l-4"><AlertTitle className="font-heading text-2xl">Not authoritative</AlertTitle><AlertDescription><p>Fix these validation errors in the context repository before relying on this artifact.</p><ul className="mt-3 flex list-disc flex-col gap-2 pl-5">{artifact.errors.map((item, index) => <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : null}
+      <div className="mt-12 grid min-w-0 grid-cols-1 gap-[clamp(2rem,5vw,5rem)] xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,.7fr)]"><article className="markdown-body min-w-0"><ArtifactMarkdown artifact={artifact} workspaceId={workspaceId} /></article><Card className="h-fit rounded-sm">
+        <CardHeader><CardTitle className="font-heading text-xl">Properties</CardTitle></CardHeader><CardContent><dl><div className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">Source path</dt><dd className="overflow-wrap-anywhere font-mono text-xs">{artifact.path}</dd></div>{Object.entries(artifact.properties).map(([term, value]) => <div key={term} className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">{term}</dt><dd className="overflow-wrap-anywhere whitespace-pre-wrap text-xs">{propertyValue(value)}</dd></div>)}</dl></CardContent>
+        <CardHeader className="pt-4"><CardTitle className="font-heading text-xl">Outgoing relationships</CardTitle></CardHeader><CardContent>{artifact.relationships.length ? <ul className="flex flex-col gap-3">{artifact.relationships.map((relationship, index) => <li key={`${relationship.type}-${index}`} className="flex flex-col gap-1"><span className="font-mono text-[.62rem] text-muted-foreground uppercase">{relationship.type}</span>{relationship.targetPath ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: relationship.targetPath }}>{relationship.target}</Link> : <code>{relationship.target}</code>}</li>)}</ul> : <p className="text-xs text-muted-foreground">No typed relationships.</p>}</CardContent>
+      </Card></div>
+    </> : null}
+  </section></WorkspaceShell>;
+}
+
 const roleOptions: { value: WorkspaceRole; label: string }[] = [
-  { value: "owner", label: "Owner" },
-  { value: "product_contributor", label: "Product contributor" },
-  { value: "designer", label: "Designer" },
-  { value: "engineer", label: "Engineer" },
-  { value: "reviewer", label: "Reviewer" },
-  { value: "viewer", label: "Viewer" },
+  { value: "owner", label: "Owner" }, { value: "product_contributor", label: "Product contributor" }, { value: "designer", label: "Designer" }, { value: "engineer", label: "Engineer" }, { value: "reviewer", label: "Reviewer" }, { value: "viewer", label: "Viewer" },
 ];
+
+function RoleOptions() {
+  return roleOptions.map((role) => <NativeSelectOption key={role.value} value={role.value}>{role.label}</NativeSelectOption>);
+}
 
 function MembersPage() {
   const { workspaceId } = membersRoute.useParams();
@@ -218,27 +337,15 @@ function MembersPage() {
   const refreshMembers = () => client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "members"] });
   const refreshAccess = () => Promise.all([refreshMembers(), client.invalidateQueries({ queryKey: ["workspaces"] })]);
   const add = useMutation({ mutationFn: (input: AddWorkspaceMember) => api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members`, { method: "POST", body: JSON.stringify(input) }), onSuccess: refreshMembers });
-  const changeRole = useMutation({ mutationFn: ({ userId, role }: { userId: string; role: WorkspaceRole }) => api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "PATCH", body: JSON.stringify({ role }) }), onSuccess: async (_member, input) => {
-    await refreshAccess();
-    if (input.userId === session.data?.user.id && input.role !== "owner") await router.navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } });
-  } });
-  const remove = useMutation({ mutationFn: (userId: string) => api<void>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "DELETE" }), onSuccess: async (_result, userId) => {
-    await refreshAccess();
-    if (userId === session.data?.user.id) await router.navigate({ to: "/" });
-  } });
+  const changeRole = useMutation({ mutationFn: ({ userId, role }: { userId: string; role: WorkspaceRole }) => api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "PATCH", body: JSON.stringify({ role }) }), onSuccess: async (_member, input) => { await refreshAccess(); if (input.userId === session.data?.user.id && input.role !== "owner") await router.navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } }); } });
+  const remove = useMutation({ mutationFn: (userId: string) => api<void>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "DELETE" }), onSuccess: async (_result, userId) => { await refreshAccess(); if (userId === session.data?.user.id) await router.navigate({ to: "/" }); } });
   const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
-  return <WorkspaceShell workspace={workspace} active="members"><section className="workspace-main members-page">
-    <p className="eyebrow">Workspace access</p><h1>Members</h1>
-    {workspaces.isSuccess && !canManageMembers ? <p className="error" role="alert">You do not have permission to manage this workspace.</p> : null}
-    {error ? <p className="error" role="alert">{error.message}</p> : null}
-    {canManageMembers ? <><form className="member-form" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); add.mutate({ email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole }, { onSuccess: () => form.reset() }); }}>
-      <label>Email<input name="email" type="email" required /></label>
-      <label>Role<select name="role" defaultValue="viewer">{roleOptions.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}</select></label>
-      <button disabled={add.isPending}>Add member</button>
-    </form>
-    <div className="member-list">
-      {members.data?.map((member) => <article key={member.id}><div><h2>{member.name}</h2><p>{member.email}</p></div><label>Role<select aria-label={`Role for ${member.email}`} value={member.role} disabled={changeRole.isPending} onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })}>{roleOptions.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}</select></label><button className="secondary" disabled={remove.isPending} onClick={() => remove.mutate(member.id)}>Remove</button></article>)}
-    </div>
+  return <WorkspaceShell workspace={workspace} active="members"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <p className={`${eyebrow} mb-3`}>Workspace access</p><PageHeading>Members</PageHeading>
+    {workspaces.isSuccess && !canManageMembers ? <div className="mt-6"><ErrorAlert message="You do not have permission to manage this workspace." /></div> : null}
+    {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
+    {canManageMembers ? <><form className="py-8" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); add.mutate({ email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole }, { onSuccess: () => form.reset() }); }}><FieldGroup className="grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_220px_auto]"><Field><FieldLabel htmlFor="member-email">Email</FieldLabel><Input id="member-email" name="email" type="email" required /></Field><Field><FieldLabel htmlFor="member-role">Role</FieldLabel><NativeSelect id="member-role" name="role" defaultValue="viewer" className="w-full"><RoleOptions /></NativeSelect></Field><Button type="submit" disabled={add.isPending}>Add member</Button></FieldGroup></form><Separator className="bg-foreground" />
+      <div className="member-list">{members.data?.map((member) => <article key={member.id} className="grid grid-cols-1 items-center gap-4 border-b py-4 md:grid-cols-[1fr_220px_auto]"><div><h2 className="font-heading text-xl font-medium">{member.name}</h2><p className="text-xs text-muted-foreground">{member.email}</p></div><Field><FieldLabel htmlFor={`role-${member.id}`}>Role</FieldLabel><NativeSelect id={`role-${member.id}`} aria-label={`Role for ${member.email}`} value={member.role} disabled={changeRole.isPending} onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })} className="w-full"><RoleOptions /></NativeSelect></Field><Button variant="outline" disabled={remove.isPending} onClick={() => remove.mutate(member.id)}>Remove</Button></article>)}</div>
     </> : null}
   </section></WorkspaceShell>;
 }
@@ -248,7 +355,7 @@ function ModulePage() {
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const availability = useQuery({ queryKey: ["workspaces", workspaceId, "modules", module], queryFn: () => api<{ module: string; status: "available" }>(`/api/workspaces/${workspaceId}/modules/${module}`) });
-  return <WorkspaceShell workspace={workspace} active={module}><section className="workspace-main"><p className="eyebrow">Enabled capability</p><h1>{module[0]?.toUpperCase()}{module.slice(1)}</h1>{availability.isError ? <p className="error" role="alert">{availability.error.message}</p> : <p>{availability.data ? "This workspace capability is available." : "Checking workspace access..."}</p>}</section></WorkspaceShell>;
+  return <WorkspaceShell workspace={workspace} active={module}><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><p className={`${eyebrow} mb-3`}>Enabled capability</p><PageHeading>{module[0]?.toUpperCase()}{module.slice(1)}</PageHeading><div className="mt-6">{availability.isError ? <ErrorAlert message={availability.error.message} /> : <Alert><AlertTitle>Capability status</AlertTitle><AlertDescription>{availability.data ? "This workspace capability is available." : "Checking workspace access..."}</AlertDescription></Alert>}</div></section></WorkspaceShell>;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider></StrictMode>);

@@ -1,0 +1,190 @@
+import { describe, expect, test } from "vitest";
+import { parseContextSnapshot } from "./index.js";
+
+const canonicalPaths = {
+  "context/product/initiatives/initiative.md": "initiative",
+  "context/product/features/feature.md": "feature",
+  "context/product/requirements/requirement.md": "requirement",
+  "context/product/decisions/decision.md": "decision",
+  "context/design/flows/flow.md": "flow",
+  "context/design/screens/screen.md": "screen",
+  "context/design/components/component.md": "component",
+  "context/design/research/study.md": "research",
+  "context/delivery/plans/plan.md": "plan",
+  "context/delivery/impact-reviews/review.md": "impact-review",
+  "context/delivery/acceptance-evidence/evidence.md": "acceptance-evidence",
+} as const;
+
+function artifact(path: string, type: string, extra = "") {
+  const capability = path.split("/")[1];
+  return `---\nid: ${type}-1\ntype: ${type}\ntitle: ${type} title\nstatus: approved\nowners:\n  - product@example.com\ncapabilities:\n  - ${capability}\n${extra}---\n# ${type} title\n`;
+}
+
+describe("parseContextSnapshot", () => {
+  test("recognizes and validates every V1 canonical artifact type", () => {
+    const files = Object.entries(canonicalPaths).map(([path, type]) => ({ path, content: artifact(path, type) }));
+    const snapshot = parseContextSnapshot(files, ["core", "product", "design", "delivery"]);
+
+    expect(snapshot.artifacts).toHaveLength(Object.keys(canonicalPaths).length);
+    expect(snapshot.artifacts.map(({ type }) => type)).toEqual(Object.values(canonicalPaths));
+    expect(snapshot.artifacts.every(({ authoritative }) => authoritative)).toBe(true);
+  });
+
+  test("resolves every relationship type plus Markdown links, wikilinks, and embeds", () => {
+    const targetPath = "context/product/requirements/checkout.md";
+    const sourcePath = "context/product/features/payments.md";
+    const relationships = ["implements", "verified-by", "represented-by", "depends-on", "supersedes"]
+      .map((type) => `  - type: ${type}\n    target: requirement-checkout`)
+      .join("\n");
+    const snapshot = parseContextSnapshot([
+      { path: targetPath, content: artifact(targetPath, "requirement").replace("requirement-1", "requirement-checkout") },
+      { path: sourcePath, content: artifact(sourcePath, "feature", `relationships:\n${relationships}\n`).replace("# feature title", "[Requirement](../requirements/checkout.md) [[requirement-checkout|Checkout]] ![[requirement-checkout]]") },
+    ], ["core", "product"]);
+    const source = snapshot.artifacts.find(({ path }) => path === sourcePath)!;
+
+    expect(source.relationships.map(({ type }) => type)).toEqual(["implements", "verified-by", "represented-by", "depends-on", "supersedes"]);
+    expect(source.relationships.every(({ targetPath: path }) => path === targetPath)).toBe(true);
+    expect(source.links).toEqual(expect.arrayContaining([
+      expect.objectContaining({ kind: "markdown", targetPath }),
+      expect.objectContaining({ kind: "wikilink", targetPath }),
+      expect.objectContaining({ kind: "embed", targetPath }),
+    ]));
+    expect(source.markdown).toContain("![[requirement-checkout]]");
+  });
+
+  test("keeps invalid canonical artifacts visible with actionable errors", () => {
+    const malformed = "context/design/screens/broken.md";
+    const disabled = "context/delivery/plans/disabled.md";
+    const snapshot = parseContextSnapshot([
+      { path: malformed, content: "---\nid: [unterminated\n---\nBroken" },
+      { path: disabled, content: artifact(disabled, "plan", "relationships:\n  - type: unknown\n    target: missing\n") },
+    ], ["core", "design"]);
+
+    expect(snapshot.artifacts.map(({ path }) => path)).toEqual([malformed, disabled]);
+    expect(snapshot.artifacts[0]).toMatchObject({ authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "invalid_front_matter" })]) });
+    expect(snapshot.artifacts[1]).toMatchObject({ authoritative: false, errors: expect.arrayContaining([
+      expect.objectContaining({ code: "capability_disabled", field: "capabilities" }),
+      expect.objectContaining({ code: "invalid_relationship_type", field: "relationships.0.type" }),
+    ]) });
+  });
+
+  test("keeps files in invalid context-domain paths visible", () => {
+    const path = "context/product/misc/misplaced.md";
+    const snapshot = parseContextSnapshot([{ path, content: artifact(path, "feature") }], ["core", "product"]);
+
+    expect(snapshot.artifacts).toMatchObject([{ path, authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "invalid_path", field: "path" })]) }]);
+  });
+
+  test.each([
+    { capabilities: ["core"] as const, authoritative: 0 },
+    { capabilities: ["core", "product"] as const, authoritative: 4 },
+    { capabilities: ["core", "design"] as const, authoritative: 4 },
+    { capabilities: ["core", "delivery"] as const, authoritative: 3 },
+    { capabilities: ["core", "product", "design"] as const, authoritative: 8 },
+    { capabilities: ["core", "product", "delivery"] as const, authoritative: 7 },
+    { capabilities: ["core", "design", "delivery"] as const, authoritative: 7 },
+    { capabilities: ["core", "product", "design", "delivery"] as const, authoritative: 11 },
+  ])("validates canonical fixtures against $capabilities workspace capabilities", ({ capabilities, authoritative }) => {
+    const files = Object.entries(canonicalPaths).map(([path, type]) => ({ path, content: artifact(path, type) }));
+    const snapshot = parseContextSnapshot(files, capabilities);
+    expect(snapshot.artifacts.filter((item) => item.authoritative)).toHaveLength(authoritative);
+  });
+
+  test("accepts CRLF front matter and rejects trailing text on a closing delimiter", () => {
+    const path = "context/product/features/line-endings.md";
+    const valid = artifact(path, "feature").replaceAll("\n", "\r\n");
+    const invalid = artifact(path, "feature").replace("\n---\n#", "\n---garbage\n#");
+
+    expect(parseContextSnapshot([{ path, content: valid }], ["core", "product"]).artifacts[0]?.authoritative).toBe(true);
+    expect(parseContextSnapshot([{ path, content: invalid }], ["core", "product"]).artifacts[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "invalid_front_matter" })]));
+  });
+
+  test("does not treat standard Markdown images as artifact embeds", () => {
+    const path = "context/product/features/images.md";
+    const content = artifact(path, "feature").replace("# feature title", "![Diagram](../assets/diagram.png)");
+    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+
+    expect(parsed?.authoritative).toBe(true);
+    expect(parsed?.links).toMatchObject([{ kind: "markdown-image", target: "../assets/diagram.png", targetPath: null }]);
+  });
+
+  test("leaves link syntax in code examples untouched", () => {
+    const path = "context/product/features/examples.md";
+    const content = artifact(path, "feature").replace("# feature title", "`[[missing-inline]]`\n\n```md\n[[missing-fenced]]\n```\n\n[[feature-1]]");
+    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+
+    expect(parsed?.authoritative).toBe(true);
+    expect(parsed?.links).toMatchObject([{ kind: "wikilink", target: "feature-1", targetPath: path }]);
+  });
+
+  test("reports malformed percent-encoded links without failing the snapshot", () => {
+    const path = "context/product/features/malformed-link.md";
+    const content = artifact(path, "feature").replace("# feature title", "[Malformed](bad%url)");
+    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+
+    expect(parsed).toMatchObject({ authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "unresolved_link" })]) });
+  });
+
+  test("resolves Obsidian heading and block references without discarding their source target", () => {
+    const path = "context/product/features/fragments.md";
+    const content = artifact(path, "feature").replace("# feature title", "[[feature-1#Decisions]] [[feature-1^evidence]]");
+    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+
+    expect(parsed?.links).toMatchObject([
+      { target: "feature-1#Decisions", targetPath: path },
+      { target: "feature-1^evidence", targetPath: path },
+    ]);
+  });
+
+  test("preserves non-Markdown repository links as unsupported content", () => {
+    const path = "context/product/features/assets.md";
+    const content = artifact(path, "feature").replace("# feature title", "[Research](../research/report.pdf) ![[../assets/mockup.png]]");
+    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+
+    expect(parsed?.authoritative).toBe(true);
+    expect(parsed?.links.every((link) => link.targetPath === null)).toBe(true);
+  });
+
+  test("rejects circular YAML aliases without failing the snapshot", () => {
+    const path = "context/product/features/circular.md";
+    const content = artifact(path, "feature").replace("status: approved", "status: approved\ncycle: &cycle\n  self: *cycle");
+    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+
+    expect(parsed).toMatchObject({ authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "invalid_front_matter" })]) });
+    expect(() => JSON.stringify(parsed)).not.toThrow();
+  });
+
+  test("resolves reference-style links and same-document fragments", () => {
+    const path = "context/product/features/references.md";
+    const content = artifact(path, "feature").replace("# feature title", "[Requirement][self] [[#Decisions]]\n\n[self]: references.md#Decisions");
+    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+
+    expect(parsed?.links).toMatchObject([
+      { kind: "markdown", label: "Requirement", target: "references.md#Decisions", targetPath: path },
+      { kind: "wikilink", target: "#Decisions", targetPath: path },
+    ]);
+  });
+
+  test("rejects undefined statuses and disabled secondary capabilities", () => {
+    const path = "context/product/features/payments.md";
+    const content = artifact(path, "feature").replace("status: approved", "status: invented").replace("capabilities:\n  - product", "capabilities:\n  - product\n  - design");
+    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+
+    expect(parsed?.errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ code: "invalid_status", field: "status" }),
+      expect.objectContaining({ code: "capability_disabled", field: "capabilities" }),
+    ]));
+  });
+
+  test("marks every artifact sharing a duplicate stable ID as non-authoritative", () => {
+    const files = [
+      { path: "context/product/features/one.md", content: artifact("context/product/features/one.md", "feature") },
+      { path: "context/product/features/two.md", content: artifact("context/product/features/two.md", "feature") },
+    ];
+    const snapshot = parseContextSnapshot(files, ["core", "product"]);
+
+    expect(snapshot.artifacts).toHaveLength(2);
+    expect(snapshot.artifacts.every(({ authoritative }) => !authoritative)).toBe(true);
+    expect(snapshot.artifacts.every(({ errors }) => errors.some(({ code }) => code === "duplicate_id"))).toBe(true);
+  });
+});
