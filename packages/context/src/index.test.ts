@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseContextSnapshot, renderContextArtifact, validateContextDraft } from "./index.js";
+import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "./index.js";
 
 const canonicalPaths = {
   "context/product/initiatives/initiative.md": "initiative",
@@ -245,5 +245,51 @@ describe("validateContextDraft", () => {
     expect(errors).not.toEqual(expect.arrayContaining([
       expect.objectContaining({ path: invalid.path, code: "missing_front_matter" }),
     ]));
+  });
+});
+
+describe("mergeContextDraft", () => {
+  const path = "context/product/features/payments.md";
+  const base = artifact(path, "feature", "relationships:\n  - type: implements\n    target: requirement-old\n").replace("# feature title", "Original body.\n");
+
+  test("combines independent canonical and Markdown changes", () => {
+    const draft = parseContextSnapshot([{ path, content: base }], ["core", "product"]).artifacts[0]!;
+    const current = base.replace("title: feature title", "title: Upstream title").replace("status: approved", "status: active");
+
+    const result = mergeContextDraft(path, base, {
+      id: draft.id!, type: draft.type!, title: draft.title!, status: draft.status!, owners: draft.owners,
+      capabilities: draft.capabilities, relationships: draft.relationships.map(({ type, target }) => ({ type, target })), markdown: "Contributor body.\n",
+    }, current, ["core", "product"]);
+
+    expect(result.conflicts).toEqual([]);
+    expect(result.artifact).toMatchObject({ title: "Upstream title", status: "active", markdown: "Contributor body.\n" });
+    expect(result.markdown).toContain("title: Upstream title");
+    expect(result.markdown).toContain("Contributor body.");
+  });
+
+  test("reports overlapping Markdown and relationship changes without choosing a side", () => {
+    const parsed = parseContextSnapshot([{ path, content: base }], ["core", "product"]).artifacts[0]!;
+    const current = base.replace("title: feature title", "title: Upstream title").replace("Original body.\n", "Upstream body.\n").replace("requirement-old", "requirement-upstream");
+    const result = mergeContextDraft(path, base, {
+      id: parsed.id!, type: parsed.type!, title: parsed.title!, status: parsed.status!, owners: parsed.owners,
+      capabilities: parsed.capabilities, relationships: [{ type: "implements", target: "requirement-draft" }], markdown: "Contributor body.\n",
+    }, current, ["core", "product"]);
+
+    expect(result.artifact).toMatchObject({ title: "Upstream title", relationships: [{ target: "requirement-draft" }], markdown: "Contributor body.\n" });
+    expect(result.markdown).toBeNull();
+    expect(result.conflicts).toMatchObject([
+      { field: "relationships", base: [{ target: "requirement-old" }], draft: [{ target: "requirement-draft" }], current: [{ target: "requirement-upstream" }] },
+      { field: "markdown", base: "Original body.\n\n", draft: "Contributor body.\n", current: "Upstream body.\n\n" },
+    ]);
+  });
+
+  test("reports an upstream deletion instead of recreating the artifact silently", () => {
+    const parsed = parseContextSnapshot([{ path, content: base }], ["core", "product"]).artifacts[0]!;
+    const result = mergeContextDraft(path, base, {
+      id: parsed.id!, type: parsed.type!, title: parsed.title!, status: parsed.status!, owners: parsed.owners,
+      capabilities: parsed.capabilities, relationships: [], markdown: "Contributor body.\n",
+    }, null, ["core", "product"]);
+
+    expect(result).toMatchObject({ artifact: { markdown: "Contributor body.\n" }, markdown: null, conflicts: [{ field: "artifact", current: null }] });
   });
 });

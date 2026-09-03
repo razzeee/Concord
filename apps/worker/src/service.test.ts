@@ -218,4 +218,21 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "stale", publishedRevision: null }]);
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-draft-publish:${operationId}`))).toMatchObject([{ type: "context_draft.stale" }]);
   });
+
+  test("queued publication rechecks the recorded revision before calling Git", async () => {
+    await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
+    const baseRevision = "f".repeat(40);
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/reconfigured-context.git", ref: "main", generation: 2, status: "current", currentRevision: baseRevision }).returning();
+    const operationId = crypto.randomUUID();
+    const path = "context/product/features/payments.md";
+    const content = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nPublished.\n";
+    const [draft] = await database.db.insert(contextDrafts).values({ workspaceId, connectionId: connection!.id, createdByUserId: userId, path, baseRevision, baseContent: content.replace("Published.", "Base."), artifact: { id: "feature-payments", type: "feature", title: "Payments", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Published.\n" }, renderedMarkdown: content, status: "publishing", publicationOperationId: operationId, publishRequestedAt: new Date() }).returning();
+    const publisher = vi.fn<RepositoryDraftPublisher>();
+
+    await processContextDraftPublication(database.db, { workspaceId, draftId: draft!.id, operationId, requestedByUserId: userId, action: "product.use" }, "stale-recorded-job", vi.fn(), publisher, encryptionKey);
+
+    expect(publisher).not.toHaveBeenCalled();
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "stale", publicationOperationId: operationId }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-draft-publish:${operationId}`))).toMatchObject([{ type: "context_draft.stale" }]);
+  });
 });

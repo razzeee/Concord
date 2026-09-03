@@ -5,8 +5,8 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, idSchema, loginSchema, publishContextDraftSchema, repositoryKindSchema, saveRepositoryConnectionSchema, updateContextDraftSchema, workspaceModuleSchema, type Capability, type DraftArtifactInput, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
-import { parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
+import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, idSchema, loginSchema, publishContextDraftSchema, repositoryKindSchema, resolveContextDraftSchema, saveRepositoryConnectionSchema, updateContextDraftSchema, workspaceModuleSchema, type Capability, type DraftArtifactInput, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
 import { contextDrafts, createDatabase, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
 import { decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
@@ -107,6 +107,7 @@ export async function createApp(options: AppOptions) {
     return contextDraftSchema.parse({
       id: draft.id, workspaceId: draft.workspaceId, path: draft.path, baseRevision: draft.baseRevision, status: draft.status,
       artifact: draft.artifact, markdown: draft.renderedMarkdown, publicationOperationId: draft.publicationOperationId,
+      conflictRevision: draft.conflictRevision, conflicts: draft.conflicts,
       branch: draft.branch, publishedRevision: draft.publishedRevision, publishedMarkdown: draft.publishedMarkdown,
       createdAt: draft.createdAt.toISOString(), updatedAt: draft.updatedAt.toISOString(),
     });
@@ -154,7 +155,10 @@ export async function createApp(options: AppOptions) {
 
   async function prepareDraft(userId: string, workspaceId: string, draft: typeof contextDrafts.$inferSelect) {
     const source = await contextSource(userId, workspaceId, draftAction(draft.path));
-    if (source.revision !== draft.baseRevision) throw new HttpError(409, "stale_base", "The context repository changed after this draft was created");
+    if (source.revision !== draft.baseRevision || source.connection.generation !== draft.baseGeneration) {
+      await db.update(contextDrafts).set({ status: "stale", conflictRevision: source.revision, updatedAt: new Date() }).where(and(eq(contextDrafts.id, draft.id), eq(contextDrafts.status, "draft"), eq(contextDrafts.baseRevision, draft.baseRevision), eq(contextDrafts.baseGeneration, draft.baseGeneration), eq(contextDrafts.updatedAt, draft.updatedAt)));
+      throw new HttpError(409, "stale_base", `The context repository changed from ${draft.baseRevision} to ${source.revision}; rebase the preserved draft before publishing`);
+    }
     if (!options.repositoryDraftPreviewer) throw new HttpError(503, "repository_previewer_unavailable", "Draft preview is temporarily unavailable");
     const errors = validateContextDraft(source.files, draft.path, draft.renderedMarkdown, source.capabilities)
       .map(({ path, ...item }) => ({ ...item, field: item.field ? `${path}:${item.field}` : path }));
@@ -367,7 +371,7 @@ export async function createApp(options: AppOptions) {
     const artifact: DraftArtifactInput = input.artifact ?? draftArtifactInputSchema.parse({ id: parsed!.id, type: parsed!.type, title: parsed!.title, status: parsed!.status, owners: parsed!.owners, capabilities: parsed!.capabilities, relationships: parsed!.relationships.map(({ type, target }) => ({ type, target })), markdown: parsed!.markdown });
     const renderedMarkdown = renderContextArtifact(baseFile?.content ?? "", artifact);
     const [draft] = await db.transaction(async (tx) => {
-      const rows = await tx.insert(contextDrafts).values({ workspaceId, connectionId: source.connection.id, createdByUserId: user.id, path: input.path, baseRevision: source.revision, baseContent: baseFile?.content ?? null, artifact, renderedMarkdown }).returning();
+      const rows = await tx.insert(contextDrafts).values({ workspaceId, connectionId: source.connection.id, createdByUserId: user.id, path: input.path, baseRevision: source.revision, baseGeneration: source.connection.generation, baseContent: baseFile?.content ?? null, artifact, renderedMarkdown }).returning();
       const created = rows[0];
       if (!created) throw new Error("Draft was not created");
       await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { path: input.path, baseRevision: source.revision } });
@@ -380,7 +384,14 @@ export async function createApp(options: AppOptions) {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
-    return publicDraft(await loadDraft(user.id, workspaceId, draftId));
+    let draft = await loadDraft(user.id, workspaceId, draftId);
+    if (draft.status === "draft") {
+      const [connection] = await db.select().from(repositoryConnections).where(eq(repositoryConnections.id, draft.connectionId)).limit(1);
+      if (!connection || connection.deletedAt || connection.currentRevision !== draft.baseRevision || connection.generation !== draft.baseGeneration) {
+        draft = { ...draft, status: "stale", conflictRevision: connection?.currentRevision ?? null };
+      }
+    }
+    return publicDraft(draft);
   });
 
   app.patch("/api/workspaces/:workspaceId/drafts/:draftId", async (request, reply) => {
@@ -392,7 +403,7 @@ export async function createApp(options: AppOptions) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
       const draft = await loadDraft(user.id, workspaceId, draftId, tx);
       if (draft.status !== "draft") throw new HttpError(409, "draft_not_editable", "Only unpublished drafts can be edited");
-      const renderedMarkdown = renderContextArtifact(draft.baseContent ?? "", artifact);
+      const renderedMarkdown = renderContextArtifact(draft.renderedMarkdown, artifact);
       const [updated] = await tx.update(contextDrafts).set({ artifact, renderedMarkdown, updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id)).returning();
       return updated!;
     });
@@ -414,7 +425,8 @@ export async function createApp(options: AppOptions) {
     const input = publishContextDraftSchema.parse(request.body);
     const draft = await loadDraft(user.id, workspaceId, draftId);
     if (draft.status === "publishing" || draft.status === "published") return reply.code(202).send(publicDraft(draft));
-    if (draft.status === "stale") throw new HttpError(409, "stale_base", "The context repository changed after this draft was created");
+    if (draft.status === "stale" || draft.status === "conflicted") throw new HttpError(409, "stale_base", "Rebase and resolve the draft before publication");
+    if (draft.status === "abandoned") throw new HttpError(409, "draft_abandoned", "An abandoned draft cannot be published");
     if (createHash("sha256").update(draft.renderedMarkdown).digest("hex") !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed after this preview; review the latest preview");
     const preview = await prepareDraft(user.id, workspaceId, draft);
     if (preview.errors.length > 0) throw new HttpError(422, "validation_failed", "Resolve all context validation errors before publication");
@@ -434,6 +446,83 @@ export async function createApp(options: AppOptions) {
       return publishing!;
     });
     return reply.code(202).send(publicDraft(updated));
+  });
+
+  app.post("/api/workspaces/:workspaceId/drafts/:draftId/rebase", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
+    const draft = await loadDraft(user.id, workspaceId, draftId);
+    if (draft.status === "publishing" || draft.status === "published" || draft.status === "abandoned") throw new HttpError(409, "draft_not_rebasable", "This draft cannot be rebased in its current state");
+    const source = await contextSource(user.id, workspaceId, draftAction(draft.path));
+    const currentContent = source.files.find((file) => file.path === draft.path)?.content ?? null;
+    const merge = mergeContextDraft(draft.path, draft.baseContent, draft.artifact, currentContent, source.capabilities);
+    if (merge.markdown) {
+      const errors = validateContextDraft(source.files, draft.path, merge.markdown, source.capabilities);
+      if (errors.length > 0) throw new HttpError(422, "validation_failed", "The rebased draft does not pass full context validation");
+    }
+    const updated = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
+      const current = await loadDraft(user.id, workspaceId, draftId, tx);
+      const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, current.connectionId), isNull(repositoryConnections.deletedAt))).limit(1);
+      if (current.updatedAt.getTime() !== draft.updatedAt.getTime()) throw new HttpError(409, "draft_changed", "The draft changed while the rebase was being prepared");
+      if (connection?.currentRevision !== source.revision || connection.generation !== source.connection.generation) throw new HttpError(409, "target_changed", "The context repository changed while the rebase was being prepared");
+      const now = new Date();
+      const [result] = merge.conflicts.length > 0
+        ? await tx.update(contextDrafts).set({ status: "conflicted", artifact: merge.artifact, conflictRevision: source.revision, conflictContent: currentContent, conflicts: merge.conflicts, updatedAt: now }).where(eq(contextDrafts.id, draftId)).returning()
+        : await tx.update(contextDrafts).set({ status: "draft", baseRevision: source.revision, baseGeneration: source.connection.generation, baseContent: currentContent, artifact: merge.artifact!, renderedMarkdown: merge.markdown!, conflictRevision: null, conflictContent: null, conflicts: [], publicationOperationId: null, publishRequestedAt: null, updatedAt: now }).where(eq(contextDrafts.id, draftId)).returning();
+      await tx.insert(sessionEvents).values({ workspaceId, type: merge.conflicts.length > 0 ? "context_draft.conflicted" : "context_draft.rebased", payload: { draftId, fromRevision: draft.baseRevision, toRevision: source.revision, conflictFields: merge.conflicts.map(({ field }) => field) } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: merge.conflicts.length > 0 ? "context_draft.conflicted" : "context_draft.rebased", targetType: "context_draft", targetId: draftId, requestId: request.id, outcome: "succeeded", metadata: { fromRevision: draft.baseRevision, toRevision: source.revision, conflictFields: merge.conflicts.map(({ field }) => field) } });
+      return result!;
+    });
+    return publicDraft(updated);
+  });
+
+  app.post("/api/workspaces/:workspaceId/drafts/:draftId/resolve", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
+    const input = resolveContextDraftSchema.parse(request.body);
+    const draft = await loadDraft(user.id, workspaceId, draftId);
+    if (draft.status !== "conflicted" || draft.conflictRevision !== input.targetRevision) throw new HttpError(409, "conflict_changed", "Rebase again before resolving this conflict");
+    const source = await contextSource(user.id, workspaceId, draftAction(draft.path));
+    if (source.revision !== input.targetRevision) throw new HttpError(409, "target_changed", "The context repository changed after this conflict was recorded");
+    let renderedMarkdown: string;
+    try {
+      renderedMarkdown = renderContextArtifact(draft.conflictContent ?? "", input.artifact);
+    } catch {
+      renderedMarkdown = renderContextArtifact("", input.artifact);
+    }
+    if (validateContextDraft(source.files, draft.path, renderedMarkdown, source.capabilities).length > 0) throw new HttpError(422, "validation_failed", "The resolved draft does not pass full context validation");
+    const updated = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
+      await authorizeWorkspace(tx, user.id, workspaceId, draftAction(draft.path));
+      const [current] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, draftId)).limit(1);
+      const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, draft.connectionId), isNull(repositoryConnections.deletedAt))).limit(1);
+      if (current?.status !== "conflicted" || current.conflictRevision !== input.targetRevision || connection?.currentRevision !== input.targetRevision || connection.generation !== source.connection.generation) throw new HttpError(409, "target_changed", "The draft or context repository changed while the resolution was being prepared");
+      const [result] = await tx.update(contextDrafts).set({ status: "draft", baseRevision: input.targetRevision, baseGeneration: source.connection.generation, baseContent: draft.conflictContent, artifact: input.artifact, renderedMarkdown, conflictRevision: null, conflictContent: null, conflicts: [], publicationOperationId: null, publishRequestedAt: null, updatedAt: new Date() }).where(eq(contextDrafts.id, draftId)).returning();
+      await tx.insert(sessionEvents).values({ workspaceId, type: "context_draft.resolved", payload: { draftId, revision: input.targetRevision } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.resolved", targetType: "context_draft", targetId: draftId, requestId: request.id, outcome: "succeeded", metadata: { revision: input.targetRevision } });
+      return result!;
+    });
+    return publicDraft(updated);
+  });
+
+  app.post("/api/workspaces/:workspaceId/drafts/:draftId/abandon", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
+    const updated = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
+      const draft = await loadDraft(user.id, workspaceId, draftId, tx);
+      if (draft.status === "publishing" || draft.status === "published") throw new HttpError(409, "draft_not_abandonable", "A publishing or published draft cannot be abandoned");
+      if (draft.status === "abandoned") return draft;
+      const [result] = await tx.update(contextDrafts).set({ status: "abandoned", updatedAt: new Date() }).where(eq(contextDrafts.id, draftId)).returning();
+      await tx.insert(sessionEvents).values({ workspaceId, type: "context_draft.abandoned", payload: { draftId, path: draft.path } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.abandoned", targetType: "context_draft", targetId: draftId, requestId: request.id, outcome: "succeeded", metadata: { path: draft.path, baseRevision: draft.baseRevision } });
+      return result!;
+    });
+    return publicDraft(updated);
   });
 
   app.put("/api/workspaces/:workspaceId/repositories/:kind", async (request, reply) => {

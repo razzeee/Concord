@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addWorkspaceMemberSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, createWorkspaceSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, workspaceJobSchema, workspaceRoleSchema } from "./index.js";
+import { addWorkspaceMemberSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, createWorkspaceSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, resolveContextDraftSchema, workspaceJobSchema, workspaceRoleSchema } from "./index.js";
 
 describe("workspace contract", () => {
   it("requires the core capability", () => {
@@ -62,5 +62,12 @@ describe("workspace contract", () => {
     const job = { workspaceId: crypto.randomUUID(), draftId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "product.use" };
     expect(contextDraftPublicationJobSchema.parse(job)).toEqual(job);
     expect(contextDraftPublicationJobSchema.safeParse({ ...job, content: "must remain in the draft record" }).success).toBe(false);
+  });
+
+  it("accepts only an explicit target revision and artifact for conflict resolution", () => {
+    const artifact = { id: "feature-payments", type: "feature", title: "Payments", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Resolved.\n" };
+    const input = { targetRevision: "a".repeat(40), artifact };
+    expect(resolveContextDraftSchema.parse(input)).toEqual(input);
+    expect(resolveContextDraftSchema.safeParse({ ...input, conflicts: [], publicationOperationId: crypto.randomUUID() }).success).toBe(false);
   });
 });

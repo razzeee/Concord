@@ -126,10 +126,10 @@ export async function processContextDraftPublication(db: Database, input: Contex
     const [draft] = await tx.select().from(contextDrafts).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.workspaceId, data.workspaceId))).limit(1);
     const [connection] = draft ? await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, draft.connectionId)).limit(1) : [];
     const [author] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, data.requestedByUserId)).limit(1);
-    const valid = decision.outcome === "allow" && draft?.status === "publishing" && draft.publicationOperationId === data.operationId && connection?.currentRevision === draft.baseRevision && connection.url && connection.ref && draft.publishRequestedAt && author;
+    const valid = decision.outcome === "allow" && draft?.status === "publishing" && draft.publicationOperationId === data.operationId && connection?.kind === "context" && !connection.deletedAt && connection.generation === draft.baseGeneration && connection.currentRevision === draft.baseRevision && connection.url && connection.ref && draft.publishRequestedAt && author;
     if (valid) return { draft, connection, author, capabilities: access!.capabilities as Capability[] };
-    const reason = decision.outcome !== "allow" ? decision.reason : connection?.currentRevision !== draft?.baseRevision ? "stale_base" : "superseded";
-    if (draft?.publicationOperationId === data.operationId) await tx.update(contextDrafts).set({ status: reason === "stale_base" ? "stale" : "draft", updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id));
+    const reason = decision.outcome !== "allow" ? decision.reason : connection?.currentRevision !== draft?.baseRevision || connection?.generation !== draft?.baseGeneration ? "stale_base" : "superseded";
+    if (draft?.publicationOperationId === data.operationId) await tx.update(contextDrafts).set({ status: reason === "stale_base" ? "stale" : "draft", conflictRevision: reason === "stale_base" ? connection?.currentRevision ?? null : draft.conflictRevision, updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id));
     await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: reason === "stale_base" ? "context_draft.stale" : "context_draft.publication_denied", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
     await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason } });
     return null;

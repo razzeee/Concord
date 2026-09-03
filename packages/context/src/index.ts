@@ -1,10 +1,10 @@
 import { posix } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { parseDocument } from "yaml";
-import { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, type ArtifactLink, type ArtifactRelationship, type ArtifactRelationshipType, type ArtifactStatus, type ArtifactType, type ArtifactValidationError, type Capability, type ContextArtifact, type DraftArtifactInput } from "@concord/contracts";
+import { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, type ArtifactLink, type ArtifactRelationship, type ArtifactRelationshipType, type ArtifactStatus, type ArtifactType, type ArtifactValidationError, type Capability, type ContextArtifact, type ContextDraftConflict, type DraftArtifactInput } from "@concord/contracts";
 
 export { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema } from "@concord/contracts";
-export type { ArtifactRelationshipType, ArtifactStatus, ArtifactType, ContextArtifact } from "@concord/contracts";
+export type { ArtifactRelationshipType, ArtifactStatus, ArtifactType, ContextArtifact, ContextDraftConflict } from "@concord/contracts";
 
 const canonicalDirectories: Record<string, { type: ArtifactType; capability: Exclude<Capability, "core"> }> = {
   "context/product/initiatives": { type: "initiative", capability: "product" },
@@ -258,4 +258,57 @@ export function validateContextDraft(files: readonly { path: string; content: st
     const existed = baselineErrors.has(JSON.stringify([artifact.path, item.code, item.field, item.message]));
     return artifact.path === path || !existed ? [{ ...item, path: artifact.path }] : [];
   }));
+}
+
+function editableArtifact(path: string, content: string, capabilities: readonly Capability[]): DraftArtifactInput | null {
+  const parsed = parseContextSnapshot([{ path, content }], capabilities).artifacts[0];
+  if (!parsed?.id || !parsed.type || !parsed.title || !parsed.status) return null;
+  return {
+    id: parsed.id,
+    type: parsed.type,
+    title: parsed.title,
+    status: parsed.status,
+    owners: parsed.owners,
+    capabilities: parsed.capabilities,
+    relationships: parsed.relationships.map(({ type, target }) => ({ type, target })),
+    markdown: parsed.markdown,
+  };
+}
+
+function same(left: unknown, right: unknown) {
+  return JSON.stringify(left) === JSON.stringify(right);
+}
+
+export function mergeContextDraft(path: string, baseContent: string | null, draft: DraftArtifactInput, currentContent: string | null, capabilities: readonly Capability[]) {
+  if (baseContent === null && currentContent === null) {
+    return { artifact: draft, markdown: renderContextArtifact("", draft), conflicts: [] };
+  }
+  if (baseContent === null || currentContent === null) {
+    return {
+      artifact: draft,
+      markdown: null,
+      conflicts: [{ field: "artifact", base: baseContent, draft, current: currentContent }] satisfies ContextDraftConflict[],
+    };
+  }
+  const base = editableArtifact(path, baseContent, capabilities);
+  const current = editableArtifact(path, currentContent, capabilities);
+  if (!base || !current) {
+    return {
+      artifact: draft,
+      markdown: null,
+      conflicts: [{ field: "artifact", base: baseContent, draft, current: currentContent }] satisfies ContextDraftConflict[],
+    };
+  }
+
+  const merged = { ...draft };
+  const conflicts: ContextDraftConflict[] = [];
+  const fields = ["id", "type", "title", "status", "owners", "capabilities", "relationships", "markdown"] as const;
+  for (const field of fields) {
+    if (same(draft[field], base[field])) merged[field] = current[field] as never;
+    else if (!same(current[field], base[field]) && !same(draft[field], current[field])) {
+      conflicts.push({ field, base: base[field], draft: draft[field], current: current[field] });
+    }
+  }
+  if (conflicts.length > 0) return { artifact: merged, markdown: null, conflicts };
+  return { artifact: merged, markdown: renderContextArtifact(currentContent, merged), conflicts };
 }

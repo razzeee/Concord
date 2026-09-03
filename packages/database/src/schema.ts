@@ -1,11 +1,11 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import type { DraftArtifactInput } from "@concord/contracts";
+import type { ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
 export const repositoryKind = pgEnum("repository_kind", ["context", "primary_application"]);
 export const repositoryStatus = pgEnum("repository_status", ["current", "stale", "unavailable", "never_synchronized"]);
-export const draftStatus = pgEnum("draft_status", ["draft", "publishing", "published", "stale"]);
+export const draftStatus = pgEnum("draft_status", ["draft", "publishing", "published", "stale", "conflicted", "abandoned"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -123,9 +123,13 @@ export const contextDrafts = pgTable("context_drafts", {
   createdByUserId: uuid("created_by_user_id").references(() => users.id, { onDelete: "set null" }),
   path: text("path").notNull(),
   baseRevision: text("base_revision").notNull(),
+  baseGeneration: integer("base_generation").notNull().default(1),
   baseContent: text("base_content"),
   artifact: jsonb("artifact").$type<DraftArtifactInput>().notNull(),
   renderedMarkdown: text("rendered_markdown").notNull(),
+  conflictRevision: text("conflict_revision"),
+  conflictContent: text("conflict_content"),
+  conflicts: jsonb("conflicts").$type<ContextDraftConflict[]>().notNull().default([]),
   status: draftStatus("status").notNull().default("draft"),
   publicationOperationId: uuid("publication_operation_id").unique(),
   publishRequestedAt: timestamp("publish_requested_at", { withTimezone: true }),

@@ -170,7 +170,7 @@ export const artifactCollectionSchema = z.object({
 }).strict();
 export const artifactDetailSchema = artifactCollectionSchema.omit({ artifacts: true }).extend({ artifact: contextArtifactSchema }).strict();
 
-export const draftStatusSchema = z.enum(["draft", "publishing", "published", "stale"]);
+export const draftStatusSchema = z.enum(["draft", "publishing", "published", "stale", "conflicted", "abandoned"]);
 export const contextDraftPathSchema = z.string().regex(/^context\/(?:product\/(?:initiatives|features|requirements|decisions)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/);
 export const draftArtifactInputSchema = z.object({
   id: z.string(),
@@ -187,6 +187,12 @@ export const createContextDraftSchema = z.object({
   artifact: draftArtifactInputSchema.optional(),
 }).strict();
 export const updateContextDraftSchema = draftArtifactInputSchema;
+export const contextDraftConflictSchema = z.object({
+  field: z.enum(["artifact", "id", "type", "title", "status", "owners", "capabilities", "relationships", "markdown"]),
+  base: z.unknown(),
+  draft: z.unknown(),
+  current: z.unknown(),
+}).strict();
 export const contextDraftSchema = z.object({
   id: idSchema,
   workspaceId: idSchema,
@@ -195,6 +201,8 @@ export const contextDraftSchema = z.object({
   status: draftStatusSchema,
   artifact: draftArtifactInputSchema,
   markdown: z.string(),
+  conflictRevision: runnerCheckoutSchema.shape.revision.nullable(),
+  conflicts: z.array(contextDraftConflictSchema),
   publicationOperationId: idSchema.nullable(),
   branch: z.string().nullable(),
   publishedRevision: runnerCheckoutSchema.shape.revision.nullable(),
@@ -209,6 +217,7 @@ export const contextDraftPreviewSchema = z.object({
   errors: z.array(artifactValidationErrorSchema),
 }).strict();
 export const publishContextDraftSchema = z.object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+export const resolveContextDraftSchema = z.object({ targetRevision: runnerCheckoutSchema.shape.revision, artifact: draftArtifactInputSchema }).strict();
 export const contextDraftPublicationJobSchema = z.object({
   workspaceId: idSchema,
   draftId: idSchema,
@@ -272,6 +281,7 @@ export type ContextArtifact = z.infer<typeof contextArtifactSchema>;
 export type ArtifactCollection = z.infer<typeof artifactCollectionSchema>;
 export type ArtifactDetail = z.infer<typeof artifactDetailSchema>;
 export type DraftArtifactInput = z.infer<typeof draftArtifactInputSchema>;
+export type ContextDraftConflict = z.infer<typeof contextDraftConflictSchema>;
 export type ContextDraft = z.infer<typeof contextDraftSchema>;
 export type ContextDraftPreview = z.infer<typeof contextDraftPreviewSchema>;
 export type ContextDraftPublicationJob = z.infer<typeof contextDraftPublicationJobSchema>;

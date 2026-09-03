@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { eq, sql } from "drizzle-orm";
 import { bootstrapAdministrator } from "@concord/auth";
+import type { DraftArtifactInput } from "@concord/contracts";
 import {
   auditEvents,
   createDatabase,
@@ -348,8 +349,117 @@ integration("walking-skeleton API", () => {
     const publication = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, headers: { cookie, origin }, payload: { contentHash: validPreview.json<{ contentHash: string }>().contentHash } });
     expect(publication.statusCode, publication.body).toBe(202);
     expect(publication.json()).toMatchObject({ id: draftId, baseRevision: pinnedRevision, status: "publishing", publicationOperationId: expect.any(String) });
+    const repeatedPublication = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, headers: { cookie, origin }, payload: { contentHash: validPreview.json<{ contentHash: string }>().contentHash } });
+    expect(repeatedPublication.statusCode).toBe(202);
+    expect(repeatedPublication.json()).toMatchObject({ publicationOperationId: publication.json<{ publicationOperationId: string }>().publicationOperationId });
     const [outbox] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-draft-publish"));
     expect(outbox).toBeDefined();
     expect(outbox!.payload).toMatchObject({ workspaceId, draftId, operationId: outbox!.id, action: "product.use" });
+  });
+
+  test("a clean rebase adopts the current source without publishing and can be abandoned", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Rebase", slug: "rebase", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const path = "context/product/features/payments.md";
+    const base = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n";
+    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    repositoryFiles = [{ path, content: base }];
+    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } });
+    const draftId = started.json<{ id: string }>().id;
+    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draftId}`, headers: { cookie, origin }, payload: { ...started.json<{ artifact: Record<string, unknown> }>().artifact, markdown: "Contributor body.\n" } });
+
+    const currentRevision = "b".repeat(40);
+    repositoryFiles = [{ path, content: base.replace("title: Payments", "title: Payment platform") }];
+    await database.db.update(repositoryConnections).set({ currentRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
+    const stalePreview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, headers: { cookie, origin } });
+    expect(stalePreview.statusCode).toBe(409);
+    expect(stalePreview.json()).toMatchObject({ error: { code: "stale_base" } });
+
+    const rebased = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/rebase`, headers: { cookie, origin }, payload: {} });
+    expect(rebased.statusCode, rebased.body).toBe(200);
+    expect(rebased.json()).toMatchObject({ status: "draft", baseRevision: currentRevision, artifact: { title: "Payment platform", markdown: "Contributor body.\n" }, conflicts: [] });
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-draft-publish"))).toHaveLength(0);
+
+    const abandoned = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/abandon`, headers: { cookie, origin }, payload: {} });
+    expect(abandoned.statusCode).toBe(200);
+    expect(abandoned.json()).toMatchObject({ status: "abandoned", markdown: expect.stringContaining("Contributor body.") });
+    expect((await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId))).map(({ action }) => action)).toEqual(["workspace.created", "context_draft.created", "context_draft.rebased", "context_draft.abandoned"]);
+  });
+
+  test("a conflicting rebase preserves both sides and validates explicit resolution", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Conflicts", slug: "conflicts", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const path = "context/product/features/payments.md";
+    const requirement = (id: string) => `---\nid: ${id}\ntype: requirement\ntitle: Requirement\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nRequirement.\n`;
+    const base = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\nrelationships:\n  - type: implements\n    target: requirement-old\n---\nOriginal body.\n";
+    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    repositoryFiles = [{ path, content: base }, { path: "context/product/requirements/old.md", content: requirement("requirement-old") }];
+    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } });
+    const draft = started.json<{ id: string; artifact: DraftArtifactInput }>();
+    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...draft.artifact, relationships: [{ type: "implements", target: "requirement-draft" }], markdown: "Contributor body.\n" } });
+
+    const currentRevision = "c".repeat(40);
+    repositoryFiles = [
+      { path, content: base.replace("title: Payments", "title: Payment platform").replace("requirement-old", "requirement-current").replace("Original body.", "Upstream body.") },
+      { path: "context/product/requirements/current.md", content: requirement("requirement-current") },
+    ];
+    await database.db.update(repositoryConnections).set({ currentRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
+    const conflicted = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
+    expect(conflicted.statusCode, conflicted.body).toBe(200);
+    expect(conflicted.json()).toMatchObject({ status: "conflicted", baseRevision: pinnedRevision, conflictRevision: currentRevision, artifact: { title: "Payment platform", markdown: "Contributor body.\n" } });
+    expect(conflicted.json<{ conflicts: { field: string }[] }>().conflicts).toEqual(expect.arrayContaining([expect.objectContaining({ field: "relationships" }), expect.objectContaining({ field: "markdown" })]));
+
+    const invalid = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { targetRevision: currentRevision, artifact: { ...draft.artifact, title: "Payment platform", relationships: [{ type: "implements", target: "missing" }], markdown: "Resolved body.\n" } } });
+    expect(invalid.statusCode).toBe(422);
+    expect(invalid.json()).toMatchObject({ error: { code: "validation_failed" } });
+    const resolved = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { targetRevision: currentRevision, artifact: { ...draft.artifact, title: "Payment platform", relationships: [{ type: "implements", target: "requirement-current" }], markdown: "Resolved body.\n" } } });
+    expect(resolved.statusCode, resolved.body).toBe(200);
+    expect(resolved.json()).toMatchObject({ status: "draft", baseRevision: currentRevision, conflictRevision: null, conflicts: [], artifact: { markdown: "Resolved body.\n" } });
+  });
+
+  test("an upstream deletion becomes an explicit restore conflict", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Deletion", slug: "deletion", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const path = "context/product/features/payments.md";
+    const base = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n";
+    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    repositoryFiles = [{ path, content: base }];
+    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } });
+    const draft = started.json<{ id: string; artifact: DraftArtifactInput }>();
+    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...draft.artifact, markdown: "Restore this content.\n" } });
+
+    const deletedRevision = "d".repeat(40);
+    repositoryFiles = [];
+    await database.db.update(repositoryConnections).set({ currentRevision: deletedRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
+    const loaded = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } });
+    expect(loaded.json()).toMatchObject({ status: "stale", conflictRevision: deletedRevision, artifact: { markdown: "Restore this content.\n" } });
+    const conflicted = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
+    expect(conflicted.json()).toMatchObject({ status: "conflicted", conflicts: [{ field: "artifact", current: null }] });
+    const restored = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { targetRevision: deletedRevision, artifact: { ...draft.artifact, markdown: "Restore this content.\n" } } });
+    expect(restored.statusCode, restored.body).toBe(200);
+    expect(restored.json()).toMatchObject({ status: "draft", baseRevision: deletedRevision, artifact: { markdown: "Restore this content.\n" } });
+  });
+
+  test("explicit resolution can replace malformed upstream front matter", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Malformed", slug: "malformed", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const path = "context/product/features/payments.md";
+    const base = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\n---\nOriginal body.\n";
+    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    repositoryFiles = [{ path, content: base }];
+    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path } });
+    const draft = started.json<{ id: string; artifact: DraftArtifactInput }>();
+    const malformedRevision = "e".repeat(40);
+    repositoryFiles = [{ path, content: "---\nid: [unterminated\n---\nUpstream body.\n" }];
+    await database.db.update(repositoryConnections).set({ currentRevision: malformedRevision }).where(eq(repositoryConnections.workspaceId, workspaceId));
+
+    const conflicted = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
+    expect(conflicted.json()).toMatchObject({ status: "conflicted", conflicts: [{ field: "artifact", current: expect.stringContaining("unterminated") }] });
+    const resolved = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/resolve`, headers: { cookie, origin }, payload: { targetRevision: malformedRevision, artifact: { ...draft.artifact, title: "Resolved payments", markdown: "Resolved body.\n" } } });
+    expect(resolved.statusCode, resolved.body).toBe(200);
+    expect(resolved.json()).toMatchObject({ status: "draft", baseRevision: malformedRevision, artifact: { title: "Resolved payments" }, markdown: expect.stringContaining("Resolved body.") });
+    const edited = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...draft.artifact, title: "Edited after resolution", markdown: "Edited body.\n" } });
+    expect(edited.statusCode, edited.body).toBe(200);
+    expect(edited.json()).toMatchObject({ artifact: { title: "Edited after resolution" }, markdown: expect.stringContaining("Edited body.") });
   });
 });
