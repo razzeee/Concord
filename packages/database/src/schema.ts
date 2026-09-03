@@ -5,7 +5,9 @@ import type { ContextDraftConflict, DraftArtifactInput } from "@concord/contract
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
 export const repositoryKind = pgEnum("repository_kind", ["context", "primary_application"]);
 export const repositoryStatus = pgEnum("repository_status", ["current", "stale", "unavailable", "never_synchronized"]);
-export const draftStatus = pgEnum("draft_status", ["draft", "publishing", "published", "stale", "conflicted", "abandoned"]);
+export const draftStatus = pgEnum("draft_status", ["draft", "publishing", "reviewing", "published", "stale", "conflicted", "abandoned"]);
+export const contextPublicationMode = pgEnum("context_publication_mode", ["direct", "forgejo_review"]);
+export const contextReviewState = pgEnum("context_review_state", ["open", "approved", "merged", "closed", "stale", "unavailable"]);
 export const forgejoConnectionStatus = pgEnum("forgejo_connection_status", ["current", "unavailable"]);
 export const forgejoErrorCode = pgEnum("forgejo_error_code", ["forgejo_credential_revoked", "forgejo_rate_limited", "forgejo_unavailable", "forgejo_invalid_webhook_signature", "forgejo_invalid_webhook_payload"]);
 export const forgejoWebhookDeliveryStatus = pgEnum("forgejo_webhook_delivery_status", ["pending", "processed", "ignored", "failed"]);
@@ -32,6 +34,7 @@ export const workspaces = pgTable("workspaces", {
   name: text("name").notNull(),
   slug: text("slug").notNull().unique(),
   capabilities: text("capabilities").array().notNull().default(sql`ARRAY['core']::text[]`),
+  contextPublicationMode: contextPublicationMode("context_publication_mode").notNull().default("direct"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   check("workspace_capabilities_valid", sql`
@@ -193,6 +196,59 @@ export const contextDrafts = pgTable("context_drafts", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   index("context_drafts_workspace_updated_idx").on(table.workspaceId, table.updatedAt),
+]);
+
+export const contextReviews = pgTable("context_reviews", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  draftId: uuid("draft_id").notNull().references(() => contextDrafts.id, { onDelete: "cascade" }),
+  connectionId: uuid("connection_id").notNull().references(() => repositoryConnections.id, { onDelete: "cascade" }),
+  forgejoConnectionId: uuid("forgejo_connection_id").notNull().references(() => forgejoConnections.id, { onDelete: "cascade" }),
+  operationId: uuid("operation_id").notNull().unique(),
+  generation: integer("generation").notNull().default(1),
+  targetBranch: text("target_branch").notNull(),
+  targetRevision: text("target_revision").notNull(),
+  headBranch: text("head_branch").notNull(),
+  headRevision: text("head_revision"),
+  externalPullRequestId: bigint("external_pull_request_id", { mode: "number" }),
+  pullRequestNumber: integer("pull_request_number"),
+  pullRequestUrl: text("pull_request_url"),
+  state: contextReviewState("state").notNull().default("open"),
+  approvedBy: text("approved_by"),
+  approvedAt: timestamp("approved_at", { withTimezone: true }),
+  mergedRevision: text("merged_revision"),
+  mergedAt: timestamp("merged_at", { withTimezone: true }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  sourceUpdatedAt: timestamp("source_updated_at", { withTimezone: true }),
+  errorCode: text("error_code"),
+  errorMessage: text("error_message"),
+  errorDetails: jsonb("error_details").$type<Record<string, unknown>>(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("context_review_draft_generation_unique").on(table.draftId, table.generation),
+  uniqueIndex("context_review_pull_request_unique").on(table.forgejoConnectionId, table.externalPullRequestId),
+  index("context_review_workspace_updated_idx").on(table.workspaceId, table.updatedAt),
+  check("context_review_generation_positive", sql`${table.generation} > 0`),
+  check("context_review_target_revision_valid", sql`${table.targetRevision} ~ '^[0-9a-f]{40,64}$'`),
+  check("context_review_head_revision_valid", sql`${table.headRevision} is null or ${table.headRevision} ~ '^[0-9a-f]{40,64}$'`),
+  check("context_review_merged_revision_valid", sql`${table.mergedRevision} is null or ${table.mergedRevision} ~ '^[0-9a-f]{40,64}$'`),
+  check("context_review_pull_request_complete", sql`
+    (${table.externalPullRequestId} is null and ${table.pullRequestNumber} is null and ${table.pullRequestUrl} is null)
+    or (${table.externalPullRequestId} > 0 and ${table.pullRequestNumber} > 0 and ${table.pullRequestUrl} is not null)
+  `),
+  check("context_review_approval_complete", sql`
+    (${table.approvedBy} is null and ${table.approvedAt} is null)
+    or (${table.approvedBy} is not null and ${table.approvedAt} is not null)
+  `),
+  check("context_review_merge_complete", sql`
+    (${table.mergedRevision} is null and ${table.mergedAt} is null)
+    or (${table.mergedRevision} is not null and ${table.mergedAt} is not null)
+  `),
+  check("context_review_error_complete", sql`
+    (${table.errorCode} is null and ${table.errorMessage} is null)
+    or (${table.errorCode} is not null and ${table.errorMessage} is not null)
+  `),
 ]);
 
 export const loginAttempts = pgTable("login_attempts", {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addWorkspaceMemberSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, createWorkspaceSchema, forgejoConnectionSchema, forgejoConnectionStatusSchema, forgejoErrorCodeSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, forgejoWebhookDeliveryDedupeKey, forgejoWebhookDeliveryKeySchema, forgejoWebhookDeliveryStatusSchema, forgejoWebhookJobSchema, saveForgejoConnectionSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, resolveContextDraftSchema, testForgejoConnectionSchema, workspaceJobSchema, workspaceRoleSchema } from "./index.js";
+import { addWorkspaceMemberSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, contextDraftSchema, contextPublicationModeSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, contextReviewSchema, contextReviewStateSchema, createWorkspaceSchema, forgejoConnectionSchema, forgejoConnectionStatusSchema, forgejoErrorCodeSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, forgejoWebhookDeliveryDedupeKey, forgejoWebhookDeliveryKeySchema, forgejoWebhookDeliveryStatusSchema, forgejoWebhookJobSchema, saveForgejoConnectionSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, resolveContextDraftSchema, testForgejoConnectionSchema, updateWorkspaceSchema, workspaceJobSchema, workspaceRoleSchema, workspaceSchema } from "./index.js";
 
 describe("workspace contract", () => {
   it("requires the core capability", () => {
@@ -26,6 +26,26 @@ describe("workspace contract", () => {
   it("requires the requesting user in workspace jobs", () => {
     expect(workspaceJobSchema.safeParse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), action: "workspace.setup" }).success).toBe(false);
     expect(workspaceJobSchema.safeParse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "product.use" }).success).toBe(false);
+  });
+
+  it("publishes workspace context directly unless review mode is explicitly selected", () => {
+    expect(contextPublicationModeSchema.options).toEqual(["direct", "forgejo_review"]);
+    expect(updateWorkspaceSchema.parse({ contextPublicationMode: "forgejo_review" })).toEqual({ contextPublicationMode: "forgejo_review" });
+    expect(updateWorkspaceSchema.safeParse({ contextPublicationMode: "forgejo_review", capabilities: ["core"] }).success).toBe(false);
+
+    const workspace = {
+      id: crypto.randomUUID(),
+      name: "Concord",
+      slug: "concord",
+      capabilities: ["core"],
+      role: "owner",
+      actions: ["workspace.view"],
+      contextPublicationMode: "direct",
+      createdAt: "2026-09-03T12:00:00.000Z",
+    };
+    expect(workspaceSchema.parse(workspace)).toEqual(workspace);
+    const { contextPublicationMode: _, ...legacyWorkspace } = workspace;
+    expect(workspaceSchema.parse(legacyWorkspace).contextPublicationMode).toBe("direct");
   });
 
   it("keeps repository credentials out of public connections and queued jobs", () => {
@@ -105,6 +125,59 @@ describe("workspace contract", () => {
     const input = { targetRevision: "a".repeat(40), artifact };
     expect(resolveContextDraftSchema.parse(input)).toEqual(input);
     expect(resolveContextDraftSchema.safeParse({ ...input, conflicts: [], publicationOperationId: crypto.randomUUID() }).success).toBe(false);
+  });
+
+  it("exposes nested review state and keeps review jobs reference-only", () => {
+    const workspaceId = crypto.randomUUID();
+    const draftId = crypto.randomUUID();
+    const reviewId = crypto.randomUUID();
+    const operationId = crypto.randomUUID();
+    const connectionId = crypto.randomUUID();
+    const revision = "a".repeat(40);
+    const review = {
+      id: reviewId,
+      state: "open",
+      generation: 1,
+      target: { branch: "main", revision },
+      head: { branch: `concord/context/${draftId}`, revision: "b".repeat(40) },
+      pullRequest: { id: 71, number: 12, url: "https://forge.example.test/team/context/pulls/12" },
+      approval: null,
+      merge: null,
+      closedAt: null,
+      error: null,
+      createdAt: "2026-09-03T12:00:00.000Z",
+      updatedAt: "2026-09-03T12:01:00.000Z",
+    };
+    expect(contextReviewStateSchema.options).toEqual(["open", "approved", "merged", "closed", "stale", "unavailable"]);
+    expect(contextReviewSchema.parse(review)).toEqual(review);
+
+    const draft = {
+      id: draftId,
+      workspaceId,
+      path: "context/product/features/checkout.md",
+      baseRevision: revision,
+      status: "reviewing",
+      artifact: { id: "checkout", type: "feature", title: "Checkout", status: "active", owners: [], capabilities: ["product"], relationships: [], markdown: "Review me.\n" },
+      markdown: "Review me.\n",
+      conflictRevision: null,
+      conflicts: [],
+      publicationOperationId: operationId,
+      branch: review.head.branch,
+      publishedRevision: null,
+      publishedMarkdown: null,
+      review,
+      createdAt: "2026-09-03T12:00:00.000Z",
+      updatedAt: "2026-09-03T12:01:00.000Z",
+    };
+    expect(contextDraftSchema.parse(draft)).toEqual(draft);
+
+    const openingJob = { workspaceId, draftId, reviewId, generation: 1, operationId, requestedByUserId: crypto.randomUUID(), action: "product.use" };
+    expect(contextReviewOpeningJobSchema.parse(openingJob)).toEqual(openingJob);
+    expect(contextReviewOpeningJobSchema.safeParse({ ...openingJob, content: "not stable outbox data" }).success).toBe(false);
+
+    const reindexJob = { workspaceId, connectionId, generation: 2, revision, operationId: crypto.randomUUID() };
+    expect(contextReindexJobSchema.parse(reindexJob)).toEqual(reindexJob);
+    expect(contextReindexJobSchema.safeParse({ ...reindexJob, files: [] }).success).toBe(false);
   });
 });
 

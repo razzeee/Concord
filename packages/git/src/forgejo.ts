@@ -20,6 +20,7 @@ export interface ForgejoProvider {
   testConnection(): Promise<ForgejoConnection>;
   listRepositories(): Promise<ForgejoRepository[]>;
   ensureRepositoryWebhook(input: ForgejoRepositoryWebhookInput): Promise<ForgejoRepositoryWebhook>;
+  ensurePullRequest(input: ForgejoPullRequestInput): Promise<ForgejoPullRequest>;
 }
 
 export interface ForgejoRepositoryWebhookInput {
@@ -30,6 +31,42 @@ export interface ForgejoRepositoryWebhookInput {
 
 export interface ForgejoRepositoryWebhook {
   id: number;
+}
+
+export interface ForgejoPullRequestInput {
+  fullName: string;
+  title: string;
+  body: string;
+  head: string;
+  base: string;
+  operationId: string;
+}
+
+export interface ForgejoPullRequest {
+  id: number;
+  number: number;
+  url: string;
+  state: "open" | "closed";
+  head: { ref: string; revision: string };
+  base: { ref: string; revision: string };
+  merged: boolean;
+  mergeRevision: string | null;
+}
+
+export interface ForgejoPullRequestEvent {
+  repositoryId: number;
+  action: "opened" | "reopened" | "synchronized" | "closed";
+  pullRequest: ForgejoPullRequest;
+  sourceTimestamp: string;
+}
+
+export type ForgejoPullRequestReviewWebhookEvent = "pull_request_approved" | "pull_request_rejected";
+
+export interface ForgejoPullRequestReviewEvent {
+  repositoryId: number;
+  action: "approved" | "rejected";
+  pullRequest: ForgejoPullRequest;
+  sourceTimestamp: string;
 }
 
 export interface ForgejoPushEvent {
@@ -122,6 +159,63 @@ export function normalizeForgejoBranchEvent(payload: unknown, deleted: boolean):
   };
 }
 
+export function normalizeForgejoPullRequestEvent(payload: unknown): ForgejoPullRequestEvent {
+  const message = "Invalid Forgejo pull request event";
+  if (!isRecord(payload)
+    || !["opened", "reopened", "synchronized", "closed"].includes(String(payload.action))
+    || !Number.isSafeInteger(payload.number)
+    || (payload.number as number) <= 0
+    || !validRepositoryId(payload.repository)) {
+    throw new Error(message);
+  }
+  try {
+    const parsed = parsePullRequest(payload.pull_request, message);
+    if (payload.number !== parsed.pullRequest.number
+      || (payload.action === "closed") !== (parsed.pullRequest.state === "closed")) {
+      throw new Error(message);
+    }
+    return {
+      repositoryId: (payload.repository as Record<string, unknown>).id as number,
+      action: payload.action as ForgejoPullRequestEvent["action"],
+      pullRequest: parsed.pullRequest,
+      sourceTimestamp: parsed.updatedAt,
+    };
+  } catch {
+    throw new Error(message);
+  }
+}
+
+export function normalizeForgejoPullRequestReviewEvent(
+  payload: unknown,
+  event: ForgejoPullRequestReviewWebhookEvent,
+): ForgejoPullRequestReviewEvent {
+  const message = "Invalid Forgejo pull request review event";
+  if (event !== "pull_request_approved" && event !== "pull_request_rejected") throw new Error(message);
+  const expectedReviewType = event === "pull_request_approved" ? "approve" : "reject";
+  if (!isRecord(payload)
+    || payload.action !== "reviewed"
+    || !Number.isSafeInteger(payload.number)
+    || (payload.number as number) <= 0
+    || !isRecord(payload.review)
+    || payload.review.type !== expectedReviewType
+    || typeof payload.review.content !== "string"
+    || !validRepositoryId(payload.repository)) {
+    throw new Error(message);
+  }
+  try {
+    const parsed = parsePullRequest(payload.pull_request, message);
+    if (payload.number !== parsed.pullRequest.number || parsed.pullRequest.state !== "open") throw new Error(message);
+    return {
+      repositoryId: (payload.repository as Record<string, unknown>).id as number,
+      action: event === "pull_request_approved" ? "approved" : "rejected",
+      pullRequest: parsed.pullRequest,
+      sourceTimestamp: parsed.updatedAt,
+    };
+  } catch {
+    throw new Error(message);
+  }
+}
+
 export function createForgejoProvider(baseUrl: string, token: string, fetchImplementation: typeof fetch = fetch): ForgejoProvider {
   const url = new URL(baseUrl);
   if (url.username || url.password) throw new Error("Forgejo base URL must not contain credentials");
@@ -191,12 +285,43 @@ export function createForgejoProvider(baseUrl: string, token: string, fetchImple
       const configuration = {
         active: true,
         config: { url: input.callbackUrl, content_type: "json", secret: input.secret },
-        events: ["push", "create", "delete"],
+        events: ["push", "create", "delete", "pull_request", "pull_request_review_approved", "pull_request_review_rejected"],
       };
       const response = existing
         ? await request("PATCH", `${hooksPath}/${existing.id}`, configuration)
         : await request("POST", hooksPath, { type: "forgejo", ...configuration });
       return parseWebhook(await readJson(response));
+    },
+    async ensurePullRequest(input) {
+      const [owner, repository] = repositoryParts(input.fullName);
+      if (!input.operationId || /[\r\n]|-->/.test(input.operationId)) {
+        throw new Error("Invalid Forgejo pull request operation ID");
+      }
+      const marker = `<!-- concord-operation:${input.operationId} -->`;
+      const pullsPath = `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/pulls`;
+      for (let page = 1; ; page += 1) {
+        const response = await request("GET", `${pullsPath}?state=all&limit=50&page=${page}`);
+        const body: unknown = await readJson(response);
+        if (!Array.isArray(body)) throw new ForgejoError("forgejo_unavailable");
+        const pullRequests = body.map((value) => parsePullRequest(value).pullRequestWithBody);
+        const existing = pullRequests.find((pullRequest) => pullRequest.head.ref === input.head
+          && pullRequest.base.ref === input.base
+          && pullRequest.body.includes(marker));
+        if (existing) {
+          const { body: _body, ...pullRequest } = existing;
+          return pullRequest;
+        }
+        if (body.length < 50) break;
+      }
+
+      const body = input.body ? `${input.body}\n\n${marker}` : marker;
+      const response = await request("POST", pullsPath, {
+        title: input.title,
+        body,
+        head: input.head,
+        base: input.base,
+      });
+      return parsePullRequest(await readJson(response)).pullRequest;
     },
   };
 }
@@ -256,6 +381,58 @@ function parseRepository(value: unknown): ForgejoRepository {
   };
 }
 
+function parsePullRequest(value: unknown, invalidMessage?: string): {
+  pullRequest: ForgejoPullRequest;
+  pullRequestWithBody: ForgejoPullRequest & { body: string };
+  updatedAt: string;
+} {
+  const invalid = () => {
+    if (invalidMessage) throw new Error(invalidMessage);
+    throw new ForgejoError("forgejo_unavailable");
+  };
+  if (!isRecord(value)
+    || !Number.isSafeInteger(value.id)
+    || (value.id as number) <= 0
+    || !Number.isSafeInteger(value.number)
+    || (value.number as number) <= 0
+    || typeof value.html_url !== "string"
+    || !validHttpUrl(value.html_url)
+    || !["open", "closed"].includes(String(value.state))
+    || typeof value.body !== "string"
+    || !validPullRequestBranch(value.head)
+    || !validPullRequestBranch(value.base)
+    || typeof value.merged !== "boolean"
+    || (value.merge_commit_sha !== null && (typeof value.merge_commit_sha !== "string" || !validRevision(value.merge_commit_sha)))
+    || (value.merged && (value.state !== "closed" || typeof value.merge_commit_sha !== "string"))
+    || (!value.merged && value.merge_commit_sha !== null)
+    || typeof value.updated_at !== "string") {
+    return invalid();
+  }
+  const milliseconds = Date.parse(value.updated_at);
+  if (!Number.isFinite(milliseconds)) return invalid();
+  const pullRequest: ForgejoPullRequest = {
+    id: value.id as number,
+    number: value.number as number,
+    url: value.html_url,
+    state: value.state as ForgejoPullRequest["state"],
+    head: {
+      ref: (value.head as Record<string, unknown>).ref as string,
+      revision: (value.head as Record<string, unknown>).sha as string,
+    },
+    base: {
+      ref: (value.base as Record<string, unknown>).ref as string,
+      revision: (value.base as Record<string, unknown>).sha as string,
+    },
+    merged: value.merged,
+    mergeRevision: value.merge_commit_sha as string | null,
+  };
+  return {
+    pullRequest,
+    pullRequestWithBody: { ...pullRequest, body: value.body },
+    updatedAt: new Date(milliseconds).toISOString(),
+  };
+}
+
 async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
@@ -273,4 +450,30 @@ function parseRetryAt(value: string | null): Date | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function validRepositoryId(value: unknown): value is Record<string, unknown> {
+  return isRecord(value) && Number.isSafeInteger(value.id) && (value.id as number) > 0;
+}
+
+function validPullRequestBranch(value: unknown): value is Record<string, unknown> {
+  return isRecord(value)
+    && typeof value.ref === "string"
+    && value.ref.length > 0
+    && !/\s/.test(value.ref)
+    && typeof value.sha === "string"
+    && validRevision(value.sha);
+}
+
+function validRevision(value: string): boolean {
+  return /^[0-9a-f]{40,64}$/.test(value);
+}
+
+function validHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password;
+  } catch {
+    return false;
+  }
 }

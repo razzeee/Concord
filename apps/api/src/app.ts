@@ -5,9 +5,9 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { and, asc, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, workspaceModuleSchema, type Capability, type DraftArtifactInput, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateWorkspaceSchema, workspaceModuleSchema, type Capability, type DraftArtifactInput, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
 import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
-import { contextDrafts, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
 import { decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
 
@@ -176,12 +176,29 @@ export async function createApp(options: AppOptions) {
     return `${domain}.use` as WorkspaceAction;
   }
 
-  function publicDraft(draft: typeof contextDrafts.$inferSelect) {
+  async function publicDraft(draft: typeof contextDrafts.$inferSelect) {
+    const [review] = await db.select().from(contextReviews).where(eq(contextReviews.draftId, draft.id)).orderBy(desc(contextReviews.generation)).limit(1);
     return contextDraftSchema.parse({
       id: draft.id, workspaceId: draft.workspaceId, path: draft.path, baseRevision: draft.baseRevision, status: draft.status,
       artifact: draft.artifact, markdown: draft.renderedMarkdown, publicationOperationId: draft.publicationOperationId,
       conflictRevision: draft.conflictRevision, conflicts: draft.conflicts,
       branch: draft.branch, publishedRevision: draft.publishedRevision, publishedMarkdown: draft.publishedMarkdown,
+      review: review ? {
+        id: review.id,
+        state: review.state,
+        generation: review.generation,
+        target: { branch: review.targetBranch, revision: review.targetRevision },
+        head: { branch: review.headBranch, revision: review.headRevision },
+        pullRequest: review.externalPullRequestId && review.pullRequestNumber && review.pullRequestUrl
+          ? { id: review.externalPullRequestId, number: review.pullRequestNumber, url: review.pullRequestUrl }
+          : null,
+        approval: review.approvedAt && review.approvedBy ? { approvedAt: review.approvedAt.toISOString(), approvedBy: review.approvedBy } : null,
+        merge: review.mergedAt && review.mergedRevision ? { revision: review.mergedRevision, mergedAt: review.mergedAt.toISOString() } : null,
+        closedAt: review.closedAt?.toISOString() ?? null,
+        error: review.errorCode && review.errorMessage ? { code: review.errorCode, message: review.errorMessage, details: null } : null,
+        createdAt: review.createdAt.toISOString(),
+        updatedAt: review.updatedAt.toISOString(),
+      } : null,
       createdAt: draft.createdAt.toISOString(), updatedAt: draft.updatedAt.toISOString(),
     });
   }
@@ -329,6 +346,7 @@ export async function createApp(options: AppOptions) {
       name: workspaces.name,
       slug: workspaces.slug,
       capabilities: workspaces.capabilities,
+      contextPublicationMode: workspaces.contextPublicationMode,
       role: workspaceMemberships.role,
       createdAt: workspaces.createdAt,
     }).from(workspaces).innerJoin(workspaceMemberships, eq(workspaceMemberships.workspaceId, workspaces.id))
@@ -351,6 +369,37 @@ export async function createApp(options: AppOptions) {
       return created;
     });
     return reply.code(201).send({ ...workspace, role: "owner", actions: getWorkspaceActions("owner", workspace.capabilities as Capability[]), createdAt: workspace.createdAt.toISOString() });
+  });
+
+  app.patch("/api/workspaces/:workspaceId", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    const input = updateWorkspaceSchema.parse(request.body);
+    const workspace = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`workspace:${workspaceId}`}))`);
+      const access = await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup");
+      const [current] = await tx.select().from(workspaces).where(eq(workspaces.id, workspaceId)).limit(1);
+      if (!current) throw new HttpError(404, "not_found", "Workspace was not found");
+      if (input.contextPublicationMode === "forgejo_review") {
+        const [repository] = await tx.select().from(repositoryConnections).where(and(
+          eq(repositoryConnections.workspaceId, workspaceId),
+          eq(repositoryConnections.kind, "context"),
+          eq(repositoryConnections.status, "current"),
+          isNotNull(repositoryConnections.currentRevision),
+          isNotNull(repositoryConnections.forgejoConnectionId),
+          isNull(repositoryConnections.deletedAt),
+        )).limit(1);
+        const [forgejo] = repository?.forgejoConnectionId
+          ? await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.id, repository.forgejoConnectionId), eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.status, "current"))).limit(1)
+          : [];
+        if (!repository || !forgejo) throw new HttpError(409, "forgejo_review_unavailable", "Attach and synchronize the context repository through the current Forgejo connection before requiring review");
+      }
+      const [updated] = await tx.update(workspaces).set({ contextPublicationMode: input.contextPublicationMode }).where(eq(workspaces.id, workspaceId)).returning();
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.context_publication_mode_changed", targetType: "workspace", targetId: workspaceId, requestId: request.id, outcome: "succeeded", metadata: { oldMode: current.contextPublicationMode, newMode: input.contextPublicationMode } });
+      return { ...updated!, role: access.role, actions: getWorkspaceActions(access.role, access.capabilities as Capability[]), createdAt: updated!.createdAt.toISOString() };
+    });
+    return reply.send(workspace);
   });
 
   app.get("/api/workspaces/:workspaceId/members", async (request, reply) => {
@@ -640,7 +689,7 @@ export async function createApp(options: AppOptions) {
       await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { path: input.path, baseRevision: source.revision } });
       return rows;
     });
-    return reply.code(201).send(publicDraft(draft!));
+    return reply.code(201).send(await publicDraft(draft!));
   });
 
   app.get("/api/workspaces/:workspaceId/drafts/:draftId", async (request, reply) => {
@@ -687,7 +736,32 @@ export async function createApp(options: AppOptions) {
     const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
     const input = publishContextDraftSchema.parse(request.body);
     const draft = await loadDraft(user.id, workspaceId, draftId);
-    if (draft.status === "publishing" || draft.status === "published") return reply.code(202).send(publicDraft(draft));
+    if (draft.status === "publishing" || draft.status === "published") return reply.code(202).send(await publicDraft(draft));
+    if (draft.status === "reviewing") {
+      const current = await db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`);
+        const action = draftAction(draft.path) as "product.use" | "design.use" | "delivery.use";
+        await authorizeWorkspace(tx, user.id, workspaceId, action);
+        const [lockedDraft] = await tx.select().from(contextDrafts).where(and(eq(contextDrafts.id, draft.id), eq(contextDrafts.workspaceId, workspaceId))).limit(1).for("update");
+        if (!lockedDraft || lockedDraft.status !== "reviewing") return lockedDraft ?? draft;
+        const [review] = await tx.select().from(contextReviews).where(eq(contextReviews.draftId, lockedDraft.id)).orderBy(desc(contextReviews.generation)).limit(1).for("update");
+        if (review?.state !== "unavailable") return lockedDraft;
+        if (review.externalPullRequestId === null) {
+          const payload = { workspaceId, draftId: lockedDraft.id, reviewId: review.id, generation: review.generation, operationId: review.operationId, requestedByUserId: user.id, action };
+          await tx.insert(jobOutbox).values({ id: review.id, queue: "context-review-open", payload }).onConflictDoUpdate({ target: jobOutbox.id, set: { queue: "context-review-open", payload, dispatchedAt: null } });
+        } else {
+          const deliveryId = typeof review.errorDetails?.deliveryId === "string" ? review.errorDetails.deliveryId : null;
+          if (deliveryId) {
+            await tx.update(forgejoWebhookDeliveries).set({ status: "pending", attempts: 0, errorCode: null, processedAt: null, updatedAt: new Date() }).where(and(eq(forgejoWebhookDeliveries.connectionId, review.forgejoConnectionId), eq(forgejoWebhookDeliveries.deliveryId, deliveryId), eq(forgejoWebhookDeliveries.status, "failed")));
+            const queued = await tx.update(jobOutbox).set({ dispatchedAt: null }).where(and(eq(jobOutbox.queue, "forgejo-webhook"), sql`${jobOutbox.payload} ->> 'connectionId' = ${review.forgejoConnectionId}`, sql`${jobOutbox.payload} ->> 'deliveryId' = ${deliveryId}`)).returning({ id: jobOutbox.id });
+            if (queued.length === 0) await tx.insert(jobOutbox).values({ queue: "forgejo-webhook", payload: { connectionId: review.forgejoConnectionId, deliveryId } });
+          }
+        }
+        await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_review.retry_requested", targetType: "context_review", targetId: review.id, requestId: request.id, outcome: "succeeded", metadata: { operationId: review.operationId } });
+        return lockedDraft;
+      });
+      return reply.code(202).send(await publicDraft(current));
+    }
     if (draft.status === "stale" || draft.status === "conflicted") throw new HttpError(409, "stale_base", "Rebase and resolve the draft before publication");
     if (draft.status === "abandoned") throw new HttpError(409, "draft_abandoned", "An abandoned draft cannot be published");
     if (createHash("sha256").update(draft.renderedMarkdown).digest("hex") !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed after this preview; review the latest preview");
@@ -701,6 +775,7 @@ export async function createApp(options: AppOptions) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`);
       await authorizeWorkspace(tx, user.id, workspaceId, action);
       const [current] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, draft.id)).limit(1);
+      if (current && (current.status === "publishing" || current.status === "reviewing" || current.status === "published")) return current;
       if (!current || current.status !== "draft" || createHash("sha256").update(current.renderedMarkdown).digest("hex") !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed while publication was being prepared; review the latest preview");
       const [publishing] = await tx.update(contextDrafts).set({ status: "publishing", publicationOperationId: operationId, publishRequestedAt: requestedAt, updatedAt: requestedAt }).where(eq(contextDrafts.id, draft.id)).returning();
       await tx.insert(jobOutbox).values({ id: operationId, queue: "context-draft-publish", payload: { workspaceId, draftId: draft.id, operationId, requestedByUserId: user.id, action } });
@@ -708,7 +783,7 @@ export async function createApp(options: AppOptions) {
       await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.publication_requested", targetType: "context_draft", targetId: draft.id, requestId: request.id, outcome: "succeeded", metadata: { operationId, path: draft.path, baseRevision: draft.baseRevision } });
       return publishing!;
     });
-    return reply.code(202).send(publicDraft(updated));
+    return reply.code(202).send(await publicDraft(updated));
   });
 
   app.post("/api/workspaces/:workspaceId/drafts/:draftId/rebase", async (request, reply) => {

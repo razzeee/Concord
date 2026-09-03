@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createForgejoProvider, ForgejoError } from "./forgejo.js";
 
@@ -52,9 +53,93 @@ integration("Forgejo provider integration", () => {
     expect(response.ok).toBe(true);
     const hooks = await response.json() as Array<{ id: number; active: boolean; config: { url: string }; events: string[] }>;
     expect(hooks.filter((hook) => hook.config.url === callbackUrl)).toEqual([
-      expect.objectContaining({ id: created.id, active: true }),
+      expect.objectContaining({
+        id: created.id,
+        active: true,
+        events: expect.arrayContaining(["push", "create", "delete", "pull_request", "pull_request_review_approved", "pull_request_review_rejected"]),
+      }),
     ]);
   });
+
+  it("creates one pull request on retry and recovers it after merge", async () => {
+    const fullName = process.env.FORGEJO_CONTEXT_REPOSITORY_FULL_NAME!;
+    const operationId = `integration-${randomUUID()}`;
+    const head = `concord/${operationId}`;
+    const api = async (method: "GET" | "POST", path: string, body?: unknown) => {
+      const response = await fetch(new URL(`/api/v1/repos/${fullName}/${path}`, url), {
+        method,
+        headers: {
+          authorization: `token ${token}`,
+          ...(body === undefined ? {} : { "content-type": "application/json" }),
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      if (!response.ok) {
+        throw new Error(`Forgejo ${method} ${path} failed (${response.status}): ${await response.text()}`);
+      }
+      return response;
+    };
+
+    await api("POST", "branches", { new_branch_name: head, old_branch_name: "main" });
+    await api("POST", `contents/ticket-08-${operationId}.md`, {
+      branch: head,
+      message: `Exercise pull request integration ${operationId}`,
+      content: Buffer.from("Live Forgejo pull request integration coverage.\n").toString("base64"),
+    });
+
+    const providerMethods: string[] = [];
+    const provider = createForgejoProvider(url!, token!, async (input, init) => {
+      providerMethods.push(init?.method ?? "GET");
+      return fetch(input, init);
+    });
+    const input = {
+      fullName,
+      title: `Ticket 08 integration ${operationId}`,
+      body: "Created by the Concord Forgejo integration test.",
+      head,
+      base: "main",
+      operationId,
+    };
+
+    const created = await provider.ensurePullRequest(input);
+    const retried = await provider.ensurePullRequest(input);
+
+    expect(retried).toEqual(created);
+    expect(created).toMatchObject({ state: "open", merged: false, mergeRevision: null, head: { ref: head }, base: { ref: "main" } });
+    expect(providerMethods.filter((method) => method === "POST")).toHaveLength(1);
+
+    const matchingPullRequests: unknown[] = [];
+    for (let page = 1; ; page += 1) {
+      const pullRequests: unknown = await (await api("GET", `pulls?state=all&limit=50&page=${page}`)).json();
+      if (!Array.isArray(pullRequests)) throw new Error("Forgejo returned an invalid pull request list");
+      matchingPullRequests.push(...pullRequests.filter((pullRequest) => {
+        if (typeof pullRequest !== "object" || pullRequest === null) return false;
+        const value = pullRequest as Record<string, unknown>;
+        const pullHead = value.head as Record<string, unknown> | undefined;
+        const pullBase = value.base as Record<string, unknown> | undefined;
+        return pullHead?.ref === head
+          && pullBase?.ref === "main"
+          && typeof value.body === "string"
+          && value.body.includes(`<!-- concord-operation:${operationId} -->`);
+      }));
+      if (pullRequests.length < 50) break;
+    }
+    expect(matchingPullRequests).toEqual([
+      expect.objectContaining({ id: created.id, number: created.number }),
+    ]);
+
+    await api("POST", `pulls/${created.number}/merge`, { Do: "merge" });
+    const recovered = await createForgejoProvider(url!, token!).ensurePullRequest(input);
+
+    expect(recovered).toMatchObject({
+      id: created.id,
+      number: created.number,
+      state: "closed",
+      merged: true,
+      head: created.head,
+      mergeRevision: expect.stringMatching(/^[0-9a-f]{40,64}$/),
+    });
+  }, 30_000);
 
   it("classifies an actually revoked credential", async () => {
     const revokedToken = process.env.FORGEJO_REVOKED_TEST_TOKEN;

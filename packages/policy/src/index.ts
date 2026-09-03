@@ -1,4 +1,4 @@
-import type { Capability, SystemAction, WorkspaceAction, WorkspaceRole } from "@concord/contracts";
+import type { Capability, ContextPublicationMode, SystemAction, WorkspaceAction, WorkspaceRole } from "@concord/contracts";
 import { getRoleActions, roleAllowsAction } from "@concord/auth/workspace-roles";
 
 const actionCapabilities: Record<WorkspaceAction, Capability> = {
@@ -26,4 +26,8 @@ export function getWorkspaceActions(role: WorkspaceRole, capabilities: Capabilit
 
 export function decideSystemAction(isAdministrator: boolean, _action: SystemAction) {
   return isAdministrator ? { outcome: "allow" } as const : { outcome: "deny", reason: "role_forbidden" } as const;
+}
+
+export function decideContextPublication(mode: ContextPublicationMode) {
+  return mode === "forgejo_review" ? { outcome: "approval_required" } as const : { outcome: "allow" } as const;
 }

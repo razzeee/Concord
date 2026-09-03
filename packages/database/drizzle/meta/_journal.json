@@ -64,6 +64,20 @@
       "when": 1788431051438,
       "tag": "0008_lean_proemial_gods",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1788442282709,
+      "tag": "0009_typical_dexter_bennett",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1788445562108,
+      "tag": "0010_black_boom_boom",
+      "breakpoints": true
     }
   ]
 }

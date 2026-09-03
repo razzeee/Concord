@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { auditEvents, contextDrafts, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
-import { encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type RepositoryDraftPublisher, type RepositoryResolver } from "@concord/git";
-import { dispatchOutbox, processContextDraftPublication, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
+import { auditEvents, contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
+import { dispatchOutbox, processContextDraftPublication, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -16,11 +16,11 @@ integration("workspace worker durability", () => {
   beforeAll(() => migrateDatabase(databaseUrl!));
   beforeEach(async () => {
     try {
-      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'forgejo-webhook')`);
+      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'forgejo-webhook')`);
     } catch (error) {
       if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
     }
-    await database.db.execute(sql`truncate table context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
     const [user] = await database.db.insert(users).values({ email: "worker@example.com", name: "Worker", passwordHash: "unused" }).returning();
     const [workspace] = await database.db.insert(workspaces).values({ name: "Worker", slug: "worker", capabilities: ["core"] }).returning();
     await database.db.insert(workspaceMemberships).values({ workspaceId: workspace!.id, userId: user!.id, role: "owner" });
@@ -172,7 +172,7 @@ integration("workspace worker durability", () => {
     }]);
   });
 
-  async function createForgejoDelivery(options: { deliveryId?: string; event?: string; repositoryId?: number; ref?: string; after?: string; deleted?: boolean } = {}) {
+  async function createForgejoDelivery(options: { deliveryId?: string; event?: string; repositoryId?: number; ref?: string; before?: string; after?: string; deleted?: boolean; sourceTimestamp?: string } = {}) {
     const token = "forgejo-api-secret";
     const [forgejoConnection] = await database.db.insert(forgejoConnections).values({
       workspaceId,
@@ -191,15 +191,17 @@ integration("workspace worker durability", () => {
       kind: "context",
       url: "https://forge.example.test/worker/context.git",
       ref: "main",
+      credentialEncrypted: encryptRepositoryCredential({ username: "worker", token }, encryptionKey),
     }).returning();
     const after = options.after ?? "a".repeat(40);
+    const sourceTimestamp = options.sourceTimestamp ?? "2026-09-03T10:30:00.000Z";
     const rawBody = JSON.stringify({
       ref: options.ref ?? "refs/heads/main",
-      before: "0".repeat(40),
+      before: options.before ?? "0".repeat(40),
       after,
       deleted: options.deleted ?? false,
-      repository: { id: options.repositoryId ?? 84, updated_at: "2026-09-03T10:30:00.000Z" },
-      head_commit: options.deleted ? null : { timestamp: "2026-09-03T10:30:00.000Z" },
+      repository: { id: options.repositoryId ?? 84, updated_at: sourceTimestamp },
+      head_commit: options.deleted ? null : { timestamp: sourceTimestamp },
       secret: "payload-secret",
     });
     const [delivery] = await database.db.insert(forgejoWebhookDeliveries).values({
@@ -228,6 +230,29 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "processed", attempts: 1, errorCode: null, processedAt: expect.any(Date) }]);
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `forgejo-webhook:${fixture.delivery.id}:result`))).toHaveLength(1);
     expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "forgejo.webhook_processed"))).toHaveLength(1);
+  });
+
+  test("a delayed Forgejo push cannot regress a newer repository revision", async () => {
+    const baseRevision = "1".repeat(40);
+    const newestRevision = "3".repeat(40);
+    const fixture = await createForgejoDelivery({ before: baseRevision, after: newestRevision, sourceTimestamp: "2026-09-03T12:00:00.000Z" });
+    await database.db.update(repositoryConnections).set({ status: "current", currentRevision: baseRevision, sourceTimestamp: new Date("2026-09-03T10:00:00.000Z") }).where(eq(repositoryConnections.id, fixture.repository.id));
+    const resolver = vi.fn<RepositoryResolver>(async ({ ref }) => ({ revision: ref, sourceTimestamp: ref === newestRevision ? "2026-09-03T12:00:00.000Z" : "2026-09-03T11:00:00.000Z" }));
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId }, "newest-push", resolver, encryptionKey);
+
+    const delayedRevision = "2".repeat(40);
+    const [delayed] = await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId: "delayed-push",
+      event: "push",
+      rawBody: JSON.stringify({ ref: "refs/heads/main", before: baseRevision, after: delayedRevision, repository: { id: 84, updated_at: "2026-09-03T11:00:00.000Z" }, head_commit: { timestamp: "2026-09-03T11:00:00.000Z" } }),
+      checksum: "e".repeat(64),
+    }).returning();
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: delayed!.deliveryId }, "delayed-push", resolver, encryptionKey);
+
+    expect(resolver).toHaveBeenCalledOnce();
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ currentRevision: newestRevision, sourceTimestamp: new Date("2026-09-03T12:00:00.000Z") }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.id, delayed!.id))).toMatchObject([{ status: "ignored" }]);
   });
 
   test("ignores an exact revision resolved after its Forgejo source is reconfigured", async () => {
@@ -424,5 +449,426 @@ integration("workspace worker durability", () => {
     expect(publisher).not.toHaveBeenCalled();
     expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "stale", publicationOperationId: operationId }]);
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-draft-publish:${operationId}`))).toMatchObject([{ type: "context_draft.stale" }]);
+  });
+
+  test("draft publication reloads authorization immediately before writing to Git", async () => {
+    await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
+    const baseRevision = "f".repeat(40);
+    const path = "context/product/features/authorization.md";
+    const content = "---\nid: feature-authorization\ntype: feature\ntitle: Authorization\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nProtected.\n";
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: baseRevision }).returning();
+    const operationId = crypto.randomUUID();
+    const [draft] = await database.db.insert(contextDrafts).values({ workspaceId, connectionId: connection!.id, createdByUserId: userId, path, baseRevision, baseContent: content.replace("Protected.", "Base."), artifact: { id: "feature-authorization", type: "feature", title: "Authorization", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Protected.\n" }, renderedMarkdown: content, status: "publishing", publicationOperationId: operationId, publishRequestedAt: new Date() }).returning();
+    const reader = vi.fn<RepositorySnapshotReader>(async () => {
+      await database.db.update(workspaceMemberships).set({ role: "viewer" }).where(eq(workspaceMemberships.userId, userId));
+      return { revision: baseRevision, files: [{ path, content: draft!.baseContent! }] };
+    });
+    const publisher = vi.fn<RepositoryDraftPublisher>();
+
+    await processContextDraftPublication(database.db, { workspaceId, draftId: draft!.id, operationId, requestedByUserId: userId, action: "product.use" }, "authorization-changed", reader, publisher, encryptionKey);
+
+    expect(publisher).not.toHaveBeenCalled();
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "draft" }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-draft-publish:${operationId}`))).toMatchObject([{ type: "context_draft.publication_denied", payload: expect.objectContaining({ reason: "role_forbidden" }) }]);
+  });
+
+  async function createReviewPublication() {
+    await database.db.update(workspaces).set({ capabilities: ["core", "product"], contextPublicationMode: "forgejo_review" }).where(eq(workspaces.id, workspaceId));
+    const token = "review-api-secret";
+    const [forgejoConnection] = await database.db.insert(forgejoConnections).values({
+      workspaceId,
+      baseUrl: "https://forge.example.test",
+      apiTokenEncrypted: encryptRepositoryCredential({ token }, encryptionKey),
+      webhookSecretEncrypted: encryptRepositoryCredential({ token: "webhook-secret" }, encryptionKey),
+      accountId: 42,
+      accountUsername: "worker",
+      generation: 3,
+    }).returning();
+    const baseRevision = "1".repeat(40);
+    const headRevision = "2".repeat(40);
+    const path = "context/product/features/reviewed-payments.md";
+    const content = "---\nid: feature-reviewed-payments\ntype: feature\ntitle: Reviewed payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nReviewed.\n";
+    const [repository] = await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      forgejoConnectionId: forgejoConnection!.id,
+      externalRepositoryId: 84,
+      fullName: "worker/context",
+      defaultBranch: "main",
+      kind: "context",
+      url: "https://forge.example.test/worker/context.git",
+      ref: "main",
+      credentialEncrypted: encryptRepositoryCredential({ username: "worker", token }, encryptionKey),
+      generation: 4,
+      status: "current",
+      currentRevision: baseRevision,
+    }).returning();
+    const operationId = crypto.randomUUID();
+    const [draft] = await database.db.insert(contextDrafts).values({
+      workspaceId,
+      connectionId: repository!.id,
+      createdByUserId: userId,
+      path,
+      baseRevision,
+      baseGeneration: repository!.generation,
+      baseContent: content.replace("Reviewed.", "Base."),
+      artifact: { id: "feature-reviewed-payments", type: "feature", title: "Reviewed payments", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Reviewed.\n" },
+      renderedMarkdown: content,
+      status: "publishing",
+      publicationOperationId: operationId,
+      publishRequestedAt: new Date("2026-09-03T09:00:00.000Z"),
+    }).returning();
+    const publisher = vi.fn<RepositoryDraftPublisher>(async (input) => ({ branch: `concord/drafts/${input.draftId}`, revision: headRevision, path, content }));
+    const reader = vi.fn<RepositorySnapshotReader>(async () => ({ revision: baseRevision, files: [{ path, content: draft!.baseContent! }] }));
+    const data = { workspaceId, draftId: draft!.id, operationId, requestedByUserId: userId, action: "product.use" as const };
+    await processContextDraftPublication(database.db, data, "review-publication", reader, publisher, encryptionKey);
+    return { baseRevision, content, data, draft: draft!, forgejoConnection: forgejoConnection!, headRevision, operationId, path, publisher, repository: repository!, token };
+  }
+
+  test("Forgejo review publication persists one deterministic branch and stable opening job", async () => {
+    const fixture = await createReviewPublication();
+
+    await processContextDraftPublication(database.db, fixture.data, "review-publication-retry", vi.fn(), fixture.publisher, encryptionKey);
+
+    expect(fixture.publisher).toHaveBeenCalledOnce();
+    const [review] = await database.db.select().from(contextReviews);
+    expect(review).toMatchObject({
+      draftId: fixture.draft.id,
+      connectionId: fixture.repository.id,
+      forgejoConnectionId: fixture.forgejoConnection.id,
+      operationId: fixture.operationId,
+      generation: 1,
+      targetBranch: "main",
+      targetRevision: fixture.baseRevision,
+      headBranch: `concord/drafts/${fixture.draft.id}`,
+      headRevision: fixture.headRevision,
+      state: "open",
+    });
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "reviewing", branch: review!.headBranch, publishedRevision: null }]);
+    expect(await database.db.select().from(jobOutbox)).toMatchObject([{ id: review!.id, queue: "context-review-open", payload: { workspaceId, draftId: fixture.draft.id, reviewId: review!.id, generation: 1, operationId: fixture.operationId, requestedByUserId: userId, action: "product.use" } }]);
+    expect(await database.db.select().from(contextReviews)).toHaveLength(1);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(1);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-draft-publish:${fixture.operationId}`))).toHaveLength(1);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "context_draft.review_requested"))).toHaveLength(1);
+  });
+
+  test("review opening recovers from a sanitized remote failure without losing branch history or duplicating the pull request", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    const pullRequest = { id: 91, number: 12, url: "https://forge.example.test/worker/context/pulls/12", state: "open" as const, head: { ref: review!.headBranch, revision: fixture.headRevision }, base: { ref: "main", revision: fixture.baseRevision }, merged: false, mergeRevision: null };
+    const ensurePullRequest = vi.fn<ForgejoProvider["ensurePullRequest"]>()
+      .mockRejectedValueOnce(new Error(`remote leaked ${fixture.token}`))
+      .mockResolvedValueOnce(pullRequest);
+    const providerFactory = vi.fn((_baseUrl: string, _token: string): ForgejoProvider => ({ testConnection: vi.fn(), listRepositories: vi.fn(), ensureRepositoryWebhook: vi.fn(), ensurePullRequest }));
+    const job = { workspaceId, draftId: fixture.draft.id, reviewId: review!.id, generation: 1, operationId: fixture.operationId, requestedByUserId: userId, action: "product.use" as const };
+
+    await expect(processContextReviewOpening(database.db, job, "open-failed", providerFactory, encryptionKey)).rejects.toThrow();
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "unavailable", headBranch: review!.headBranch, headRevision: fixture.headRevision, externalPullRequestId: null, errorCode: "forgejo_unavailable", errorMessage: "Forgejo review is temporarily unavailable" }]);
+    expect(JSON.stringify(await database.db.select().from(contextReviews))).not.toContain(fixture.token);
+
+    await processContextReviewOpening(database.db, job, "open-retry", providerFactory, encryptionKey);
+    await processContextReviewOpening(database.db, job, "open-duplicate", providerFactory, encryptionKey);
+
+    expect(ensurePullRequest).toHaveBeenCalledTimes(2);
+    expect(ensurePullRequest.mock.calls[0]?.[0]).toEqual(ensurePullRequest.mock.calls[1]?.[0]);
+    expect(ensurePullRequest).toHaveBeenLastCalledWith({
+      fullName: "worker/context",
+      title: "Concord context review: Reviewed payments",
+      body: `Review the Concord context draft at \`${fixture.path}\`.`,
+      head: review!.headBranch,
+      base: "main",
+      operationId: fixture.operationId,
+    });
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "open", externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: pullRequest.url, errorCode: null, errorMessage: null }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-review-open:${fixture.operationId}`))).toHaveLength(1);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "context_review.opened"))).toHaveLength(1);
+  });
+
+  test("review opening persists remote identifiers and marks a pull request with an advanced target stale", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    const pullRequest = { id: 91, number: 12, url: "https://forge.example.test/worker/context/pulls/12", state: "open" as const, head: { ref: review!.headBranch, revision: fixture.headRevision }, base: { ref: "main", revision: "3".repeat(40) }, merged: false, mergeRevision: null };
+    const ensurePullRequest = vi.fn<ForgejoProvider["ensurePullRequest"]>(async () => pullRequest);
+    const providerFactory = vi.fn((_baseUrl: string, _token: string): ForgejoProvider => ({ testConnection: vi.fn(), listRepositories: vi.fn(), ensureRepositoryWebhook: vi.fn(), ensurePullRequest }));
+    const job = { workspaceId, draftId: fixture.draft.id, reviewId: review!.id, generation: 1, operationId: fixture.operationId, requestedByUserId: userId, action: "product.use" as const };
+
+    await processContextReviewOpening(database.db, job, "open-stale", providerFactory, encryptionKey);
+
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "stale", externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: pullRequest.url, errorCode: null }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-review-open:${fixture.operationId}`))).toMatchObject([{ type: "context_review.stale" }]);
+  });
+
+  function pullRequestPayload(input: { action: "opened" | "reopened" | "synchronized" | "closed"; id: number; number: number; headBranch: string; headRevision: string; baseRevision: string; merged?: boolean; mergeRevision?: string | null; sourceTimestamp?: string }) {
+    const merged = input.merged ?? false;
+    return JSON.stringify({
+      action: input.action,
+      number: input.number,
+      repository: { id: 84 },
+      pull_request: {
+        id: input.id,
+        number: input.number,
+        html_url: `https://forge.example.test/worker/context/pulls/${input.number}`,
+        state: input.action === "closed" ? "closed" : "open",
+        body: "review",
+        head: { ref: input.headBranch, sha: input.headRevision },
+        base: { ref: "main", sha: input.baseRevision },
+        merged,
+        merge_commit_sha: input.mergeRevision ?? null,
+        updated_at: input.sourceTimestamp ?? "2026-09-03T11:00:00.000Z",
+      },
+    });
+  }
+
+  test("Forgejo review webhooks approve, reject, stale, and close a correlated review without publishing its draft", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/worker/context/pulls/12" }).where(eq(contextReviews.id, review!.id));
+    const resolver = vi.fn<RepositoryResolver>();
+    const events = [
+      { deliveryId: "approved", event: "pull_request_approved", rawBody: JSON.stringify({ ...JSON.parse(pullRequestPayload({ action: "opened", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: fixture.baseRevision, sourceTimestamp: "2026-09-03T11:00:00.000Z" })), action: "reviewed", review: { type: "approve", content: "Looks good" } }), expected: "approved" },
+      { deliveryId: "rejected", event: "pull_request_rejected", rawBody: JSON.stringify({ ...JSON.parse(pullRequestPayload({ action: "opened", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: fixture.baseRevision, sourceTimestamp: "2026-09-03T11:01:00.000Z" })), action: "reviewed", review: { type: "reject", content: "Needs work" } }), expected: "open" },
+      { deliveryId: "stale", event: "pull_request", rawBody: pullRequestPayload({ action: "synchronized", id: 91, number: 12, headBranch: review!.headBranch, headRevision: "3".repeat(40), baseRevision: fixture.baseRevision, sourceTimestamp: "2026-09-03T11:02:00.000Z" }), expected: "stale" },
+      { deliveryId: "closed", event: "pull_request", rawBody: pullRequestPayload({ action: "closed", id: 91, number: 12, headBranch: review!.headBranch, headRevision: "3".repeat(40), baseRevision: fixture.baseRevision, sourceTimestamp: "2026-09-03T11:03:00.000Z" }), expected: "closed" },
+    ] as const;
+
+    for (const event of events) {
+      await database.db.insert(forgejoWebhookDeliveries).values({ connectionId: fixture.forgejoConnection.id, deliveryId: event.deliveryId, event: event.event, rawBody: event.rawBody, checksum: "a".repeat(64) });
+      await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: event.deliveryId }, `job-${event.deliveryId}`, resolver, encryptionKey);
+      expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: event.expected }]);
+    }
+
+    expect(resolver).not.toHaveBeenCalled();
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "reviewing", publishedRevision: null, publishedMarkdown: null }]);
+  });
+
+  test("a Forgejo review webhook records pull request identifiers when it arrives before review opening persistence", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    const deliveryId = "opened-before-persisted";
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId,
+      event: "pull_request",
+      rawBody: pullRequestPayload({ action: "opened", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: fixture.baseRevision }),
+      checksum: "b".repeat(64),
+    });
+
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId }, "early-webhook", vi.fn(), encryptionKey);
+
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{
+      state: "open",
+      externalPullRequestId: 91,
+      pullRequestNumber: 12,
+      pullRequestUrl: "https://forge.example.test/worker/context/pulls/12",
+    }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "processed" }]);
+  });
+
+  test("a delayed Forgejo webhook cannot regress a newer review state", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/worker/context/pulls/12" }).where(eq(contextReviews.id, review!.id));
+    const approvedPayload = JSON.parse(pullRequestPayload({ action: "opened", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: fixture.baseRevision, sourceTimestamp: "2026-09-03T12:00:00.000Z" }));
+    approvedPayload.action = "reviewed";
+    approvedPayload.review = { type: "approve", content: "Looks good" };
+    await database.db.insert(forgejoWebhookDeliveries).values([
+      { connectionId: fixture.forgejoConnection.id, deliveryId: "newer-approval", event: "pull_request_approved", rawBody: JSON.stringify(approvedPayload), checksum: "c".repeat(64) },
+      { connectionId: fixture.forgejoConnection.id, deliveryId: "older-open", event: "pull_request", rawBody: pullRequestPayload({ action: "opened", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: fixture.baseRevision, sourceTimestamp: "2026-09-03T11:00:00.000Z" }), checksum: "d".repeat(64) },
+    ]);
+
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: "newer-approval" }, "newer-approval", vi.fn(), encryptionKey);
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: "older-open" }, "older-open", vi.fn(), encryptionKey);
+
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "approved", approvedAt: new Date("2026-09-03T12:00:00.000Z") }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.deliveryId, "older-open"))).toMatchObject([{ status: "ignored" }]);
+  });
+
+  test.each([
+    ["before pull request identifiers are persisted", false],
+    ["after pull request identifiers are persisted", true],
+  ] as const)("a target push marks an active review stale %s", async (_description, identifiersPersisted) => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    if (identifiersPersisted) await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/worker/context/pulls/12" }).where(eq(contextReviews.id, review!.id));
+    const nextRevision = "3".repeat(40);
+    const pushDeliveryId = identifiersPersisted ? "push-after-pr" : "push-before-pr";
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId: pushDeliveryId,
+      event: "push",
+      rawBody: JSON.stringify({ ref: "refs/heads/main", before: fixture.baseRevision, after: nextRevision, repository: { id: 84, updated_at: "2026-09-03T11:00:00.000Z" }, head_commit: { timestamp: "2026-09-03T11:00:00.000Z" } }),
+      checksum: "6".repeat(64),
+    });
+    const resolver = vi.fn<RepositoryResolver>(async () => ({ revision: nextRevision, sourceTimestamp: "2026-09-03T11:00:00.000Z" }));
+
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: pushDeliveryId }, pushDeliveryId, resolver, encryptionKey);
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "stale" }]);
+
+    if (!identifiersPersisted) {
+      const deliveryId = "opened-after-target-push";
+      await database.db.insert(forgejoWebhookDeliveries).values({ connectionId: fixture.forgejoConnection.id, deliveryId, event: "pull_request", rawBody: pullRequestPayload({ action: "opened", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: nextRevision }), checksum: "7".repeat(64) });
+      await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId }, deliveryId, vi.fn(), encryptionKey);
+      expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "stale", externalPullRequestId: 91 }]);
+    }
+  });
+
+  test("a merged Forgejo review reads the exact merge revision and publishes once", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/worker/context/pulls/12" }).where(eq(contextReviews.id, review!.id));
+    const mergeRevision = "4".repeat(40);
+    const deliveryId = "merged-review";
+    await database.db.insert(forgejoWebhookDeliveries).values({ connectionId: fixture.forgejoConnection.id, deliveryId, event: "pull_request", rawBody: pullRequestPayload({ action: "closed", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: mergeRevision, merged: true, mergeRevision }), checksum: "b".repeat(64) });
+    const reader = vi.fn<RepositorySnapshotReader>(async () => ({ revision: mergeRevision, files: [{ path: fixture.path, content: fixture.content }] }));
+    const job = { connectionId: fixture.forgejoConnection.id, deliveryId };
+
+    await processForgejoWebhookDelivery(database.db, job, "merge-job", vi.fn(), encryptionKey, reader);
+    expect(reader).not.toHaveBeenCalled();
+    expect(await database.db.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.deliveryId, deliveryId))).toMatchObject([{ status: "pending" }]);
+
+    const pushDeliveryId = "merge-push";
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId: pushDeliveryId,
+      event: "push",
+      rawBody: JSON.stringify({
+        ref: "refs/heads/main",
+        before: fixture.baseRevision,
+        after: mergeRevision,
+        repository: { id: 84, updated_at: "2026-09-03T11:00:00.000Z" },
+        head_commit: { timestamp: "2026-09-03T11:00:00.000Z" },
+      }),
+      checksum: "c".repeat(64),
+    });
+    const resolver = vi.fn<RepositoryResolver>(async () => ({ revision: mergeRevision, sourceTimestamp: "2026-09-03T11:00:00.000Z" }));
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: pushDeliveryId }, "merge-push-job", resolver, encryptionKey, reader);
+    await processForgejoWebhookDelivery(database.db, job, "merge-duplicate", vi.fn(), encryptionKey, reader);
+
+    expect(reader).toHaveBeenCalledOnce();
+    expect(reader).toHaveBeenCalledWith({ url: fixture.repository.url, revision: mergeRevision, credential: { username: "worker", token: fixture.token } });
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "merged", mergedRevision: mergeRevision, mergedAt: new Date("2026-09-03T11:00:00.000Z") }]);
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "published", publishedRevision: mergeRevision, publishedMarkdown: fixture.content }]);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ currentRevision: mergeRevision, status: "current" }]);
+    expect(await database.db.select().from(repositoryRevisions)).toMatchObject([{ operationId: expect.any(String), revision: mergeRevision }]);
+    expect(await database.db.select().from(jobOutbox)).toEqual(expect.arrayContaining([expect.objectContaining({ queue: "context-reindex", payload: { workspaceId, connectionId: fixture.repository.id, generation: fixture.repository.generation, revision: mergeRevision, operationId: expect.any(String) } })]));
+    expect(await database.db.select().from(repositoryRevisions)).toHaveLength(1);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(2);
+  });
+
+  test("a target push durably redispatches an earlier pending merge webhook", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/worker/context/pulls/12" }).where(eq(contextReviews.id, review!.id));
+    const mergeRevision = "4".repeat(40);
+    const deliveryId = "merge-before-push";
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId,
+      event: "pull_request",
+      rawBody: pullRequestPayload({ action: "closed", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: mergeRevision, merged: true, mergeRevision }),
+      checksum: "2".repeat(64),
+    });
+    const [webhookOutbox] = await database.db.insert(jobOutbox).values({
+      queue: "forgejo-webhook",
+      payload: { connectionId: fixture.forgejoConnection.id, deliveryId },
+      dispatchedAt: new Date(),
+    }).returning();
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId }, "merge-before-push", vi.fn(), encryptionKey, vi.fn());
+
+    const pushDeliveryId = "durable-merge-push";
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId: pushDeliveryId,
+      event: "push",
+      rawBody: JSON.stringify({ ref: "refs/heads/main", before: fixture.baseRevision, after: mergeRevision, repository: { id: 84, updated_at: "2026-09-03T11:00:00.000Z" }, head_commit: { timestamp: "2026-09-03T11:00:00.000Z" } }),
+      checksum: "3".repeat(64),
+    });
+    const resolver = vi.fn<RepositoryResolver>(async () => ({ revision: mergeRevision, sourceTimestamp: "2026-09-03T11:00:00.000Z" }));
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: pushDeliveryId }, "durable-merge-push", resolver, encryptionKey);
+
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.id, webhookOutbox!.id))).toMatchObject([{ dispatchedAt: null }]);
+    const reader = vi.fn<RepositorySnapshotReader>(async () => ({ revision: mergeRevision, files: [{ path: fixture.path, content: fixture.content }] }));
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId }, "redispatched-merge", vi.fn(), encryptionKey, reader);
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "merged", mergedRevision: mergeRevision }]);
+  });
+
+  test("a merge whose target push did not start at the reviewed revision stays stale", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/worker/context/pulls/12" }).where(eq(contextReviews.id, review!.id));
+    const mergeRevision = "4".repeat(40);
+    const deliveryId = "stale-merge-review";
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId,
+      event: "pull_request",
+      rawBody: pullRequestPayload({ action: "closed", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: mergeRevision, merged: true, mergeRevision }),
+      checksum: "d".repeat(64),
+    });
+    const reader = vi.fn<RepositorySnapshotReader>();
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId }, "stale-merge", vi.fn(), encryptionKey, reader);
+
+    const pushDeliveryId = "stale-merge-push";
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId: pushDeliveryId,
+      event: "push",
+      rawBody: JSON.stringify({
+        ref: "refs/heads/main",
+        before: "3".repeat(40),
+        after: mergeRevision,
+        repository: { id: 84, updated_at: "2026-09-03T11:00:00.000Z" },
+        head_commit: { timestamp: "2026-09-03T11:00:00.000Z" },
+      }),
+      checksum: "e".repeat(64),
+    });
+    const resolver = vi.fn<RepositoryResolver>(async () => ({ revision: mergeRevision, sourceTimestamp: "2026-09-03T11:00:00.000Z" }));
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: pushDeliveryId }, "stale-merge-push", resolver, encryptionKey, reader);
+
+    expect(reader).not.toHaveBeenCalled();
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "stale", mergedRevision: null }]);
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "reviewing", publishedRevision: null }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.deliveryId, deliveryId))).toMatchObject([{ status: "processed" }]);
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-reindex"))).toHaveLength(0);
+  });
+
+  test("an exhausted merge read-back records an unavailable review and terminal delivery without leaking the remote error", async () => {
+    const fixture = await createReviewPublication();
+    const [review] = await database.db.select().from(contextReviews);
+    await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/worker/context/pulls/12" }).where(eq(contextReviews.id, review!.id));
+    const mergeRevision = "4".repeat(40);
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId: "readback-proof",
+      event: "push",
+      rawBody: JSON.stringify({
+        ref: "refs/heads/main",
+        before: fixture.baseRevision,
+        after: mergeRevision,
+        repository: { id: 84, updated_at: "2026-09-03T11:00:00.000Z" },
+        head_commit: { timestamp: "2026-09-03T11:00:00.000Z" },
+      }),
+      checksum: "f".repeat(64),
+      status: "processed",
+      processedAt: new Date("2026-09-03T11:00:00.000Z"),
+    });
+    const deliveryId = "readback-failure";
+    await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: fixture.forgejoConnection.id,
+      deliveryId,
+      event: "pull_request",
+      rawBody: pullRequestPayload({ action: "closed", id: 91, number: 12, headBranch: review!.headBranch, headRevision: fixture.headRevision, baseRevision: mergeRevision, merged: true, mergeRevision }),
+      checksum: "1".repeat(64),
+    });
+    const reader = vi.fn<RepositorySnapshotReader>(async () => { throw new Error(`remote leaked ${fixture.token}`); });
+    const job = { connectionId: fixture.forgejoConnection.id, deliveryId };
+
+    await expect(processForgejoWebhookDelivery(database.db, job, "readback-1", vi.fn(), encryptionKey, reader)).rejects.toThrow();
+    await expect(processForgejoWebhookDelivery(database.db, job, "readback-2", vi.fn(), encryptionKey, reader)).rejects.toThrow();
+    await expect(processForgejoWebhookDelivery(database.db, job, "readback-3", vi.fn(), encryptionKey, reader)).resolves.toBeUndefined();
+
+    expect(reader).toHaveBeenCalledTimes(3);
+    expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "unavailable", sourceUpdatedAt: new Date("2026-09-03T11:00:00.000Z"), errorCode: "forgejo_unavailable", errorMessage: "Forgejo review is temporarily unavailable" }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.deliveryId, deliveryId))).toMatchObject([{ status: "failed", attempts: 3, errorCode: "forgejo_unavailable", processedAt: expect.any(Date) }]);
+    expect(JSON.stringify({ events: await database.db.select().from(sessionEvents), reviews: await database.db.select().from(contextReviews) })).not.toContain(fixture.token);
   });
 });

@@ -6,6 +6,8 @@ import {
   encryptRepositoryCredential,
   ForgejoError,
   normalizeForgejoBranchEvent,
+  normalizeForgejoPullRequestEvent,
+  normalizeForgejoPullRequestReviewEvent,
   normalizeForgejoPushEvent,
   verifyForgejoWebhook,
 } from "./index.js";
@@ -161,7 +163,7 @@ describe("createForgejoProvider", () => {
           content_type: "json",
           secret: "webhook-secret",
         },
-        events: ["push", "create", "delete"],
+        events: ["push", "create", "delete", "pull_request", "pull_request_review_approved", "pull_request_review_rejected"],
       }),
     });
   });
@@ -186,7 +188,7 @@ describe("createForgejoProvider", () => {
         type: "forgejo",
         active: true,
         config: { url: "https://concord.example.test/hook", content_type: "json", secret: "secret" },
-        events: ["push", "create", "delete"],
+        events: ["push", "create", "delete", "pull_request", "pull_request_review_approved", "pull_request_review_rejected"],
       }),
     });
   });
@@ -206,6 +208,80 @@ describe("createForgejoProvider", () => {
 
     expect(request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
     expect(request.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);
+  });
+
+  it("reuses an open or closed pull request with the same head, base, and operation marker", async () => {
+    const otherPullRequests = Array.from({ length: 50 }, (_, index) => pullRequestPayload({
+      id: index + 1,
+      number: index + 1,
+      body: "Unrelated operation",
+    }));
+    const existing = pullRequestPayload({
+      id: 72,
+      number: 19,
+      body: "Published by Concord\n\n<!-- concord-operation:operation-42 -->",
+      state: "closed",
+    });
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json(otherPullRequests))
+      .mockResolvedValueOnce(Response.json([existing]));
+
+    const pullRequest = await createForgejoProvider("https://forge.example.test", "token", request)
+      .ensurePullRequest({
+        fullName: "product team/context repo",
+        title: "Update product context",
+        body: "Published by Concord",
+        head: "concord/draft-42",
+        base: "main",
+        operationId: "operation-42",
+      });
+
+    expect(pullRequest).toEqual({
+      id: 72,
+      number: 19,
+      url: "https://forge.example.test/product/context/pulls/19",
+      state: "closed",
+      head: { ref: "concord/draft-42", revision: "abcdef0123456789abcdef0123456789abcdef01" },
+      base: { ref: "main", revision: "0123456789abcdef0123456789abcdef01234567" },
+      merged: false,
+      mergeRevision: null,
+    });
+    expect(request.mock.calls.map(([url]) => url.toString())).toEqual([
+      "https://forge.example.test/api/v1/repos/product%20team/context%20repo/pulls?state=all&limit=50&page=1",
+      "https://forge.example.test/api/v1/repos/product%20team/context%20repo/pulls?state=all&limit=50&page=2",
+    ]);
+    expect(request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+  });
+
+  it("creates one marked pull request and reuses it on retry", async () => {
+    const created = pullRequestPayload({ body: "Context changes\n\n<!-- concord-operation:operation-7 -->" });
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json(created, { status: 201 }))
+      .mockResolvedValueOnce(Response.json([created]));
+    const provider = createForgejoProvider("https://forge.example.test", "token", request);
+    const input = {
+      fullName: "product/context",
+      title: "Update context",
+      body: "Context changes",
+      head: "concord/draft-42",
+      base: "main",
+      operationId: "operation-7",
+    };
+
+    await expect(provider.ensurePullRequest(input)).resolves.toMatchObject({ id: 91, number: 12, state: "open" });
+    await expect(provider.ensurePullRequest(input)).resolves.toMatchObject({ id: 91, number: 12, state: "open" });
+
+    expect(request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(request.mock.calls[1]?.[1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({
+        title: "Update context",
+        body: "Context changes\n\n<!-- concord-operation:operation-7 -->",
+        head: "concord/draft-42",
+        base: "main",
+      }),
+    });
   });
 
   it.each(["team", "team/repository/extra", "/repository", "team/", "../repository", "team/.."])(
@@ -238,6 +314,20 @@ describe("createForgejoProvider", () => {
     expect(String(error)).not.toContain("private Forgejo error");
     expect(request.mock.calls[1]?.[1]?.method).toBe("POST");
   });
+});
+
+const pullRequestPayload = (overrides: Record<string, unknown> = {}) => ({
+  id: 91,
+  number: 12,
+  html_url: "https://forge.example.test/product/context/pulls/19",
+  state: "open",
+  body: "Context changes",
+  head: { ref: "concord/draft-42", sha: "abcdef0123456789abcdef0123456789abcdef01" },
+  base: { ref: "main", sha: "0123456789abcdef0123456789abcdef01234567" },
+  merged: false,
+  merge_commit_sha: null,
+  updated_at: "2026-09-03T12:30:00Z",
+  ...overrides,
 });
 
 describe("verifyForgejoWebhook", () => {
@@ -340,6 +430,83 @@ describe("normalizeForgejoBranchEvent", () => {
     { ...payload, repository: { id: 0, updated_at: "2026-09-03T12:00:00Z" } },
   ])("rejects malformed payload %#", (invalidPayload) => {
     expect(() => normalizeForgejoBranchEvent(invalidPayload, false)).toThrow("Invalid Forgejo branch event");
+  });
+});
+
+describe("normalizeForgejoPullRequestEvent", () => {
+  it.each(["opened", "reopened", "synchronized", "closed"] as const)(
+    "normalizes the %s lifecycle action with revisions needed for stale-target checks",
+    (action) => {
+      const merged = action === "closed";
+      const payload = {
+        action,
+        number: 12,
+        repository: { id: 42 },
+        pull_request: pullRequestPayload({
+          state: action === "closed" ? "closed" : "open",
+          merged,
+          merge_commit_sha: merged ? "fedcba9876543210fedcba9876543210fedcba98" : null,
+        }),
+      };
+
+      expect(normalizeForgejoPullRequestEvent(payload)).toEqual({
+        repositoryId: 42,
+        action,
+        pullRequest: {
+          id: 91,
+          number: 12,
+          url: "https://forge.example.test/product/context/pulls/19",
+          state: action === "closed" ? "closed" : "open",
+          head: { ref: "concord/draft-42", revision: "abcdef0123456789abcdef0123456789abcdef01" },
+          base: { ref: "main", revision: "0123456789abcdef0123456789abcdef01234567" },
+          merged,
+          mergeRevision: merged ? "fedcba9876543210fedcba9876543210fedcba98" : null,
+        },
+        sourceTimestamp: "2026-09-03T12:30:00.000Z",
+      });
+    },
+  );
+
+  it.each([
+    { action: "edited", number: 12, repository: { id: 42 }, pull_request: pullRequestPayload() },
+    { action: "opened", number: 12, repository: { id: 0 }, pull_request: pullRequestPayload() },
+    { action: "opened", number: 12, repository: { id: 42 }, pull_request: pullRequestPayload({ state: "unknown" }) },
+    { action: "opened", number: 12, repository: { id: 42 }, pull_request: pullRequestPayload({ head: { ref: "main", sha: "bad" } }) },
+    { action: "closed", number: 12, repository: { id: 42 }, pull_request: pullRequestPayload({ merged: true }) },
+    { action: "opened", number: 12, repository: { id: 42 }, pull_request: pullRequestPayload({ state: "closed" }) },
+    { action: "opened", number: 13, repository: { id: 42 }, pull_request: pullRequestPayload() },
+  ])("rejects malformed lifecycle payload %#", (payload) => {
+    expect(() => normalizeForgejoPullRequestEvent(payload)).toThrow("Invalid Forgejo pull request event");
+  });
+});
+
+describe("normalizeForgejoPullRequestReviewEvent", () => {
+  it.each([
+    ["pull_request_approved", "approve", "approved"],
+    ["pull_request_rejected", "reject", "rejected"],
+  ] as const)("normalizes %s", (event, reviewType, action) => {
+    expect(normalizeForgejoPullRequestReviewEvent({
+      action: "reviewed",
+      number: 12,
+      review: { type: reviewType, content: "Looks good" },
+      repository: { id: 42 },
+      pull_request: pullRequestPayload(),
+    }, event)).toEqual({
+      repositoryId: 42,
+      action,
+      pullRequest: expect.objectContaining({ id: 91, number: 12 }),
+      sourceTimestamp: "2026-09-03T12:30:00.000Z",
+    });
+  });
+
+  it("rejects a payload whose review type disagrees with the event", () => {
+    expect(() => normalizeForgejoPullRequestReviewEvent({
+      action: "reviewed",
+      number: 12,
+      review: { type: "reject", content: "Changes needed" },
+      repository: { id: 42 },
+      pull_request: pullRequestPayload(),
+    }, "pull_request_approved")).toThrow("Invalid Forgejo pull request review event");
   });
 });
 

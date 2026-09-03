@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { Capability, WorkspaceAction, WorkspaceRole } from "@concord/contracts";
-import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "./index.js";
+import { decideContextPublication, decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "./index.js";
 
 const expectedActions: Record<WorkspaceRole, WorkspaceAction[]> = {
   owner: ["workspace.view", "workspace.setup", "members.manage", "repositories.manage", "product.use", "design.use", "delivery.use", "engineering.use", "reviews.manage"],
@@ -48,5 +48,10 @@ describe("workspace policy", () => {
   test("grants system operation only to administrators", () => {
     expect(decideSystemAction(true, "system.operate")).toEqual({ outcome: "allow" });
     expect(decideSystemAction(false, "system.operate")).toEqual({ outcome: "deny", reason: "role_forbidden" });
+  });
+
+  test("routes context publication through Forgejo review when workspace policy requires it", () => {
+    expect(decideContextPublication("direct")).toEqual({ outcome: "allow" });
+    expect(decideContextPublication("forgejo_review")).toEqual({ outcome: "approval_required" });
   });
 });

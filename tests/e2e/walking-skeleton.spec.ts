@@ -93,10 +93,12 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
-test("owner connects Forgejo and receives a pushed revision", async ({ page, request }, testInfo) => {
+test("owner publishes a context draft through Forgejo review", async ({ page, request }, testInfo) => {
+  test.setTimeout(90_000);
   const forgejoUrl = process.env.FORGEJO_TEST_URL;
   const forgejoInternalUrl = process.env.FORGEJO_INTERNAL_URL;
   const token = process.env.FORGEJO_TEST_TOKEN;
+  const reviewerToken = process.env.FORGEJO_REVIEWER_TOKEN;
   const repository = process.env.FORGEJO_CONTEXT_REPOSITORY_FULL_NAME;
   if (!forgejoUrl || !forgejoInternalUrl || !token || !repository) test.skip(true, "Forgejo acceptance fixture is not configured");
 
@@ -112,9 +114,12 @@ test("owner connects Forgejo and receives a pushed revision", async ({ page, req
   await page.getByRole("button", { name: "New workspace" }).click();
   await page.getByLabel("Name").fill(name);
   await page.getByLabel("Slug").fill(`forgejo-${suffix}`);
+  await page.getByRole("checkbox", { name: "Product" }).click();
   await page.getByRole("button", { name: "Create workspace" }).click();
   await page.getByRole("link", { name: new RegExp(name) }).click();
   await page.getByRole("link", { name: "Sources" }).click();
+  await expect(page.getByText("Direct publication", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("How drafts are published").locator('option[value="forgejo_review"]')).toBeDisabled();
 
   await page.getByLabel("Forgejo base URL").fill(forgejoInternalUrl!);
   await page.getByLabel("Access token", { exact: true }).fill(token!);
@@ -134,17 +139,74 @@ test("owner connects Forgejo and receives a pushed revision", async ({ page, req
   const firstRevision = await revision.textContent();
   expect(firstRevision).toBeTruthy();
 
-  const artifactPath = `context/product/requirements/webhook-${suffix}.md`;
-  const pushed = await request.post(`${forgejoUrl}/api/v1/repos/${repository}/contents/${artifactPath}`, {
-    headers: { authorization: `token ${token}` },
-    data: {
-      branch: "main",
-      message: `Exercise Concord webhook ${suffix}`,
-      content: Buffer.from(`---\nid: webhook-${suffix}\ntype: requirement\ntitle: Webhook ${suffix}\nstatus: active\nowners:\n  - acceptance@example.com\ncapabilities:\n  - product\nrelationships: []\n---\n\nWebhook acceptance.\n`).toString("base64"),
-    },
-  });
-  expect(pushed.ok(), await pushed.text()).toBe(true);
-  await expect.poll(async () => revision.textContent(), { timeout: 20_000 }).not.toBe(firstRevision);
-  await expect(contextSource.getByText("Current", { exact: true })).toBeVisible();
+  await page.getByLabel("How drafts are published").selectOption("forgejo_review");
+  await page.getByRole("button", { name: "Save policy" }).click();
+  await expect(page.getByText("Forgejo review required", { exact: true })).toBeVisible();
+  await expect(page.getByText(/authoritative only after Forgejo reports the merge/)).toBeVisible();
+
+  await page.getByRole("link", { name: "Artifacts" }).click();
+  await page.getByRole("link", { name: "New draft" }).click();
+  const artifactId = `review-${suffix}`;
+  const artifactPath = `context/product/requirements/${artifactId}.md`;
+  const title = `Reviewed context ${suffix}`;
+  await page.getByLabel("Repository path").fill(artifactPath);
+  await page.getByLabel("Stable ID").fill(artifactId);
+  await page.getByLabel("Title").fill(title);
+  await page.getByLabel("Type").selectOption("requirement");
+  await page.getByLabel("Status").selectOption("proposed");
+  await page.getByLabel("Owners").fill("acceptance@example.com");
+  await page.getByLabel("Capabilities").fill("product");
+  await page.getByLabel("Markdown body").fill("Initial review draft.\n");
+  await page.getByRole("button", { name: "Create draft" }).click();
+  await expect(page.getByRole("heading", { name: title })).toBeVisible();
+  await expect(page.getByText("Forgejo review will be required", { exact: true })).toBeVisible();
+
+  await page.getByLabel("Markdown body").fill("Reviewed through Forgejo.\n");
+  await page.getByRole("button", { name: "Save and preview" }).click();
+  await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
+  await expect(page.getByText("Reviewed through Forgejo.", { exact: false }).last()).toBeVisible();
+  await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+
+  await expect(page.getByText("Review open", { exact: true })).toBeVisible({ timeout: 30_000 });
+  const pullRequestHeading = page.getByText(/Pull request #\d+/, { exact: true });
+  await expect(pullRequestHeading).toBeVisible();
+  const pullRequestNumber = Number((await pullRequestHeading.textContent())?.match(/\d+/)?.[0]);
+  expect(pullRequestNumber).toBeGreaterThan(0);
+  const branchRow = page.locator("dd").filter({ hasText: /^concord\/drafts\// });
+  await expect(branchRow).toBeVisible();
+  const branch = await branchRow.textContent();
+  expect(branch).toBeTruthy();
+  await expect(page.getByText(firstRevision!, { exact: true }).last()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open pull request in Forgejo" })).toHaveAttribute("href", new RegExp(`/pulls/${pullRequestNumber}$`));
+
+  const authorization = { authorization: `token ${token}` };
+  const pullRequests = await request.get(`${forgejoUrl}/api/v1/repos/${repository}/pulls?state=all&limit=50`, { headers: authorization });
+  expect(pullRequests.ok()).toBe(true);
+  const matchingPullRequests = (await pullRequests.json() as Array<{ number: number; head: { ref: string } }>).filter((pullRequest) => pullRequest.head.ref === branch);
+  expect(matchingPullRequests).toHaveLength(1);
+  expect(matchingPullRequests[0]?.number).toBe(pullRequestNumber);
+
+  const approval = await request.post(`${forgejoUrl}/api/v1/repos/${repository}/pulls/${pullRequestNumber}/reviews`, { headers: { authorization: `token ${reviewerToken ?? token}` }, data: { event: "APPROVED", body: "Acceptance review approved" } });
+  if (reviewerToken) expect(approval.ok()).toBe(true);
+  if (approval.ok()) await expect(page.getByText("Review approved", { exact: true })).toBeVisible({ timeout: 20_000 });
+  else expect([403, 422]).toContain(approval.status());
+
+  const merge = await request.post(`${forgejoUrl}/api/v1/repos/${repository}/pulls/${pullRequestNumber}/merge`, { headers: authorization, data: { Do: "merge", delete_branch_after_merge: false } });
+  expect(merge.ok()).toBe(true);
+  let mergedRevision = "";
+  await expect.poll(async () => {
+    const pullRequest = await request.get(`${forgejoUrl}/api/v1/repos/${repository}/pulls/${pullRequestNumber}`, { headers: authorization });
+    if (!pullRequest.ok()) return "";
+    const body = await pullRequest.json() as { merged: boolean; merge_commit_sha: string | null };
+    mergedRevision = body.merge_commit_sha ?? "";
+    return body.merged && Boolean(mergedRevision);
+  }, { timeout: 30_000 }).toBe(true);
+
+  await expect(page.getByText("Merged and authoritative", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Authoritative revision", { exact: true })).toBeVisible();
+  await expect(page.getByText(mergedRevision, { exact: true })).toBeVisible();
+  await expect(page.getByText("Reviewed through Forgejo.", { exact: false })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
   await expect(page.getByText(token!)).toHaveCount(0);
+  if (reviewerToken) await expect(page.getByText(reviewerToken)).toHaveCount(0);
 });

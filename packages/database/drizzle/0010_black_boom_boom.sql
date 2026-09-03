@@ -1,0 +1,1 @@
+ALTER TABLE "context_reviews" ADD COLUMN "source_updated_at" timestamp with time zone;

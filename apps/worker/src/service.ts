@@ -1,19 +1,21 @@
 import Fastify from "fastify";
 import { PgBoss } from "pg-boss";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { loadWorkspaceAccess } from "@concord/auth";
-import { contextDraftPublicationJobSchema, forgejoWebhookJobSchema, repositorySynchronizationJobSchema, workspaceJobSchema, type Capability, type ContextDraftPublicationJob, type ForgejoErrorCode, type ForgejoWebhookJob, type RepositorySynchronizationJob, type WorkspaceJob } from "@concord/contracts";
+import { contextDraftPublicationJobSchema, contextReviewOpeningJobSchema, forgejoWebhookJobSchema, repositorySynchronizationJobSchema, workspaceJobSchema, type Capability, type ContextDraftPublicationJob, type ContextReviewOpeningJob, type ForgejoErrorCode, type ForgejoWebhookJob, type RepositorySynchronizationJob, type WorkspaceJob } from "@concord/contracts";
 import { validateContextDraft } from "@concord/context";
-import { contextDrafts, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents, users } from "@concord/database";
-import { decryptRepositoryCredential, ForgejoError, normalizeForgejoBranchEvent, normalizeForgejoPushEvent, RepositoryPublicationError, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
-import { decideWorkspaceAction } from "@concord/policy";
+import { contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaces } from "@concord/database";
+import { decryptRepositoryCredential, ForgejoError, normalizeForgejoBranchEvent, normalizeForgejoPullRequestEvent, normalizeForgejoPullRequestReviewEvent, normalizeForgejoPushEvent, RepositoryPublicationError, type ForgejoProvider, type ForgejoPullRequestEvent, type ForgejoPullRequestReviewEvent, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
+import { decideContextPublication, decideWorkspaceAction } from "@concord/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type JobSender = {
   send(name: string, data: object, options: { singletonKey: string }): Promise<string | null>;
 };
+type ForgejoProviderFactory = (baseUrl: string, token: string) => ForgejoProvider;
 const forgejoWebhookRetryLimit = 2;
+const contextReviewRetryLimit = 2;
 
 export async function processWorkspaceCreated(db: Database, input: WorkspaceJob, jobId: string) {
   const data = workspaceJobSchema.parse(input);
@@ -114,8 +116,219 @@ export async function processRepositorySynchronization(db: Database, input: Repo
   });
 }
 
-export async function processForgejoWebhookDelivery(db: Database, input: ForgejoWebhookJob, jobId: string, resolver: RepositoryResolver, encryptionKey: string) {
+async function processForgejoReviewWebhookDelivery(db: Database, data: ForgejoWebhookJob, jobId: string, encryptionKey: string, reader?: RepositorySnapshotReader) {
+  const deliveryLock = `forgejo-webhook:${data.connectionId}:${data.deliveryId}`;
+  const prepared = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
+    const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(and(eq(forgejoWebhookDeliveries.connectionId, data.connectionId), eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId))).limit(1);
+    if (!delivery || delivery.status !== "pending") return null;
+    const [connection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, delivery.connectionId)).limit(1);
+    if (!connection) return null;
+    const attempt = delivery.attempts + 1;
+    await tx.update(forgejoWebhookDeliveries).set({ attempts: attempt, updatedAt: new Date() }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+
+    const finish = async (status: "ignored" | "failed", reason: string, errorCode: ForgejoErrorCode | null = null) => {
+      const now = new Date();
+      await tx.update(forgejoWebhookDeliveries).set({ status, errorCode, processedAt: now, updatedAt: now }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      await tx.insert(sessionEvents).values({ workspaceId: connection.workspaceId, type: status === "ignored" ? "forgejo.webhook_ignored" : "forgejo.webhook_failed", operationKey: `forgejo-webhook:${delivery.id}:result`, payload: { connectionId: connection.id, deliveryId: delivery.deliveryId, attempt, reason, ...(errorCode ? { errorCode } : {}) } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, { workspaceId: connection.workspaceId, actorId: null, action: status === "ignored" ? "forgejo.webhook_ignored" : "forgejo.webhook_failed", targetType: "forgejo_webhook_delivery", targetId: delivery.id, requestId: jobId, outcome: status, metadata: { connectionId: connection.id, deliveryId: delivery.deliveryId, attempt, reason, ...(errorCode ? { errorCode } : {}) } });
+    };
+
+    let event: ForgejoPullRequestEvent | ForgejoPullRequestReviewEvent;
+    try {
+      const payload = JSON.parse(delivery.rawBody) as unknown;
+      event = delivery.event === "pull_request"
+        ? normalizeForgejoPullRequestEvent(payload)
+        : normalizeForgejoPullRequestReviewEvent(payload, delivery.event as "pull_request_approved" | "pull_request_rejected");
+    } catch {
+      await finish("failed", "invalid_payload", "forgejo_invalid_webhook_payload");
+      return null;
+    }
+    const [repository] = await tx.select().from(repositoryConnections).where(and(
+      eq(repositoryConnections.forgejoConnectionId, connection.id),
+      eq(repositoryConnections.externalRepositoryId, event.repositoryId),
+      eq(repositoryConnections.kind, "context"),
+      isNull(repositoryConnections.deletedAt),
+    )).limit(1);
+    let [review] = repository ? await tx.select().from(contextReviews).where(and(
+      eq(contextReviews.forgejoConnectionId, connection.id),
+      eq(contextReviews.connectionId, repository.id),
+      eq(contextReviews.externalPullRequestId, event.pullRequest.id),
+    )).limit(1) : [];
+    if (repository && !review) {
+      [review] = await tx.select().from(contextReviews).where(and(
+        eq(contextReviews.forgejoConnectionId, connection.id),
+        eq(contextReviews.connectionId, repository.id),
+        isNull(contextReviews.externalPullRequestId),
+        eq(contextReviews.headBranch, event.pullRequest.head.ref),
+      )).limit(1);
+    }
+    if (!repository || !review) {
+      await finish("ignored", review ? "unsupported_pull_request" : "unsupported_repository");
+      return null;
+    }
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`context-review:${review.id}`}))`);
+    [review] = await tx.select().from(contextReviews).where(eq(contextReviews.id, review.id)).limit(1).for("update");
+    if (!review || (review.pullRequestNumber !== null && review.pullRequestNumber !== event.pullRequest.number)) {
+      await finish("ignored", "unsupported_pull_request");
+      return null;
+    }
+
+    const timestamp = new Date(event.sourceTimestamp);
+    if ((review.sourceUpdatedAt && timestamp < review.sourceUpdatedAt) || review.state === "merged") {
+      await finish("ignored", "superseded_event");
+      return null;
+    }
+    if (review.state === "stale" && !(event.action === "closed" && event.pullRequest.merged) && event.action !== "closed") {
+      await tx.update(contextReviews).set({ externalPullRequestId: event.pullRequest.id, pullRequestNumber: event.pullRequest.number, pullRequestUrl: event.pullRequest.url }).where(eq(contextReviews.id, review.id));
+      await finish("ignored", "superseded_event");
+      return null;
+    }
+    const reviewedHeadMatches = event.pullRequest.head.ref === review.headBranch
+      && event.pullRequest.head.revision === review.headRevision
+      && event.pullRequest.base.ref === review.targetBranch;
+    const targetMatches = event.pullRequest.base.revision === review.targetRevision;
+    const mergePushConditions = event.pullRequest.mergeRevision === null ? null : and(
+      eq(forgejoWebhookDeliveries.connectionId, connection.id),
+      eq(forgejoWebhookDeliveries.event, "push"),
+      eq(forgejoWebhookDeliveries.status, "processed"),
+      sql`${forgejoWebhookDeliveries.rawBody}::jsonb ->> 'ref' = ${`refs/heads/${review.targetBranch}`}`,
+      sql`${forgejoWebhookDeliveries.rawBody}::jsonb ->> 'after' = ${event.pullRequest.mergeRevision}`,
+      sql`(${forgejoWebhookDeliveries.rawBody}::jsonb -> 'repository' ->> 'id')::bigint = ${event.repositoryId}`,
+    );
+    const [mergePush] = mergePushConditions
+      ? await tx.select({ id: forgejoWebhookDeliveries.id }).from(forgejoWebhookDeliveries).where(and(
+        mergePushConditions,
+        sql`${forgejoWebhookDeliveries.rawBody}::jsonb ->> 'before' = ${review.targetRevision}`,
+      )).limit(1)
+      : [];
+    const [anyMergePush] = mergePush || !mergePushConditions
+      ? [mergePush]
+      : await tx.select({ id: forgejoWebhookDeliveries.id }).from(forgejoWebhookDeliveries).where(mergePushConditions).limit(1);
+    const mergedTargetMatches = Boolean(mergePush);
+    if (event.action === "closed" && event.pullRequest.merged && reviewedHeadMatches && !anyMergePush) return null;
+    if (event.action === "closed" && event.pullRequest.merged && reviewedHeadMatches && mergedTargetMatches) {
+      if (!reader || !repository.url) {
+        await finish("failed", "repository_reader_unavailable", "forgejo_unavailable");
+        return null;
+      }
+      return { attempt, connection, delivery, event, repository, review };
+    }
+
+    let state: "open" | "approved" | "stale" | "closed";
+    if (event.action === "closed" && event.pullRequest.merged && (!reviewedHeadMatches || !mergedTargetMatches)) state = "stale";
+    else if (event.action === "closed") state = "closed";
+    else if (!reviewedHeadMatches || !targetMatches || event.action === "synchronized") state = "stale";
+    else if (event.action === "approved") state = "approved";
+    else state = "open";
+    const statePriority = { unavailable: -1, open: 0, approved: 1, stale: 2, closed: 3, merged: 4 } as const;
+    if (review.sourceUpdatedAt?.getTime() === timestamp.getTime() && statePriority[state] < statePriority[review.state]) {
+      await finish("ignored", "superseded_event");
+      return null;
+    }
+    await tx.update(contextReviews).set({
+      externalPullRequestId: event.pullRequest.id,
+      pullRequestNumber: event.pullRequest.number,
+      pullRequestUrl: event.pullRequest.url,
+      state,
+      approvedBy: state === "approved" ? "forgejo" : null,
+      approvedAt: state === "approved" ? timestamp : null,
+      closedAt: state === "closed" ? timestamp : null,
+      errorCode: null,
+      errorMessage: null,
+      errorDetails: null,
+      sourceUpdatedAt: timestamp,
+      updatedAt: timestamp,
+    }).where(eq(contextReviews.id, review.id));
+    await tx.update(forgejoWebhookDeliveries).set({ status: "processed", errorCode: null, processedAt: timestamp, updatedAt: timestamp }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+    await tx.insert(sessionEvents).values({ workspaceId: connection.workspaceId, type: `context_review.${state}`, operationKey: `forgejo-webhook:${delivery.id}:result`, payload: { reviewId: review.id, draftId: review.draftId, deliveryId: delivery.deliveryId, state } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, { workspaceId: connection.workspaceId, actorId: null, action: "forgejo.webhook_processed", targetType: "context_review", targetId: review.id, requestId: jobId, outcome: "succeeded", metadata: { deliveryId: delivery.deliveryId, state } });
+    return null;
+  });
+  if (!prepared) return;
+
+  let snapshot: Awaited<ReturnType<RepositorySnapshotReader>>;
+  try {
+    const credential = prepared.repository.credentialEncrypted
+      ? decryptRepositoryCredential(prepared.repository.credentialEncrypted, encryptionKey)
+      : decryptRepositoryCredential(prepared.connection.apiTokenEncrypted, encryptionKey);
+    snapshot = await reader!({ url: prepared.repository.url!, revision: prepared.event.pullRequest.mergeRevision!, credential });
+    if (snapshot.revision !== prepared.event.pullRequest.mergeRevision) throw new Error("revision_mismatch");
+    const [draft] = await db.select().from(contextDrafts).where(eq(contextDrafts.id, prepared.review.draftId)).limit(1);
+    const content = snapshot.files.find((file) => file.path === draft?.path)?.content;
+    if (!draft || content !== draft.renderedMarkdown) throw new Error("published_readback_mismatch");
+  } catch (error) {
+    const errorCode: ForgejoErrorCode = error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+    const shouldRetry = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`context-review:${prepared.review.id}`}))`);
+      const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id)).limit(1);
+      if (!delivery || delivery.status !== "pending") return false;
+      const [review] = await tx.select().from(contextReviews).where(eq(contextReviews.id, prepared.review.id)).limit(1).for("update");
+      const eventTimestamp = new Date(prepared.event.sourceTimestamp);
+      if (!review || review.state === "merged" || (review.sourceUpdatedAt && review.sourceUpdatedAt > eventTimestamp)) {
+        const ignoredAt = new Date();
+        await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", errorCode: null, processedAt: ignoredAt, updatedAt: ignoredAt }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+        return false;
+      }
+      const failedAt = new Date();
+      const exhausted = prepared.attempt > forgejoWebhookRetryLimit;
+      await tx.update(contextReviews).set({ state: "unavailable", sourceUpdatedAt: eventTimestamp, errorCode, errorMessage: "Forgejo review is temporarily unavailable", errorDetails: { deliveryId: delivery.deliveryId }, updatedAt: failedAt }).where(eq(contextReviews.id, review.id));
+      await tx.update(forgejoWebhookDeliveries).set({ status: exhausted ? "failed" : "pending", errorCode, processedAt: exhausted ? failedAt : null, updatedAt: failedAt }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      if (exhausted) {
+        await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: "forgejo.webhook_failed", operationKey: `forgejo-webhook:${delivery.id}:result`, payload: { connectionId: prepared.connection.id, deliveryId: delivery.deliveryId, reviewId: prepared.review.id, attempt: prepared.attempt, reason: "retries_exhausted", errorCode } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+        await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: "forgejo.webhook_failed", targetType: "context_review", targetId: prepared.review.id, requestId: jobId, outcome: "failed", metadata: { deliveryId: delivery.deliveryId, attempt: prepared.attempt, reason: "retries_exhausted", errorCode } });
+      }
+      return !exhausted;
+    });
+    if (shouldRetry) throw error;
+    return;
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`context-review:${prepared.review.id}`}))`);
+    const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id)).limit(1).for("update");
+    const [connection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.connection.id)).limit(1).for("update");
+    const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
+    const [review] = await tx.select().from(contextReviews).where(eq(contextReviews.id, prepared.review.id)).limit(1).for("update");
+    const [draft] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, prepared.review.draftId)).limit(1).for("update");
+    if (!delivery || delivery.status !== "pending") return;
+    const mergeRevision = prepared.event.pullRequest.mergeRevision!;
+    const mergeTimestamp = new Date(prepared.event.sourceTimestamp);
+    const eventIsCurrent = review?.state !== "merged" && (!review?.sourceUpdatedAt || review.sourceUpdatedAt <= mergeTimestamp);
+    const current = connection?.generation === prepared.connection.generation
+      && repository?.generation === prepared.repository.generation
+      && review?.generation === prepared.review.generation
+      && draft?.status === "reviewing"
+      && snapshot.files.find((file) => file.path === draft.path)?.content === draft.renderedMarkdown
+      && (repository.currentRevision === review.targetRevision || repository.currentRevision === mergeRevision)
+      && review.headRevision === prepared.event.pullRequest.head.revision
+      && eventIsCurrent;
+    if (!current) {
+      const now = new Date();
+      if (eventIsCurrent) await tx.update(contextReviews).set({ state: "stale", updatedAt: now }).where(eq(contextReviews.id, prepared.review.id));
+      await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", errorCode: null, processedAt: now, updatedAt: now }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      return;
+    }
+    const mergedAt = mergeTimestamp;
+    const content = snapshot.files.find((file) => file.path === draft.path)!.content;
+    await tx.update(repositoryConnections).set({ status: "current", currentRevision: mergeRevision, sourceTimestamp: mergedAt, synchronizedAt: mergedAt, errorCode: null, updatedAt: mergedAt }).where(eq(repositoryConnections.id, repository.id));
+    await tx.update(contextDrafts).set({ status: "published", branch: review.headBranch, publishedRevision: mergeRevision, publishedMarkdown: content, updatedAt: mergedAt }).where(eq(contextDrafts.id, draft.id));
+    await tx.update(contextReviews).set({ state: "merged", mergedRevision: mergeRevision, mergedAt, closedAt: null, sourceUpdatedAt: mergedAt, errorCode: null, errorMessage: null, errorDetails: null, updatedAt: mergedAt }).where(eq(contextReviews.id, review.id));
+    await tx.insert(jobOutbox).values({ id: delivery.id, queue: "context-reindex", payload: { workspaceId: repository.workspaceId, connectionId: repository.id, generation: repository.generation, revision: mergeRevision, operationId: delivery.id } }).onConflictDoNothing({ target: jobOutbox.id });
+    await tx.update(forgejoWebhookDeliveries).set({ status: "processed", errorCode: null, processedAt: mergedAt, updatedAt: mergedAt }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
+    await tx.insert(sessionEvents).values({ workspaceId: repository.workspaceId, type: "context_review.merged", operationKey: `forgejo-webhook:${delivery.id}:result`, payload: { reviewId: review.id, draftId: draft.id, deliveryId: delivery.deliveryId, revision: mergeRevision } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, { workspaceId: repository.workspaceId, actorId: null, action: "context_review.merged", targetType: "context_review", targetId: review.id, requestId: jobId, outcome: "succeeded", metadata: { deliveryId: delivery.deliveryId, revision: mergeRevision } });
+  });
+}
+
+export async function processForgejoWebhookDelivery(db: Database, input: ForgejoWebhookJob, jobId: string, resolver: RepositoryResolver, encryptionKey: string, reader?: RepositorySnapshotReader) {
   const data = forgejoWebhookJobSchema.parse(input);
+  const [queued] = await db.select({ event: forgejoWebhookDeliveries.event }).from(forgejoWebhookDeliveries).where(and(eq(forgejoWebhookDeliveries.connectionId, data.connectionId), eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId))).limit(1);
+  if (queued && ["pull_request", "pull_request_approved", "pull_request_rejected"].includes(queued.event)) {
+    return processForgejoReviewWebhookDelivery(db, data, jobId, encryptionKey, reader);
+  }
   const deliveryLock = `forgejo-webhook:${data.connectionId}:${data.deliveryId}`;
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
@@ -168,6 +381,14 @@ export async function processForgejoWebhookDelivery(db: Database, input: Forgejo
     )).limit(1);
     if (!repository || !repository.defaultBranch || event.ref !== `refs/heads/${repository.defaultBranch}` || !repository.url || !repository.ref) {
       await finishWithoutResolution("ignored", repository ? "unsupported_branch" : "unsupported_repository", null);
+      return null;
+    }
+    const eventTimestamp = new Date(event.sourceTimestamp);
+    if (repository.sourceTimestamp
+      && eventTimestamp <= repository.sourceTimestamp
+      && repository.currentRevision !== event.before
+      && repository.currentRevision !== event.after) {
+      await finishWithoutResolution("ignored", "superseded", null);
       return null;
     }
     if (event.deleted) {
@@ -232,26 +453,70 @@ export async function processForgejoWebhookDelivery(db: Database, input: Forgejo
     return;
   }
 
-  await db.transaction(async (tx) => {
+  const synchronized = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`);
     const [delivery] = await tx.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id)).limit(1).for("update");
     if (!delivery || delivery.status !== "pending") return;
     const [connection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.connection.id)).limit(1).for("update");
     const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
     const synchronizedAt = new Date();
-    if (!selectionIsCurrent(connection, repository)) {
+    const eventStillCurrent = !repository?.sourceTimestamp
+      || new Date(prepared.event.sourceTimestamp) > repository.sourceTimestamp
+      || repository.currentRevision === prepared.event.before
+      || repository.currentRevision === prepared.event.after;
+    if (!selectionIsCurrent(connection, repository) || !eventStillCurrent) {
       await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", errorCode: null, processedAt: synchronizedAt, updatedAt: synchronizedAt }).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
       await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: "forgejo.webhook_ignored", operationKey: `forgejo-webhook:${prepared.delivery.id}:result`, payload: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, reason: "superseded" } }).onConflictDoNothing({ target: sessionEvents.operationKey });
       await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: "forgejo.webhook_ignored", targetType: "forgejo_webhook_delivery", targetId: prepared.delivery.id, requestId: jobId, outcome: "ignored", metadata: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, reason: "superseded" } });
-      return;
+      return false;
     }
     await tx.insert(repositoryRevisions).values({ connectionId: repository!.id, operationId: prepared.delivery.id, revision: resolved.revision, url: repository!.url!, ref: repository!.ref!, sourceTimestamp, synchronizedAt }).onConflictDoNothing({ target: repositoryRevisions.operationId });
     await tx.update(repositoryConnections).set({ status: "current", currentRevision: resolved.revision, sourceTimestamp, synchronizedAt, errorCode: null, updatedAt: synchronizedAt }).where(eq(repositoryConnections.id, repository!.id));
+    await tx.update(contextReviews).set({ state: "stale", updatedAt: synchronizedAt }).where(and(
+      eq(contextReviews.connectionId, repository!.id),
+      eq(contextReviews.targetBranch, repository!.defaultBranch!),
+      ne(contextReviews.targetRevision, resolved.revision),
+      inArray(contextReviews.state, ["open", "approved", "unavailable"]),
+    ));
     await tx.update(forgejoConnections).set({ status: "current", errorCode: null, updatedAt: synchronizedAt }).where(eq(forgejoConnections.id, connection!.id));
     await tx.update(forgejoWebhookDeliveries).set({ status: "processed", errorCode: null, processedAt: synchronizedAt, updatedAt: synchronizedAt }).where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+    await tx.update(jobOutbox).set({ dispatchedAt: null }).where(and(
+      eq(jobOutbox.queue, "forgejo-webhook"),
+      sql`${jobOutbox.payload} ->> 'connectionId' = ${prepared.connection.id}`,
+      sql`${jobOutbox.payload} ->> 'deliveryId' in (
+        select ${forgejoWebhookDeliveries.deliveryId}
+        from ${forgejoWebhookDeliveries}
+        where ${forgejoWebhookDeliveries.connectionId} = ${prepared.connection.id}
+          and ${forgejoWebhookDeliveries.event} = 'pull_request'
+          and ${forgejoWebhookDeliveries.status} = 'pending'
+      )`,
+    ));
     await tx.insert(sessionEvents).values({ workspaceId: prepared.connection.workspaceId, type: "repository.synchronized", operationKey: `forgejo-webhook:${prepared.delivery.id}:result`, payload: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, revision: resolved.revision, sourceTimestamp: resolved.sourceTimestamp } }).onConflictDoNothing({ target: sessionEvents.operationKey });
     await recordAudit(tx, { workspaceId: prepared.connection.workspaceId, actorId: null, action: "forgejo.webhook_processed", targetType: "forgejo_webhook_delivery", targetId: prepared.delivery.id, requestId: jobId, outcome: "succeeded", metadata: { connectionId: prepared.connection.id, deliveryId: prepared.delivery.deliveryId, repositoryConnectionId: prepared.repository.id, attempt: prepared.attempt, revision: resolved.revision } });
+    return true;
   });
+  if (!synchronized || !reader) return;
+
+  const pendingReviews = await db.select({ deliveryId: forgejoWebhookDeliveries.deliveryId, rawBody: forgejoWebhookDeliveries.rawBody })
+    .from(forgejoWebhookDeliveries)
+    .where(and(
+      eq(forgejoWebhookDeliveries.connectionId, prepared.connection.id),
+      eq(forgejoWebhookDeliveries.event, "pull_request"),
+      eq(forgejoWebhookDeliveries.status, "pending"),
+    ));
+  for (const pending of pendingReviews) {
+    let event: ForgejoPullRequestEvent;
+    try {
+      event = normalizeForgejoPullRequestEvent(JSON.parse(pending.rawBody));
+    } catch {
+      continue;
+    }
+    if (event.repositoryId === prepared.event.repositoryId
+      && event.pullRequest.base.ref === prepared.repository.defaultBranch
+      && event.pullRequest.mergeRevision === prepared.event.after) {
+      await processForgejoReviewWebhookDelivery(db, { connectionId: prepared.connection.id, deliveryId: pending.deliveryId }, jobId, encryptionKey, reader);
+    }
+  }
 }
 
 export async function processContextDraftPublication(db: Database, input: ContextDraftPublicationJob, jobId: string, reader: RepositorySnapshotReader, publisher: RepositoryDraftPublisher, encryptionKey: string) {
@@ -264,11 +529,15 @@ export async function processContextDraftPublication(db: Database, input: Contex
     if (completed) return null;
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
     const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
     const [draft] = await tx.select().from(contextDrafts).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.workspaceId, data.workspaceId))).limit(1);
     const [connection] = draft ? await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, draft.connectionId)).limit(1) : [];
+    const [forgejoConnection] = connection?.forgejoConnectionId ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, connection.forgejoConnectionId)).limit(1) : [];
     const [author] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, data.requestedByUserId)).limit(1);
-    const valid = decision.outcome === "allow" && draft?.status === "publishing" && draft.publicationOperationId === data.operationId && connection?.kind === "context" && !connection.deletedAt && connection.generation === draft.baseGeneration && connection.currentRevision === draft.baseRevision && connection.url && connection.ref && draft.publishRequestedAt && author;
-    if (valid) return { draft, connection, author, capabilities: access!.capabilities as Capability[] };
+    const publication = workspace ? decideContextPublication(workspace.contextPublicationMode) : null;
+    const reviewProviderValid = publication?.outcome !== "approval_required" || Boolean(connection?.forgejoConnectionId && connection.fullName && connection.defaultBranch && forgejoConnection?.status === "current");
+    const valid = decision.outcome === "allow" && publication && draft?.status === "publishing" && draft.publicationOperationId === data.operationId && connection?.kind === "context" && !connection.deletedAt && connection.generation === draft.baseGeneration && connection.currentRevision === draft.baseRevision && connection.url && connection.ref && draft.publishRequestedAt && author && reviewProviderValid;
+    if (valid) return { draft, connection, forgejoConnection: workspace!.contextPublicationMode === "forgejo_review" ? forgejoConnection : undefined, mode: workspace!.contextPublicationMode, author, capabilities: access!.capabilities as Capability[] };
     const reason = decision.outcome !== "allow" ? decision.reason : connection?.currentRevision !== draft?.baseRevision || connection?.generation !== draft?.baseGeneration ? "stale_base" : "superseded";
     if (draft?.publicationOperationId === data.operationId) await tx.update(contextDrafts).set({ status: reason === "stale_base" ? "stale" : "draft", conflictRevision: reason === "stale_base" ? connection?.currentRevision ?? null : draft.conflictRevision, updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id));
     await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: reason === "stale_base" ? "context_draft.stale" : "context_draft.publication_denied", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
@@ -295,6 +564,18 @@ export async function processContextDraftPublication(db: Database, input: Contex
     return;
   }
 
+  const authorizedToPublish = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
+    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
+    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+    if (decision.outcome === "allow") return true;
+    await tx.update(contextDrafts).set({ status: "draft", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
+    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.publication_denied", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason: decision.reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason: decision.reason } });
+    return false;
+  });
+  if (!authorizedToPublish) return;
+
   let result: Awaited<ReturnType<RepositoryDraftPublisher>>;
   try {
     result = await publisher({ url: prepared.connection.url!, ref: prepared.connection.ref!, revision: prepared.draft.baseRevision, credential, draftId: prepared.draft.id, operationId: data.operationId, path: prepared.draft.path, content: prepared.draft.renderedMarkdown, authoredAt: prepared.draft.publishRequestedAt!.toISOString(), authorName: prepared.author.name, authorEmail: prepared.author.email });
@@ -315,10 +596,160 @@ export async function processContextDraftPublication(db: Database, input: Contex
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
     const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
     if (completed) return;
-    await tx.insert(repositoryRevisions).values({ connectionId: prepared.connection.id, operationId: data.operationId, revision: result.revision, url: prepared.connection.url!, ref: result.branch, sourceTimestamp: prepared.draft.publishRequestedAt!, synchronizedAt: new Date() }).onConflictDoNothing({ target: repositoryRevisions.operationId });
-    await tx.update(contextDrafts).set({ status: "published", branch: result.branch, publishedRevision: result.revision, publishedMarkdown: result.content, updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.published", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, branch: result.branch, revision: result.revision, path: result.path } });
-    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.published", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, branch: result.branch, revision: result.revision, path: result.path } });
+    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
+    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
+    const [draft] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, data.draftId)).limit(1).for("update");
+    const [connection] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.connection.id)).limit(1).for("update");
+    const [forgejoConnection] = prepared.forgejoConnection ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.forgejoConnection.id)).limit(1).for("update") : [];
+    const stillCurrent = decision.outcome === "allow"
+      && workspace?.contextPublicationMode === prepared.mode
+      && draft?.status === "publishing"
+      && draft.publicationOperationId === data.operationId
+      && connection?.generation === prepared.connection.generation
+      && connection.currentRevision === prepared.draft.baseRevision
+      && (!prepared.forgejoConnection || forgejoConnection?.generation === prepared.forgejoConnection.generation);
+    if (!stillCurrent) {
+      const reason = decision.outcome === "allow" ? "superseded" : decision.reason;
+      await tx.update(contextDrafts).set({ status: connection?.currentRevision !== prepared.draft.baseRevision ? "stale" : "draft", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
+      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.publication_denied", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason } });
+      return;
+    }
+    if (prepared.mode === "direct") {
+      await tx.insert(repositoryRevisions).values({ connectionId: prepared.connection.id, operationId: data.operationId, revision: result.revision, url: prepared.connection.url!, ref: result.branch, sourceTimestamp: prepared.draft.publishRequestedAt!, synchronizedAt: new Date() }).onConflictDoNothing({ target: repositoryRevisions.operationId });
+      await tx.update(contextDrafts).set({ status: "published", branch: result.branch, publishedRevision: result.revision, publishedMarkdown: result.content, updatedAt: new Date() }).where(eq(contextDrafts.id, data.draftId));
+      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.published", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, branch: result.branch, revision: result.revision, path: result.path } });
+      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.published", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, branch: result.branch, revision: result.revision, path: result.path } });
+      return;
+    }
+    const [review] = await tx.insert(contextReviews).values({
+      workspaceId: data.workspaceId,
+      draftId: data.draftId,
+      connectionId: prepared.connection.id,
+      forgejoConnectionId: prepared.forgejoConnection!.id,
+      operationId: data.operationId,
+      generation: 1,
+      targetBranch: prepared.connection.defaultBranch!,
+      targetRevision: prepared.draft.baseRevision,
+      headBranch: result.branch,
+      headRevision: result.revision,
+    }).onConflictDoNothing({ target: contextReviews.operationId }).returning();
+    if (!review) return;
+    await tx.update(contextDrafts).set({ status: "reviewing", branch: result.branch, updatedAt: new Date() }).where(eq(contextDrafts.id, data.draftId));
+    await tx.insert(jobOutbox).values({ id: review.id, queue: "context-review-open", payload: { workspaceId: data.workspaceId, draftId: data.draftId, reviewId: review.id, generation: review.generation, operationId: data.operationId, requestedByUserId: data.requestedByUserId, action: data.action } }).onConflictDoNothing({ target: jobOutbox.id });
+    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.review_requested", operationKey, payload: { draftId: data.draftId, reviewId: review.id, operationId: data.operationId, branch: result.branch, revision: result.revision, targetBranch: review.targetBranch, targetRevision: review.targetRevision } });
+    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.review_requested", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "succeeded", metadata: { reviewId: review.id, operationId: data.operationId, branch: result.branch, revision: result.revision, targetBranch: review.targetBranch, targetRevision: review.targetRevision } });
+  });
+}
+
+export async function processContextReviewOpening(db: Database, input: ContextReviewOpeningJob, jobId: string, providerFactory: ForgejoProviderFactory, encryptionKey: string) {
+  const data = contextReviewOpeningJobSchema.parse(input);
+  const operationKey = `context-review-open:${data.operationId}`;
+  const reviewLock = `context-review:${data.reviewId}`;
+  const prepared = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`);
+    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    if (completed) return null;
+    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
+    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
+    const [review] = await tx.select().from(contextReviews).where(and(eq(contextReviews.id, data.reviewId), eq(contextReviews.workspaceId, data.workspaceId))).limit(1);
+    const [draft] = review ? await tx.select().from(contextDrafts).where(eq(contextDrafts.id, review.draftId)).limit(1) : [];
+    const [repository] = review ? await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, review.connectionId)).limit(1) : [];
+    const [forgejoConnection] = review ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, review.forgejoConnectionId)).limit(1) : [];
+    if (review?.externalPullRequestId) return null;
+    const valid = decision.outcome === "allow"
+      && workspace?.contextPublicationMode === "forgejo_review"
+      && review?.generation === data.generation
+      && review.operationId === data.operationId
+      && draft?.id === data.draftId
+      && draft.status === "reviewing"
+      && draft.publicationOperationId === data.operationId
+      && draft.branch === review.headBranch
+      && repository?.kind === "context"
+      && !repository.deletedAt
+      && repository.generation === draft.baseGeneration
+      && repository.currentRevision === review.targetRevision
+      && repository.forgejoConnectionId === forgejoConnection?.id
+      && repository.fullName
+      && repository.defaultBranch === review.targetBranch
+      && forgejoConnection.status === "current";
+    if (valid) return { draft, forgejoConnection, repository, review };
+    if (review) await tx.update(contextReviews).set({ state: "stale", updatedAt: new Date() }).where(eq(contextReviews.id, review.id));
+    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_review.opening_denied", operationKey, payload: { draftId: data.draftId, reviewId: data.reviewId, operationId: data.operationId, reason: decision.outcome === "allow" ? "superseded" : decision.reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_review", targetId: data.reviewId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason: decision.outcome === "allow" ? "superseded" : decision.reason } });
+    return null;
+  });
+  if (!prepared) return;
+
+  const authorizedToOpen = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`);
+    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
+    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+    if (decision.outcome === "allow") return true;
+    await tx.update(contextReviews).set({ state: "stale", updatedAt: new Date() }).where(and(eq(contextReviews.id, data.reviewId), eq(contextReviews.generation, data.generation), isNull(contextReviews.externalPullRequestId)));
+    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_review.opening_denied", operationKey, payload: { draftId: data.draftId, reviewId: data.reviewId, operationId: data.operationId, reason: decision.reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_review", targetId: data.reviewId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason: decision.reason } });
+    return false;
+  });
+  if (!authorizedToOpen) return;
+
+  let pullRequest: Awaited<ReturnType<ForgejoProvider["ensurePullRequest"]>>;
+  try {
+    const token = decryptRepositoryCredential(prepared.forgejoConnection.apiTokenEncrypted, encryptionKey).token;
+    pullRequest = await providerFactory(prepared.forgejoConnection.baseUrl, token).ensurePullRequest({
+      fullName: prepared.repository.fullName!,
+      title: `Concord context review: ${prepared.draft.artifact.title}`,
+      body: `Review the Concord context draft at \`${prepared.draft.path}\`.`,
+      head: prepared.review.headBranch,
+      base: prepared.review.targetBranch,
+      operationId: prepared.review.operationId,
+    });
+    if (pullRequest.head.ref !== prepared.review.headBranch
+      || pullRequest.head.revision !== prepared.review.headRevision
+      || pullRequest.base.ref !== prepared.review.targetBranch) throw new ForgejoError("forgejo_unavailable");
+  } catch (error) {
+    const errorCode = error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`);
+      await tx.update(contextReviews).set({ state: "unavailable", errorCode, errorMessage: "Forgejo review is temporarily unavailable", errorDetails: null, updatedAt: new Date() }).where(and(eq(contextReviews.id, data.reviewId), eq(contextReviews.generation, data.generation), isNull(contextReviews.externalPullRequestId)));
+    });
+    throw error;
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`);
+    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    if (completed) return;
+    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
+    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
+    const [review] = await tx.select().from(contextReviews).where(eq(contextReviews.id, data.reviewId)).limit(1).for("update");
+    const [draft] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, data.draftId)).limit(1).for("update");
+    const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
+    const [forgejoConnection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.forgejoConnection.id)).limit(1).for("update");
+    const current = decision.outcome === "allow"
+      && workspace?.contextPublicationMode === "forgejo_review"
+      && review?.generation === prepared.review.generation
+      && review.operationId === data.operationId
+      && draft?.status === "reviewing"
+      && draft.publicationOperationId === data.operationId
+      && repository?.generation === prepared.repository.generation
+      && forgejoConnection?.generation === prepared.forgejoConnection.generation;
+    if (!current) {
+      if (review) await tx.update(contextReviews).set({ state: "stale", updatedAt: new Date() }).where(eq(contextReviews.id, review.id));
+      return;
+    }
+    const openedAt = new Date();
+    const stale = repository.currentRevision !== review.targetRevision
+      || pullRequest.base.revision !== review.targetRevision
+      || pullRequest.state !== "open"
+      || pullRequest.merged;
+    const state = stale ? "stale" : review.sourceUpdatedAt ? review.state : "open";
+    await tx.update(contextReviews).set({ externalPullRequestId: pullRequest.id, pullRequestNumber: pullRequest.number, pullRequestUrl: pullRequest.url, state, errorCode: null, errorMessage: null, errorDetails: null, updatedAt: openedAt }).where(eq(contextReviews.id, review.id));
+    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: stale ? "context_review.stale" : "context_review.opened", operationKey, payload: { draftId: data.draftId, reviewId: review.id, operationId: data.operationId, pullRequestNumber: pullRequest.number, pullRequestUrl: pullRequest.url } });
+    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: stale ? "context_review.stale" : "context_review.opened", targetType: "context_review", targetId: review.id, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, pullRequestNumber: pullRequest.number, pullRequestUrl: pullRequest.url } });
   });
 }
 
@@ -344,13 +775,15 @@ async function createHealthServer(port: number, checkReady: () => Promise<void>)
   return app;
 }
 
-export async function startWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; encryptionKey: string }) {
+export async function startWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; forgejoProviderFactory?: ForgejoProviderFactory; encryptionKey: string }) {
   const boss = new PgBoss(databaseUrl);
   const { db, pool } = createDatabase(databaseUrl);
   await boss.start();
   await boss.createQueue("workspace-created");
   await boss.createQueue("repository-synchronize");
   await boss.createQueue("context-draft-publish");
+  await boss.createQueue("context-review-open", { retryLimit: contextReviewRetryLimit });
+  await boss.createQueue("context-reindex");
   await boss.createQueue("forgejo-webhook", { retryLimit: forgejoWebhookRetryLimit });
   await boss.work<WorkspaceJob>("workspace-created", async (jobs) => {
     const job = jobs[0];
@@ -370,11 +803,18 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
       await processContextDraftPublication(db, job.data, job.id, repositoryOptions.snapshotReader, repositoryOptions.draftPublisher, repositoryOptions.encryptionKey);
     }
   });
+  await boss.work<ContextReviewOpeningJob>("context-review-open", async (jobs) => {
+    const job = jobs[0];
+    if (job) {
+      if (!repositoryOptions?.forgejoProviderFactory) throw new Error("Forgejo review worker configuration is required");
+      await processContextReviewOpening(db, job.data, job.id, repositoryOptions.forgejoProviderFactory, repositoryOptions.encryptionKey);
+    }
+  });
   await boss.work<ForgejoWebhookJob>("forgejo-webhook", async (jobs) => {
     const job = jobs[0];
     if (job) {
       if (!repositoryOptions) throw new Error("Repository worker configuration is required");
-      await processForgejoWebhookDelivery(db, job.data, job.id, repositoryOptions.resolver, repositoryOptions.encryptionKey);
+      await processForgejoWebhookDelivery(db, job.data, job.id, repositoryOptions.resolver, repositoryOptions.encryptionKey, repositoryOptions.snapshotReader);
     }
   });
   await dispatchOutbox(db, boss);
