@@ -1,5 +1,5 @@
 import { createApp } from "./app.js";
-import { createRunnerRepositorySnapshotReader } from "@concord/git";
+import { createRunnerRepositoryDraftPreviewer, createRunnerRepositorySnapshotReader } from "@concord/git";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
@@ -11,7 +11,8 @@ if (!repositoryEncryptionKey) throw new Error("REPOSITORY_ENCRYPTION_KEY is requ
 const runnerToken = process.env.RUNNER_TOKEN;
 if (!runnerToken) throw new Error("RUNNER_TOKEN is required");
 const repositorySnapshotReader = createRunnerRepositorySnapshotReader(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
-const app = await createApp({ databaseUrl, webOrigin, cookieSecure, repositoryEncryptionKey, repositorySnapshotReader });
+const repositoryDraftPreviewer = createRunnerRepositoryDraftPreviewer(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
+const app = await createApp({ databaseUrl, webOrigin, cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer });
 
 await app.listen({ host: "0.0.0.0", port: Number(process.env.API_PORT ?? 4100) });
 

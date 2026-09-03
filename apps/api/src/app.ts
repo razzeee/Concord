@@ -1,13 +1,14 @@
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
+import { createHash } from "node:crypto";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { and, asc, desc, eq, gt, isNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, createWorkspaceSchema, idSchema, loginSchema, repositoryKindSchema, saveRepositoryConnectionSchema, workspaceModuleSchema, type Capability, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
-import { parseContextSnapshot } from "@concord/context";
-import { createDatabase, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
-import { decryptRepositoryCredential, encryptRepositoryCredential, type RepositorySnapshotReader } from "@concord/git";
+import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, idSchema, loginSchema, publishContextDraftSchema, repositoryKindSchema, saveRepositoryConnectionSchema, updateContextDraftSchema, workspaceModuleSchema, type Capability, type DraftArtifactInput, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
+import { contextDrafts, createDatabase, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { decryptRepositoryCredential, encryptRepositoryCredential, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
 import { decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
 
 export type AppOptions = {
@@ -16,6 +17,7 @@ export type AppOptions = {
   cookieSecure: boolean;
   repositoryEncryptionKey: string;
   repositorySnapshotReader?: RepositorySnapshotReader;
+  repositoryDraftPreviewer?: RepositoryDraftPreviewer;
   logger?: boolean;
 };
 
@@ -95,8 +97,23 @@ export async function createApp(options: AppOptions) {
     };
   }
 
-  async function contextSnapshot(userId: string, workspaceId: string) {
-    const access = await authorizeWorkspace(db, userId, workspaceId, "workspace.view");
+  function draftAction(path: string): WorkspaceAction {
+    const domain = /^context\/(product|design|delivery)\//.exec(path)?.[1];
+    if (!domain) throw new HttpError(400, "invalid_artifact_path", "Draft path must be in a canonical context directory");
+    return `${domain}.use` as WorkspaceAction;
+  }
+
+  function publicDraft(draft: typeof contextDrafts.$inferSelect) {
+    return contextDraftSchema.parse({
+      id: draft.id, workspaceId: draft.workspaceId, path: draft.path, baseRevision: draft.baseRevision, status: draft.status,
+      artifact: draft.artifact, markdown: draft.renderedMarkdown, publicationOperationId: draft.publicationOperationId,
+      branch: draft.branch, publishedRevision: draft.publishedRevision, publishedMarkdown: draft.publishedMarkdown,
+      createdAt: draft.createdAt.toISOString(), updatedAt: draft.updatedAt.toISOString(),
+    });
+  }
+
+  async function contextSource(userId: string, workspaceId: string, action: WorkspaceAction) {
+    const access = await authorizeWorkspace(db, userId, workspaceId, action);
     const [connection] = await db.select().from(repositoryConnections).where(and(
       eq(repositoryConnections.workspaceId, workspaceId),
       eq(repositoryConnections.kind, "context"),
@@ -117,7 +134,33 @@ export async function createApp(options: AppOptions) {
       sourceStatus: connection.status,
       sourceErrorCode: connection.errorCode,
       artifacts: parseContextSnapshot(snapshot.files, access.capabilities as Capability[]).artifacts,
+      files: snapshot.files,
+      connection,
+      capabilities: access.capabilities as Capability[],
     };
+  }
+
+  async function contextSnapshot(userId: string, workspaceId: string) {
+    return contextSource(userId, workspaceId, "workspace.view");
+  }
+
+  async function loadDraft(userId: string, workspaceId: string, draftId: string, executor: SqlExecutor = db) {
+    if (!idSchema.safeParse(draftId).success) throw new HttpError(400, "invalid_draft_id", "Draft ID is invalid");
+    const [draft] = await executor.select().from(contextDrafts).where(and(eq(contextDrafts.id, draftId), eq(contextDrafts.workspaceId, workspaceId))).limit(1);
+    if (!draft) throw new HttpError(404, "draft_not_found", "Context draft was not found");
+    await authorizeWorkspace(executor, userId, workspaceId, draftAction(draft.path));
+    return draft;
+  }
+
+  async function prepareDraft(userId: string, workspaceId: string, draft: typeof contextDrafts.$inferSelect) {
+    const source = await contextSource(userId, workspaceId, draftAction(draft.path));
+    if (source.revision !== draft.baseRevision) throw new HttpError(409, "stale_base", "The context repository changed after this draft was created");
+    if (!options.repositoryDraftPreviewer) throw new HttpError(503, "repository_previewer_unavailable", "Draft preview is temporarily unavailable");
+    const errors = validateContextDraft(source.files, draft.path, draft.renderedMarkdown, source.capabilities)
+      .map(({ path, ...item }) => ({ ...item, field: item.field ? `${path}:${item.field}` : path }));
+    const { diff } = await options.repositoryDraftPreviewer({ path: draft.path, baseContent: draft.baseContent, content: draft.renderedMarkdown });
+    const contentHash = createHash("sha256").update(draft.renderedMarkdown).digest("hex");
+    return contextDraftPreviewSchema.parse({ contentHash, markdown: draft.renderedMarkdown, diff, errors });
   }
 
   app.get("/health/live", async () => ({ status: "ok", service: "api" }));
@@ -294,7 +337,8 @@ export async function createApp(options: AppOptions) {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId } = request.params as { workspaceId: string };
-    return artifactCollectionSchema.parse(await contextSnapshot(user.id, workspaceId));
+    const snapshot = await contextSnapshot(user.id, workspaceId);
+    return artifactCollectionSchema.parse({ revision: snapshot.revision, sourceStatus: snapshot.sourceStatus, sourceErrorCode: snapshot.sourceErrorCode, artifacts: snapshot.artifacts });
   });
 
   app.get("/api/workspaces/:workspaceId/artifact", async (request, reply) => {
@@ -307,6 +351,89 @@ export async function createApp(options: AppOptions) {
     const artifact = snapshot.artifacts.find((candidate) => candidate.path === path);
     if (!artifact) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the pinned revision");
     return artifactDetailSchema.parse({ revision: snapshot.revision, sourceStatus: snapshot.sourceStatus, sourceErrorCode: snapshot.sourceErrorCode, artifact });
+  });
+
+  app.post("/api/workspaces/:workspaceId/drafts", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    const input = createContextDraftSchema.parse(request.body);
+    const source = await contextSource(user.id, workspaceId, draftAction(input.path));
+    const baseFile = source.files.find((file) => file.path === input.path);
+    if (baseFile && input.artifact) throw new HttpError(409, "artifact_exists", "An artifact already exists at this path");
+    const parsed = source.artifacts.find((artifact) => artifact.path === input.path);
+    if (baseFile && (!parsed || !parsed.id || !parsed.type || !parsed.title || !parsed.status)) throw new HttpError(409, "artifact_invalid", "The existing artifact must have valid canonical fields before it can be edited in the form");
+    if (!baseFile && !input.artifact) throw new HttpError(400, "artifact_required", "Canonical artifact fields are required for a new draft");
+    const artifact: DraftArtifactInput = input.artifact ?? draftArtifactInputSchema.parse({ id: parsed!.id, type: parsed!.type, title: parsed!.title, status: parsed!.status, owners: parsed!.owners, capabilities: parsed!.capabilities, relationships: parsed!.relationships.map(({ type, target }) => ({ type, target })), markdown: parsed!.markdown });
+    const renderedMarkdown = renderContextArtifact(baseFile?.content ?? "", artifact);
+    const [draft] = await db.transaction(async (tx) => {
+      const rows = await tx.insert(contextDrafts).values({ workspaceId, connectionId: source.connection.id, createdByUserId: user.id, path: input.path, baseRevision: source.revision, baseContent: baseFile?.content ?? null, artifact, renderedMarkdown }).returning();
+      const created = rows[0];
+      if (!created) throw new Error("Draft was not created");
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { path: input.path, baseRevision: source.revision } });
+      return rows;
+    });
+    return reply.code(201).send(publicDraft(draft!));
+  });
+
+  app.get("/api/workspaces/:workspaceId/drafts/:draftId", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
+    return publicDraft(await loadDraft(user.id, workspaceId, draftId));
+  });
+
+  app.patch("/api/workspaces/:workspaceId/drafts/:draftId", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
+    const artifact = updateContextDraftSchema.parse(request.body);
+    const current = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
+      const draft = await loadDraft(user.id, workspaceId, draftId, tx);
+      if (draft.status !== "draft") throw new HttpError(409, "draft_not_editable", "Only unpublished drafts can be edited");
+      const renderedMarkdown = renderContextArtifact(draft.baseContent ?? "", artifact);
+      const [updated] = await tx.update(contextDrafts).set({ artifact, renderedMarkdown, updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id)).returning();
+      return updated!;
+    });
+    return publicDraft(current);
+  });
+
+  app.post("/api/workspaces/:workspaceId/drafts/:draftId/preview", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
+    const draft = await loadDraft(user.id, workspaceId, draftId);
+    return prepareDraft(user.id, workspaceId, draft);
+  });
+
+  app.post("/api/workspaces/:workspaceId/drafts/:draftId/publish", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
+    const input = publishContextDraftSchema.parse(request.body);
+    const draft = await loadDraft(user.id, workspaceId, draftId);
+    if (draft.status === "publishing" || draft.status === "published") return reply.code(202).send(publicDraft(draft));
+    if (draft.status === "stale") throw new HttpError(409, "stale_base", "The context repository changed after this draft was created");
+    if (createHash("sha256").update(draft.renderedMarkdown).digest("hex") !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed after this preview; review the latest preview");
+    const preview = await prepareDraft(user.id, workspaceId, draft);
+    if (preview.errors.length > 0) throw new HttpError(422, "validation_failed", "Resolve all context validation errors before publication");
+    if (!preview.diff) throw new HttpError(422, "no_changes", "Change the artifact before publication");
+    const operationId = crypto.randomUUID();
+    const requestedAt = new Date();
+    const action = draftAction(draft.path) as "product.use" | "design.use" | "delivery.use";
+    const updated = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draft.id}`}))`);
+      await authorizeWorkspace(tx, user.id, workspaceId, action);
+      const [current] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, draft.id)).limit(1);
+      if (!current || current.status !== "draft" || createHash("sha256").update(current.renderedMarkdown).digest("hex") !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed while publication was being prepared; review the latest preview");
+      const [publishing] = await tx.update(contextDrafts).set({ status: "publishing", publicationOperationId: operationId, publishRequestedAt: requestedAt, updatedAt: requestedAt }).where(eq(contextDrafts.id, draft.id)).returning();
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "context-draft-publish", payload: { workspaceId, draftId: draft.id, operationId, requestedByUserId: user.id, action } });
+      await tx.insert(sessionEvents).values({ workspaceId, type: "context_draft.publication_requested", payload: { draftId: draft.id, operationId, path: draft.path } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.publication_requested", targetType: "context_draft", targetId: draft.id, requestId: request.id, outcome: "succeeded", metadata: { operationId, path: draft.path, baseRevision: draft.baseRevision } });
+      return publishing!;
+    });
+    return reply.code(202).send(publicDraft(updated));
   });
 
   app.put("/api/workspaces/:workspaceId/repositories/:kind", async (request, reply) => {

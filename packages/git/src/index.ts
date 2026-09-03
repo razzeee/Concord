@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { runnerResolveResponseSchema, runnerSnapshotResponseSchema, type RepositoryCredential, type RepositorySnapshotFile } from "@concord/contracts";
+import { runnerDraftPreviewResponseSchema, runnerDraftPublicationResponseSchema, runnerResolveResponseSchema, runnerSnapshotResponseSchema, type RepositoryCredential, type RepositorySnapshotFile, type RunnerDraftPublication } from "@concord/contracts";
 
 function encryptionKey(encoded: string) {
   const key = Buffer.from(encoded, "base64");
@@ -24,6 +24,12 @@ export function decryptRepositoryCredential(value: string, encodedKey: string): 
 
 export type RepositoryResolver = (input: { url: string; ref: string; credential?: RepositoryCredential }) => Promise<{ revision: string; sourceTimestamp: string }>;
 export type RepositorySnapshotReader = (input: { url: string; revision: string; credential?: RepositoryCredential }) => Promise<{ revision: string; files: RepositorySnapshotFile[] }>;
+export type RepositoryDraftPreviewer = (input: { path: string; baseContent: string | null; content: string }) => Promise<{ diff: string }>;
+export type RepositoryDraftPublisher = (input: RunnerDraftPublication) => Promise<{ branch: string; revision: string; path: string; content: string }>;
+
+export class RepositoryPublicationError extends Error {
+  constructor(public code: string) { super(code); }
+}
 
 export function createRunnerRepositoryResolver(runnerUrl: string, token: string): RepositoryResolver {
   return async (input) => {
@@ -34,6 +40,25 @@ export function createRunnerRepositoryResolver(runnerUrl: string, token: string)
     });
     if (!response.ok) throw new Error("repository_unavailable");
     return runnerResolveResponseSchema.parse(await response.json());
+  };
+}
+
+export function createRunnerRepositoryDraftPreviewer(runnerUrl: string, token: string): RepositoryDraftPreviewer {
+  return async (input) => {
+    const response = await fetch(new URL("/repositories/draft-preview", runnerUrl), { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(input) });
+    if (!response.ok) throw new Error("repository_preview_unavailable");
+    return runnerDraftPreviewResponseSchema.parse(await response.json());
+  };
+}
+
+export function createRunnerRepositoryDraftPublisher(runnerUrl: string, token: string): RepositoryDraftPublisher {
+  return async (input) => {
+    const response = await fetch(new URL("/repositories/publish-draft", runnerUrl), { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(input) });
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { error?: { code?: string } } | null;
+      throw new RepositoryPublicationError(body?.error?.code ?? "repository_publication_unavailable");
+    }
+    return runnerDraftPublicationResponseSchema.parse(await response.json());
   };
 }
 

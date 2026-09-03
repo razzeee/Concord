@@ -170,6 +170,9 @@ importers:
       '@concord/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@concord/context':
+        specifier: workspace:*
+        version: link:../../packages/context
       '@concord/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -274,6 +277,9 @@ importers:
 
   packages/database:
     dependencies:
+      '@concord/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       drizzle-orm:
         specifier: ^0.44.5
         version: 0.44.7(@types/pg@8.23.1)(pg@8.23.0)

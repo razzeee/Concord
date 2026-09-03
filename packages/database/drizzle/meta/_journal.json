@@ -43,6 +43,13 @@
       "when": 1788390792148,
       "tag": "0005_clever_nova",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1788419269685,
+      "tag": "0006_tan_franklin_storm",
+      "breakpoints": true
     }
   ]
 }

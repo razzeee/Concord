@@ -4,6 +4,7 @@ import { bootstrapAdministrator } from "@concord/auth";
 import {
   auditEvents,
   createDatabase,
+  contextDrafts,
   jobOutbox,
   migrateDatabase,
   repositoryConnections,
@@ -33,13 +34,14 @@ integration("walking-skeleton API", () => {
       cookieSecure: false,
       repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
       repositorySnapshotReader: async (input) => ({ revision: input.revision, files: repositoryFiles }),
+      repositoryDraftPreviewer: async () => ({ diff: "exact preview" }),
       logger: false,
     });
   });
 
   beforeEach(async () => {
     repositoryFiles = [];
-    await database.db.execute(sql`truncate table repository_revisions, repository_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table context_drafts, repository_revisions, repository_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
   });
 
   afterAll(async () => {
@@ -310,5 +312,44 @@ integration("walking-skeleton API", () => {
 
     const outsiderCookie = await signIn("outsider@example.com");
     expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: outsiderCookie } })).statusCode).toBe(404);
+  });
+
+  test("contributors edit lossless drafts, preview full-snapshot validation, and queue valid publication", async () => {
+    const cookie = await signIn();
+    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Drafts", slug: "drafts", capabilities: ["core", "product"] } });
+    const workspaceId = created.json<{ id: string }>().id;
+    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    repositoryFiles = [
+      { path: "context/product/requirements/checkout.md", content: "---\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\nCheckout requirement.\n" },
+      { path: "context/product/features/payments.md", content: "---\n# retained comment\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners: [product@example.com]\ncapabilities: [product]\ncustom: retained\n---\nOriginal body.\n" },
+      { path: "context/product/features/legacy.md", content: "This unrelated legacy artifact is not canonical yet.\n" },
+    ];
+
+    const newDraft = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path: "context/product/features/refunds.md", artifact: { id: "feature-refunds", type: "feature", title: "Refunds", status: "proposed", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Refund policy.\n" } } });
+    expect(newDraft.statusCode, newDraft.body).toBe(201);
+    expect(newDraft.json()).toMatchObject({ baseRevision: pinnedRevision, status: "draft", artifact: { id: "feature-refunds" }, markdown: expect.stringContaining("Refund policy.") });
+
+    const started = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts`, headers: { cookie, origin }, payload: { path: "context/product/features/payments.md" } });
+    expect(started.statusCode, started.body).toBe(201);
+    const draftId = started.json<{ id: string }>().id;
+    const edited = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draftId}`, headers: { cookie, origin }, payload: { id: "feature-payments", type: "feature", title: "Payment methods", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [{ type: "implements", target: "missing-requirement" }], markdown: "Edited body.\n" } });
+    expect(edited.statusCode, edited.body).toBe(200);
+    expect(edited.json<{ markdown: string }>().markdown).toContain("# retained comment");
+    expect(edited.json<{ markdown: string }>().markdown).toContain("custom: retained");
+
+    const invalidPreview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, headers: { cookie, origin } });
+    expect(invalidPreview.statusCode, invalidPreview.body).toBe(200);
+    expect(invalidPreview.json()).toMatchObject({ markdown: expect.stringContaining("Edited body."), diff: expect.stringContaining("exact preview"), errors: [expect.objectContaining({ code: "unresolved_relationship" })] });
+    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, headers: { cookie, origin }, payload: { contentHash: invalidPreview.json<{ contentHash: string }>().contentHash } })).statusCode).toBe(422);
+
+    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draftId}`, headers: { cookie, origin }, payload: { id: "feature-payments", type: "feature", title: "Payment methods", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [{ type: "implements", target: "requirement-checkout" }], markdown: "Edited body.\n" } });
+    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, headers: { cookie, origin }, payload: { contentHash: invalidPreview.json<{ contentHash: string }>().contentHash } })).statusCode).toBe(409);
+    const validPreview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, headers: { cookie, origin } });
+    const publication = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, headers: { cookie, origin }, payload: { contentHash: validPreview.json<{ contentHash: string }>().contentHash } });
+    expect(publication.statusCode, publication.body).toBe(202);
+    expect(publication.json()).toMatchObject({ id: draftId, baseRevision: pinnedRevision, status: "publishing", publicationOperationId: expect.any(String) });
+    const [outbox] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-draft-publish"));
+    expect(outbox).toBeDefined();
+    expect(outbox!.payload).toMatchObject({ workspaceId, draftId, operationId: outbox!.id, action: "product.use" });
   });
 });

@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { auditEvents, createDatabase, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
-import { encryptRepositoryCredential, type RepositoryResolver } from "@concord/git";
-import { dispatchOutbox, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
+import { auditEvents, contextDrafts, createDatabase, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { encryptRepositoryCredential, RepositoryPublicationError, type RepositoryDraftPublisher, type RepositoryResolver } from "@concord/git";
+import { dispatchOutbox, processContextDraftPublication, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -20,7 +20,7 @@ integration("workspace worker durability", () => {
     } catch (error) {
       if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
     }
-    await database.db.execute(sql`truncate table repository_revisions, repository_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table context_drafts, repository_revisions, repository_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
     const [user] = await database.db.insert(users).values({ email: "worker@example.com", name: "Worker", passwordHash: "unused" }).returning();
     const [workspace] = await database.db.insert(workspaces).values({ name: "Worker", slug: "worker", capabilities: ["core"] }).returning();
     await database.db.insert(workspaceMemberships).values({ workspaceId: workspace!.id, userId: user!.id, role: "owner" });
@@ -170,5 +170,52 @@ integration("workspace worker durability", () => {
       status: "current",
       errorCode: "repository_unavailable",
     }]);
+  });
+
+  test("draft publication records one runner commit, read-back, revision, event, and audit after retry", async () => {
+    await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
+    const baseRevision = "d".repeat(40);
+    const publishedRevision = "e".repeat(40);
+    const path = "context/product/features/payments.md";
+    const content = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nPublished.\n";
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: baseRevision }).returning();
+    const operationId = crypto.randomUUID();
+    const [draft] = await database.db.insert(contextDrafts).values({ workspaceId, connectionId: connection!.id, createdByUserId: userId, path, baseRevision, baseContent: content.replace("Published.", "Base."), artifact: { id: "feature-payments", type: "feature", title: "Payments", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Published.\n" }, renderedMarkdown: content, status: "publishing", publicationOperationId: operationId, publishRequestedAt: new Date("2026-09-03T09:00:00.000Z") }).returning();
+    const data = { workspaceId, draftId: draft!.id, operationId, requestedByUserId: userId, action: "product.use" as const };
+    const publisher = vi.fn<RepositoryDraftPublisher>(async (input) => ({ branch: `concord/drafts/${input.draftId}`, revision: publishedRevision, path, content }));
+    const reader = vi.fn(async () => ({ revision: baseRevision, files: [
+      { path, content: draft!.baseContent! },
+      { path: "context/product/features/legacy.md", content: "This unrelated legacy artifact is not canonical yet.\n" },
+    ] }));
+
+    await processContextDraftPublication(database.db, data, "first-job", reader, publisher, encryptionKey);
+    await processContextDraftPublication(database.db, data, "retry-job", reader, publisher, encryptionKey);
+
+    expect(publisher).toHaveBeenCalledOnce();
+    expect(publisher.mock.calls[0]?.[0]).toMatchObject({ revision: baseRevision, authoredAt: "2026-09-03T09:00:00.000Z", content });
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "published", branch: `concord/drafts/${draft!.id}`, publishedRevision, publishedMarkdown: content }]);
+    expect(await database.db.select().from(repositoryRevisions)).toMatchObject([{ operationId, revision: publishedRevision, ref: `concord/drafts/${draft!.id}` }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-draft-publish:${operationId}`))).toHaveLength(1);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "context_draft.published"))).toMatchObject([{ metadata: expect.objectContaining({ revision: publishedRevision }) }]);
+  });
+
+  test("draft publication records a stale base without calling Git again", async () => {
+    await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
+    const baseRevision = "d".repeat(40);
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: baseRevision }).returning();
+    const operationId = crypto.randomUUID();
+    const path = "context/product/features/payments.md";
+    const content = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nPublished.\n";
+    const baseContent = content.replace("Published.", "Base.");
+    const [draft] = await database.db.insert(contextDrafts).values({ workspaceId, connectionId: connection!.id, createdByUserId: userId, path, baseRevision, baseContent, artifact: { id: "feature-payments", type: "feature", title: "Payments", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Published.\n" }, renderedMarkdown: content, status: "publishing", publicationOperationId: operationId, publishRequestedAt: new Date() }).returning();
+    const publisher = vi.fn<RepositoryDraftPublisher>(async () => { throw new RepositoryPublicationError("stale_base"); });
+    const data = { workspaceId, draftId: draft!.id, operationId, requestedByUserId: userId, action: "product.use" as const };
+
+    await processContextDraftPublication(database.db, data, "stale-job", async () => ({ revision: baseRevision, files: [{ path, content: baseContent }] }), publisher, encryptionKey);
+    await processContextDraftPublication(database.db, data, "retry-job", async () => ({ revision: baseRevision, files: [{ path, content: baseContent }] }), publisher, encryptionKey);
+
+    expect(publisher).toHaveBeenCalledOnce();
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "stale", publishedRevision: null }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-draft-publish:${operationId}`))).toMatchObject([{ type: "context_draft.stale" }]);
   });
 });

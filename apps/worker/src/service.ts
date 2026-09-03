@@ -3,9 +3,10 @@ import { PgBoss } from "pg-boss";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { loadWorkspaceAccess } from "@concord/auth";
-import { repositorySynchronizationJobSchema, workspaceJobSchema, type RepositorySynchronizationJob, type WorkspaceJob } from "@concord/contracts";
-import { createDatabase, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents } from "@concord/database";
-import { decryptRepositoryCredential, type RepositoryResolver } from "@concord/git";
+import { contextDraftPublicationJobSchema, repositorySynchronizationJobSchema, workspaceJobSchema, type Capability, type ContextDraftPublicationJob, type RepositorySynchronizationJob, type WorkspaceJob } from "@concord/contracts";
+import { validateContextDraft } from "@concord/context";
+import { contextDrafts, createDatabase, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents, users } from "@concord/database";
+import { decryptRepositoryCredential, RepositoryPublicationError, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -112,6 +113,74 @@ export async function processRepositorySynchronization(db: Database, input: Repo
   });
 }
 
+export async function processContextDraftPublication(db: Database, input: ContextDraftPublicationJob, jobId: string, reader: RepositorySnapshotReader, publisher: RepositoryDraftPublisher, encryptionKey: string) {
+  const data = contextDraftPublicationJobSchema.parse(input);
+  const operationKey = `context-draft-publish:${data.operationId}`;
+  const draftLock = `draft:${data.draftId}`;
+  const prepared = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
+    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    if (completed) return null;
+    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
+    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
+    const [draft] = await tx.select().from(contextDrafts).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.workspaceId, data.workspaceId))).limit(1);
+    const [connection] = draft ? await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, draft.connectionId)).limit(1) : [];
+    const [author] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, data.requestedByUserId)).limit(1);
+    const valid = decision.outcome === "allow" && draft?.status === "publishing" && draft.publicationOperationId === data.operationId && connection?.currentRevision === draft.baseRevision && connection.url && connection.ref && draft.publishRequestedAt && author;
+    if (valid) return { draft, connection, author, capabilities: access!.capabilities as Capability[] };
+    const reason = decision.outcome !== "allow" ? decision.reason : connection?.currentRevision !== draft?.baseRevision ? "stale_base" : "superseded";
+    if (draft?.publicationOperationId === data.operationId) await tx.update(contextDrafts).set({ status: reason === "stale_base" ? "stale" : "draft", updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id));
+    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: reason === "stale_base" ? "context_draft.stale" : "context_draft.publication_denied", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason } });
+    return null;
+  });
+  if (!prepared) return;
+
+  const credential = prepared.connection.credentialEncrypted ? decryptRepositoryCredential(prepared.connection.credentialEncrypted, encryptionKey) : undefined;
+  const snapshot = await reader({ url: prepared.connection.url!, revision: prepared.draft.baseRevision, credential });
+  if (snapshot.revision !== prepared.draft.baseRevision) throw new Error("revision_mismatch");
+  const errors = validateContextDraft(snapshot.files, prepared.draft.path, prepared.draft.renderedMarkdown, prepared.capabilities);
+  const noChanges = prepared.draft.baseContent === prepared.draft.renderedMarkdown;
+  if (errors.length > 0 || noChanges) {
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
+      const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+      if (completed) return;
+      await tx.update(contextDrafts).set({ status: "draft", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
+      const errorCode = noChanges ? "no_changes" : "validation_failed";
+      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.validation_failed", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, errorCode, errors } });
+      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.publication_failed", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "failed", metadata: { operationId: data.operationId, errorCode } });
+    });
+    return;
+  }
+
+  let result: Awaited<ReturnType<RepositoryDraftPublisher>>;
+  try {
+    result = await publisher({ url: prepared.connection.url!, ref: prepared.connection.ref!, revision: prepared.draft.baseRevision, credential, draftId: prepared.draft.id, operationId: data.operationId, path: prepared.draft.path, content: prepared.draft.renderedMarkdown, authoredAt: prepared.draft.publishRequestedAt!.toISOString(), authorName: prepared.author.name, authorEmail: prepared.author.email });
+  } catch (error) {
+    if (!(error instanceof RepositoryPublicationError && error.code === "stale_base")) throw error;
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
+      const inserted = await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.stale", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason: "stale_base" } }).onConflictDoNothing({ target: sessionEvents.operationKey }).returning({ id: sessionEvents.id });
+      if (inserted.length === 0) return;
+      await tx.update(contextDrafts).set({ status: "stale", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
+      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.publication_failed", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "failed", metadata: { operationId: data.operationId, errorCode: "stale_base" } });
+    });
+    return;
+  }
+  if (result.path !== prepared.draft.path || result.content !== prepared.draft.renderedMarkdown) throw new Error("published_readback_mismatch");
+
+  await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
+    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+    if (completed) return;
+    await tx.insert(repositoryRevisions).values({ connectionId: prepared.connection.id, operationId: data.operationId, revision: result.revision, url: prepared.connection.url!, ref: result.branch, sourceTimestamp: prepared.draft.publishRequestedAt!, synchronizedAt: new Date() }).onConflictDoNothing({ target: repositoryRevisions.operationId });
+    await tx.update(contextDrafts).set({ status: "published", branch: result.branch, publishedRevision: result.revision, publishedMarkdown: result.content, updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
+    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.published", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, branch: result.branch, revision: result.revision, path: result.path } });
+    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.published", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, branch: result.branch, revision: result.revision, path: result.path } });
+  });
+}
+
 export async function dispatchOutbox(db: Database, sender: JobSender) {
   const pending = await db.select().from(jobOutbox).where(isNull(jobOutbox.dispatchedAt)).orderBy(asc(jobOutbox.createdAt)).limit(20);
   for (const item of pending) {
@@ -134,12 +203,13 @@ async function createHealthServer(port: number, checkReady: () => Promise<void>)
   return app;
 }
 
-export async function startWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; encryptionKey: string }) {
+export async function startWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; encryptionKey: string }) {
   const boss = new PgBoss(databaseUrl);
   const { db, pool } = createDatabase(databaseUrl);
   await boss.start();
   await boss.createQueue("workspace-created");
   await boss.createQueue("repository-synchronize");
+  await boss.createQueue("context-draft-publish");
   await boss.work<WorkspaceJob>("workspace-created", async (jobs) => {
     const job = jobs[0];
     if (job) await processWorkspaceCreated(db, job.data, job.id);
@@ -149,6 +219,13 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
     if (job) {
       if (!repositoryOptions) throw new Error("Repository worker configuration is required");
       await processRepositorySynchronization(db, job.data, job.id, repositoryOptions.resolver, repositoryOptions.encryptionKey);
+    }
+  });
+  await boss.work<ContextDraftPublicationJob>("context-draft-publish", async (jobs) => {
+    const job = jobs[0];
+    if (job) {
+      if (!repositoryOptions?.snapshotReader || !repositoryOptions.draftPublisher) throw new Error("Draft publication worker configuration is required");
+      await processContextDraftPublication(db, job.data, job.id, repositoryOptions.snapshotReader, repositoryOptions.draftPublisher, repositoryOptions.encryptionKey);
     }
   });
   await dispatchOutbox(db, boss);

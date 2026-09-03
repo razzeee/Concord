@@ -1,5 +1,5 @@
 import { startWorker } from "./service.js";
-import { createRunnerRepositoryResolver } from "@concord/git";
+import { createRunnerRepositoryDraftPublisher, createRunnerRepositoryResolver, createRunnerRepositorySnapshotReader } from "@concord/git";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
@@ -9,6 +9,8 @@ const repositoryEncryptionKey = process.env.REPOSITORY_ENCRYPTION_KEY;
 if (!runnerUrl || !runnerToken || !repositoryEncryptionKey) throw new Error("RUNNER_URL, RUNNER_TOKEN, and REPOSITORY_ENCRYPTION_KEY are required");
 const stopWorker = await startWorker(databaseUrl, Number(process.env.WORKER_PORT ?? 4101), {
   resolver: createRunnerRepositoryResolver(runnerUrl, runnerToken),
+  snapshotReader: createRunnerRepositorySnapshotReader(runnerUrl, runnerToken),
+  draftPublisher: createRunnerRepositoryDraftPublisher(runnerUrl, runnerToken),
   encryptionKey: repositoryEncryptionKey,
 });
 

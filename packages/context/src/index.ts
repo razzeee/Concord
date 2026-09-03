@@ -1,7 +1,7 @@
 import { posix } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { parseDocument } from "yaml";
-import { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, type ArtifactLink, type ArtifactRelationship, type ArtifactRelationshipType, type ArtifactStatus, type ArtifactType, type ArtifactValidationError, type Capability, type ContextArtifact } from "@concord/contracts";
+import { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, type ArtifactLink, type ArtifactRelationship, type ArtifactRelationshipType, type ArtifactStatus, type ArtifactType, type ArtifactValidationError, type Capability, type ContextArtifact, type DraftArtifactInput } from "@concord/contracts";
 
 export { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema } from "@concord/contracts";
 export type { ArtifactRelationshipType, ArtifactStatus, ArtifactType, ContextArtifact } from "@concord/contracts";
@@ -61,6 +61,26 @@ function frontMatter(content: string, errors: ArtifactValidationError[]) {
     return { properties: {} as Record<string, unknown>, markdown };
   }
   return { properties: value as Record<string, unknown>, markdown };
+}
+
+export function renderContextArtifact(baseContent: string, input: DraftArtifactInput) {
+  const opening = /^---\r?\n/.exec(baseContent);
+  const remainder = opening ? baseContent.slice(opening[0].length) : "";
+  const closing = opening ? /\r?\n---(?:\r?\n|$)/.exec(remainder) : null;
+  const source = closing ? remainder.slice(0, closing.index) : "";
+  const document = parseDocument(source);
+  const value = document.toJS();
+  if (document.errors.length > 0 || (value !== null && (typeof value !== "object" || Array.isArray(value)))) {
+    throw new Error("Base artifact front matter is invalid");
+  }
+  document.set("id", input.id);
+  document.set("type", input.type);
+  document.set("title", input.title);
+  document.set("status", input.status);
+  document.set("owners", input.owners);
+  document.set("capabilities", input.capabilities);
+  document.set("relationships", input.relationships);
+  return `---\n${document.toString()}---\n${input.markdown}`;
 }
 
 function strings(value: unknown) {
@@ -228,4 +248,14 @@ export function parseContextSnapshot(files: readonly { path: string; content: st
     artifact.authoritative = artifact.errors.length === 0;
   }
   return { artifacts };
+}
+
+export function validateContextDraft(files: readonly { path: string; content: string }[], path: string, content: string, capabilities: readonly Capability[]) {
+  const baseline = parseContextSnapshot(files, capabilities);
+  const proposed = parseContextSnapshot(files.filter((file) => file.path !== path).concat({ path, content }), capabilities);
+  const baselineErrors = new Set(baseline.artifacts.flatMap((artifact) => artifact.errors.map((item) => JSON.stringify([artifact.path, item.code, item.field, item.message]))));
+  return proposed.artifacts.flatMap((artifact) => artifact.errors.flatMap((item) => {
+    const existed = baselineErrors.has(JSON.stringify([artifact.path, item.code, item.field, item.message]));
+    return artifact.path === path || !existed ? [{ ...item, path: artifact.path }] : [];
+  }));
 }

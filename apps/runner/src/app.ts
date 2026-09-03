@@ -1,10 +1,11 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
-import { chmod, mkdir, readdir } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { chmod, lstat, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import Fastify from "fastify";
-import { runnerCheckoutSchema, runnerRepositorySchema, runnerSnapshotSchema, type RepositoryCredential } from "@concord/contracts";
+import { runnerCheckoutSchema, runnerDraftPreviewSchema, runnerDraftPublicationSchema, runnerRepositorySchema, runnerSnapshotSchema, type RepositoryCredential, type RunnerDraftPublication } from "@concord/contracts";
 
 const exec = promisify(execFile);
 const repositoryLocks = new Map<string, Promise<void>>();
@@ -17,8 +18,124 @@ export type RunnerAppOptions = {
 };
 
 class RepositoryError extends Error {
-  constructor(public code: "repository_unavailable" | "revision_not_found" | "snapshot_too_large" | "invalid_snapshot") {
+  constructor(public code: "repository_unavailable" | "revision_not_found" | "snapshot_too_large" | "invalid_snapshot" | "stale_base" | "publication_conflict") {
     super(code);
+  }
+}
+
+async function diffDraft(path: string, baseContent: string | null, content: string) {
+  const directory = await mkdtemp(join(tmpdir(), "concord-draft-preview-"));
+  try {
+    await git(["init", "--initial-branch=preview", directory]);
+    await git(["config", "user.email", "preview@concord.invalid"], { cwd: directory });
+    await git(["config", "user.name", "Concord Preview"], { cwd: directory });
+    const target = join(directory, path);
+    await mkdir(dirname(target), { recursive: true });
+    if (baseContent !== null) {
+      await writeFile(target, baseContent);
+      await git(["add", path], { cwd: directory });
+      await git(["commit", "-m", "base"], { cwd: directory });
+    } else {
+      await git(["commit", "--allow-empty", "-m", "base"], { cwd: directory });
+    }
+    await writeFile(target, content);
+    if (baseContent === null) await git(["add", "--intent-to-add", path], { cwd: directory });
+    try {
+      return (await git(["diff", "--no-ext-diff", "--", path], { cwd: directory })).stdout;
+    } catch (error) {
+      const output = error as { stdout?: string };
+      if (typeof output.stdout === "string") return output.stdout;
+      throw error;
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+async function writeRepositoryFile(root: string, path: string, content: string) {
+  const parts = path.split("/");
+  let parent = root;
+  for (const part of parts.slice(0, -1)) {
+    parent = join(parent, part);
+    try {
+      const entry = await lstat(parent);
+      if (!entry.isDirectory() || entry.isSymbolicLink()) throw new RepositoryError("invalid_snapshot");
+    } catch (error) {
+      if (error instanceof RepositoryError) throw error;
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      await mkdir(parent);
+    }
+  }
+  const target = join(root, path);
+  try {
+    const entry = await lstat(target);
+    if (!entry.isFile() || entry.isSymbolicLink()) throw new RepositoryError("invalid_snapshot");
+  } catch (error) {
+    if (error instanceof RepositoryError) throw error;
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  await writeFile(target, content);
+}
+
+async function publishedBranch(mirror: string, input: RunnerDraftPublication, branch: string) {
+  try {
+    await git(["--git-dir", mirror, "fetch", "--force", input.url, `refs/heads/${branch}`], { credential: input.credential });
+  } catch {
+    return null;
+  }
+  const { stdout } = await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"]);
+  const revision = stdout.trim();
+  const { stdout: parent } = await git(["--git-dir", mirror, "rev-parse", `${revision}^`]);
+  const { stdout: message } = await git(["--git-dir", mirror, "show", "-s", "--format=%B", revision]);
+  let content: string;
+  try {
+    content = (await git(["--git-dir", mirror, "show", `${revision}:${input.path}`])).stdout;
+  } catch {
+    throw new RepositoryError("publication_conflict");
+  }
+  if (parent.trim() !== input.revision || content !== input.content || !message.includes(`Concord-Operation: ${input.operationId}`)) throw new RepositoryError("publication_conflict");
+  return { branch, revision, path: input.path, content };
+}
+
+async function publishDraft(root: string, input: RunnerDraftPublication) {
+  const mirror = await ensureMirror(root, input.url);
+  const branch = `concord/drafts/${input.draftId}`;
+  const existing = await publishedBranch(mirror, input, branch);
+  if (existing) return existing;
+  let current: string;
+  try {
+    await git(["--git-dir", mirror, "fetch", "--force", input.url, input.ref], { credential: input.credential });
+    current = (await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"])).stdout.trim();
+  } catch {
+    throw new RepositoryError("repository_unavailable");
+  }
+  if (current !== input.revision) throw new RepositoryError("stale_base");
+
+  const directory = await mkdtemp(join(tmpdir(), "concord-draft-publication-"));
+  try {
+    await git(["init", "--initial-branch", branch, directory]);
+    await git(["fetch", mirror, input.revision], { cwd: directory });
+    await git(["checkout", "-B", branch, input.revision], { cwd: directory });
+    await git(["config", "user.name", input.authorName], { cwd: directory });
+    await git(["config", "user.email", input.authorEmail], { cwd: directory });
+    await writeRepositoryFile(directory, input.path, input.content);
+    await git(["add", input.path], { cwd: directory });
+    const environment = { ...gitEnvironment(input.credential), GIT_AUTHOR_DATE: input.authoredAt, GIT_COMMITTER_DATE: input.authoredAt };
+    await exec("git", ["commit", "-m", `Publish context draft ${input.draftId}`, "-m", `Concord-Operation: ${input.operationId}`], { cwd: directory, env: environment, maxBuffer: 1024 * 1024 });
+    const revision = (await git(["rev-parse", "HEAD"], { cwd: directory })).stdout.trim();
+    try {
+      await git(["push", input.url, `${revision}:refs/heads/${branch}`], { cwd: directory, credential: input.credential });
+    } catch {
+      const raced = await publishedBranch(mirror, input, branch);
+      if (raced) return raced;
+      throw new RepositoryError("publication_conflict");
+    }
+    await git(["--git-dir", mirror, "fetch", "--force", input.url, `refs/heads/${branch}`], { credential: input.credential });
+    const result = await publishedBranch(mirror, input, branch);
+    if (!result || result.revision !== revision) throw new RepositoryError("publication_conflict");
+    return result;
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 }
 
@@ -180,7 +297,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
   app.setErrorHandler((error, request, reply) => {
     const errorName = error instanceof Error ? error.name : "UnknownError";
     const code = error instanceof RepositoryError ? error.code : errorName === "ZodError" ? "invalid_request" : "internal_error";
-    const status = error instanceof RepositoryError ? 422 : errorName === "ZodError" ? 400 : 500;
+    const status = error instanceof RepositoryError ? error.code === "stale_base" || error.code === "publication_conflict" ? 409 : 422 : errorName === "ZodError" ? 400 : 500;
     reply.code(status).send({ error: { code, message: code === "revision_not_found" ? "The recorded revision is unavailable" : code === "repository_unavailable" ? "Repository access could not be verified" : "The request could not be completed", requestId: request.id } });
   });
   app.get("/health", async () => ({ status: "ok", service: "runner" }));
@@ -199,6 +316,15 @@ export async function createRunnerApp(options: RunnerAppOptions) {
     const input = runnerSnapshotSchema.parse(request.body);
     validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
     return withRepositoryLock(input.url, () => readContextSnapshot(options.checkoutRoot, input.url, input.revision, input.credential));
+  });
+  app.post("/repositories/draft-preview", async (request) => {
+    const input = runnerDraftPreviewSchema.parse(request.body);
+    return { diff: await diffDraft(input.path, input.baseContent, input.content) };
+  });
+  app.post("/repositories/publish-draft", async (request, reply) => {
+    const input = runnerDraftPublicationSchema.parse(request.body);
+    validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
+    return reply.code(201).send(await withRepositoryLock(input.url, () => publishDraft(options.checkoutRoot, input)));
   });
   return app;
 }

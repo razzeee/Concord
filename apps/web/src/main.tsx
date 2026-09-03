@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
-import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, CreateWorkspace, Event, RepositoryConnection, RepositoryKind, SaveRepositoryConnection, Session, Workspace, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, RepositoryConnection, RepositoryKind, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +15,7 @@ import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/componen
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
+import { Textarea } from "@/components/ui/textarea";
 import "./styles.css";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
@@ -56,8 +57,10 @@ const artifactRoute = createRoute({
   validateSearch: (search: Record<string, unknown>) => ({ path: typeof search.path === "string" ? search.path : "" }),
   component: ArtifactPage,
 });
+const newDraftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/new", component: NewDraftPage });
+const draftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/$draftId", component: DraftPage });
 const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/modules/$module", component: ModulePage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, artifactRoute, moduleRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, artifactRoute, newDraftRoute, draftRoute, moduleRoute])]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
@@ -279,7 +282,7 @@ function ArtifactsPage() {
   const { data: workspace } = useQuery(workspaceFor(workspaceId));
   const artifacts = useQuery({ queryKey: ["workspaces", workspaceId, "artifacts"], queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts`) });
   return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
-    <p className={`${eyebrow} mb-3`}>Canonical context</p><PageHeading>Artifacts</PageHeading>
+    <div className="flex items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3`}>Canonical context</p><h1 className={`${pageTitle} pb-8`}>Artifacts</h1></div>{workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use") ? <Button render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>New draft</Button> : null}</div><Separator className="bg-foreground" />
     {artifacts.isError ? <div className="mt-6"><ErrorAlert message={artifacts.error.message} /></div> : null}
     {artifacts.data ? <><SourceNotice status={artifacts.data.sourceStatus} errorCode={artifacts.data.sourceErrorCode} revision={artifacts.data.revision} />
       <div className="border-t border-foreground">{artifacts.data.artifacts.map((artifact) => <Link key={artifact.path} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: artifact.path }} className="grid grid-cols-1 items-center gap-5 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-8">
@@ -307,7 +310,7 @@ function ArtifactPage() {
     <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All artifacts</Link>
     {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
     {detail.data && artifact ? <>
-      <p className={`${eyebrow} mb-3`}>{artifact.type}</p><PageHeading>{artifact.title ?? "Invalid artifact"}</PageHeading>
+      <div className="flex items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3`}>{artifact.type}</p><h1 className={`${pageTitle} pb-8`}>{artifact.title ?? "Invalid artifact"}</h1></div>{artifact.authoritative && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? <StartDraftButton workspaceId={workspaceId} path={artifact.path} /> : null}</div><Separator className="bg-foreground" />
       <SourceNotice status={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} revision={detail.data.revision} />
       {!artifact.authoritative ? <Alert variant="destructive" className="my-8 rounded-sm border-l-4"><AlertTitle className="font-heading text-2xl">Not authoritative</AlertTitle><AlertDescription><p>Fix these validation errors in the context repository before relying on this artifact.</p><ul className="mt-3 flex list-disc flex-col gap-2 pl-5">{artifact.errors.map((item, index) => <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : null}
       <div className="mt-12 grid min-w-0 grid-cols-1 gap-[clamp(2rem,5vw,5rem)] xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,.7fr)]"><article className="markdown-body min-w-0"><ArtifactMarkdown artifact={artifact} workspaceId={workspaceId} /></article><Card className="h-fit rounded-sm">
@@ -316,6 +319,69 @@ function ArtifactPage() {
       </Card></div>
     </> : null}
   </section></WorkspaceShell>;
+}
+
+function StartDraftButton({ workspaceId, path }: { workspaceId: string; path: string }) {
+  const start = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({ path }) }), onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } }) });
+  return <div className="flex flex-col items-end gap-2"><Button disabled={start.isPending} onClick={() => start.mutate()}>{start.isPending ? "Starting..." : "Edit draft"}</Button>{start.isError ? <small className="text-destructive">{start.error.message}</small> : null}</div>;
+}
+
+const artifactTypes: ArtifactType[] = ["initiative", "feature", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"];
+const artifactStatuses: ArtifactStatus[] = ["proposed", "active", "approved", "deprecated", "superseded", "archived"];
+
+function artifactInput(data: FormData): DraftArtifactInput {
+  const relationships = String(data.get("relationships") ?? "").split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+    const separator = line.indexOf(":");
+    return { type: line.slice(0, separator).trim() as ArtifactRelationshipType, target: line.slice(separator + 1).trim() };
+  });
+  return {
+    id: String(data.get("id")), type: String(data.get("type")) as ArtifactType, title: String(data.get("title")), status: String(data.get("status")) as ArtifactStatus,
+    owners: String(data.get("owners")).split(",").map((item) => item.trim()).filter(Boolean),
+    capabilities: String(data.get("capabilities")).split(",").map((item) => item.trim()).filter(Boolean) as Capability[],
+    relationships, markdown: String(data.get("markdown")),
+  };
+}
+
+function NewDraftPage() {
+  const { workspaceId } = newDraftRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const create = useMutation({ mutationFn: ({ path, artifact }: { path: string; artifact: DraftArtifactInput }) => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({ path, artifact }) }), onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } }) });
+  return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All artifacts</Link><p className={`${eyebrow} mb-3`}>Recorded base</p><PageHeading>New context draft</PageHeading><form className="mt-10 max-w-3xl" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ path: String(data.get("path")), artifact: artifactInput(data) }); }}><ArtifactFields />{create.isError ? <ErrorAlert message={create.error.message} /> : null}<Button type="submit" disabled={create.isPending}>{create.isPending ? "Creating..." : "Create draft"}</Button></form></section></WorkspaceShell>;
+}
+
+function ArtifactFields({ artifact }: { artifact?: DraftArtifactInput }) {
+  return <FieldGroup>
+    {!artifact ? <Field><FieldLabel htmlFor="draft-path">Repository path</FieldLabel><Input id="draft-path" name="path" placeholder="context/product/features/checkout.md" required /></Field> : null}
+    <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2"><Field><FieldLabel htmlFor="draft-id">Stable ID</FieldLabel><Input id="draft-id" name="id" defaultValue={artifact?.id} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required /></Field><Field><FieldLabel htmlFor="draft-title">Title</FieldLabel><Input id="draft-title" name="title" defaultValue={artifact?.title} required /></Field></FieldGroup>
+    <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2"><Field><FieldLabel htmlFor="draft-type">Type</FieldLabel><NativeSelect id="draft-type" name="type" defaultValue={artifact?.type ?? "feature"}>{artifactTypes.map((type) => <NativeSelectOption key={type} value={type}>{type}</NativeSelectOption>)}</NativeSelect></Field><Field><FieldLabel htmlFor="draft-status">Status</FieldLabel><NativeSelect id="draft-status" name="status" defaultValue={artifact?.status ?? "proposed"}>{artifactStatuses.map((status) => <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>)}</NativeSelect></Field></FieldGroup>
+    <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2"><Field><FieldLabel htmlFor="draft-owners">Owners</FieldLabel><Input id="draft-owners" name="owners" defaultValue={artifact?.owners.join(", ")} placeholder="product@example.com" required /></Field><Field><FieldLabel htmlFor="draft-capabilities">Capabilities</FieldLabel><Input id="draft-capabilities" name="capabilities" defaultValue={artifact?.capabilities.join(", ") ?? "product"} placeholder="product" required /></Field></FieldGroup>
+    <Field><FieldLabel htmlFor="draft-relationships">Relationships</FieldLabel><Textarea id="draft-relationships" name="relationships" className="min-h-28 font-mono text-xs" defaultValue={artifact?.relationships.map(({ type, target }) => `${type}: ${target}`).join("\n")} placeholder="implements: requirement-checkout" /></Field>
+    <Field><FieldLabel htmlFor="draft-markdown">Markdown body</FieldLabel><Textarea id="draft-markdown" name="markdown" className="min-h-72 font-mono text-sm" defaultValue={artifact?.markdown} required /></Field>
+  </FieldGroup>;
+}
+
+function DraftPage() {
+  const { workspaceId, draftId } = draftRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const client = useQueryClient();
+  const draft = useQuery({ queryKey: ["workspaces", workspaceId, "drafts", draftId], queryFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`), refetchInterval: (query) => query.state.data?.status === "publishing" ? 1_500 : false });
+  const [preview, setPreview] = useState<ContextDraftPreview>();
+  const save = useMutation({ mutationFn: async (artifact: DraftArtifactInput) => { await api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`, { method: "PATCH", body: JSON.stringify(artifact) }); return api<ContextDraftPreview>(`/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, { method: "POST" }); }, onSuccess: async (result) => { setPreview(result); await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "drafts", draftId] }); } });
+  const publish = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, { method: "POST", body: JSON.stringify({ contentHash: preview!.contentHash }) }), onSuccess: (result) => client.setQueryData(["workspaces", workspaceId, "drafts", draftId], result) });
+  const current = draft.data;
+  const error = draft.error ?? save.error ?? publish.error;
+  return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All artifacts</Link>{error ? <ErrorAlert message={error.message} /> : null}{current ? <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-3`}>Draft · {current.status}</p><h1 className={`${pageTitle} pb-8`}>{current.artifact.title}</h1></div><code className="mb-8 max-w-full overflow-wrap-anywhere font-mono text-xs">base {current.baseRevision}</code></div><Separator className="bg-foreground" />
+    {current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "stale" ? <Alert variant="destructive" className="mt-8"><AlertTitle>Base revision is stale</AlertTitle><AlertDescription>Publication stopped without changing Git. Explicit conflict resolution is not part of this workflow yet.</AlertDescription></Alert> : current.status === "publishing" ? <Alert className="mt-8"><AlertTitle>Publication queued</AlertTitle><AlertDescription>The worker is checking policy and the pinned revision before it creates the draft branch.</AlertDescription></Alert> : <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]"><form onSubmit={(event) => { event.preventDefault(); save.mutate(artifactInput(new FormData(event.currentTarget))); }}><ArtifactFields artifact={current.artifact} /><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={save.isPending}>{save.isPending ? "Preparing preview..." : "Save and preview"}</Button><Button type="button" variant="outline" disabled={!preview || preview.errors.length > 0 || publish.isPending} onClick={() => publish.mutate()}>{publish.isPending ? "Queuing..." : "Publish branch"}</Button></div></form><DraftPreview preview={preview} /></div>}
+  </> : null}</section></WorkspaceShell>;
+}
+
+function DraftPreview({ preview }: { preview: ContextDraftPreview | undefined }) {
+  if (!preview) return <Empty className="h-fit rounded-sm"><EmptyHeader><EmptyTitle className={sectionTitle}>Preview not prepared</EmptyTitle><EmptyDescription>Save the form to validate the complete context snapshot and calculate the Git diff.</EmptyDescription></EmptyHeader></Empty>;
+  return <div className="min-w-0"><h2 className={sectionTitle}>Prepublication check</h2>{preview.errors.length ? <Alert variant="destructive" className="my-5"><AlertTitle>{preview.errors.length} validation {preview.errors.length === 1 ? "error" : "errors"}</AlertTitle><AlertDescription><ul className="mt-2 list-disc pl-5">{preview.errors.map((item, index) => <li key={`${item.code}-${index}`}><code>{item.field}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : <Alert className="my-5"><AlertTitle>Snapshot valid</AlertTitle><AlertDescription>The full pinned context snapshot passes publication checks.</AlertDescription></Alert>}<Card className="rounded-sm"><CardHeader><CardTitle className="font-heading text-xl">Exact Git diff</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.diff || "No byte changes."}</pre></CardContent><CardHeader><CardTitle className="font-heading text-xl">Exact Markdown</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.markdown}</pre></CardContent></Card></div>;
+}
+
+function PublishedDraft({ draft }: { draft: ContextDraft }) {
+  return <div className="mt-10 grid grid-cols-1 gap-8 xl:grid-cols-[minmax(280px,.6fr)_minmax(0,1fr)]"><Card className="h-fit rounded-sm border-t-4 border-t-primary"><CardHeader><p className={eyebrow}>Git receipt</p><CardTitle className="font-heading text-2xl">Published once</CardTitle><CardDescription>The worker read these bytes back from the resulting revision.</CardDescription></CardHeader><CardContent><dl><div className="border-b py-3"><dt className="text-xs text-muted-foreground">Branch</dt><dd className="overflow-wrap-anywhere font-mono text-xs">{draft.branch}</dd></div><div className="py-3"><dt className="text-xs text-muted-foreground">Revision</dt><dd className="overflow-wrap-anywhere font-mono text-xs text-primary">{draft.publishedRevision}</dd></div></dl></CardContent></Card><pre className="max-h-[60dvh] overflow-auto whitespace-pre-wrap bg-secondary p-5 font-mono text-xs">{draft.publishedMarkdown}</pre></div>;
 }
 
 const roleOptions: { value: WorkspaceRole; label: string }[] = [

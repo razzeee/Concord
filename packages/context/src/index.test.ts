@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { parseContextSnapshot } from "./index.js";
+import { parseContextSnapshot, renderContextArtifact, validateContextDraft } from "./index.js";
 
 const canonicalPaths = {
   "context/product/initiatives/initiative.md": "initiative",
@@ -186,5 +186,64 @@ describe("parseContextSnapshot", () => {
     expect(snapshot.artifacts).toHaveLength(2);
     expect(snapshot.artifacts.every(({ authoritative }) => !authoritative)).toBe(true);
     expect(snapshot.artifacts.every(({ errors }) => errors.some(({ code }) => code === "duplicate_id"))).toBe(true);
+  });
+});
+
+describe("renderContextArtifact", () => {
+  test("updates canonical fields while preserving unowned front matter and Markdown bytes", () => {
+    const original = "---\n# keep this comment\nid: feature-old\ntype: feature\ntitle: Old title\nstatus: proposed\nowners: [old@example.com]\ncapabilities: [product]\ncustom:\n  nested: value\n---\n# Body\n\nKeep **all** of this.\n";
+
+    const rendered = renderContextArtifact(original, {
+      id: "feature-checkout",
+      type: "feature",
+      title: "Checkout",
+      status: "active",
+      owners: ["product@example.com"],
+      capabilities: ["product"],
+      relationships: [{ type: "implements", target: "requirement-checkout" }],
+      markdown: "# Body\n\nKeep **all** of this.\n",
+    });
+
+    expect(rendered).toContain("# keep this comment");
+    expect(rendered).toContain("custom:\n  nested: value");
+    expect(rendered).toContain("relationships:\n  - type: implements\n    target: requirement-checkout");
+    expect(rendered.endsWith("---\n# Body\n\nKeep **all** of this.\n")).toBe(true);
+    expect(parseContextSnapshot([{ path: "context/product/features/checkout.md", content: rendered }], ["core", "product"]).artifacts[0]).toMatchObject({ id: "feature-checkout", authoritative: false });
+  });
+
+  test("creates canonical front matter for a new artifact", () => {
+    const rendered = renderContextArtifact("", {
+      id: "requirement-checkout",
+      type: "requirement",
+      title: "Checkout",
+      status: "proposed",
+      owners: ["product@example.com"],
+      capabilities: ["product"],
+      relationships: [],
+      markdown: "Describe checkout.\n",
+    });
+
+    expect(rendered).toBe("---\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: proposed\nowners:\n  - product@example.com\ncapabilities:\n  - product\nrelationships: []\n---\nDescribe checkout.\n");
+  });
+});
+
+describe("validateContextDraft", () => {
+  test("reports errors introduced anywhere in the snapshot without inheriting unrelated errors", () => {
+    const requirement = artifact("context/product/requirements/checkout.md", "requirement").replace("id: requirement-1", "id: requirement-checkout");
+    const feature = artifact("context/product/features/payments.md", "feature", "relationships:\n  - type: implements\n    target: requirement-checkout\n");
+    const invalid = { path: "context/product/features/legacy.md", content: "Legacy content without front matter.\n" };
+
+    const errors = validateContextDraft([
+      { path: "context/product/requirements/checkout.md", content: requirement },
+      { path: "context/product/features/payments.md", content: feature },
+      invalid,
+    ], "context/product/requirements/checkout.md", requirement.replace("id: requirement-checkout", "id: requirement-renamed"), ["core", "product"]);
+
+    expect(errors).toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: "context/product/features/payments.md", code: "unresolved_relationship" }),
+    ]));
+    expect(errors).not.toEqual(expect.arrayContaining([
+      expect.objectContaining({ path: invalid.path, code: "missing_front_matter" }),
+    ]));
   });
 });

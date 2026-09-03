@@ -170,6 +170,71 @@ export const artifactCollectionSchema = z.object({
 }).strict();
 export const artifactDetailSchema = artifactCollectionSchema.omit({ artifacts: true }).extend({ artifact: contextArtifactSchema }).strict();
 
+export const draftStatusSchema = z.enum(["draft", "publishing", "published", "stale"]);
+export const contextDraftPathSchema = z.string().regex(/^context\/(?:product\/(?:initiatives|features|requirements|decisions)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/);
+export const draftArtifactInputSchema = z.object({
+  id: z.string(),
+  type: artifactTypeSchema,
+  title: z.string(),
+  status: artifactStatusSchema,
+  owners: z.array(z.string()),
+  capabilities: z.array(capabilitySchema),
+  relationships: z.array(artifactRelationshipSchema.pick({ type: true, target: true })),
+  markdown: z.string().max(512 * 1024),
+}).strict();
+export const createContextDraftSchema = z.object({
+  path: contextDraftPathSchema,
+  artifact: draftArtifactInputSchema.optional(),
+}).strict();
+export const updateContextDraftSchema = draftArtifactInputSchema;
+export const contextDraftSchema = z.object({
+  id: idSchema,
+  workspaceId: idSchema,
+  path: contextDraftPathSchema,
+  baseRevision: runnerCheckoutSchema.shape.revision,
+  status: draftStatusSchema,
+  artifact: draftArtifactInputSchema,
+  markdown: z.string(),
+  publicationOperationId: idSchema.nullable(),
+  branch: z.string().nullable(),
+  publishedRevision: runnerCheckoutSchema.shape.revision.nullable(),
+  publishedMarkdown: z.string().nullable(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+}).strict();
+export const contextDraftPreviewSchema = z.object({
+  contentHash: z.string().regex(/^[0-9a-f]{64}$/),
+  markdown: z.string(),
+  diff: z.string(),
+  errors: z.array(artifactValidationErrorSchema),
+}).strict();
+export const publishContextDraftSchema = z.object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
+export const contextDraftPublicationJobSchema = z.object({
+  workspaceId: idSchema,
+  draftId: idSchema,
+  operationId: idSchema,
+  requestedByUserId: idSchema,
+  action: z.enum(["product.use", "design.use", "delivery.use"]),
+}).strict();
+export const runnerDraftPreviewSchema = z.object({ path: contextDraftPathSchema, baseContent: z.string().max(512 * 1024).nullable(), content: z.string().max(512 * 1024) }).strict();
+export const runnerDraftPreviewResponseSchema = z.object({ diff: z.string() }).strict();
+export const runnerDraftPublicationSchema = runnerCheckoutSchema.extend({
+  ref: z.string().min(1),
+  draftId: idSchema,
+  operationId: idSchema,
+  path: contextDraftPathSchema,
+  content: z.string().max(512 * 1024),
+  authoredAt: z.string().datetime(),
+  authorName: z.string().min(1),
+  authorEmail: z.string().email(),
+}).strict();
+export const runnerDraftPublicationResponseSchema = z.object({
+  branch: z.string(),
+  revision: runnerCheckoutSchema.shape.revision,
+  path: contextDraftPathSchema,
+  content: z.string(),
+}).strict();
+
 export const eventSchema = z.object({
   id: z.coerce.number().int().positive(),
   workspaceId: idSchema,
@@ -206,4 +271,9 @@ export type ArtifactRelationship = z.infer<typeof artifactRelationshipSchema>;
 export type ContextArtifact = z.infer<typeof contextArtifactSchema>;
 export type ArtifactCollection = z.infer<typeof artifactCollectionSchema>;
 export type ArtifactDetail = z.infer<typeof artifactDetailSchema>;
+export type DraftArtifactInput = z.infer<typeof draftArtifactInputSchema>;
+export type ContextDraft = z.infer<typeof contextDraftSchema>;
+export type ContextDraftPreview = z.infer<typeof contextDraftPreviewSchema>;
+export type ContextDraftPublicationJob = z.infer<typeof contextDraftPublicationJobSchema>;
+export type RunnerDraftPublication = z.infer<typeof runnerDraftPublicationSchema>;
 export type Event = z.infer<typeof eventSchema>;

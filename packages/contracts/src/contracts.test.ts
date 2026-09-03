@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addWorkspaceMemberSchema, createWorkspaceSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, workspaceJobSchema, workspaceRoleSchema } from "./index.js";
+import { addWorkspaceMemberSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, createWorkspaceSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, workspaceJobSchema, workspaceRoleSchema } from "./index.js";
 
 describe("workspace contract", () => {
   it("requires the core capability", () => {
@@ -54,5 +54,13 @@ describe("workspace contract", () => {
     };
     expect(repositorySynchronizationJobSchema.parse(job)).toEqual(job);
     expect(repositorySynchronizationJobSchema.safeParse({ ...job, credential: { token: "secret" } }).success).toBe(false);
+  });
+
+  it("allows only canonical, traversal-safe draft paths and reference-only publication jobs", () => {
+    expect(contextDraftPathSchema.parse("context/product/features/checkout.md")).toBe("context/product/features/checkout.md");
+    expect(contextDraftPathSchema.safeParse("context/product/features/../../../outside.md").success).toBe(false);
+    const job = { workspaceId: crypto.randomUUID(), draftId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "product.use" };
+    expect(contextDraftPublicationJobSchema.parse(job)).toEqual(job);
+    expect(contextDraftPublicationJobSchema.safeParse({ ...job, content: "must remain in the draft record" }).success).toBe(false);
   });
 });
