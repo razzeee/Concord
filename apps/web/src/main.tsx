@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
-import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, RepositoryConnection, RepositoryKind, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +11,7 @@ import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader,
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSeparator, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
@@ -23,13 +23,17 @@ const pageTitle = "font-heading text-[clamp(2.8rem,6vw,5.8rem)] leading-[.95] fo
 const sectionTitle = "font-heading text-2xl font-medium leading-tight";
 const eyebrow = "font-mono text-[.72rem] font-medium tracking-[.1em] text-primary uppercase";
 
+class ApiError extends Error {
+  constructor(message: string, public code: string | undefined, public status: number) { super(message); }
+}
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   const response = await fetch(path, { ...init, credentials: "include", headers });
   if (!response.ok) {
-    const body = await response.json().catch(() => null) as { error?: { message?: string } } | null;
-    throw new Error(body?.error?.message ?? `Request failed with status ${response.status}`);
+    const body = await response.json().catch(() => null) as { error?: { code?: string; message?: string } } | null;
+    throw new ApiError(body?.error?.message ?? `Request failed with status ${response.status}`, body?.error?.code, response.status);
   }
   return response.status === 204 ? undefined as T : response.json() as Promise<T>;
 }
@@ -66,6 +70,11 @@ declare module "@tanstack/react-router" { interface Register { router: typeof ro
 
 function ErrorAlert({ message }: { message: string }) {
   return <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription>{message}</AlertDescription></Alert>;
+}
+
+function RequestErrorAlert({ error }: { error: Error }) {
+  const code = error instanceof ApiError ? error.code : undefined;
+  return <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription><p>{error.message}</p>{code ? <code className="mt-2 block font-mono text-xs">{code}</code> : null}</AlertDescription></Alert>;
 }
 
 function LoginPage() {
@@ -224,21 +233,31 @@ function RepositoriesPage() {
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canManage = workspace?.actions.includes("repositories.manage") ?? false;
   const repositories = useQuery({ queryKey: ["workspaces", workspaceId, "repositories"], queryFn: () => api<RepositoryConnection[]>(`/api/workspaces/${workspaceId}/repositories`), refetchInterval: 2_000 });
+  const forgejoKey = ["workspaces", workspaceId, "forgejo"] as const;
+  const forgejoRepositoriesKey = [...forgejoKey, "repositories"] as const;
+  const forgejo = useQuery({ queryKey: forgejoKey, queryFn: () => api<ForgejoConnection>(`/api/workspaces/${workspaceId}/forgejo`), retry: false });
+  const accessibleRepositories = useQuery({ queryKey: forgejoRepositoriesKey, queryFn: () => api<ForgejoRepositorySummary[]>(`/api/workspaces/${workspaceId}/forgejo/repositories`), enabled: false });
   const refresh = () => client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "repositories"] });
   const save = useMutation({ mutationFn: ({ kind, input }: { kind: RepositoryKind; input: SaveRepositoryConnection }) => api<RepositoryConnection>(`/api/workspaces/${workspaceId}/repositories/${kind}`, { method: "PUT", body: JSON.stringify(input) }), onSuccess: refresh });
   const synchronize = useMutation({ mutationFn: (kind: RepositoryKind) => api<RepositoryConnection>(`/api/workspaces/${workspaceId}/repositories/${kind}/synchronize`, { method: "POST" }), onSuccess: refresh });
   const remove = useMutation({ mutationFn: (kind: RepositoryKind) => api<void>(`/api/workspaces/${workspaceId}/repositories/${kind}`, { method: "DELETE" }), onSuccess: refresh });
+  const testForgejo = useMutation({ mutationFn: (input: SaveForgejoConnection) => api<ForgejoAccount>(`/api/workspaces/${workspaceId}/forgejo/test`, { method: "POST", body: JSON.stringify(input) }), onSettled: () => client.invalidateQueries({ queryKey: forgejoKey }) });
+  const saveForgejo = useMutation({ mutationFn: (input: SaveForgejoConnection) => api<ForgejoConnection>(`/api/workspaces/${workspaceId}/forgejo`, { method: "PUT", body: JSON.stringify(input) }), onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: forgejoKey }), client.resetQueries({ queryKey: forgejoRepositoriesKey }), refresh()]); } });
+  const connectForgejo = useMutation({ mutationFn: ({ kind, externalRepositoryId }: { kind: RepositoryKind; externalRepositoryId: number }) => api<RepositoryConnection>(`/api/workspaces/${workspaceId}/forgejo/repositories`, { method: "POST", body: JSON.stringify({ kind, externalRepositoryId }) }), onSuccess: async () => { await Promise.all([refresh(), client.invalidateQueries({ queryKey: forgejoKey }), client.invalidateQueries({ queryKey: forgejoRepositoriesKey })]); } });
   const error = repositories.error ?? save.error ?? synchronize.error ?? remove.error;
+  const forgejoMissing = forgejo.error instanceof ApiError && forgejo.error.status === 404;
   return <WorkspaceShell workspace={workspace} active="repositories"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
     <p className={`${eyebrow} mb-3`}>Pinned Git inputs</p><PageHeading>Sources</PageHeading>
     <p className="mt-6 max-w-[650px] leading-7 text-muted-foreground">Each operation uses the recorded commit, even if its branch moves later.</p>
-    {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
+    {error ? <div className="mt-6"><RequestErrorAlert error={error} /></div> : null}
+    <ForgejoCard connection={forgejo.data} loadError={!forgejoMissing ? forgejo.error : null} canManage={canManage} loading={forgejo.isPending} test={testForgejo} save={saveForgejo} repositories={accessibleRepositories} onLoadRepositories={async () => { await accessibleRepositories.refetch(); await client.invalidateQueries({ queryKey: forgejoKey }); }} />
     <div className="mt-10 grid grid-cols-1 gap-5 xl:grid-cols-2">{repositoryKinds.map(({ kind, title, description }) => {
       const connection = repositories.data?.find((item) => item.kind === kind);
       return <article className="repository-card min-w-0" key={kind}><Card className="h-full rounded-sm border-0 border-t-4 border-t-primary bg-card">
-        <CardHeader className="border-b pb-5"><p className={eyebrow}>{kind === "context" ? "Authority" : "Implementation"}</p><CardTitle className="font-heading text-3xl">{title}</CardTitle><CardDescription>{description}</CardDescription><CardAction><Badge className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
-        <CardContent>{connection ? <dl className="my-1">{[["Repository", connection.url], ["Reference", connection.ref], ["Pinned revision", connection.revision ?? "Pending first synchronization"], ["Source time", connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"], ["Last checked", connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"]].map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[115px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`min-w-0 overflow-wrap-anywhere text-xs ${term === "Pinned revision" ? "font-mono text-primary" : ""}`}>{value}</dd></div>)}</dl> : <p className="my-6 min-h-20 text-sm leading-6 text-muted-foreground">Register this source to verify access and record its first immutable revision.</p>}
-          {canManage ? <RepositoryForm kind={kind} connection={connection} save={save} /> : null}
+        <CardHeader className="border-b pb-5"><p className={eyebrow}>{kind === "context" ? "Authority" : "Implementation"}</p><CardTitle className="font-heading text-3xl">{title}</CardTitle><CardDescription>{description}</CardDescription><CardAction><Badge role="status" className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
+        <CardContent>{connection ? <dl className="my-1">{[["Repository", connection.url], ["Provider", connection.provider ? `Forgejo · ${connection.provider.fullName}` : "Generic Git"], ["Reference", connection.ref], ["Pinned revision", connection.revision ?? "Pending first synchronization"], ["Source time", connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"], ["Last checked", connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"], ["Error code", connection.errorCode]].filter(([, value]) => value !== null).map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[115px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`min-w-0 overflow-wrap-anywhere text-xs ${term === "Pinned revision" ? "font-mono text-primary" : term === "Error code" ? "font-mono text-destructive" : ""}`}>{value}</dd></div>)}</dl> : <p className="my-6 min-h-20 text-sm leading-6 text-muted-foreground">Register this source to verify access and record its first immutable revision.</p>}
+          {canManage && forgejo.data && !connection?.provider ? <ForgejoRepositoryForm kind={kind} repositories={accessibleRepositories.data} loading={accessibleRepositories.isFetching} connect={connectForgejo} /> : null}
+          {canManage && !connection?.provider ? <RepositoryForm kind={kind} connection={connection} save={save} separated={Boolean(forgejo.data)} /> : null}
         </CardContent>
         {canManage && connection ? <CardFooter className="gap-3 rounded-none bg-transparent"><Button variant="outline" disabled={synchronize.isPending} onClick={() => synchronize.mutate(kind)}>Synchronize</Button><Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(kind)}>Remove</Button></CardFooter> : null}
       </Card></article>;
@@ -246,9 +265,38 @@ function RepositoriesPage() {
   </section></WorkspaceShell>;
 }
 
-function RepositoryForm({ kind, connection, save }: { kind: RepositoryKind; connection: RepositoryConnection | undefined; save: ReturnType<typeof useMutation<RepositoryConnection, Error, { kind: RepositoryKind; input: SaveRepositoryConnection }>> }) {
+function ForgejoCard({ connection, loadError, canManage, loading, test, save, repositories, onLoadRepositories }: { connection: ForgejoConnection | undefined; loadError: Error | null; canManage: boolean; loading: boolean; test: ReturnType<typeof useMutation<ForgejoAccount, Error, SaveForgejoConnection>>; save: ReturnType<typeof useMutation<ForgejoConnection, Error, SaveForgejoConnection>>; repositories: ReturnType<typeof useQuery<ForgejoRepositorySummary[], Error>>; onLoadRepositories: () => Promise<void> }) {
+  const [baseUrl, setBaseUrl] = useState("");
+  const [token, setToken] = useState("");
+  useEffect(() => { if (connection) setBaseUrl(connection.baseUrl); }, [connection]);
+  const mutationError = loadError ?? test.error ?? save.error ?? repositories.error;
+  return <Card className="mt-10 rounded-sm border-0 border-t-4 border-t-primary bg-card">
+    <CardHeader className="border-b pb-5"><p className={eyebrow}>Repository provider</p><CardTitle className="font-heading text-3xl">Forgejo connection</CardTitle><CardDescription>Use one scoped account to choose accessible repositories.</CardDescription><CardAction><Badge role="status" className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
+    <CardContent className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,.8fr)_minmax(320px,1.2fr)]">
+      <div>{connection ? <dl>{[["Account", connection.account.username], ["Base URL", connection.baseUrl], ["Credential", connection.credentialConfigured ? "Configured" : "Not configured"], ["Updated", new Date(connection.updatedAt).toLocaleString()], ["Error code", connection.errorCode]].filter(([, value]) => value !== null).map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[105px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`overflow-wrap-anywhere text-xs ${term === "Error code" ? "font-mono text-destructive" : ""}`}>{value}</dd></div>)}</dl> : <p className="text-sm leading-6 text-muted-foreground">{loading ? "Loading Forgejo connection..." : "No Forgejo account is connected to this workspace."}</p>}</div>
+      {canManage ? <form onSubmit={(event) => { event.preventDefault(); const input = { baseUrl, token }; const submitter = (event.nativeEvent as SubmitEvent).submitter; const action = submitter instanceof HTMLButtonElement ? submitter.value : "save"; if (action === "test") test.mutate(input); else save.mutate(input, { onSuccess: () => setToken("") }); }}>
+        <FieldGroup><Field><FieldLabel htmlFor="forgejo-base-url">Forgejo base URL</FieldLabel><Input id="forgejo-base-url" type="url" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); test.reset(); }} placeholder="https://forgejo.example.com" required /></Field><Field><FieldLabel htmlFor="forgejo-token">{connection ? "New access token" : "Access token"}</FieldLabel><Input id="forgejo-token" type="password" value={token} onChange={(event) => { setToken(event.target.value); test.reset(); }} autoComplete="new-password" required /></Field>
+          {test.data ? <p role="status" className="text-sm text-success">Connection succeeded for {test.data.username}.</p> : null}
+          {mutationError ? <RequestErrorAlert error={mutationError} /> : null}
+          <div className="flex flex-col gap-3 sm:flex-row"><Button type="submit" name="action" value="test" variant="outline" disabled={test.isPending || save.isPending}>{test.isPending ? "Testing..." : "Test connection"}</Button><Button type="submit" name="action" value="save" disabled={test.isPending || save.isPending}>{save.isPending ? "Saving..." : "Save connection"}</Button>{connection ? <Button type="button" variant="outline" disabled={repositories.isFetching} onClick={onLoadRepositories}>{repositories.isFetching ? "Loading..." : "Load accessible repositories"}</Button> : null}</div>
+          {repositories.isSuccess ? <p role="status" className="text-sm text-muted-foreground">{repositories.data.length} accessible {repositories.data.length === 1 ? "repository" : "repositories"} loaded.</p> : null}
+        </FieldGroup>
+      </form> : null}
+    </CardContent>
+  </Card>;
+}
+
+function ForgejoRepositoryForm({ kind, repositories, loading, connect }: { kind: RepositoryKind; repositories: ForgejoRepositorySummary[] | undefined; loading: boolean; connect: ReturnType<typeof useMutation<RepositoryConnection, Error, { kind: RepositoryKind; externalRepositoryId: number }>> }) {
+  return <form className="border-t pt-5" onSubmit={(event) => { event.preventDefault(); const externalRepositoryId = Number(new FormData(event.currentTarget).get("forgejoRepository")); connect.mutate({ kind, externalRepositoryId }); }}>
+    <FieldGroup><Field><FieldLabel htmlFor={`${kind}-forgejo-repository`}>Forgejo repository</FieldLabel><NativeSelect className="w-full" id={`${kind}-forgejo-repository`} name="forgejoRepository" required disabled={loading || !repositories?.length}><NativeSelectOption value="">{loading ? "Loading repositories..." : repositories ? "Choose a repository" : "Load accessible repositories above"}</NativeSelectOption>{repositories?.map((repository) => <NativeSelectOption key={repository.externalRepositoryId} value={repository.externalRepositoryId}>{repository.fullName} · {repository.defaultBranch}</NativeSelectOption>)}</NativeSelect></Field>
+      {connect.isError && connect.variables?.kind === kind ? <RequestErrorAlert error={connect.error} /> : null}<Button type="submit" className="w-fit" disabled={connect.isPending || !repositories?.length}>{connect.isPending && connect.variables?.kind === kind ? "Connecting..." : "Connect Forgejo repository"}</Button>
+    </FieldGroup>
+  </form>;
+}
+
+function RepositoryForm({ kind, connection, save, separated = false }: { kind: RepositoryKind; connection: RepositoryConnection | undefined; save: ReturnType<typeof useMutation<RepositoryConnection, Error, { kind: RepositoryKind; input: SaveRepositoryConnection }>>; separated?: boolean }) {
   const [clearCredential, setClearCredential] = useState(false);
-  return <form className="border-t pt-5" onSubmit={(event) => {
+  return <form className={`${separated ? "mt-5" : "border-t pt-5"}`} onSubmit={(event) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const token = String(data.get("token") ?? "");
@@ -256,6 +304,7 @@ function RepositoryForm({ kind, connection, save }: { kind: RepositoryKind; conn
     save.mutate({ kind, input: { url: String(data.get("url")), ref: String(data.get("ref")), credential: token ? { token, ...(username ? { username } : {}) } : undefined, clearCredential } });
   }}>
     <FieldGroup>
+      {separated ? <FieldSeparator>Or connect generic Git</FieldSeparator> : null}
       <Field><FieldLabel htmlFor={`${kind}-url`}>Repository URL</FieldLabel><Input id={`${kind}-url`} name="url" defaultValue={connection?.url} placeholder="https://git.example/team/repository.git" required /></Field>
       <Field><FieldLabel htmlFor={`${kind}-ref`}>Reference</FieldLabel><Input id={`${kind}-ref`} name="ref" defaultValue={connection?.ref ?? "main"} required /></Field>
       <FieldGroup className="grid grid-cols-1 gap-4 sm:grid-cols-2"><Field><FieldLabel htmlFor={`${kind}-username`}>Username, optional</FieldLabel><Input id={`${kind}-username`} name="username" autoComplete="username" /></Field><Field><FieldLabel htmlFor={`${kind}-token`}>{connection ? "New token, optional" : "Access token, optional"}</FieldLabel><Input id={`${kind}-token`} name="token" type="password" autoComplete="new-password" /></Field></FieldGroup>

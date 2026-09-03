@@ -1,5 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { runnerDraftPreviewResponseSchema, runnerDraftPublicationResponseSchema, runnerResolveResponseSchema, runnerSnapshotResponseSchema, type RepositoryCredential, type RepositorySnapshotFile, type RunnerDraftPublication } from "@concord/contracts";
+import { repositoryCredentialSchema, runnerDraftPreviewResponseSchema, runnerDraftPublicationResponseSchema, runnerResolveResponseSchema, runnerSnapshotResponseSchema, type RepositoryCredential, type RepositorySnapshotFile, type RunnerDraftPublication } from "@concord/contracts";
+
+export * from "./forgejo.js";
 
 function encryptionKey(encoded: string) {
   const key = Buffer.from(encoded, "base64");
@@ -19,7 +21,7 @@ export function decryptRepositoryCredential(value: string, encodedKey: string): 
   if (version !== "v1" || !nonce || !tag || !ciphertext) throw new Error("Stored repository credential is invalid");
   const decipher = createDecipheriv("aes-256-gcm", encryptionKey(encodedKey), Buffer.from(nonce, "base64url"));
   decipher.setAuthTag(Buffer.from(tag, "base64url"));
-  return JSON.parse(Buffer.concat([decipher.update(Buffer.from(ciphertext, "base64url")), decipher.final()]).toString("utf8")) as RepositoryCredential;
+  return repositoryCredentialSchema.parse(JSON.parse(Buffer.concat([decipher.update(Buffer.from(ciphertext, "base64url")), decipher.final()]).toString("utf8")));
 }
 
 export type RepositoryResolver = (input: { url: string; ref: string; credential?: RepositoryCredential }) => Promise<{ revision: string; sourceTimestamp: string }>;

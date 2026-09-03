@@ -92,3 +92,59 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
+
+test("owner connects Forgejo and receives a pushed revision", async ({ page, request }, testInfo) => {
+  const forgejoUrl = process.env.FORGEJO_TEST_URL;
+  const forgejoInternalUrl = process.env.FORGEJO_INTERNAL_URL;
+  const token = process.env.FORGEJO_TEST_TOKEN;
+  const repository = process.env.FORGEJO_CONTEXT_REPOSITORY_FULL_NAME;
+  if (!forgejoUrl || !forgejoInternalUrl || !token || !repository) test.skip(true, "Forgejo acceptance fixture is not configured");
+
+  const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
+  const password = process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password";
+  const suffix = `${testInfo.project.name}-${Date.now()}`;
+  const name = `Forgejo ${suffix}`;
+
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "New workspace" }).click();
+  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Slug").fill(`forgejo-${suffix}`);
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await page.getByRole("link", { name: new RegExp(name) }).click();
+  await page.getByRole("link", { name: "Sources" }).click();
+
+  await page.getByLabel("Forgejo base URL").fill(forgejoInternalUrl!);
+  await page.getByLabel("Access token", { exact: true }).fill(token!);
+  await page.getByRole("button", { name: "Test connection" }).click();
+  await expect(page.getByText(/Connection succeeded for/)).toBeVisible();
+  await page.getByRole("button", { name: "Save connection" }).click();
+  await expect(page.getByText("Configured", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("New access token")).toHaveValue("");
+
+  await page.getByRole("button", { name: "Load accessible repositories" }).click();
+  await expect(page.getByText(/accessible repositories loaded/)).toBeVisible();
+  const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
+  await contextSource.getByLabel("Forgejo repository").selectOption({ label: `${repository} · main` });
+  await contextSource.getByRole("button", { name: "Connect Forgejo repository" }).click();
+  await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 20_000 });
+  const revision = contextSource.getByText(/^[0-9a-f]{40,64}$/);
+  const firstRevision = await revision.textContent();
+  expect(firstRevision).toBeTruthy();
+
+  const artifactPath = `context/product/requirements/webhook-${suffix}.md`;
+  const pushed = await request.post(`${forgejoUrl}/api/v1/repos/${repository}/contents/${artifactPath}`, {
+    headers: { authorization: `token ${token}` },
+    data: {
+      branch: "main",
+      message: `Exercise Concord webhook ${suffix}`,
+      content: Buffer.from(`---\nid: webhook-${suffix}\ntype: requirement\ntitle: Webhook ${suffix}\nstatus: active\nowners:\n  - acceptance@example.com\ncapabilities:\n  - product\nrelationships: []\n---\n\nWebhook acceptance.\n`).toString("base64"),
+    },
+  });
+  expect(pushed.ok(), await pushed.text()).toBe(true);
+  await expect.poll(async () => revision.textContent(), { timeout: 20_000 }).not.toBe(firstRevision);
+  await expect(contextSource.getByText("Current", { exact: true })).toBeVisible();
+  await expect(page.getByText(token!)).toHaveCount(0);
+});

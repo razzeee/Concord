@@ -49,4 +49,4 @@ TEST_DATABASE_URL=postgres://concord:concord@localhost:5432/concord pnpm test:in
 
 Run `pnpm test:e2e` against the production Compose stack. The browser suite uses desktop and narrow-screen projects and reads `BOOTSTRAP_EMAIL`, `BOOTSTRAP_PASSWORD`, and `PLAYWRIGHT_BASE_URL` when set.
 
-`pnpm test:acceptance` removes the isolated `concord-acceptance` Compose volumes, builds the full stack, waits for all six health checks, verifies bootstrap idempotency, runs the browser suite, and runs the PostgreSQL integration tests. Install Chromium once with `pnpm exec playwright install chromium` before running it.
+`pnpm test:acceptance` removes the isolated `concord-acceptance` Compose volumes, builds the full stack, waits for all seven health checks, verifies bootstrap idempotency, runs the browser suite, and runs the PostgreSQL and Forgejo integration tests. Install Chromium once with `pnpm exec playwright install chromium` before running it.

@@ -9,15 +9,28 @@ export BOOTSTRAP_PASSWORD="${BOOTSTRAP_PASSWORD:-acceptance-password}"
 export MEMBER_EMAIL="${MEMBER_EMAIL:-member@example.com}"
 export RUNNER_ALLOW_LOCAL_REPOSITORIES=true
 export TEST_DATABASE_URL="postgres://concord:concord@localhost:5432/concord"
+export FORGEJO_PORT="${FORGEJO_PORT:-3000}"
 
 cleanup() {
+  status=$?
+  if [[ "$status" -ne 0 && "${KEEP_ACCEPTANCE_ON_FAILURE:-false}" == "true" ]]; then
+    return
+  fi
   docker compose down --volumes --remove-orphans
 }
 trap cleanup EXIT
 
 docker compose down --volumes --remove-orphans
 docker compose up --build --wait
-test "$(docker compose ps --status running --services | wc -l)" -eq 6
+running_services="$(docker compose ps --status running --services)"
+for service in postgres minio forgejo api worker runner web; do
+  case $'\n'"$running_services"$'\n' in
+    *$'\n'"$service"$'\n'*) ;;
+    *) printf 'Expected Compose service %s to be running\n' "$service" >&2; exit 1 ;;
+  esac
+done
+
+source scripts/forgejo-acceptance-bootstrap.sh
 
 docker compose exec -T runner cp -R /app/tests/fixtures/context-repository /tmp/concord-context-fixture
 docker compose exec -T runner git init --initial-branch=main /tmp/concord-context-fixture
@@ -42,3 +55,4 @@ pnpm test:e2e
 
 docker compose stop worker api web runner
 pnpm test:integration
+pnpm --filter @concord/git test:forgejo

@@ -57,6 +57,13 @@
       "when": 1788424230575,
       "tag": "0007_nostalgic_runaways",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1788431051438,
+      "tag": "0008_lean_proemial_gods",
+      "breakpoints": true
     }
   ]
 }

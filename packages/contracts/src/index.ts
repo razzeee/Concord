@@ -74,6 +74,60 @@ export const workspaceJobSchema = z.object({
 
 export const repositoryKindSchema = z.enum(["context", "primary_application"]);
 export const repositoryStatusSchema = z.enum(["current", "stale", "unavailable", "never_synchronized"]);
+export const forgejoConnectionStatusSchema = z.enum(["current", "unavailable"]);
+export const forgejoErrorCodeSchema = z.enum([
+  "forgejo_credential_revoked",
+  "forgejo_rate_limited",
+  "forgejo_unavailable",
+  "forgejo_invalid_webhook_signature",
+  "forgejo_invalid_webhook_payload",
+]);
+const forgejoBaseUrlSchema = z.string().trim().max(2048).transform((value, context) => {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    context.addIssue({ code: "custom", message: "Forgejo base URL must be a valid URL" });
+    return z.NEVER;
+  }
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    context.addIssue({ code: "custom", message: "Forgejo base URL must be an HTTP(S) URL without credentials, query, or fragment" });
+    return z.NEVER;
+  }
+  url.pathname = url.pathname.replace(/\/+$/, "");
+  return url.toString().replace(/\/$/, "");
+});
+export const saveForgejoConnectionSchema = z.object({
+  baseUrl: forgejoBaseUrlSchema,
+  token: z.string().min(1).max(4096),
+}).strict();
+export const testForgejoConnectionSchema = saveForgejoConnectionSchema;
+export const forgejoAccountSchema = z.object({
+  id: z.number().int().positive().safe(),
+  username: z.string().trim().min(1).max(255),
+}).strict();
+export const forgejoConnectionSchema = z.object({
+  id: idSchema,
+  workspaceId: idSchema,
+  baseUrl: forgejoBaseUrlSchema,
+  account: forgejoAccountSchema,
+  status: forgejoConnectionStatusSchema,
+  errorCode: forgejoErrorCodeSchema.nullable(),
+  credentialConfigured: z.boolean(),
+  generation: z.number().int().positive(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+}).strict();
+export const forgejoWebhookDeliveryStatusSchema = z.enum(["pending", "processed", "ignored", "failed"]);
+export const forgejoWebhookDeliveryKeySchema = z.object({
+  connectionId: idSchema,
+  deliveryId: z.string().trim().min(1).max(255),
+}).strict();
+export const forgejoWebhookJobSchema = forgejoWebhookDeliveryKeySchema;
+export function forgejoWebhookDeliveryDedupeKey(value: z.input<typeof forgejoWebhookDeliveryKeySchema>): string {
+  const delivery = forgejoWebhookDeliveryKeySchema.parse(value);
+  return `${delivery.connectionId}:${delivery.deliveryId}`;
+}
 export const repositoryCredentialSchema = z.object({
   username: z.string().trim().min(1).max(200).optional(),
   token: z.string().min(1).max(4096),
@@ -83,6 +137,20 @@ export const saveRepositoryConnectionSchema = z.object({
   ref: z.string().trim().min(1).max(255).default("HEAD"),
   credential: repositoryCredentialSchema.optional(),
   clearCredential: z.boolean().optional(),
+}).strict();
+const forgejoRepositoryIdSchema = z.number().int().positive().safe();
+export const forgejoRepositorySummarySchema = z.object({
+  externalRepositoryId: forgejoRepositoryIdSchema,
+  fullName: z.string().trim().min(3).max(512).regex(/^[^/\s]+\/[^/\s]+$/),
+  defaultBranch: z.string().trim().min(1).max(255),
+}).strict();
+export const forgejoRepositorySelectionSchema = z.object({
+  kind: repositoryKindSchema,
+  externalRepositoryId: forgejoRepositoryIdSchema,
+}).strict();
+export const repositoryProviderSchema = forgejoRepositorySummarySchema.extend({
+  type: z.literal("forgejo"),
+  connectionId: idSchema,
 }).strict();
 export const repositoryConnectionSchema = z.object({
   id: idSchema,
@@ -95,6 +163,7 @@ export const repositoryConnectionSchema = z.object({
   sourceTimestamp: z.string().datetime().nullable(),
   synchronizedAt: z.string().datetime().nullable(),
   errorCode: z.string().nullable(),
+  provider: repositoryProviderSchema.nullable(),
 }).strict();
 export const repositorySynchronizationJobSchema = z.object({
   workspaceId: idSchema,
@@ -265,7 +334,19 @@ export type CreateWorkspace = z.infer<typeof createWorkspaceSchema>;
 export type WorkspaceJob = z.infer<typeof workspaceJobSchema>;
 export type RepositoryKind = z.infer<typeof repositoryKindSchema>;
 export type RepositoryStatus = z.infer<typeof repositoryStatusSchema>;
+export type ForgejoConnectionStatus = z.infer<typeof forgejoConnectionStatusSchema>;
+export type ForgejoErrorCode = z.infer<typeof forgejoErrorCodeSchema>;
+export type SaveForgejoConnection = z.infer<typeof saveForgejoConnectionSchema>;
+export type TestForgejoConnection = z.infer<typeof testForgejoConnectionSchema>;
+export type ForgejoAccount = z.infer<typeof forgejoAccountSchema>;
+export type ForgejoConnection = z.infer<typeof forgejoConnectionSchema>;
+export type ForgejoWebhookDeliveryStatus = z.infer<typeof forgejoWebhookDeliveryStatusSchema>;
+export type ForgejoWebhookDeliveryKey = z.infer<typeof forgejoWebhookDeliveryKeySchema>;
+export type ForgejoWebhookJob = z.infer<typeof forgejoWebhookJobSchema>;
 export type RepositoryCredential = z.infer<typeof repositoryCredentialSchema>;
+export type ForgejoRepositorySummary = z.infer<typeof forgejoRepositorySummarySchema>;
+export type ForgejoRepositorySelection = z.infer<typeof forgejoRepositorySelectionSchema>;
+export type RepositoryProvider = z.infer<typeof repositoryProviderSchema>;
 export type SaveRepositoryConnection = z.infer<typeof saveRepositoryConnectionSchema>;
 export type RepositoryConnection = z.infer<typeof repositoryConnectionSchema>;
 export type RepositorySynchronizationJob = z.infer<typeof repositorySynchronizationJobSchema>;

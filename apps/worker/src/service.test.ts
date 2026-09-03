@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { auditEvents, contextDrafts, createDatabase, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
-import { encryptRepositoryCredential, RepositoryPublicationError, type RepositoryDraftPublisher, type RepositoryResolver } from "@concord/git";
-import { dispatchOutbox, processContextDraftPublication, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
+import { auditEvents, contextDrafts, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type RepositoryDraftPublisher, type RepositoryResolver } from "@concord/git";
+import { dispatchOutbox, processContextDraftPublication, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -16,11 +16,11 @@ integration("workspace worker durability", () => {
   beforeAll(() => migrateDatabase(databaseUrl!));
   beforeEach(async () => {
     try {
-      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize')`);
+      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'forgejo-webhook')`);
     } catch (error) {
       if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
     }
-    await database.db.execute(sql`truncate table context_drafts, repository_revisions, repository_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
     const [user] = await database.db.insert(users).values({ email: "worker@example.com", name: "Worker", passwordHash: "unused" }).returning();
     const [workspace] = await database.db.insert(workspaces).values({ name: "Worker", slug: "worker", capabilities: ["core"] }).returning();
     await database.db.insert(workspaceMemberships).values({ workspaceId: workspace!.id, userId: user!.id, role: "owner" });
@@ -170,6 +170,196 @@ integration("workspace worker durability", () => {
       status: "current",
       errorCode: "repository_unavailable",
     }]);
+  });
+
+  async function createForgejoDelivery(options: { deliveryId?: string; event?: string; repositoryId?: number; ref?: string; after?: string; deleted?: boolean } = {}) {
+    const token = "forgejo-api-secret";
+    const [forgejoConnection] = await database.db.insert(forgejoConnections).values({
+      workspaceId,
+      baseUrl: "https://forge.example.test",
+      apiTokenEncrypted: encryptRepositoryCredential({ token }, encryptionKey),
+      webhookSecretEncrypted: encryptRepositoryCredential({ token: "webhook-secret" }, encryptionKey),
+      accountId: 42,
+      accountUsername: "worker",
+    }).returning();
+    const [repository] = await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      forgejoConnectionId: forgejoConnection!.id,
+      externalRepositoryId: 84,
+      fullName: "worker/context",
+      defaultBranch: "main",
+      kind: "context",
+      url: "https://forge.example.test/worker/context.git",
+      ref: "main",
+    }).returning();
+    const after = options.after ?? "a".repeat(40);
+    const rawBody = JSON.stringify({
+      ref: options.ref ?? "refs/heads/main",
+      before: "0".repeat(40),
+      after,
+      deleted: options.deleted ?? false,
+      repository: { id: options.repositoryId ?? 84, updated_at: "2026-09-03T10:30:00.000Z" },
+      head_commit: options.deleted ? null : { timestamp: "2026-09-03T10:30:00.000Z" },
+      secret: "payload-secret",
+    });
+    const [delivery] = await database.db.insert(forgejoWebhookDeliveries).values({
+      connectionId: forgejoConnection!.id,
+      deliveryId: options.deliveryId ?? crypto.randomUUID(),
+      event: options.event ?? "push",
+      rawBody,
+      checksum: "f".repeat(64),
+    }).returning();
+    return { after, delivery: delivery!, forgejoConnection: forgejoConnection!, repository: repository!, token };
+  }
+
+  test("Forgejo push resolves and records the exact webhook revision once", async () => {
+    const fixture = await createForgejoDelivery();
+    const resolver = vi.fn<RepositoryResolver>(async ({ ref }) => ({ revision: ref, sourceTimestamp: "2026-09-03T10:30:00.000Z" }));
+    const job = { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId };
+
+    await processForgejoWebhookDelivery(database.db, job, "forgejo-job", resolver, encryptionKey);
+    await processForgejoWebhookDelivery(database.db, job, "duplicate-job", resolver, encryptionKey);
+
+    expect(resolver).toHaveBeenCalledOnce();
+    expect(resolver).toHaveBeenCalledWith({ url: fixture.repository.url, ref: fixture.after, credential: { token: fixture.token } });
+    expect(await database.db.select().from(repositoryRevisions)).toMatchObject([{ operationId: fixture.delivery.id, connectionId: fixture.repository.id, revision: fixture.after, ref: "main" }]);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "current", currentRevision: fixture.after, errorCode: null }]);
+    expect(await database.db.select().from(forgejoConnections)).toMatchObject([{ status: "current", errorCode: null }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "processed", attempts: 1, errorCode: null, processedAt: expect.any(Date) }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `forgejo-webhook:${fixture.delivery.id}:result`))).toHaveLength(1);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "forgejo.webhook_processed"))).toHaveLength(1);
+  });
+
+  test("ignores an exact revision resolved after its Forgejo source is reconfigured", async () => {
+    const fixture = await createForgejoDelivery();
+    let releaseResolver!: () => void;
+    let resolverStarted!: () => void;
+    const resolverGate = new Promise<void>((resolve) => { releaseResolver = resolve; });
+    const started = new Promise<void>((resolve) => { resolverStarted = resolve; });
+    const resolver = vi.fn<RepositoryResolver>(async () => {
+      resolverStarted();
+      await resolverGate;
+      return { revision: fixture.after, sourceTimestamp: "2026-09-03T10:30:00.000Z" };
+    });
+    const processing = processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId }, "superseded-job", resolver, encryptionKey);
+    await started;
+    await database.db.update(forgejoConnections).set({ generation: 2, baseUrl: "https://replacement.example.test" }).where(eq(forgejoConnections.id, fixture.forgejoConnection.id));
+    await database.db.update(repositoryConnections).set({
+      generation: 2,
+      externalRepositoryId: 85,
+      fullName: "worker/replacement",
+      defaultBranch: "trunk",
+      url: "https://replacement.example.test/worker/replacement.git",
+      ref: "trunk",
+      status: "current",
+      currentRevision: "c".repeat(40),
+      errorCode: null,
+    }).where(eq(repositoryConnections.id, fixture.repository.id));
+    releaseResolver();
+
+    await expect(processing).resolves.toBeUndefined();
+
+    expect(resolver).toHaveBeenCalledOnce();
+    expect(await database.db.select().from(repositoryRevisions)).toHaveLength(0);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ generation: 2, externalRepositoryId: 85, defaultBranch: "trunk", status: "current", currentRevision: "c".repeat(40), errorCode: null }]);
+    expect(await database.db.select().from(forgejoConnections)).toMatchObject([{ generation: 2, status: "current", errorCode: null }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "ignored", attempts: 1, errorCode: null, processedAt: expect.any(Date) }]);
+    expect(await database.db.select().from(sessionEvents)).toMatchObject([{ type: "forgejo.webhook_ignored", payload: expect.objectContaining({ reason: "superseded" }) }]);
+    expect(await database.db.select().from(auditEvents)).toMatchObject([{ action: "forgejo.webhook_ignored", metadata: expect.objectContaining({ reason: "superseded" }) }]);
+  });
+
+  test.each([
+    ["unselected repository", { repositoryId: 999 }],
+    ["unselected branch", { ref: "refs/heads/feature" }],
+  ])("ignores a push for an %s", async (_name, options) => {
+    const fixture = await createForgejoDelivery(options);
+    const resolver = vi.fn<RepositoryResolver>();
+
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId }, "ignored-job", resolver, encryptionKey);
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId }, "ignored-duplicate", resolver, encryptionKey);
+
+    expect(resolver).not.toHaveBeenCalled();
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "ignored", attempts: 1, processedAt: expect.any(Date) }]);
+    expect(await database.db.select().from(sessionEvents)).toMatchObject([{ type: "forgejo.webhook_ignored", payload: expect.not.objectContaining({ rawBody: expect.anything() }) }]);
+    expect(await database.db.select().from(auditEvents)).toHaveLength(1);
+  });
+
+  test("a selected branch deletion marks the source stale without resolving", async () => {
+    const fixture = await createForgejoDelivery({ deleted: true, after: "0".repeat(40) });
+    await database.db.update(repositoryConnections).set({ status: "current", currentRevision: "b".repeat(40) }).where(eq(repositoryConnections.id, fixture.repository.id));
+    await database.db.update(forgejoConnections).set({ status: "unavailable", errorCode: "forgejo_credential_revoked" }).where(eq(forgejoConnections.id, fixture.forgejoConnection.id));
+    const resolver = vi.fn<RepositoryResolver>();
+
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId }, "deleted-job", resolver, encryptionKey);
+
+    expect(resolver).not.toHaveBeenCalled();
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "stale", currentRevision: "b".repeat(40), errorCode: "repository_branch_deleted" }]);
+    expect(await database.db.select().from(forgejoConnections)).toMatchObject([{ status: "unavailable", errorCode: "forgejo_credential_revoked" }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "processed", attempts: 1 }]);
+  });
+
+  test.each([
+    ["create", false],
+    ["delete", true],
+  ] as const)("processes a selected Forgejo branch %s event", async (event, deleted) => {
+    const fixture = await createForgejoDelivery({ event });
+    const revision = "d".repeat(40);
+    await database.db.update(forgejoWebhookDeliveries).set({ rawBody: JSON.stringify({
+      ref: "main",
+      ref_type: "branch",
+      ...(deleted ? {} : { sha: revision }),
+      repository: { id: 84, updated_at: "2026-09-03T10:30:00.000Z" },
+    }) }).where(eq(forgejoWebhookDeliveries.id, fixture.delivery.id));
+    await database.db.update(repositoryConnections).set({ status: "current", currentRevision: "b".repeat(40) }).where(eq(repositoryConnections.id, fixture.repository.id));
+    const resolver = vi.fn<RepositoryResolver>(async ({ ref }) => ({ revision: ref, sourceTimestamp: "2026-09-03T10:30:00.000Z" }));
+
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId }, `branch-${event}`, resolver, encryptionKey);
+
+    if (deleted) {
+      expect(resolver).not.toHaveBeenCalled();
+      expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "stale", currentRevision: "b".repeat(40), errorCode: "repository_branch_deleted" }]);
+    } else {
+      expect(resolver).toHaveBeenCalledWith(expect.objectContaining({ ref: revision }));
+      expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "current", currentRevision: revision, errorCode: null }]);
+    }
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "processed", attempts: 1 }]);
+  });
+
+  test("a transient Forgejo resolution failure remains pending and succeeds on retry without leaking secrets", async () => {
+    const fixture = await createForgejoDelivery();
+    await database.db.update(repositoryConnections).set({ status: "current", currentRevision: "b".repeat(40) }).where(eq(repositoryConnections.id, fixture.repository.id));
+    const resolver = vi.fn<RepositoryResolver>()
+      .mockRejectedValueOnce(new Error(`remote rejected ${fixture.token} and payload-secret`))
+      .mockResolvedValueOnce({ revision: fixture.after, sourceTimestamp: "2026-09-03T10:30:00.000Z" });
+    const job = { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId };
+
+    await expect(processForgejoWebhookDelivery(database.db, job, "failed-job", resolver, encryptionKey)).rejects.toThrow();
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "stale", currentRevision: "b".repeat(40), errorCode: "forgejo_unavailable" }]);
+    expect(await database.db.select().from(forgejoConnections)).toMatchObject([{ status: "unavailable", errorCode: "forgejo_unavailable" }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "pending", attempts: 1, errorCode: "forgejo_unavailable", processedAt: null }]);
+
+    await processForgejoWebhookDelivery(database.db, job, "retry-job", resolver, encryptionKey);
+
+    expect(resolver).toHaveBeenCalledTimes(2);
+    expect(await database.db.select().from(repositoryRevisions)).toMatchObject([{ operationId: fixture.delivery.id, revision: fixture.after }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "processed", attempts: 2, errorCode: null }]);
+    const visibleRecords = JSON.stringify({ events: await database.db.select().from(sessionEvents), audits: await database.db.select().from(auditEvents) });
+    expect(visibleRecords).not.toContain(fixture.token);
+    expect(visibleRecords).not.toContain("payload-secret");
+  });
+
+  test("an exhausted Forgejo delivery retains its final attempt and error", async () => {
+    const fixture = await createForgejoDelivery();
+    const resolver = vi.fn<RepositoryResolver>(async () => { throw new ForgejoError("forgejo_unavailable"); });
+    const job = { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId };
+
+    await expect(processForgejoWebhookDelivery(database.db, job, "attempt-1", resolver, encryptionKey)).rejects.toThrow();
+    await expect(processForgejoWebhookDelivery(database.db, job, "attempt-2", resolver, encryptionKey)).rejects.toThrow();
+    await expect(processForgejoWebhookDelivery(database.db, job, "attempt-3", resolver, encryptionKey)).resolves.toBeUndefined();
+
+    expect(resolver).toHaveBeenCalledTimes(3);
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "failed", attempts: 3, errorCode: "forgejo_unavailable", processedAt: expect.any(Date) }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `forgejo-webhook:${fixture.delivery.id}:result`))).toMatchObject([{ type: "forgejo.webhook_failed", payload: expect.objectContaining({ reason: "retries_exhausted", attempt: 3 }) }]);
   });
 
   test("draft publication records one runner commit, read-back, revision, event, and audit after retry", async () => {

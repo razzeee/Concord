@@ -6,6 +6,9 @@ export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contrib
 export const repositoryKind = pgEnum("repository_kind", ["context", "primary_application"]);
 export const repositoryStatus = pgEnum("repository_status", ["current", "stale", "unavailable", "never_synchronized"]);
 export const draftStatus = pgEnum("draft_status", ["draft", "publishing", "published", "stale", "conflicted", "abandoned"]);
+export const forgejoConnectionStatus = pgEnum("forgejo_connection_status", ["current", "unavailable"]);
+export const forgejoErrorCode = pgEnum("forgejo_error_code", ["forgejo_credential_revoked", "forgejo_rate_limited", "forgejo_unavailable", "forgejo_invalid_webhook_signature", "forgejo_invalid_webhook_payload"]);
+export const forgejoWebhookDeliveryStatus = pgEnum("forgejo_webhook_delivery_status", ["pending", "processed", "ignored", "failed"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -81,9 +84,33 @@ export const jobOutbox = pgTable("job_outbox", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("job_outbox_pending_idx").on(table.dispatchedAt, table.createdAt)]);
 
+export const forgejoConnections = pgTable("forgejo_connections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  baseUrl: text("base_url").notNull(),
+  apiTokenEncrypted: text("api_token_encrypted").notNull(),
+  webhookSecretEncrypted: text("webhook_secret_encrypted").notNull(),
+  webhookId: uuid("webhook_id").notNull().defaultRandom().unique(),
+  accountId: bigint("account_id", { mode: "number" }).notNull(),
+  accountUsername: text("account_username").notNull(),
+  status: forgejoConnectionStatus("status").notNull().default("current"),
+  errorCode: forgejoErrorCode("error_code"),
+  generation: integer("generation").notNull().default(1),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("forgejo_connection_workspace_unique").on(table.workspaceId),
+  check("forgejo_connection_account_id_positive", sql`${table.accountId} > 0`),
+  check("forgejo_connection_generation_positive", sql`${table.generation} > 0`),
+]);
+
 export const repositoryConnections = pgTable("repository_connections", {
   id: uuid("id").primaryKey().defaultRandom(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  forgejoConnectionId: uuid("forgejo_connection_id").references(() => forgejoConnections.id, { onDelete: "set null" }),
+  externalRepositoryId: bigint("external_repository_id", { mode: "number" }),
+  fullName: text("full_name"),
+  defaultBranch: text("default_branch"),
   kind: repositoryKind("kind").notNull(),
   url: text("url"),
   ref: text("ref"),
@@ -100,7 +127,33 @@ export const repositoryConnections = pgTable("repository_connections", {
   deletedAt: timestamp("deleted_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-}, (table) => [uniqueIndex("repository_connection_workspace_kind_unique").on(table.workspaceId, table.kind)]);
+}, (table) => [
+  uniqueIndex("repository_connection_workspace_kind_unique").on(table.workspaceId, table.kind),
+  check("repository_connection_forgejo_metadata_complete", sql`
+    ${table.forgejoConnectionId} is null
+    or (${table.externalRepositoryId} is not null and ${table.externalRepositoryId} > 0 and ${table.fullName} is not null and ${table.defaultBranch} is not null)
+  `),
+]);
+
+export const forgejoWebhookDeliveries = pgTable("forgejo_webhook_deliveries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  connectionId: uuid("connection_id").notNull().references(() => forgejoConnections.id, { onDelete: "cascade" }),
+  deliveryId: text("delivery_id").notNull(),
+  event: text("event").notNull(),
+  rawBody: text("raw_body").notNull(),
+  checksum: text("checksum").notNull(),
+  status: forgejoWebhookDeliveryStatus("status").notNull().default("pending"),
+  errorCode: forgejoErrorCode("error_code"),
+  attempts: integer("attempts").notNull().default(0),
+  processedAt: timestamp("processed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("forgejo_webhook_delivery_connection_delivery_unique").on(table.connectionId, table.deliveryId),
+  index("forgejo_webhook_delivery_pending_idx").on(table.status, table.createdAt),
+  check("forgejo_webhook_delivery_attempts_nonnegative", sql`${table.attempts} >= 0`),
+  check("forgejo_webhook_delivery_checksum_valid", sql`${table.checksum} ~ '^[0-9a-f]{64}$'`),
+]);
 
 export const repositoryRevisions = pgTable("repository_revisions", {
   id: uuid("id").primaryKey().defaultRandom(),

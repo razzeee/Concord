@@ -32,6 +32,26 @@ services:
     volumes:
       - minio-data:/data
 
+  forgejo:
+    image: codeberg.org/forgejo/forgejo:11.0.8
+    environment:
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__server__DOMAIN: forgejo
+      FORGEJO__server__ROOT_URL: http://forgejo:3000/
+      FORGEJO__server__HTTP_PORT: 3000
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__webhook__ALLOWED_HOST_LIST: api
+    ports:
+      - "${FORGEJO_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+    volumes:
+      - forgejo-data:/data
+
   api:
     build:
       context: .
@@ -39,6 +59,7 @@ services:
     environment:
       DATABASE_URL: postgres://concord:concord@postgres:5432/concord
       API_PORT: 4100
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://api:4100}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:4180}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       REPOSITORY_ENCRYPTION_KEY: ${REPOSITORY_ENCRYPTION_KEY:?Set REPOSITORY_ENCRYPTION_KEY in .env}
@@ -116,4 +137,5 @@ services:
 volumes:
   postgres-data:
   minio-data:
+  forgejo-data:
   runner-cache:

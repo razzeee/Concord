@@ -1,10 +1,11 @@
 import { createApp } from "./app.js";
-import { createRunnerRepositoryDraftPreviewer, createRunnerRepositorySnapshotReader } from "@concord/git";
+import { createForgejoProvider, createRunnerRepositoryDraftPreviewer, createRunnerRepositorySnapshotReader } from "@concord/git";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
 
 const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:5173";
+const publicApiUrl = process.env.PUBLIC_API_URL ?? webOrigin;
 const cookieSecure = process.env.COOKIE_SECURE !== "false";
 const repositoryEncryptionKey = process.env.REPOSITORY_ENCRYPTION_KEY;
 if (!repositoryEncryptionKey) throw new Error("REPOSITORY_ENCRYPTION_KEY is required");
@@ -12,7 +13,7 @@ const runnerToken = process.env.RUNNER_TOKEN;
 if (!runnerToken) throw new Error("RUNNER_TOKEN is required");
 const repositorySnapshotReader = createRunnerRepositorySnapshotReader(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
 const repositoryDraftPreviewer = createRunnerRepositoryDraftPreviewer(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
-const app = await createApp({ databaseUrl, webOrigin, cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer });
+const app = await createApp({ databaseUrl, webOrigin, publicApiUrl, cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer, forgejoProviderFactory: createForgejoProvider });
 
 await app.listen({ host: "0.0.0.0", port: Number(process.env.API_PORT ?? 4100) });
 
