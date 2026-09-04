@@ -141,6 +141,7 @@
 }
 
 @layer components {
+  .traceability-row { @apply flex min-w-0 flex-col gap-1 border-b pb-4 last:border-b-0 last:pb-0; }
   .markdown-body { @apply text-base leading-7; }
   .markdown-body h1, .markdown-body h2, .markdown-body h3 { @apply mt-[1.6em] mb-[.6em] font-heading leading-[1.1] font-medium; }
   .markdown-body h1 { @apply text-4xl; }
@@ -154,4 +155,9 @@
   .markdown-body pre { @apply my-5 max-w-full overflow-auto bg-secondary p-4; }
   .markdown-body code { @apply font-mono text-[.82em]; }
   .markdown-body blockquote { @apply my-5 border-l-[3px] border-primary bg-accent px-4 py-3; }
+}
+
+@media (max-width: 420px) {
+  .artifact-filter-grid [data-slot="native-select-wrapper"], .artifact-filter-grid button { width: 100%; }
+  .related-edge-grid > * { min-width: 0; }
 }

@@ -17,6 +17,7 @@
     "@concord/context": "workspace:*",
     "@concord/database": "workspace:*",
     "@concord/git": "workspace:*",
+    "@concord/index": "workspace:*",
     "@concord/policy": "workspace:*",
     "@fastify/cookie": "^11.0.2",
     "@fastify/cors": "^11.1.0",

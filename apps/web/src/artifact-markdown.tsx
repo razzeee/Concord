@@ -1,6 +1,6 @@
 import Markdown, { type Components } from "react-markdown";
 import { Link } from "@tanstack/react-router";
-import type { ContextArtifact } from "@concord/contracts";
+import type { IndexedContextArtifact } from "@concord/contracts";
 import { Children, type ReactNode } from "react";
 
 function escapedLabel(label: string) {
@@ -18,7 +18,13 @@ function headingId(children: ReactNode) {
   return Children.toArray(children).filter((child): child is string | number => typeof child === "string" || typeof child === "number").join("").toLowerCase().trim().replace(/[^a-z0-9\s-]/g, "").replace(/\s+/g, "-");
 }
 
-function renderableMarkdown(artifact: ContextArtifact) {
+function unresolvedArtifactReference(link: IndexedContextArtifact["links"][number]) {
+  if (link.resolvedTargetArtifactId !== null || link.kind === "markdown-image") return false;
+  const target = link.target.split(/[#^]/, 1)[0] ?? "";
+  return !/^[a-z][a-z\d+.-]*:/i.test(target) && !target.startsWith("//") && (!target.includes(".") || target.toLowerCase().endsWith(".md"));
+}
+
+function renderableMarkdown(artifact: IndexedContextArtifact) {
   let cursor = 0;
   let markdown = "";
   for (const link of artifact.links.filter((item) => item.kind === "wikilink" || item.kind === "embed" && (item.targetPath !== null || !item.target.split(/[#^]/, 1)[0]?.includes(".") || item.target.split(/[#^]/, 1)[0]?.endsWith(".md"))).toSorted((a, b) => a.start - b.start)) {
@@ -30,15 +36,16 @@ function renderableMarkdown(artifact: ContextArtifact) {
   return markdown + artifact.markdown.slice(cursor);
 }
 
-export function ArtifactMarkdown({ artifact, workspaceId }: { artifact: ContextArtifact; workspaceId: string }) {
+export function ArtifactMarkdown({ artifact, workspaceId }: { artifact: IndexedContextArtifact; workspaceId: string }) {
   const components: Components = {
     a: ({ href, children }) => {
       const concordLink = /^#concord-(wikilink|embed)-(\d+)$/.exec(href ?? "");
       let decodedHref = href;
       try { decodedHref = href ? decodeURIComponent(href) : href; } catch { /* Keep malformed links visible without navigating internally. */ }
       const link = artifact.links.find((item) => concordLink ? item.kind === concordLink[1] && item.start === Number(concordLink[2]) : item.target === decodedHref);
-       if (link?.kind === "embed") return <span className="my-2 inline-flex max-w-full flex-col gap-1 border-l-4 border-primary bg-card px-3 py-2 align-middle"><span className="font-mono text-[.62rem] tracking-[.1em] text-primary uppercase">Embedded artifact</span>{link.targetPath ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: link.targetPath }} hash={fragment(link.target)}>{children}</Link> : <span>{children}</span>}<code className="overflow-wrap-anywhere font-mono text-[.65rem] text-muted-foreground">{link.targetPath ?? `Unresolved: ${link.target}`}</code></span>;
-       if (link?.targetPath) return <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: link.targetPath }} hash={fragment(link.target)}>{children}</Link>;
+       if (link?.kind === "embed") return <span className="my-2 inline-flex max-w-full flex-col gap-1 border-l-4 border-primary bg-card px-3 py-2 align-middle"><span className="font-mono text-[.62rem] tracking-[.1em] text-primary uppercase">Embedded artifact</span>{link.resolvedTargetArtifactId && link.targetPath ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: link.targetPath }} hash={fragment(link.target)}>{children}</Link> : <span>{children}</span>}<code className="overflow-wrap-anywhere font-mono text-[.65rem] text-muted-foreground">{link.resolvedTargetArtifactId ? link.targetPath : `Unresolved: ${link.target}`}</code></span>;
+       if (link?.resolvedTargetArtifactId && link.targetPath) return <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: link.targetPath }} hash={fragment(link.target)}>{children}</Link>;
+       if (link && unresolvedArtifactReference(link)) return <span className="inline-flex max-w-full flex-col gap-1"><span>{children}</span><code className="overflow-wrap-anywhere font-mono text-[.65rem] text-destructive">Unresolved: {link.target}</code></span>;
        return <a href={href} rel="noreferrer">{children}</a>;
      },
     h1: ({ children }) => <h1 id={headingId(children)}>{children}</h1>,

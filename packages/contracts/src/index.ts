@@ -238,13 +238,58 @@ export const contextArtifactSchema = z.object({
   errors: z.array(artifactValidationErrorSchema),
   authoritative: z.boolean(),
 }).strict();
-export const artifactCollectionSchema = z.object({
-  revision: z.string().regex(/^[0-9a-f]{40,64}$/),
+export const artifactIndexStatusSchema = z.enum(["current", "stale", "failed"]);
+export const indexedArtifactLinkSchema = artifactLinkSchema.extend({ resolvedTargetArtifactId: idSchema.nullable() }).strict();
+export const indexedArtifactReferenceSchema = artifactRelationshipSchema.extend({ resolvedTargetArtifactId: idSchema.nullable() }).strict();
+export const indexedContextArtifactSchema = contextArtifactSchema.extend({
+  artifactId: idSchema,
+  links: z.array(indexedArtifactLinkSchema),
+  relationships: z.array(indexedArtifactReferenceSchema),
+}).strict();
+export const artifactSearchFiltersSchema = z.object({
+  q: z.string().max(200),
+  types: z.array(artifactTypeSchema).max(20),
+  statuses: z.array(artifactStatusSchema).max(20),
+  owners: z.array(z.string()).max(20),
+  capabilities: z.array(capabilitySchema).max(20),
+}).strict();
+const artifactIndexMetadataSchema = z.object({
+  revision: runnerCheckoutSchema.shape.revision,
+  indexedRevision: runnerCheckoutSchema.shape.revision,
+  sourceRevision: runnerCheckoutSchema.shape.revision.nullable(),
   sourceStatus: repositoryStatusSchema,
   sourceErrorCode: z.string().nullable(),
-  artifacts: z.array(contextArtifactSchema),
+  indexStatus: artifactIndexStatusSchema,
 }).strict();
-export const artifactDetailSchema = artifactCollectionSchema.omit({ artifacts: true }).extend({ artifact: contextArtifactSchema }).strict();
+export const artifactCollectionSchema = z.object({
+  ...artifactIndexMetadataSchema.shape,
+  filters: artifactSearchFiltersSchema,
+  artifacts: z.array(indexedContextArtifactSchema),
+}).strict();
+export const artifactBacklinkSchema = artifactLinkSchema.extend({
+  sourceArtifactId: idSchema,
+  sourcePath: z.string(),
+}).strict();
+export const indexedArtifactRelationshipSchema = artifactRelationshipSchema.extend({
+  sourceArtifactId: idSchema,
+  sourcePath: z.string(),
+  resolvedTargetArtifactId: idSchema.nullable(),
+}).strict();
+export const artifactDetailSchema = artifactIndexMetadataSchema.extend({
+  artifact: indexedContextArtifactSchema,
+  backlinks: z.array(artifactBacklinkSchema),
+  incomingRelationships: z.array(indexedArtifactRelationshipSchema),
+  outgoingRelationships: z.array(indexedArtifactRelationshipSchema),
+}).strict();
+export const artifactNeighborhoodNodeSchema = z.object({ artifact: indexedContextArtifactSchema, distance: z.number().int().min(0).max(3) }).strict();
+export const artifactNeighborhoodEdgeSchema = indexedArtifactRelationshipSchema.extend({ key: z.string() }).strict();
+export const artifactNeighborhoodSchema = artifactIndexMetadataSchema.extend({
+  rootArtifactId: idSchema,
+  depth: z.number().int().min(1).max(3),
+  relationshipTypes: z.array(artifactRelationshipTypeSchema).max(20),
+  nodes: z.array(artifactNeighborhoodNodeSchema).max(500),
+  edges: z.array(artifactNeighborhoodEdgeSchema).max(1_000),
+}).strict();
 
 export const draftStatusSchema = z.enum(["draft", "publishing", "reviewing", "published", "stale", "conflicted", "abandoned"]);
 export const contextDraftPathSchema = z.string().regex(/^context\/(?:product\/(?:initiatives|features|requirements|decisions)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/);
@@ -407,8 +452,16 @@ export type ArtifactValidationError = z.infer<typeof artifactValidationErrorSche
 export type ArtifactLink = z.infer<typeof artifactLinkSchema>;
 export type ArtifactRelationship = z.infer<typeof artifactRelationshipSchema>;
 export type ContextArtifact = z.infer<typeof contextArtifactSchema>;
+export type ArtifactIndexStatus = z.infer<typeof artifactIndexStatusSchema>;
+export type IndexedArtifactLink = z.infer<typeof indexedArtifactLinkSchema>;
+export type IndexedArtifactReference = z.infer<typeof indexedArtifactReferenceSchema>;
+export type IndexedContextArtifact = z.infer<typeof indexedContextArtifactSchema>;
+export type ArtifactSearchFilters = z.infer<typeof artifactSearchFiltersSchema>;
 export type ArtifactCollection = z.infer<typeof artifactCollectionSchema>;
+export type ArtifactBacklink = z.infer<typeof artifactBacklinkSchema>;
+export type IndexedArtifactRelationship = z.infer<typeof indexedArtifactRelationshipSchema>;
 export type ArtifactDetail = z.infer<typeof artifactDetailSchema>;
+export type ArtifactNeighborhood = z.infer<typeof artifactNeighborhoodSchema>;
 export type DraftArtifactInput = z.infer<typeof draftArtifactInputSchema>;
 export type ContextDraftConflict = z.infer<typeof contextDraftConflictSchema>;
 export type ContextReviewState = z.infer<typeof contextReviewStateSchema>;

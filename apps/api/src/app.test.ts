@@ -7,10 +7,14 @@ import {
   auditEvents,
   createDatabase,
   contextDrafts,
+  contextIndexRuns,
   contextReviews,
   forgejoConnections,
   forgejoWebhookDeliveries,
   jobOutbox,
+  indexedContextArtifacts,
+  indexedContextLinks,
+  indexedContextRelationships,
   migrateDatabase,
   repositoryConnections,
   sessionEvents,
@@ -76,7 +80,7 @@ integration("walking-skeleton API", () => {
     forgejoFailure = undefined;
     forgejoWebhookFailure = undefined;
     forgejoWebhookCalls = [];
-    await database.db.execute(sql`truncate table context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, workspace_provisioning, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, workspace_provisioning, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
   });
 
   afterAll(async () => {
@@ -645,46 +649,177 @@ integration("walking-skeleton API", () => {
     expect(oversizedHeader.json()).toMatchObject({ error: { code: "invalid_forgejo_webhook_headers" } });
   });
 
-  test("viewers browse valid and invalid artifacts from the pinned context revision", async () => {
+  test("artifact browsing requires a completed current index and hides workspaces from outsiders", async () => {
     const ownerCookie = await signIn();
     const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Context", slug: "context", capabilities: ["core", "product"] } });
     const workspaceId = created.json<{ id: string }>().id;
-    await signIn("viewer@example.com");
-    const [viewer] = await database.db.select().from(users).where(eq(users.email, "viewer@example.com"));
-    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer!.id, role: "viewer" });
-    await database.db.insert(repositoryConnections).values({
-      workspaceId,
-      kind: "context",
-      url: "https://git.example/context.git",
-      ref: "main",
-      status: "stale",
-      currentRevision: pinnedRevision,
-    });
-    repositoryFiles = [
-      { path: "context/product/requirements/checkout.md", content: "---\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: approved\nowners: [product@example.com]\ncapabilities: [product]\n---\n# Checkout\n" },
-      { path: "context/product/features/payments.md", content: "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships:\n  - type: implements\n    target: requirement-checkout\n---\nSee [[requirement-checkout]].\n" },
-      { path: "context/design/screens/broken.md", content: "---\nid: [broken\n---\nStill visible\n" },
-    ];
-    const viewerCookie = await signIn("viewer@example.com");
-
-    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: viewerCookie } });
-    expect(listed.statusCode, listed.body).toBe(200);
-    expect(listed.json()).toMatchObject({
-      revision: pinnedRevision,
-      sourceStatus: "stale",
-      artifacts: [
-        { id: "requirement-checkout", authoritative: true },
-        { id: "feature-payments", authoritative: true, relationships: [{ type: "implements", targetPath: "context/product/requirements/checkout.md" }] },
-        { path: "context/design/screens/broken.md", authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "invalid_front_matter" })]) },
-      ],
-    });
-
-    const detail = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifact?path=${encodeURIComponent("context/product/features/payments.md")}`, headers: { cookie: viewerCookie } });
-    expect(detail.statusCode).toBe(200);
-    expect(detail.json()).toMatchObject({ revision: pinnedRevision, artifact: { title: "Payments", markdown: "See [[requirement-checkout]].\n" } });
+    const missing = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: ownerCookie } });
+    expect(missing.statusCode).toBe(409);
+    expect(missing.json()).toMatchObject({ error: { code: "context_not_indexed" } });
 
     const outsiderCookie = await signIn("outsider@example.com");
     expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: outsiderCookie } })).statusCode).toBe(404);
+  });
+
+  test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {
+    const ownerCookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Search", slug: "search", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    await signIn("viewer@example.com");
+    const [viewer] = await database.db.select().from(users).where(eq(users.email, "viewer@example.com"));
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer!.id, role: "viewer" });
+    const viewerCookie = await signIn("viewer@example.com");
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
+    const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "search-index", status: "completed", current: true, completedAt: new Date() }).returning();
+    await database.db.insert(indexedContextArtifacts).values([
+      { runId: run!.id, path: "context/product/requirements/checkout.md", stableId: "requirement-checkout", type: "requirement", title: "Checkout", status: "approved", owners: ["alice@example.com"], capabilities: ["product"], properties: {}, markdown: "Checkout flow", authoritative: true, validationErrors: [], searchDocument: "requirement-checkout Checkout checkout flow alice@example.com" },
+      { runId: run!.id, path: "context/product/requirements/other.md", stableId: "requirement-other", type: "requirement", title: "Other", status: "approved", owners: ["bob@example.com"], capabilities: ["product"], properties: {}, markdown: "Checkout alternative", authoritative: true, validationErrors: [], searchDocument: "requirement-other Other checkout alternative bob@example.com" },
+      { runId: run!.id, path: "context/product/features/checkout.md", stableId: "feature-checkout", type: "feature", title: "Checkout feature", status: "approved", owners: ["alice@example.com"], capabilities: ["product"], properties: {}, markdown: "Checkout", authoritative: true, validationErrors: [], searchDocument: "feature-checkout Checkout feature alice@example.com" },
+    ]);
+
+    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?q=%20checkout%20&type=requirement&status=approved&owner=alice%40example.com&capability=product`, headers: { cookie: viewerCookie } });
+    expect(listed.statusCode, listed.body).toBe(200);
+    expect(listed.json()).toMatchObject({
+      revision: pinnedRevision,
+      indexedRevision: pinnedRevision,
+      sourceRevision: pinnedRevision,
+      sourceStatus: "current",
+      sourceErrorCode: null,
+      indexStatus: "current",
+      filters: { q: "checkout", types: ["requirement"], statuses: ["approved"], owners: ["alice@example.com"], capabilities: ["product"] },
+      artifacts: [{ path: "context/product/requirements/checkout.md", artifactId: expect.any(String), id: "requirement-checkout", links: [], relationships: [] }],
+    });
+
+    const cases = [
+      ["q=alternative", ["context/product/requirements/other.md"]],
+      ["type=feature", ["context/product/features/checkout.md"]],
+      ["status=approved", ["context/product/features/checkout.md", "context/product/requirements/checkout.md", "context/product/requirements/other.md"]],
+      ["owner=bob%40example.com", ["context/product/requirements/other.md"]],
+      ["capability=product", ["context/product/features/checkout.md", "context/product/requirements/checkout.md", "context/product/requirements/other.md"]],
+    ] as const;
+    for (const [query, paths] of cases) {
+      const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?${query}`, headers: { cookie: viewerCookie } });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json<{ artifacts: { path: string }[] }>().artifacts.map(({ path }) => path)).toEqual(paths);
+    }
+    const rankedAgain = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?q=checkout`, headers: { cookie: viewerCookie } });
+    const rankedOnce = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?q=checkout`, headers: { cookie: viewerCookie } });
+    expect(rankedAgain.json<{ artifacts: { path: string }[] }>().artifacts.map(({ path }) => path)).toEqual(rankedOnce.json<{ artifacts: { path: string }[] }>().artifacts.map(({ path }) => path));
+
+    const disabled = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?capability=design`, headers: { cookie: viewerCookie } });
+    expect(disabled.statusCode).toBe(400);
+    expect(disabled.json()).toMatchObject({ error: { code: "capability_disabled" } });
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?type=unknown`, headers: { cookie: viewerCookie } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts?q=${"x".repeat(201)}`, headers: { cookie: viewerCookie } })).statusCode).toBe(400);
+
+    await database.db.update(repositoryConnections).set({ status: "unavailable", errorCode: "repository_unavailable" }).where(eq(repositoryConnections.id, connection!.id));
+    const unavailable = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: viewerCookie } });
+    expect(unavailable.json()).toMatchObject({ sourceStatus: "unavailable", sourceErrorCode: "repository_unavailable", indexStatus: "stale", indexedRevision: pinnedRevision, sourceRevision: pinnedRevision });
+
+    await database.db.insert(indexedContextArtifacts).values(Array.from({ length: 498 }, (_, index) => ({
+      runId: run!.id,
+      path: `context/product/features/generated-${String(index).padStart(3, "0")}.md`,
+      stableId: `generated-${index}`,
+      type: "feature" as const,
+      title: `Generated ${index}`,
+      status: "active" as const,
+      owners: [],
+      capabilities: ["product" as const],
+      properties: {},
+      markdown: "",
+      authoritative: true,
+      validationErrors: [],
+      searchDocument: `Generated ${index}`,
+    })));
+    const oversized = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: viewerCookie } });
+    expect(oversized.statusCode).toBe(409);
+    expect(oversized.json()).toMatchObject({ error: { code: "context_artifact_limit" } });
+  });
+
+  test("artifact detail returns same-run backlinks and resolved and unresolved relationships", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Traceability", slug: "traceability", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
+    const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "detail-index", status: "completed", current: true, completedAt: new Date() }).returning();
+    const [feature, requirement] = await database.db.insert(indexedContextArtifacts).values([
+      { runId: run!.id, path: "context/product/features/payments.md", stableId: "feature-payments", type: "feature", title: "Payments", status: "active", owners: [], capabilities: ["product"], properties: {}, markdown: "Payments", authoritative: true, validationErrors: [], searchDocument: "Payments" },
+      { runId: run!.id, path: "context/product/requirements/checkout.md", stableId: "requirement-checkout", type: "requirement", title: "Checkout", status: "approved", owners: [], capabilities: ["product"], properties: {}, markdown: "Checkout", authoritative: true, validationErrors: [], searchDocument: "Checkout" },
+    ]).returning();
+    await database.db.insert(indexedContextLinks).values([
+      { runId: run!.id, sourceArtifactId: requirement!.id, resolvedTargetArtifactId: feature!.id, key: "link-back", kind: "wikilink", label: "Payments", target: "feature-payments", targetPath: feature!.path, start: 0, end: 10 },
+      { runId: run!.id, sourceArtifactId: feature!.id, resolvedTargetArtifactId: null, key: "deleted-link", kind: "markdown", label: "Deleted", target: "../requirements/deleted.md", targetPath: "context/product/requirements/deleted.md", start: 0, end: 10 },
+    ]);
+    await database.db.insert(indexedContextRelationships).values([
+      { runId: run!.id, sourceArtifactId: requirement!.id, resolvedTargetArtifactId: feature!.id, key: "incoming", type: "depends-on", target: "feature-payments", targetPath: feature!.path },
+      { runId: run!.id, sourceArtifactId: feature!.id, resolvedTargetArtifactId: requirement!.id, key: "outgoing", type: "implements", target: "requirement-checkout", targetPath: requirement!.path },
+      { runId: run!.id, sourceArtifactId: feature!.id, resolvedTargetArtifactId: null, key: "broken", type: "verified-by", target: "missing-evidence", targetPath: null },
+    ]);
+
+    const detail = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifact?path=${encodeURIComponent(feature!.path)}`, headers: { cookie } });
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json()).toMatchObject({
+      revision: pinnedRevision,
+      artifact: {
+        artifactId: feature!.id,
+        path: feature!.path,
+        links: [expect.objectContaining({ targetPath: "context/product/requirements/deleted.md", resolvedTargetArtifactId: null })],
+        relationships: expect.arrayContaining([expect.objectContaining({ type: "implements", resolvedTargetArtifactId: requirement!.id }), expect.objectContaining({ type: "verified-by", targetPath: null, resolvedTargetArtifactId: null })]),
+      },
+      backlinks: [{ sourceArtifactId: requirement!.id, sourcePath: requirement!.path, kind: "wikilink" }],
+      incomingRelationships: [{ sourceArtifactId: requirement!.id, sourcePath: requirement!.path, resolvedTargetArtifactId: feature!.id, type: "depends-on" }],
+      outgoingRelationships: expect.arrayContaining([
+        expect.objectContaining({ resolvedTargetArtifactId: requirement!.id, type: "implements" }),
+        expect.objectContaining({ resolvedTargetArtifactId: null, type: "verified-by", target: "missing-evidence" }),
+      ]),
+    });
+  });
+
+  test("artifact neighborhood bounds cyclic traversal and reports stale then failed index metadata", async () => {
+    const cookie = await signIn();
+    const sourceRevision = "b".repeat(40);
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Neighborhood", slug: "neighborhood", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: sourceRevision }).returning();
+    const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, jobId: "neighborhood-index", status: "completed", current: true, completedAt: new Date() }).returning();
+    const [alpha, beta, gamma] = await database.db.insert(indexedContextArtifacts).values([
+      { runId: run!.id, path: "context/product/features/alpha.md", stableId: "alpha", type: "feature", title: "Alpha", status: "active", owners: [], capabilities: ["product"], properties: {}, markdown: "", authoritative: true, validationErrors: [], searchDocument: "Alpha" },
+      { runId: run!.id, path: "context/product/features/beta.md", stableId: "beta", type: "feature", title: "Beta", status: "active", owners: [], capabilities: ["product"], properties: {}, markdown: "", authoritative: true, validationErrors: [], searchDocument: "Beta" },
+      { runId: run!.id, path: "context/product/features/gamma.md", stableId: "gamma", type: "feature", title: "Gamma", status: "active", owners: [], capabilities: ["product"], properties: {}, markdown: "", authoritative: true, validationErrors: [], searchDocument: "Gamma" },
+    ]).returning();
+    await database.db.insert(indexedContextRelationships).values([
+      { runId: run!.id, sourceArtifactId: alpha!.id, resolvedTargetArtifactId: beta!.id, key: "alpha-beta", type: "depends-on", target: "beta", targetPath: beta!.path },
+      { runId: run!.id, sourceArtifactId: beta!.id, resolvedTargetArtifactId: alpha!.id, key: "beta-alpha", type: "depends-on", target: "alpha", targetPath: alpha!.path },
+      { runId: run!.id, sourceArtifactId: beta!.id, resolvedTargetArtifactId: gamma!.id, key: "beta-gamma", type: "implements", target: "gamma", targetPath: gamma!.path },
+      { runId: run!.id, sourceArtifactId: beta!.id, resolvedTargetArtifactId: null, key: "beta-missing", type: "verified-by", target: "missing", targetPath: null },
+    ]);
+
+    const stale = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=1`, headers: { cookie } });
+    expect(stale.statusCode, stale.body).toBe(200);
+    expect(stale.json()).toMatchObject({ indexedRevision: pinnedRevision, sourceRevision, indexStatus: "stale", rootArtifactId: alpha!.id, depth: 1, relationshipTypes: [] });
+    expect(stale.json<{ nodes: { artifact: { path: string }; distance: number }[] }>().nodes).toEqual([
+      expect.objectContaining({ artifact: expect.objectContaining({ path: alpha!.path }), distance: 0 }),
+      expect.objectContaining({ artifact: expect.objectContaining({ path: beta!.path }), distance: 1 }),
+    ]);
+    expect(stale.json<{ edges: { key: string }[] }>().edges.map(({ key }) => key)).toEqual(["alpha-beta", "beta-alpha", "beta-missing"]);
+
+    await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: sourceRevision, jobId: "failed-index", status: "failed", current: false, attempts: 1, errorCode: "context_index_failed", updatedAt: new Date(Date.now() + 1_000) });
+    const failed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=2&type=depends-on`, headers: { cookie } });
+    expect(failed.statusCode, failed.body).toBe(200);
+    expect(failed.json()).toMatchObject({ indexStatus: "failed", relationshipTypes: ["depends-on"] });
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=4`, headers: { cookie } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/not-a-uuid/neighborhood`, headers: { cookie } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${crypto.randomUUID()}/neighborhood`, headers: { cookie } })).statusCode).toBe(404);
+
+    await database.db.insert(indexedContextRelationships).values(Array.from({ length: 999 }, (_, index) => ({
+      runId: run!.id,
+      sourceArtifactId: alpha!.id,
+      resolvedTargetArtifactId: beta!.id,
+      key: `limit-${String(index).padStart(3, "0")}`,
+      type: "depends-on" as const,
+      target: "beta",
+      targetPath: beta!.path,
+    })));
+    const oversized = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts/${alpha!.id}/neighborhood?depth=1&type=depends-on`, headers: { cookie } });
+    expect(oversized.statusCode).toBe(409);
+    expect(oversized.json()).toMatchObject({ error: { code: "context_neighborhood_limit" } });
   });
 
   test("contributors edit lossless drafts, preview full-snapshot validation, and queue valid publication", async () => {

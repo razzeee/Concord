@@ -2,13 +2,14 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import { createHash, randomBytes } from "node:crypto";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
-import { and, asc, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type Capability, type DraftArtifactInput, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
 import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
-import { contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
+import { contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
+import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
 
 declare module "fastify" {
@@ -38,6 +39,8 @@ class HttpError extends Error {
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type SqlExecutor = Database | Transaction;
+const maxContextArtifacts = 500;
+const maxNeighborhoodEdges = 1_000;
 
 async function authorizeWorkspace(executor: SqlExecutor, userId: string, workspaceId: string, action: WorkspaceAction) {
   if (!idSchema.safeParse(workspaceId).success) throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
@@ -231,8 +234,102 @@ export async function createApp(options: AppOptions) {
     };
   }
 
-  async function contextSnapshot(userId: string, workspaceId: string) {
-    return contextSource(userId, workspaceId, "workspace.view");
+  function repeatedQueryValue(query: Record<string, unknown>, name: string): string[] {
+    const raw = query[name];
+    const values = raw === undefined ? [] : Array.isArray(raw) ? raw : [raw];
+    if (values.length > 20 || values.some((value) => typeof value !== "string")) {
+      throw new HttpError(400, "invalid_artifact_filters", `Artifact filter ${name} must be repeated at most 20 times`);
+    }
+    return [...new Set((values as string[]).map((value) => value.trim()).filter(Boolean))];
+  }
+
+  function artifactFilters(query: Record<string, unknown>, enabledCapabilities: readonly Capability[]): ArtifactSearchFilters {
+    if (query.q !== undefined && typeof query.q !== "string") throw new HttpError(400, "invalid_artifact_filters", "Artifact search query must be text");
+    const rawQuery = (query.q as string | undefined) ?? "";
+    if (rawQuery.length > 200) throw new HttpError(400, "invalid_artifact_filters", "Artifact search query must be at most 200 characters");
+    const filters = artifactSearchFiltersSchema.parse({
+      q: rawQuery.trim(),
+      types: repeatedQueryValue(query, "type").map((value) => artifactTypeSchema.parse(value)),
+      statuses: repeatedQueryValue(query, "status").map((value) => artifactStatusSchema.parse(value)),
+      owners: repeatedQueryValue(query, "owner"),
+      capabilities: repeatedQueryValue(query, "capability").map((value) => capabilitySchema.parse(value)),
+    });
+    if (filters.capabilities.some((capability) => !enabledCapabilities.includes(capability))) {
+      throw new HttpError(400, "capability_disabled", "An artifact capability filter is disabled for this workspace");
+    }
+    return filters;
+  }
+
+  function relationshipTypes(query: Record<string, unknown>): ArtifactRelationshipType[] {
+    return repeatedQueryValue(query, "type").map((value) => artifactRelationshipTypeSchema.parse(value));
+  }
+
+  async function indexedContext(userId: string, workspaceId: string) {
+    const access = await authorizeWorkspace(db, userId, workspaceId, "workspace.view");
+    const [run] = await db.select().from(contextIndexRuns).where(and(
+      eq(contextIndexRuns.workspaceId, workspaceId),
+      eq(contextIndexRuns.status, "completed"),
+      eq(contextIndexRuns.current, true),
+    )).limit(1);
+    if (!run) throw new HttpError(409, "context_not_indexed", "The workspace context has not been indexed");
+    const [connection] = await db.select().from(repositoryConnections).where(eq(repositoryConnections.id, run.connectionId)).limit(1);
+    if (!connection) throw new HttpError(409, "context_not_indexed", "The indexed context source is unavailable");
+    const [latestSourceRun] = connection.currentRevision
+      ? await db.select({ status: contextIndexRuns.status }).from(contextIndexRuns).where(and(
+        eq(contextIndexRuns.connectionId, connection.id),
+        eq(contextIndexRuns.revision, connection.currentRevision),
+      )).orderBy(desc(contextIndexRuns.updatedAt)).limit(1)
+      : [];
+    const indexStatus = connection.currentRevision === run.revision && connection.status === "current"
+      ? "current" as const
+      : latestSourceRun?.status === "failed" ? "failed" as const
+      : "stale" as const;
+    return {
+      run,
+      access,
+      metadata: {
+        revision: run.revision,
+        indexedRevision: run.revision,
+        sourceRevision: connection.currentRevision,
+        sourceStatus: connection.status,
+        sourceErrorCode: connection.errorCode,
+        indexStatus,
+      },
+    };
+  }
+
+  async function loadIndexEdges(runId: string, sourceArtifactIds?: readonly string[]) {
+    if (sourceArtifactIds?.length === 0) return { links: [], relationships: [] };
+    const sourceCondition = sourceArtifactIds ? inArray(indexedContextLinks.sourceArtifactId, sourceArtifactIds) : undefined;
+    const relationshipSourceCondition = sourceArtifactIds ? inArray(indexedContextRelationships.sourceArtifactId, sourceArtifactIds) : undefined;
+    const [links, relationships] = await Promise.all([
+      db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, runId), sourceCondition)).orderBy(asc(indexedContextLinks.key)),
+      db.select().from(indexedContextRelationships).where(and(eq(indexedContextRelationships.runId, runId), relationshipSourceCondition)).orderBy(asc(indexedContextRelationships.key)),
+    ]);
+    return { links, relationships };
+  }
+
+  function publicIndexedArtifact(
+    artifact: typeof indexedContextArtifacts.$inferSelect,
+    links: readonly (typeof indexedContextLinks.$inferSelect)[],
+    relationships: readonly (typeof indexedContextRelationships.$inferSelect)[],
+  ): IndexedContextArtifact {
+    return {
+      artifactId: artifact.id,
+      path: artifact.path,
+      id: artifact.stableId,
+      type: artifact.type,
+      title: artifact.title,
+      status: artifact.status,
+      owners: artifact.owners,
+      capabilities: artifact.capabilities,
+      properties: artifact.properties,
+      markdown: artifact.markdown,
+      links: links.filter((link) => link.sourceArtifactId === artifact.id).map(({ resolvedTargetArtifactId, kind, label, target, targetPath, start, end }) => ({ resolvedTargetArtifactId, kind, label, target, targetPath, start, end })),
+      relationships: relationships.filter((relationship) => relationship.sourceArtifactId === artifact.id).map(({ resolvedTargetArtifactId, type, target, targetPath }) => ({ resolvedTargetArtifactId, type, target, targetPath })),
+      errors: artifact.validationErrors,
+      authoritative: artifact.authoritative,
+    };
   }
 
   async function loadDraft(userId: string, workspaceId: string, draftId: string, executor: SqlExecutor = db) {
@@ -689,8 +786,25 @@ export async function createApp(options: AppOptions) {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId } = request.params as { workspaceId: string };
-    const snapshot = await contextSnapshot(user.id, workspaceId);
-    return artifactCollectionSchema.parse({ revision: snapshot.revision, sourceStatus: snapshot.sourceStatus, sourceErrorCode: snapshot.sourceErrorCode, artifacts: snapshot.artifacts });
+    const context = await indexedContext(user.id, workspaceId);
+    const filters = artifactFilters(request.query as Record<string, unknown>, context.access.capabilities as Capability[]);
+    const conditions = [eq(indexedContextArtifacts.runId, context.run.id)];
+    if (filters.types.length > 0) conditions.push(inArray(indexedContextArtifacts.type, filters.types));
+    if (filters.statuses.length > 0) conditions.push(inArray(indexedContextArtifacts.status, filters.statuses));
+    if (filters.owners.length > 0) conditions.push(sql`${indexedContextArtifacts.owners} && ARRAY[${sql.join(filters.owners.map((owner) => sql`${owner}`), sql`, `)}]::text[]`);
+    if (filters.capabilities.length > 0) conditions.push(sql`${indexedContextArtifacts.capabilities} && ARRAY[${sql.join(filters.capabilities.map((capability) => sql`${capability}`), sql`, `)}]::text[]`);
+    const rank = sql<number>`ts_rank(to_tsvector('simple', ${indexedContextArtifacts.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
+    if (filters.q) conditions.push(sql`to_tsvector('simple', ${indexedContextArtifacts.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`);
+    const artifacts = await db.select().from(indexedContextArtifacts).where(and(...conditions))
+      .orderBy(...(filters.q ? [desc(rank), asc(indexedContextArtifacts.path)] : [asc(indexedContextArtifacts.path)]))
+      .limit(maxContextArtifacts + 1);
+    if (artifacts.length > maxContextArtifacts) throw new HttpError(409, "context_artifact_limit", "The context index exceeds its artifact limit");
+    const edges = await loadIndexEdges(context.run.id, artifacts.map(({ id }) => id));
+    return artifactCollectionSchema.parse({
+      ...context.metadata,
+      filters,
+      artifacts: artifacts.map((artifact) => publicIndexedArtifact(artifact, edges.links, edges.relationships)),
+    });
   });
 
   app.get("/api/workspaces/:workspaceId/artifact", async (request, reply) => {
@@ -699,10 +813,158 @@ export async function createApp(options: AppOptions) {
     const { workspaceId } = request.params as { workspaceId: string };
     const path = (request.query as { path?: unknown }).path;
     if (typeof path !== "string" || !path) throw new HttpError(400, "invalid_artifact_path", "Artifact path is required");
-    const snapshot = await contextSnapshot(user.id, workspaceId);
-    const artifact = snapshot.artifacts.find((candidate) => candidate.path === path);
-    if (!artifact) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the pinned revision");
-    return artifactDetailSchema.parse({ revision: snapshot.revision, sourceStatus: snapshot.sourceStatus, sourceErrorCode: snapshot.sourceErrorCode, artifact });
+    const context = await indexedContext(user.id, workspaceId);
+    const [artifact] = await db.select().from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, context.run.id), eq(indexedContextArtifacts.path, path))).limit(1);
+    if (!artifact) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the indexed revision");
+    const [ownLinks, backlinksRows, relationships] = await Promise.all([
+      db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, context.run.id), eq(indexedContextLinks.sourceArtifactId, artifact.id))).orderBy(asc(indexedContextLinks.key)),
+      db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, context.run.id), eq(indexedContextLinks.resolvedTargetArtifactId, artifact.id))).orderBy(asc(indexedContextLinks.key)),
+      db.select().from(indexedContextRelationships).where(and(
+        eq(indexedContextRelationships.runId, context.run.id),
+        or(eq(indexedContextRelationships.sourceArtifactId, artifact.id), eq(indexedContextRelationships.resolvedTargetArtifactId, artifact.id)),
+      )).orderBy(asc(indexedContextRelationships.key)),
+    ]);
+    const sourceArtifactIds = [...new Set([...backlinksRows.map(({ sourceArtifactId }) => sourceArtifactId), ...relationships.map(({ sourceArtifactId }) => sourceArtifactId)])];
+    const sourceArtifacts = sourceArtifactIds.length === 0 ? [] : await db.select({ id: indexedContextArtifacts.id, path: indexedContextArtifacts.path }).from(indexedContextArtifacts).where(and(
+      eq(indexedContextArtifacts.runId, context.run.id),
+      inArray(indexedContextArtifacts.id, sourceArtifactIds),
+    ));
+    const pathsById = new Map(sourceArtifacts.map((row) => [row.id, row.path]));
+    const backlinks = backlinksRows.map(({ sourceArtifactId, kind, label, target, targetPath, start, end }) => ({ sourceArtifactId, sourcePath: pathsById.get(sourceArtifactId)!, kind, label, target, targetPath, start, end }));
+    const publicRelationship = (relationship: typeof indexedContextRelationships.$inferSelect) => ({
+      sourceArtifactId: relationship.sourceArtifactId,
+      sourcePath: pathsById.get(relationship.sourceArtifactId)!,
+      resolvedTargetArtifactId: relationship.resolvedTargetArtifactId,
+      type: relationship.type,
+      target: relationship.target,
+      targetPath: relationship.targetPath,
+    });
+    return artifactDetailSchema.parse({
+      ...context.metadata,
+      artifact: publicIndexedArtifact(artifact, ownLinks, relationships),
+      backlinks,
+      incomingRelationships: relationships.filter((relationship) => relationship.resolvedTargetArtifactId === artifact.id).map(publicRelationship),
+      outgoingRelationships: relationships.filter((relationship) => relationship.sourceArtifactId === artifact.id).map(publicRelationship),
+    });
+  });
+
+  app.get("/api/workspaces/:workspaceId/artifacts/:artifactId/neighborhood", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, artifactId } = request.params as { workspaceId: string; artifactId: string };
+    if (!idSchema.safeParse(artifactId).success) throw new HttpError(400, "invalid_artifact_id", "Artifact ID is invalid");
+    const query = request.query as Record<string, unknown>;
+    const rawDepth = query.depth ?? "1";
+    if (typeof rawDepth !== "string" || !/^[1-3]$/.test(rawDepth)) throw new HttpError(400, "invalid_neighborhood_depth", "Neighborhood depth must be an integer from 1 through 3");
+    const depth = Number(rawDepth);
+    const types = relationshipTypes(query);
+    const context = await indexedContext(user.id, workspaceId);
+    const [root] = await db.select().from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, context.run.id), eq(indexedContextArtifacts.id, artifactId))).limit(1);
+    if (!root) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the indexed revision");
+    const distances = new Map([[root.id, 0]]);
+    let frontier = [root.id];
+    for (let distance = 1; distance <= depth; distance += 1) {
+      const adjacentConditions = [
+        eq(indexedContextRelationships.runId, context.run.id),
+        isNotNull(indexedContextRelationships.resolvedTargetArtifactId),
+        or(
+          inArray(indexedContextRelationships.sourceArtifactId, frontier),
+          inArray(indexedContextRelationships.resolvedTargetArtifactId, frontier),
+        ),
+      ];
+      if (types.length > 0) adjacentConditions.push(inArray(indexedContextRelationships.type, types));
+      const adjacent = await db.select().from(indexedContextRelationships).where(and(...adjacentConditions))
+        .orderBy(asc(indexedContextRelationships.key)).limit(maxNeighborhoodEdges + 1);
+      if (adjacent.length > maxNeighborhoodEdges) throw new HttpError(409, "context_neighborhood_limit", "The context neighborhood exceeds its traversal limit");
+      const next = new Set<string>();
+      for (const relationship of adjacent) {
+        const otherId = frontier.includes(relationship.sourceArtifactId) ? relationship.resolvedTargetArtifactId! : relationship.sourceArtifactId;
+        if (!distances.has(otherId)) {
+          distances.set(otherId, distance);
+          next.add(otherId);
+        }
+      }
+      if (distances.size > maxContextArtifacts) throw new HttpError(409, "context_neighborhood_limit", "The context neighborhood exceeds its traversal limit");
+      frontier = [...next];
+      if (frontier.length === 0) break;
+    }
+    const artifactIds = [...distances.keys()];
+    const artifacts = await db.select().from(indexedContextArtifacts).where(and(
+      eq(indexedContextArtifacts.runId, context.run.id),
+      inArray(indexedContextArtifacts.id, artifactIds),
+    )).orderBy(asc(indexedContextArtifacts.path)).limit(maxContextArtifacts + 1);
+    const artifactsById = new Map(artifacts.map((artifact) => [artifact.id, artifact]));
+    const neighborhoodConditions = [
+      eq(indexedContextRelationships.runId, context.run.id),
+      or(
+        and(isNull(indexedContextRelationships.resolvedTargetArtifactId), inArray(indexedContextRelationships.sourceArtifactId, artifactIds)),
+        and(
+          isNotNull(indexedContextRelationships.resolvedTargetArtifactId),
+          inArray(indexedContextRelationships.sourceArtifactId, artifactIds),
+          inArray(indexedContextRelationships.resolvedTargetArtifactId, artifactIds),
+        ),
+      ),
+    ];
+    if (types.length > 0) neighborhoodConditions.push(inArray(indexedContextRelationships.type, types));
+    const relationships = await db.select().from(indexedContextRelationships).where(and(...neighborhoodConditions))
+      .orderBy(asc(indexedContextRelationships.key)).limit(maxNeighborhoodEdges + 1);
+    if (relationships.length > maxNeighborhoodEdges) throw new HttpError(409, "context_neighborhood_limit", "The context neighborhood exceeds its traversal limit");
+    const links = await db.select().from(indexedContextLinks).where(and(
+      eq(indexedContextLinks.runId, context.run.id),
+      inArray(indexedContextLinks.sourceArtifactId, artifactIds),
+    )).orderBy(asc(indexedContextLinks.key));
+    const index: ContextIndex = {
+      artifacts: artifacts.map((artifact) => ({
+        key: artifact.id,
+        searchDocument: artifact.searchDocument,
+        path: artifact.path,
+        id: artifact.stableId,
+        type: artifact.type,
+        title: artifact.title,
+        status: artifact.status,
+        owners: artifact.owners,
+        capabilities: artifact.capabilities,
+        properties: artifact.properties,
+        markdown: artifact.markdown,
+        errors: artifact.validationErrors,
+        authoritative: artifact.authoritative,
+      })),
+      links: [],
+      relationships: relationships.map((relationship) => ({
+        key: relationship.key,
+        sourceArtifactKey: relationship.sourceArtifactId,
+        sourcePath: artifactsById.get(relationship.sourceArtifactId)!.path,
+        resolvedTargetArtifactKey: relationship.resolvedTargetArtifactId,
+        resolvedTargetPath: relationship.resolvedTargetArtifactId ? artifactsById.get(relationship.resolvedTargetArtifactId)!.path : null,
+        type: relationship.type,
+        target: relationship.target,
+        targetPath: relationship.targetPath,
+      })),
+    };
+    try {
+      const neighborhood = traverseContextNeighborhood(index, root.path, { depth, relationshipTypes: types.length > 0 ? types : undefined });
+      return artifactNeighborhoodSchema.parse({
+        ...context.metadata,
+        rootArtifactId: artifactId,
+        depth,
+        relationshipTypes: types,
+        nodes: neighborhood.nodes.map((node) => ({ artifact: publicIndexedArtifact(artifactsById.get(node.artifact.key)!, links, relationships), distance: node.distance })),
+        edges: neighborhood.edges.map((relationship) => ({
+          key: relationship.key,
+          sourceArtifactId: relationship.sourceArtifactKey,
+          sourcePath: relationship.sourcePath,
+          resolvedTargetArtifactId: relationship.resolvedTargetArtifactKey,
+          type: relationship.type,
+          target: relationship.target,
+          targetPath: relationship.targetPath,
+        })),
+      });
+    } catch (error) {
+      if (error instanceof Error && /(?:500 node|1,000 edge) limit/.test(error.message)) {
+        throw new HttpError(409, "context_neighborhood_limit", "The context neighborhood exceeds its traversal limit");
+      }
+      throw error;
+    }
   });
 
   app.post("/api/workspaces/:workspaceId/drafts", async (request, reply) => {

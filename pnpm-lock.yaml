@@ -41,6 +41,9 @@ importers:
       '@concord/git':
         specifier: workspace:*
         version: link:../../packages/git
+      '@concord/index':
+        specifier: workspace:*
+        version: link:../../packages/index
       '@concord/policy':
         specifier: workspace:*
         version: link:../../packages/policy
@@ -182,6 +185,9 @@ importers:
       '@concord/git':
         specifier: workspace:*
         version: link:../../packages/git
+      '@concord/index':
+        specifier: workspace:*
+        version: link:../../packages/index
       '@concord/policy':
         specifier: workspace:*
         version: link:../../packages/policy
@@ -304,6 +310,19 @@ importers:
         version: 3.2.7(@types/debug@4.1.13)(@types/node@24.13.3)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.13)(yaml@2.9.0)
 
   packages/git:
+    dependencies:
+      '@concord/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@24.13.3)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.13)(yaml@2.9.0)
+
+  packages/index:
     dependencies:
       '@concord/contracts':
         specifier: workspace:*

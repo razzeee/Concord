@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
-import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -27,6 +27,17 @@ themeController.apply(bootstrappedTheme === "light" || bootstrappedTheme === "da
 const pageTitle = "font-heading text-[clamp(2.8rem,6vw,5.8rem)] leading-[.95] font-medium tracking-[-.04em]";
 const sectionTitle = "font-heading text-2xl font-medium leading-tight";
 const eyebrow = "font-mono text-[.72rem] font-medium tracking-[.1em] text-primary uppercase";
+const artifactTypes: ArtifactType[] = ["initiative", "feature", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"];
+const artifactStatuses: ArtifactStatus[] = ["proposed", "active", "approved", "deprecated", "superseded", "archived"];
+
+function normalizedSearchValues(value: unknown) {
+  const values = Array.isArray(value) ? value : value === undefined ? [] : [value];
+  return [...new Set(values.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean))].sort();
+}
+
+function normalizedEnumValues<T extends string>(value: unknown, available: readonly T[]) {
+  return normalizedSearchValues(value).filter((item): item is T => available.includes(item as T));
+}
 
 class ApiError extends Error {
   constructor(message: string, public code: string | undefined, public status: number) { super(message); }
@@ -65,7 +76,18 @@ const workspacesRoute = createRoute({ getParentRoute: () => appRoute, path: "/",
 const workspaceRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId", component: WorkspacePage });
 const membersRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/members", component: MembersPage });
 const repositoriesRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/repositories", component: RepositoriesPage });
-const artifactsRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/artifacts", component: ArtifactsPage });
+const artifactsRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workspaces/$workspaceId/artifacts",
+  validateSearch: (search: Record<string, unknown>) => ({
+    q: normalizedSearchValues(search.q)[0] ?? "",
+    type: normalizedEnumValues(search.type, artifactTypes),
+    status: normalizedEnumValues(search.status, artifactStatuses),
+    owner: normalizedSearchValues(search.owner),
+    capability: normalizedEnumValues(search.capability, ["core", "product", "design", "delivery"] as const),
+  }),
+  component: ArtifactsPage,
+});
 const artifactRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/workspaces/$workspaceId/artifact",
@@ -260,7 +282,7 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
   return <main className="grid min-h-[calc(100dvh-68px)] min-w-0 grid-cols-1 sm:grid-cols-[240px_minmax(0,1fr)]"><aside className="min-w-0 border-b bg-card/50 p-5 sm:border-r sm:border-b-0 sm:p-8"><Link to="/" className="text-xs">← All workspaces</Link><nav className="mt-6 flex min-w-0 gap-1 overflow-x-auto pb-2 sm:mt-16 sm:flex-col sm:overflow-visible">
     <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Activity</Link>
     <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Sources</Link>
-    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a><a className={navLink("")}>Sessions</a>
+    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a><a className={navLink("")}>Sessions</a>
     {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} className={navLink("product")}>Product</Link> : null}
     {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>Design</Link> : null}
     {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
@@ -382,22 +404,67 @@ function workspaceFor(workspaceId: string) {
   return { queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces"), select: (workspaces: Workspace[]) => workspaces.find((workspace) => workspace.id === workspaceId) };
 }
 
-function SourceNotice({ status, errorCode, revision }: { status: ArtifactCollection["sourceStatus"]; errorCode: string | null; revision: string }) {
-  return <Alert className="my-6 grid rounded-sm border-current sm:grid-cols-[auto_1fr_auto] sm:items-center sm:gap-x-5" role={status === "current" ? undefined : "status"}>
-    <AlertTitle><Badge className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(status)}>{repositoryStatusCopy[status]}</Badge></AlertTitle>
-    <AlertDescription>{status === "current" ? "Showing the current pinned context revision." : "Showing the last pinned context revision. The source is not current."}</AlertDescription>
-    <code className="overflow-wrap-anywhere font-mono text-xs">{revision}</code>{errorCode ? <small className="font-mono text-xs sm:col-start-2 sm:col-end-4">{errorCode}</small> : null}
+function SourceNotice({ sourceStatus, errorCode, indexedRevision, sourceRevision, indexStatus }: Pick<ArtifactCollection, "sourceStatus" | "indexedRevision" | "sourceRevision" | "indexStatus"> & { errorCode: string | null }) {
+  const description = indexStatus === "current"
+    ? "The index matches the current pinned context revision."
+    : indexStatus === "failed"
+      ? "The latest indexing attempt failed. Showing the last completed index as a fallback."
+      : sourceRevision !== indexedRevision
+        ? "The source has moved. Showing the last completed index as a fallback while indexing catches up."
+        : "The source is not current. Showing the last completed index as a fallback.";
+  return <Alert className="my-6 grid min-w-0 rounded-sm border-current sm:grid-cols-[auto_minmax(0,1fr)] sm:items-start sm:gap-x-5" role={indexStatus === "current" ? undefined : "status"}>
+    <AlertTitle className="flex flex-wrap gap-2"><Badge className="rounded-sm font-mono text-[.62rem] uppercase" variant={indexStatus === "failed" ? "destructive" : indexStatus === "current" ? "default" : "outline"}>Index {indexStatus}</Badge><Badge className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(sourceStatus)}>Source {repositoryStatusCopy[sourceStatus]}</Badge></AlertTitle>
+    <AlertDescription>{description}</AlertDescription>
+    <dl className="grid min-w-0 grid-cols-1 gap-3 pt-3 text-xs sm:col-start-2 sm:grid-cols-2"><div className="min-w-0"><dt className="text-muted-foreground">Indexed revision</dt><dd className="overflow-wrap-anywhere font-mono text-primary">{indexedRevision}</dd></div><div className="min-w-0"><dt className="text-muted-foreground">Source revision</dt><dd className="overflow-wrap-anywhere font-mono">{sourceRevision ?? "Not recorded"}</dd></div></dl>{errorCode ? <small className="overflow-wrap-anywhere font-mono text-xs sm:col-start-2">{errorCode}</small> : null}
   </Alert>;
 }
 
 function ArtifactsPage() {
   const { workspaceId } = artifactsRoute.useParams();
+  const search = artifactsRoute.useSearch();
   const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  const artifacts = useQuery({ queryKey: ["workspaces", workspaceId, "artifacts"], queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts`) });
+  const artifacts = useQuery({ queryKey: ["workspaces", workspaceId, "artifacts", search], queryFn: () => {
+    const query = new URLSearchParams();
+    if (search.q) query.set("q", search.q);
+    search.type.forEach((value) => query.append("type", value));
+    search.status.forEach((value) => query.append("status", value));
+    search.owner.forEach((value) => query.append("owner", value));
+    search.capability.forEach((value) => query.append("capability", value));
+    const suffix = query.size ? `?${query}` : "";
+    return api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts${suffix}`);
+  } });
+  const activeFilters: Array<[string, string]> = [
+    ...(search.q ? [["Search", search.q] as [string, string]] : []),
+    ...search.type.map((value) => ["Type", value] as [string, string]),
+    ...search.status.map((value) => ["Status", value] as [string, string]),
+    ...search.owner.map((value) => ["Owner", value] as [string, string]),
+    ...search.capability.map((value) => ["Capability", value] as [string, string]),
+  ];
   return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
-    <div className="flex items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3`}>Canonical context</p><h1 className={`${pageTitle} pb-8`}>Artifacts</h1></div>{workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use") ? <Button render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>New draft</Button> : null}</div><Separator className="bg-foreground" />
+    <div className="flex flex-wrap items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3`}>Canonical context</p><h1 className={`${pageTitle} pb-8`}>Artifacts</h1></div>{workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use") ? <Button render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>New draft</Button> : null}</div><Separator className="bg-foreground" />
+    <form className="border-b border-foreground py-6" aria-label="Search and filter artifacts" onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      void router.navigate({ to: "/workspaces/$workspaceId/artifacts", params: { workspaceId }, search: {
+        q: String(data.get("q") ?? "").trim(),
+        type: normalizedEnumValues(data.getAll("type"), artifactTypes),
+        status: normalizedEnumValues(data.getAll("status"), artifactStatuses),
+        owner: normalizedSearchValues(String(data.get("owner") ?? "").split(",")),
+        capability: normalizedEnumValues(data.getAll("capability"), workspace?.capabilities ?? []),
+      } });
+    }}>
+      <FieldGroup key={JSON.stringify(search)} className="artifact-filter-grid grid grid-cols-1 items-end gap-4 md:grid-cols-2 xl:grid-cols-[minmax(220px,1.5fr)_repeat(4,minmax(140px,1fr))_auto]">
+        <Field><FieldLabel htmlFor="artifact-search">Search</FieldLabel><Input id="artifact-search" name="q" type="search" defaultValue={search.q} maxLength={200} placeholder="ID, title, path, owner, or content" /></Field>
+        <Field><FieldLabel htmlFor="artifact-type">Type</FieldLabel><NativeSelect id="artifact-type" name="type" multiple defaultValue={search.type} className="w-full"><NativeSelectOption value="">All types</NativeSelectOption>{artifactTypes.map((type) => <NativeSelectOption key={type} value={type}>{type}</NativeSelectOption>)}</NativeSelect></Field>
+        <Field><FieldLabel htmlFor="artifact-status">Status</FieldLabel><NativeSelect id="artifact-status" name="status" multiple defaultValue={search.status} className="w-full"><NativeSelectOption value="">All statuses</NativeSelectOption>{artifactStatuses.map((status) => <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>)}</NativeSelect></Field>
+        <Field><FieldLabel htmlFor="artifact-owner">Owners</FieldLabel><Input id="artifact-owner" name="owner" defaultValue={search.owner.join(", ")} placeholder="Comma-separated owners" /></Field>
+        <Field><FieldLabel htmlFor="artifact-capability">Capability</FieldLabel><NativeSelect id="artifact-capability" name="capability" multiple defaultValue={search.capability} className="w-full"><NativeSelectOption value="">All capabilities</NativeSelectOption>{workspace?.capabilities.map((capability) => <NativeSelectOption key={capability} value={capability}>{capability}</NativeSelectOption>)}</NativeSelect></Field>
+        <div className="flex flex-wrap gap-2"><Button type="submit">Apply</Button>{activeFilters.length ? <Button type="button" variant="outline" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/artifacts", params: { workspaceId }, search: { q: "", type: [], status: [], owner: [], capability: [] } })}>Clear</Button> : null}</div>
+      </FieldGroup>
+    </form>
     {artifacts.isError ? <div className="mt-6"><ErrorAlert message={artifacts.error.message} /></div> : null}
-    {artifacts.data ? <><SourceNotice status={artifacts.data.sourceStatus} errorCode={artifacts.data.sourceErrorCode} revision={artifacts.data.revision} />
+    {artifacts.data ? <><SourceNotice sourceStatus={artifacts.data.sourceStatus} errorCode={artifacts.data.sourceErrorCode} indexedRevision={artifacts.data.indexedRevision} sourceRevision={artifacts.data.sourceRevision} indexStatus={artifacts.data.indexStatus} />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3" role="status"><p className="font-heading text-xl">{artifacts.data.artifacts.length} {artifacts.data.artifacts.length === 1 ? "result" : "results"}</p>{activeFilters.length ? <ul className="flex flex-wrap gap-2" aria-label="Active filters">{activeFilters.map(([name, value]) => <li key={`${name}-${value}`}><Badge variant="outline" className="max-w-full rounded-sm font-mono text-[.62rem]"><span className="overflow-wrap-anywhere">{name}: {value}</span></Badge></li>)}</ul> : <p className="text-xs text-muted-foreground">No active filters</p>}</div>
       <div className="border-t border-foreground">{artifacts.data.artifacts.map((artifact) => <Link key={artifact.path} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: artifact.path }} className="grid grid-cols-1 items-center gap-5 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-8">
         <div className="min-w-0"><p className="font-mono text-[.67rem] text-muted-foreground uppercase">{artifact.type}</p><h2 className="my-1 font-heading text-2xl font-medium">{artifact.title ?? artifact.path.split("/").at(-1)}</h2><code className="overflow-wrap-anywhere font-mono text-[.67rem] text-muted-foreground">{artifact.path}</code></div>
         <div className="flex flex-col items-start gap-2 text-xs text-muted-foreground sm:items-end"><Badge className="rounded-sm font-mono text-[.62rem] uppercase" variant={artifact.authoritative ? "outline" : "destructive"}>{artifact.authoritative ? "Authoritative" : `${artifact.errors.length} validation ${artifact.errors.length === 1 ? "error" : "errors"}`}</Badge><span>{artifact.status ?? "No status"}</span></div>
@@ -419,28 +486,61 @@ function ArtifactPage() {
   const { data: workspace } = useQuery(workspaceFor(workspaceId));
   const detail = useQuery({ queryKey: ["workspaces", workspaceId, "artifact", path], queryFn: () => api<ArtifactDetail>(`/api/workspaces/${workspaceId}/artifact?path=${encodeURIComponent(path)}`), enabled: Boolean(path) });
   const artifact = detail.data?.artifact;
+  const [depth, setDepth] = useState(1);
+  const neighborhood = useQuery({ queryKey: ["workspaces", workspaceId, "artifact-neighborhood", artifact?.artifactId, depth], queryFn: () => api<ArtifactNeighborhood>(`/api/workspaces/${workspaceId}/artifacts/${artifact!.artifactId}/neighborhood?depth=${depth}`), enabled: Boolean(artifact?.artifactId) });
   return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
-    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All artifacts</Link>
+    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="mb-8 inline-block text-xs">← All artifacts</Link>
     {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
     {detail.data && artifact ? <>
       <div className="flex items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3`}>{artifact.type}</p><h1 className={`${pageTitle} pb-8`}>{artifact.title ?? "Invalid artifact"}</h1></div>{artifact.authoritative && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? <StartDraftButton workspaceId={workspaceId} path={artifact.path} /> : null}</div><Separator className="bg-foreground" />
-      <SourceNotice status={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} revision={detail.data.revision} />
+      <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} />
       {!artifact.authoritative ? <Alert variant="destructive" className="my-8 rounded-sm border-l-4"><AlertTitle className="font-heading text-2xl">Not authoritative</AlertTitle><AlertDescription><p>Fix these validation errors in the context repository before relying on this artifact.</p><ul className="mt-3 flex list-disc flex-col gap-2 pl-5">{artifact.errors.map((item, index) => <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : null}
       <div className="mt-12 grid min-w-0 grid-cols-1 gap-[clamp(2rem,5vw,5rem)] xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,.7fr)]"><article className="markdown-body min-w-0"><ArtifactMarkdown artifact={artifact} workspaceId={workspaceId} /></article><Card className="h-fit rounded-sm">
         <CardHeader><CardTitle className="font-heading text-xl">Properties</CardTitle></CardHeader><CardContent><dl><div className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">Source path</dt><dd className="overflow-wrap-anywhere font-mono text-xs">{artifact.path}</dd></div>{Object.entries(artifact.properties).map(([term, value]) => <div key={term} className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">{term}</dt><dd className="overflow-wrap-anywhere whitespace-pre-wrap text-xs">{propertyValue(value)}</dd></div>)}</dl></CardContent>
-        <CardHeader className="pt-4"><CardTitle className="font-heading text-xl">Outgoing relationships</CardTitle></CardHeader><CardContent>{artifact.relationships.length ? <ul className="flex flex-col gap-3">{artifact.relationships.map((relationship, index) => <li key={`${relationship.type}-${index}`} className="flex flex-col gap-1"><span className="font-mono text-[.62rem] text-muted-foreground uppercase">{relationship.type}</span>{relationship.targetPath ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: relationship.targetPath }}>{relationship.target}</Link> : <code>{relationship.target}</code>}</li>)}</ul> : <p className="text-xs text-muted-foreground">No typed relationships.</p>}</CardContent>
+        <section aria-labelledby="incoming-traceability-heading"><CardHeader className="pt-4"><CardTitle><h2 id="incoming-traceability-heading" className="font-heading text-xl">Incoming traceability</h2></CardTitle></CardHeader><CardContent><TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} backlinks={detail.data.backlinks} relationships={detail.data.incomingRelationships} direction="incoming" /></CardContent></section>
+        <section aria-labelledby="outgoing-relationships-heading"><CardHeader className="pt-4"><CardTitle><h2 id="outgoing-relationships-heading" className="font-heading text-xl">Outgoing relationships</h2></CardTitle></CardHeader><CardContent><TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} relationships={detail.data.outgoingRelationships} direction="outgoing" /></CardContent></section>
       </Card></div>
+      <RelatedContext workspaceId={workspaceId} depth={depth} onDepthChange={setDepth} neighborhood={neighborhood} />
     </> : null}
   </section></WorkspaceShell>;
+}
+
+function TraceabilityList({ workspaceId, revision, backlinks = [], relationships, direction }: { workspaceId: string; revision: string; backlinks?: ArtifactDetail["backlinks"]; relationships: ArtifactDetail["incomingRelationships"] | ArtifactDetail["outgoingRelationships"]; direction: "incoming" | "outgoing" }) {
+  if (!backlinks.length && !relationships.length) return <p className="text-xs text-muted-foreground">No {direction} links or typed relationships.</p>;
+  return <ul className="flex min-w-0 flex-col gap-4">{backlinks.map((link, index) => <li key={`${link.sourceArtifactId}-${link.start}-${index}`} className="traceability-row">
+    <span className="font-mono text-[.62rem] text-muted-foreground uppercase">{link.kind} backlink</span><Link className="overflow-wrap-anywhere" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: link.sourcePath }}>{link.label || link.sourcePath}</Link><code className="overflow-wrap-anywhere font-mono text-[.62rem] text-muted-foreground">{link.sourcePath}</code><code className="overflow-wrap-anywhere font-mono text-[.62rem] text-muted-foreground">revision {revision}</code>
+  </li>)}{relationships.map((relationship, index) => {
+    const path = direction === "incoming" ? relationship.sourcePath : relationship.resolvedTargetArtifactId ? relationship.targetPath : null;
+    const label = direction === "incoming" ? relationship.sourcePath : relationship.target;
+    return <li key={`${relationship.sourceArtifactId}-${relationship.type}-${relationship.target}-${index}`} className="traceability-row"><span className="font-mono text-[.62rem] text-muted-foreground uppercase">{relationship.type}</span>{path ? <Link className="overflow-wrap-anywhere" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path }}>{label}</Link> : <span className="overflow-wrap-anywhere"><code>{label}</code> <Badge variant="destructive" className="ml-1 rounded-sm font-mono text-[.58rem] uppercase">Unresolved</Badge></span>}<code className="overflow-wrap-anywhere font-mono text-[.62rem] text-muted-foreground">revision {revision}</code></li>;
+  })}</ul>;
+}
+
+function RelatedContext({ workspaceId, depth, onDepthChange, neighborhood }: { workspaceId: string; depth: number; onDepthChange: (depth: number) => void; neighborhood: ReturnType<typeof useQuery<ArtifactNeighborhood, Error>> }) {
+  const nodes = new Map(neighborhood.data?.nodes.map((node) => [node.artifact.artifactId, node]) ?? []);
+  const groups = Array.from({ length: depth }, (_, index) => index + 1).map((distance) => ({
+    distance,
+    edges: neighborhood.data?.edges.filter((edge) => {
+      const sourceDistance = nodes.get(edge.sourceArtifactId)?.distance ?? 0;
+      const targetDistance = edge.resolvedTargetArtifactId ? nodes.get(edge.resolvedTargetArtifactId)?.distance ?? 0 : sourceDistance;
+      return Math.max(1, sourceDistance, targetDistance) === distance;
+    }) ?? [],
+  })).filter((group) => group.edges.length > 0);
+  return <section className="mt-16 min-w-0 border-t border-foreground pt-8" aria-labelledby="related-context-heading"><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-2`}>Bounded relationship view</p><h2 id="related-context-heading" className={sectionTitle}>Related context</h2></div><Field className="w-32"><FieldLabel htmlFor="relationship-depth">Depth</FieldLabel><NativeSelect id="relationship-depth" value={String(depth)} onChange={(event) => onDepthChange(Number(event.target.value))} className="w-full"><NativeSelectOption value="1">1</NativeSelectOption><NativeSelectOption value="2">2</NativeSelectOption><NativeSelectOption value="3">3</NativeSelectOption></NativeSelect></Field></div>
+    {neighborhood.isError ? <div className="mt-6"><RequestErrorAlert error={neighborhood.error} /></div> : null}
+    {neighborhood.isPending ? <p role="status" className="mt-6 text-sm text-muted-foreground">Loading related context...</p> : null}
+    {neighborhood.data ? <><p className="mt-4 overflow-wrap-anywhere font-mono text-xs text-muted-foreground">Indexed revision {neighborhood.data.indexedRevision}</p>{groups.map((group) => <section key={group.distance} className="mt-7" aria-labelledby={`distance-${group.distance}`}><h3 id={`distance-${group.distance}`} className="font-heading text-xl">Distance {group.distance}</h3><ul className="mt-3 border-t" aria-label={`Relationships at distance ${group.distance}`}>{group.edges.map((edge) => {
+      const source = nodes.get(edge.sourceArtifactId)?.artifact;
+      const target = edge.resolvedTargetArtifactId ? nodes.get(edge.resolvedTargetArtifactId)?.artifact : undefined;
+       return <li key={edge.key} className="related-edge-grid grid min-w-0 grid-cols-1 gap-2 border-b py-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center"><Link className="overflow-wrap-anywhere" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: edge.sourcePath }}>{source?.title ?? edge.sourcePath}</Link><span className="font-mono text-[.62rem] text-muted-foreground uppercase sm:text-center">{edge.type}</span>{edge.resolvedTargetArtifactId && edge.targetPath ? <Link className="overflow-wrap-anywhere sm:text-right" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: edge.targetPath }}>{target?.title ?? edge.target}</Link> : <span className="overflow-wrap-anywhere sm:text-right"><code>{edge.target}</code> <Badge variant="destructive" className="ml-1 rounded-sm font-mono text-[.58rem] uppercase">Unresolved</Badge></span>}<code className="overflow-wrap-anywhere font-mono text-[.62rem] text-muted-foreground sm:col-span-3">revision {neighborhood.data.indexedRevision}</code></li>;
+    })}</ul></section>)}{groups.length === 0 ? <p className="mt-6 text-sm text-muted-foreground">No typed relationships within depth {depth}.</p> : null}</> : null}
+  </section>;
 }
 
 function StartDraftButton({ workspaceId, path }: { workspaceId: string; path: string }) {
   const start = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({ path }) }), onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } }) });
   return <div className="flex flex-col items-end gap-2"><Button disabled={start.isPending} onClick={() => start.mutate()}>{start.isPending ? "Starting..." : "Edit draft"}</Button>{start.isError ? <small className="text-destructive">{start.error.message}</small> : null}</div>;
 }
-
-const artifactTypes: ArtifactType[] = ["initiative", "feature", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"];
-const artifactStatuses: ArtifactStatus[] = ["proposed", "active", "approved", "deprecated", "superseded", "archived"];
 
 function artifactInput(data: FormData): DraftArtifactInput {
   const relationships = String(data.get("relationships") ?? "").split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
@@ -459,7 +559,7 @@ function NewDraftPage() {
   const { workspaceId } = newDraftRoute.useParams();
   const { data: workspace } = useQuery(workspaceFor(workspaceId));
   const create = useMutation({ mutationFn: ({ path, artifact }: { path: string; artifact: DraftArtifactInput }) => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({ path, artifact }) }), onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } }) });
-  return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All artifacts</Link><p className={`${eyebrow} mb-3`}>Recorded base</p><PageHeading>New context draft</PageHeading><form className="mt-10 max-w-3xl" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ path: String(data.get("path")), artifact: artifactInput(data) }); }}><ArtifactFields />{create.isError ? <ErrorAlert message={create.error.message} /> : null}<Button type="submit" disabled={create.isPending}>{create.isPending ? "Creating..." : "Create draft"}</Button></form></section></WorkspaceShell>;
+  return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="mb-8 inline-block text-xs">← All artifacts</Link><p className={`${eyebrow} mb-3`}>Recorded base</p><PageHeading>New context draft</PageHeading><form className="mt-10 max-w-3xl" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ path: String(data.get("path")), artifact: artifactInput(data) }); }}><ArtifactFields />{create.isError ? <ErrorAlert message={create.error.message} /> : null}<Button type="submit" disabled={create.isPending}>{create.isPending ? "Creating..." : "Create draft"}</Button></form></section></WorkspaceShell>;
 }
 
 function ArtifactFields({ artifact }: { artifact?: DraftArtifactInput }) {
@@ -487,7 +587,7 @@ function DraftPage() {
   const abandon = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/abandon`, { method: "POST", body: "{}" }), onSuccess: (result) => { client.setQueryData(draftKey, result); setPreview(undefined); } });
   const current = draft.data;
   const error = draft.error ?? save.error ?? publish.error ?? rebase.error ?? resolve.error ?? abandon.error;
-  return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All artifacts</Link>{error ? <ErrorAlert message={error.message} /> : null}{current ? <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-3`}>Draft · {current.status}</p><h1 className={`${pageTitle} pb-8`}>{current.artifact.title}</h1></div><code className="mb-8 max-w-full overflow-wrap-anywhere font-mono text-xs">base {current.baseRevision}</code></div><Separator className="bg-foreground" />
+  return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="mb-8 inline-block text-xs">← All artifacts</Link>{error ? <ErrorAlert message={error.message} /> : null}{current ? <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-3`}>Draft · {current.status}</p><h1 className={`${pageTitle} pb-8`}>{current.artifact.title}</h1></div><code className="mb-8 max-w-full overflow-wrap-anywhere font-mono text-xs">base {current.baseRevision}</code></div><Separator className="bg-foreground" />
     {current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "abandoned" ? <Alert className="mt-8"><AlertTitle>Draft abandoned</AlertTitle><AlertDescription>The decision was recorded. The preserved draft did not modify Git.</AlertDescription></Alert> : current.status === "stale" ? <Alert variant="destructive" className="mt-8"><AlertTitle>Context repository changed</AlertTitle><AlertDescription><p>Your content is preserved. The source moved from <code>{current.baseRevision}</code>{current.conflictRevision ? <> to <code>{current.conflictRevision}</code></> : null} after this draft started.</p><div className="mt-4 flex flex-wrap gap-3"><Button disabled={rebase.isPending} onClick={() => rebase.mutate()}>{rebase.isPending ? "Comparing revisions..." : "Rebase draft"}</Button><Button variant="outline" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon draft</Button></div></AlertDescription></Alert> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : current.status === "publishing" ? <><Alert className="mt-8"><AlertTitle>Publication queued</AlertTitle><AlertDescription>The worker is checking policy and the pinned revision before it creates the draft branch.</AlertDescription></Alert><PublicationIntent mode={workspace?.contextPublicationMode} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]"><form key={current.updatedAt} onSubmit={(event) => { event.preventDefault(); save.mutate(artifactInput(new FormData(event.currentTarget))); }}><ArtifactFields artifact={current.artifact} /><PublicationIntent mode={workspace?.contextPublicationMode} /><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={save.isPending}>{save.isPending ? "Preparing preview..." : "Save and preview"}</Button><Button type="button" variant="outline" disabled={!preview || preview.errors.length > 0 || publish.isPending} onClick={() => publish.mutate()}>{publish.isPending ? "Queuing..." : workspace?.contextPublicationMode === "forgejo_review" ? "Send for Forgejo review" : "Publish validated draft"}</Button><Button type="button" variant="ghost" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon</Button></div></form><DraftPreview preview={preview} /></div>}
   </> : null}</section></WorkspaceShell>;
 }

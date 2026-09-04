@@ -7,6 +7,9 @@ owners:
   - product@example.com
 capabilities:
   - product
+relationships:
+  - type: depends-on
+    target: feature-payments
 ---
 # Checkout requirement
 

@@ -1,13 +1,14 @@
 import Fastify from "fastify";
 import { PgBoss } from "pg-boss";
-import { randomBytes } from "node:crypto";
-import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { createHash, randomBytes } from "node:crypto";
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { loadWorkspaceAccess } from "@concord/auth";
-import { contextDraftPublicationJobSchema, contextReviewOpeningJobSchema, forgejoWebhookJobSchema, repositorySynchronizationJobSchema, workspaceJobSchema, type Capability, type ContextDraftPublicationJob, type ContextReviewOpeningJob, type ForgejoErrorCode, type ForgejoWebhookJob, type RepositorySynchronizationJob, type WorkspaceJob } from "@concord/contracts";
-import { validateContextDraft } from "@concord/context";
-import { contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceProvisioning, workspaces } from "@concord/database";
+import { contextDraftPublicationJobSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, forgejoWebhookJobSchema, repositorySynchronizationJobSchema, workspaceJobSchema, type Capability, type ContextDraftPublicationJob, type ContextReindexJob, type ContextReviewOpeningJob, type ForgejoErrorCode, type ForgejoWebhookJob, type RepositorySynchronizationJob, type WorkspaceJob } from "@concord/contracts";
+import { parseContextSnapshot, validateContextDraft } from "@concord/context";
+import { contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, normalizeForgejoBranchEvent, normalizeForgejoPullRequestEvent, normalizeForgejoPullRequestReviewEvent, normalizeForgejoPushEvent, RepositoryPublicationError, type ForgejoProvider, type ForgejoPullRequestEvent, type ForgejoPullRequestReviewEvent, type ForgejoWorkspaceRepository, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
+import { deriveContextIndex } from "@concord/index";
 import { decideContextPublication, decideSystemAction, decideWorkspaceAction } from "@concord/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -19,6 +20,22 @@ type ForgejoProviderFactory = (baseUrl: string, token: string) => ForgejoProvide
 const forgejoWebhookRetryLimit = 2;
 const contextReviewRetryLimit = 2;
 const workspaceProvisioningRetryLimit = 2;
+const contextIndexRetryLimit = 2;
+const contextIndexRetryDelaySeconds = 60;
+const contextIndexHeartbeatSeconds = 30;
+
+function contextReindexOperationId(connectionId: string, revision: string) {
+  const hash = createHash("sha256").update(`context-reindex:${connectionId}:${revision}`).digest("hex");
+  const variant = ((Number.parseInt(hash[16]!, 16) & 0x3) | 0x8).toString(16);
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-5${hash.slice(13, 16)}-${variant}${hash.slice(17, 20)}-${hash.slice(20, 32)}`;
+}
+
+async function enqueueContextReindex(tx: Transaction, repository: { id: string; workspaceId: string; kind: "context" | "primary_application"; generation: number }, revision: string) {
+  if (repository.kind !== "context") return;
+  const operationId = contextReindexOperationId(repository.id, revision);
+  const payload = { workspaceId: repository.workspaceId, connectionId: repository.id, generation: repository.generation, revision, operationId };
+  await tx.insert(jobOutbox).values({ id: operationId, queue: "context-reindex", payload }).onConflictDoUpdate({ target: jobOutbox.id, set: { queue: "context-reindex", payload, dispatchedAt: null } });
+}
 
 export type WorkspaceProvisioningOptions = {
   baseUrl: string;
@@ -196,6 +213,7 @@ async function saveProvisionedRepository(db: Database, data: WorkspaceJob, forge
       : await tx.insert(repositoryConnections).values(values).returning();
     if (!saved) throw new Error("Managed repository connection was not saved");
     await tx.insert(repositoryRevisions).values({ connectionId: saved.id, operationId: saved.id, revision: repository.revision, url: repository.cloneUrl, ref: repository.defaultBranch, sourceTimestamp: new Date(repository.sourceTimestamp), synchronizedAt: now }).onConflictDoNothing({ target: repositoryRevisions.operationId });
+    await enqueueContextReindex(tx, saved, repository.revision);
     const completedStep = kind === "context" ? "context_repository_ready" : "application_repository_ready";
     await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: `workspace.${completedStep}`, operationKey: `workspace-created:${data.operationId}:${kind}`, payload: { operationId: data.operationId, kind, revision: repository.revision } }).onConflictDoNothing({ target: sessionEvents.operationKey });
     await tx.update(workspaceProvisioning).set({ step: completedStep, updatedAt: now }).where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
@@ -264,6 +282,7 @@ export async function processRepositorySynchronization(db: Database, input: Repo
       const sourceTimestamp = new Date(resolved.sourceTimestamp);
       await tx.insert(repositoryRevisions).values({ connectionId: current.id, operationId: data.operationId, revision: resolved.revision, url: synchronizedUrl, ref: synchronizedRef, sourceTimestamp, synchronizedAt }).onConflictDoNothing({ target: repositoryRevisions.operationId });
       await tx.update(repositoryConnections).set({ url: synchronizedUrl, ref: synchronizedRef, credentialEncrypted: current.pendingUrl ? current.pendingCredentialEncrypted : current.credentialEncrypted, pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, status: "current", currentRevision: resolved.revision, sourceTimestamp, synchronizedAt, errorCode: null, updatedAt: synchronizedAt }).where(eq(repositoryConnections.id, current.id));
+      await enqueueContextReindex(tx, current, resolved.revision);
       await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "repository.synchronized", operationKey, payload: { connectionId: current.id, kind: current.kind, operationId: data.operationId, revision: resolved.revision, sourceTimestamp: resolved.sourceTimestamp } });
       await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: current.synchronizedAt ? "repository.synchronized" : "repository.registered", targetType: "repository", targetId: current.id, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, kind: current.kind, revision: resolved.revision } });
     } else {
@@ -475,7 +494,7 @@ async function processForgejoReviewWebhookDelivery(db: Database, data: ForgejoWe
     await tx.update(repositoryConnections).set({ status: "current", currentRevision: mergeRevision, sourceTimestamp: mergedAt, synchronizedAt: mergedAt, errorCode: null, updatedAt: mergedAt }).where(eq(repositoryConnections.id, repository.id));
     await tx.update(contextDrafts).set({ status: "published", branch: review.headBranch, publishedRevision: mergeRevision, publishedMarkdown: content, updatedAt: mergedAt }).where(eq(contextDrafts.id, draft.id));
     await tx.update(contextReviews).set({ state: "merged", mergedRevision: mergeRevision, mergedAt, closedAt: null, sourceUpdatedAt: mergedAt, errorCode: null, errorMessage: null, errorDetails: null, updatedAt: mergedAt }).where(eq(contextReviews.id, review.id));
-    await tx.insert(jobOutbox).values({ id: delivery.id, queue: "context-reindex", payload: { workspaceId: repository.workspaceId, connectionId: repository.id, generation: repository.generation, revision: mergeRevision, operationId: delivery.id } }).onConflictDoNothing({ target: jobOutbox.id });
+    await enqueueContextReindex(tx, repository, mergeRevision);
     await tx.update(forgejoWebhookDeliveries).set({ status: "processed", errorCode: null, processedAt: mergedAt, updatedAt: mergedAt }).where(eq(forgejoWebhookDeliveries.id, delivery.id));
     await tx.insert(sessionEvents).values({ workspaceId: repository.workspaceId, type: "context_review.merged", operationKey: `forgejo-webhook:${delivery.id}:result`, payload: { reviewId: review.id, draftId: draft.id, deliveryId: delivery.deliveryId, revision: mergeRevision } }).onConflictDoNothing({ target: sessionEvents.operationKey });
     await recordAudit(tx, { workspaceId: repository.workspaceId, actorId: null, action: "context_review.merged", targetType: "context_review", targetId: review.id, requestId: jobId, outcome: "succeeded", metadata: { deliveryId: delivery.deliveryId, revision: mergeRevision } });
@@ -631,6 +650,7 @@ export async function processForgejoWebhookDelivery(db: Database, input: Forgejo
     }
     await tx.insert(repositoryRevisions).values({ connectionId: repository!.id, operationId: prepared.delivery.id, revision: resolved.revision, url: repository!.url!, ref: repository!.ref!, sourceTimestamp, synchronizedAt }).onConflictDoNothing({ target: repositoryRevisions.operationId });
     await tx.update(repositoryConnections).set({ status: "current", currentRevision: resolved.revision, sourceTimestamp, synchronizedAt, errorCode: null, updatedAt: synchronizedAt }).where(eq(repositoryConnections.id, repository!.id));
+    await enqueueContextReindex(tx, repository!, resolved.revision);
     await tx.update(contextReviews).set({ state: "stale", updatedAt: synchronizedAt }).where(and(
       eq(contextReviews.connectionId, repository!.id),
       eq(contextReviews.targetBranch, repository!.defaultBranch!),
@@ -912,11 +932,126 @@ export async function processContextReviewOpening(db: Database, input: ContextRe
   });
 }
 
+export async function processContextIndex(db: Database, input: ContextReindexJob, jobId: string, reader: RepositorySnapshotReader, encryptionKey: string) {
+  const data = contextReindexJobSchema.parse(input);
+  const runLock = `context-index:${data.connectionId}:${data.revision}`;
+  const prepared = await db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
+    const [latestRun] = await tx.select().from(contextIndexRuns).where(and(eq(contextIndexRuns.connectionId, data.connectionId), eq(contextIndexRuns.revision, data.revision))).orderBy(desc(contextIndexRuns.attempts)).limit(1).for("update");
+    if (latestRun?.status === "completed" || latestRun?.status === "pending" && latestRun.jobId !== jobId) return null;
+    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
+    const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1);
+    const [revision] = await tx.select().from(repositoryRevisions).where(and(eq(repositoryRevisions.connectionId, data.connectionId), eq(repositoryRevisions.revision, data.revision))).limit(1);
+    const valid = workspace
+      && connection?.kind === "context"
+      && connection.generation === data.generation
+      && connection.currentRevision === data.revision
+      && revision;
+    if (!valid) return null;
+    const startedAt = new Date();
+    if (latestRun?.status === "pending") {
+      await tx.update(contextIndexRuns).set({ status: "failed", errorCode: "context_index_interrupted", retryAt: null, updatedAt: startedAt }).where(eq(contextIndexRuns.id, latestRun.id));
+      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context.index_failed", operationKey: `context-index:${latestRun.id}:interrupted`, payload: { connectionId: data.connectionId, revision: data.revision, attempt: latestRun.attempts, errorCode: "context_index_interrupted" } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: null, action: "context.index_failed", targetType: "context_index_run", targetId: latestRun.id, requestId: jobId, outcome: "failed", metadata: { revision: data.revision, attempt: latestRun.attempts, errorCode: "context_index_interrupted" } });
+    }
+    const attempts = (latestRun?.attempts ?? 0) + 1;
+    const [run] = await tx.insert(contextIndexRuns).values({ workspaceId: data.workspaceId, connectionId: data.connectionId, revision: data.revision, jobId, attempts, startedAt }).returning();
+    if (!run) throw new Error("Context index run was not prepared");
+    return { run, workspace, connection, revision };
+  });
+  if (!prepared) return;
+
+  try {
+    const credential = prepared.connection.credentialEncrypted ? decryptRepositoryCredential(prepared.connection.credentialEncrypted, encryptionKey) : undefined;
+    const snapshot = await reader({ url: prepared.revision.url, revision: data.revision, credential });
+    if (snapshot.revision !== data.revision) throw new Error("revision_mismatch");
+    const parsed = parseContextSnapshot(snapshot.files, prepared.workspace.capabilities as Capability[]);
+    const index = deriveContextIndex(parsed.artifacts);
+
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
+      const [run] = await tx.select().from(contextIndexRuns).where(eq(contextIndexRuns.id, prepared.run.id)).limit(1).for("update");
+      if (run?.status !== "pending") return;
+      const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
+      const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
+      const [revision] = await tx.select({ id: repositoryRevisions.id }).from(repositoryRevisions).where(and(eq(repositoryRevisions.connectionId, data.connectionId), eq(repositoryRevisions.revision, data.revision))).limit(1);
+      if (!run || !workspace || connection?.kind !== "context" || connection.generation !== data.generation || connection.currentRevision !== data.revision || !revision) {
+        throw new Error("context_index_superseded");
+      }
+
+      await tx.delete(indexedContextRelationships).where(eq(indexedContextRelationships.runId, run.id));
+      await tx.delete(indexedContextLinks).where(eq(indexedContextLinks.runId, run.id));
+      await tx.delete(indexedContextArtifacts).where(eq(indexedContextArtifacts.runId, run.id));
+      const insertedArtifacts = index.artifacts.length === 0 ? [] : await tx.insert(indexedContextArtifacts).values(index.artifacts.map((artifact) => ({
+        runId: run.id,
+        path: artifact.path,
+        stableId: artifact.id,
+        type: artifact.type,
+        title: artifact.title,
+        status: artifact.status,
+        owners: artifact.owners,
+        capabilities: artifact.capabilities,
+        properties: artifact.properties,
+        markdown: artifact.markdown,
+        authoritative: artifact.authoritative,
+        validationErrors: artifact.errors,
+        searchDocument: artifact.searchDocument,
+      }))).returning({ id: indexedContextArtifacts.id, path: indexedContextArtifacts.path });
+      const idsByPath = new Map(insertedArtifacts.map((artifact) => [artifact.path, artifact.id]));
+      const artifactIds = new Map(index.artifacts.map((artifact) => [artifact.key, idsByPath.get(artifact.path)!]));
+      if (index.links.length > 0) await tx.insert(indexedContextLinks).values(index.links.map((link) => ({
+        runId: run.id,
+        sourceArtifactId: artifactIds.get(link.sourceArtifactKey)!,
+        resolvedTargetArtifactId: link.resolvedTargetArtifactKey ? artifactIds.get(link.resolvedTargetArtifactKey) ?? null : null,
+        key: link.key,
+        kind: link.kind,
+        label: link.label,
+        target: link.target,
+        targetPath: link.targetPath,
+        start: link.start,
+        end: link.end,
+      })));
+      if (index.relationships.length > 0) await tx.insert(indexedContextRelationships).values(index.relationships.map((relationship) => ({
+        runId: run.id,
+        sourceArtifactId: artifactIds.get(relationship.sourceArtifactKey)!,
+        resolvedTargetArtifactId: relationship.resolvedTargetArtifactKey ? artifactIds.get(relationship.resolvedTargetArtifactKey) ?? null : null,
+        key: relationship.key,
+        type: relationship.type,
+        target: relationship.target,
+        targetPath: relationship.targetPath,
+      })));
+      const completedAt = new Date();
+      await tx.update(contextIndexRuns).set({ current: false, updatedAt: completedAt }).where(and(eq(contextIndexRuns.workspaceId, data.workspaceId), eq(contextIndexRuns.current, true), ne(contextIndexRuns.id, run.id)));
+      await tx.update(contextIndexRuns).set({ status: "completed", current: true, artifactCount: index.artifacts.length, errorCode: null, retryAt: null, completedAt, updatedAt: completedAt }).where(eq(contextIndexRuns.id, run.id));
+      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context.indexed", operationKey: `context-index:${run.id}`, payload: { connectionId: data.connectionId, revision: data.revision, artifactCount: index.artifacts.length } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: null, action: "context.indexed", targetType: "context_index_run", targetId: run.id, requestId: jobId, outcome: "succeeded", metadata: { revision: data.revision, artifactCount: index.artifacts.length } });
+    });
+  } catch (error) {
+    const failed = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${runLock}))`);
+      const [run] = await tx.select().from(contextIndexRuns).where(eq(contextIndexRuns.id, prepared.run.id)).limit(1).for("update");
+      if (run?.status !== "pending") return false;
+      const failedAt = new Date();
+      const retryAt = new Date(failedAt.getTime() + contextIndexRetryDelaySeconds * 1_000);
+      await tx.update(contextIndexRuns).set({ status: "failed", current: false, errorCode: "context_index_failed", retryAt, updatedAt: failedAt }).where(eq(contextIndexRuns.id, run.id));
+      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context.index_failed", operationKey: `context-index:${run.id}:attempt:${run.attempts}`, payload: { connectionId: data.connectionId, revision: data.revision, attempt: run.attempts, errorCode: "context_index_failed", retryAt: retryAt.toISOString() } }).onConflictDoNothing({ target: sessionEvents.operationKey });
+      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: null, action: "context.index_failed", targetType: "context_index_run", targetId: run.id, requestId: jobId, outcome: "failed", metadata: { revision: data.revision, attempt: run.attempts, errorCode: "context_index_failed" } });
+      return true;
+    });
+    if (failed) throw error;
+  }
+}
+
 export async function dispatchOutbox(db: Database, sender: JobSender) {
   const pending = await db.select().from(jobOutbox).where(isNull(jobOutbox.dispatchedAt)).orderBy(asc(jobOutbox.createdAt)).limit(20);
   for (const item of pending) {
-    await sender.send(item.queue, item.payload, { singletonKey: item.id });
-    await db.update(jobOutbox).set({ dispatchedAt: new Date() }).where(and(eq(jobOutbox.id, item.id), isNull(jobOutbox.dispatchedAt)));
+    const generation = item.queue === "context-reindex" && typeof item.payload.generation === "number" ? item.payload.generation : null;
+    await sender.send(item.queue, item.payload, { singletonKey: generation === null ? item.id : `${item.id}:${generation}` });
+    await db.update(jobOutbox).set({ dispatchedAt: new Date() }).where(and(
+      eq(jobOutbox.id, item.id),
+      isNull(jobOutbox.dispatchedAt),
+      sql`${jobOutbox.payload} = ${JSON.stringify(item.payload)}::jsonb`,
+    ));
   }
 }
 
@@ -942,7 +1077,7 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
   await boss.createQueue("repository-synchronize");
   await boss.createQueue("context-draft-publish");
   await boss.createQueue("context-review-open", { retryLimit: contextReviewRetryLimit });
-  await boss.createQueue("context-reindex");
+  await boss.createQueue("context-reindex", { retryLimit: contextIndexRetryLimit, retryDelay: contextIndexRetryDelaySeconds, heartbeatSeconds: contextIndexHeartbeatSeconds });
   await boss.createQueue("forgejo-webhook", { retryLimit: forgejoWebhookRetryLimit });
   await boss.work<WorkspaceJob>("workspace-created", async (jobs) => {
     const job = jobs[0];
@@ -971,6 +1106,13 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
     if (job) {
       if (!repositoryOptions?.forgejoProviderFactory) throw new Error("Forgejo review worker configuration is required");
       await processContextReviewOpening(db, job.data, job.id, repositoryOptions.forgejoProviderFactory, repositoryOptions.encryptionKey);
+    }
+  });
+  await boss.work<ContextReindexJob>("context-reindex", async (jobs) => {
+    const job = jobs[0];
+    if (job) {
+      if (!repositoryOptions?.snapshotReader) throw new Error("Context indexing worker configuration is required");
+      await processContextIndex(db, job.data, job.id, repositoryOptions.snapshotReader, repositoryOptions.encryptionKey);
     }
   });
   await boss.work<ForgejoWebhookJob>("forgejo-webhook", async (jobs) => {

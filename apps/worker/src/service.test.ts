@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
-import { eq, sql } from "drizzle-orm";
-import { auditEvents, contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
+import { and, eq, sql } from "drizzle-orm";
+import { auditEvents, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
-import { dispatchOutbox, processContextDraftPublication, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
+import { dispatchOutbox, processContextDraftPublication, processContextIndex, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -20,7 +20,7 @@ integration("workspace worker durability", () => {
     } catch (error) {
       if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
     }
-    await database.db.execute(sql`truncate table context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, workspace_provisioning, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, workspace_provisioning, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
     const [user] = await database.db.insert(users).values({ email: "worker@example.com", name: "Worker", passwordHash: "unused" }).returning();
     const [workspace] = await database.db.insert(workspaces).values({ name: "Worker", slug: "worker", capabilities: ["core"] }).returning();
     await database.db.insert(workspaceMemberships).values({ workspaceId: workspace!.id, userId: user!.id, role: "owner" });
@@ -42,6 +42,21 @@ integration("workspace worker durability", () => {
     expect(sender.send).toHaveBeenCalledWith("workspace-created", payload, { singletonKey: operationId });
     const [outbox] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.id, operationId));
     expect(outbox?.dispatchedAt).toBeInstanceOf(Date);
+  });
+
+  test("outbox dispatch does not acknowledge a context index payload changed while sending", async () => {
+    const operationId = crypto.randomUUID();
+    const payload = { workspaceId, connectionId: crypto.randomUUID(), generation: 1, revision: "a".repeat(40), operationId };
+    await database.db.insert(jobOutbox).values({ id: operationId, queue: "context-reindex", payload });
+    const sender = { send: vi.fn(async () => {
+      await database.db.update(jobOutbox).set({ payload: { ...payload, generation: 2 }, dispatchedAt: null }).where(eq(jobOutbox.id, operationId));
+      return "job-id";
+    }) };
+
+    await dispatchOutbox(database.db, sender);
+
+    expect(sender.send).toHaveBeenCalledWith("context-reindex", payload, { singletonKey: `${operationId}:1` });
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.id, operationId))).toMatchObject([{ payload: { generation: 2 }, dispatchedAt: null }]);
   });
 
   test("job retries produce one visible result per outbox operation", async () => {
@@ -101,6 +116,7 @@ integration("workspace worker durability", () => {
       { kind: "primary_application", managed: true, status: "current", currentRevision: "b".repeat(40) },
     ]);
     expect(await database.db.select().from(repositoryRevisions)).toHaveLength(2);
+    expect(await database.db.select().from(jobOutbox)).toMatchObject([{ queue: "context-reindex", payload: { workspaceId, connectionId: expect.any(String), generation: 1, revision: "a".repeat(40), operationId: expect.any(String) } }]);
     const visible = JSON.stringify({ events: await database.db.select().from(sessionEvents), audits: await database.db.select().from(auditEvents) });
     expect(visible).not.toContain(token);
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `workspace-created:${operationId}`))).toMatchObject([{ type: "workspace.ready" }]);
@@ -279,6 +295,10 @@ integration("workspace worker durability", () => {
     expect(resolver.mock.calls[0]?.[0]).toMatchObject({ credential: { token: secret } });
     expect(await database.db.select().from(repositoryRevisions)).toMatchObject([{ operationId, revision: "a".repeat(40), sourceTimestamp: new Date("2026-09-03T10:30:00.000Z") }]);
     expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "current", currentRevision: "a".repeat(40), errorCode: null }]);
+    const [reindex] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-reindex"));
+    expect(reindex).toMatchObject({ id: expect.any(String), payload: { workspaceId, connectionId: connection!.id, generation: 1, revision: "a".repeat(40), operationId: expect.any(String) } });
+    expect(reindex!.payload.operationId).toBe(reindex!.id);
+    expect(reindex!.id).not.toBe(operationId);
     const events = await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `repository-synchronize:${operationId}`));
     expect(events).toHaveLength(1);
     expect(JSON.stringify(events)).not.toContain(secret);
@@ -293,6 +313,108 @@ integration("workspace worker durability", () => {
 
     expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "unavailable", currentRevision: "b".repeat(40), errorCode: "repository_unavailable" }]);
     expect(JSON.stringify(await database.db.select().from(sessionEvents))).not.toContain("remote included a secret");
+  });
+
+  test("context indexing reads and atomically persists one exact recorded revision", async () => {
+    await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
+    const token = "context-index-secret";
+    const revision = "d".repeat(40);
+    const [connection] = await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      url: "https://git.example/current-context.git",
+      ref: "main",
+      credentialEncrypted: encryptRepositoryCredential({ username: "worker", token }, encryptionKey),
+      status: "current",
+      currentRevision: revision,
+    }).returning();
+    await database.db.insert(repositoryRevisions).values({
+      connectionId: connection!.id,
+      operationId: crypto.randomUUID(),
+      revision,
+      url: "https://git.example/recorded-context.git",
+      ref: "refs/heads/main",
+      sourceTimestamp: new Date("2026-09-04T10:00:00.000Z"),
+    });
+    const requirementPath = "context/product/requirements/checkout.md";
+    const featurePath = "context/product/features/payments.md";
+    const requirement = "---\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: approved\nowners:\n  - product@example.com\ncapabilities:\n  - product\nrelationships: []\n---\nCheckout requirement.\n";
+    const feature = "---\nid: feature-payments\ntype: feature\ntitle: Payments\nstatus: proposed\nowners:\n  - product@example.com\ncapabilities:\n  - product\nrelationships:\n  - type: implements\n    target: requirement-checkout\n---\n[Checkout](../requirements/checkout.md)\n";
+    const reader = vi.fn<RepositorySnapshotReader>(async () => ({ revision, files: [{ path: featurePath, content: feature }, { path: requirementPath, content: requirement }] }));
+    const input = { workspaceId, connectionId: connection!.id, generation: connection!.generation, revision, operationId: crypto.randomUUID() };
+
+    await processContextIndex(database.db, input, "index-job", reader, encryptionKey);
+    await processContextIndex(database.db, input, "duplicate-job", reader, encryptionKey);
+
+    expect(reader).toHaveBeenCalledOnce();
+    expect(reader).toHaveBeenCalledWith({ url: "https://git.example/recorded-context.git", revision, credential: { username: "worker", token } });
+    expect(await database.db.select().from(contextIndexRuns)).toMatchObject([{ revision, status: "completed", current: true, attempts: 1, artifactCount: 2, errorCode: null }]);
+    const artifacts = await database.db.select().from(indexedContextArtifacts);
+    expect(artifacts).toHaveLength(2);
+    expect(artifacts).toEqual(expect.arrayContaining([expect.objectContaining({ path: featurePath, stableId: "feature-payments", searchDocument: expect.stringContaining("Payments") })]));
+    const featureRow = artifacts.find(({ path }) => path === featurePath)!;
+    const requirementRow = artifacts.find(({ path }) => path === requirementPath)!;
+    expect(await database.db.select().from(indexedContextLinks)).toMatchObject([{ sourceArtifactId: featureRow.id, resolvedTargetArtifactId: requirementRow.id, kind: "markdown", targetPath: requirementPath }]);
+    expect(await database.db.select().from(indexedContextRelationships)).toMatchObject([{ sourceArtifactId: featureRow.id, resolvedTargetArtifactId: requirementRow.id, type: "implements", targetPath: requirementPath }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.type, "context.indexed"))).toMatchObject([{ payload: { connectionId: connection!.id, revision, artifactCount: 2 } }]);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "context.indexed"))).toMatchObject([{ requestId: "index-job", outcome: "succeeded", metadata: { revision, artifactCount: 2 } }]);
+  });
+
+  test("failed and interrupted context indexes retain attempt history and converge on retry", async () => {
+    const firstRevision = "a".repeat(40);
+    const nextRevision = "b".repeat(40);
+    const secret = "do-not-persist-this-error";
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: firstRevision }).returning();
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision: firstRevision, url: connection!.url!, ref: connection!.ref!, sourceTimestamp: new Date() });
+    const oldPath = "context/product/features/old.md";
+    const oldContent = "---\nid: old\ntype: feature\ntitle: Old\nstatus: active\nowners: [owner@example.com]\ncapabilities: [product]\n---\nOld content.\n";
+    await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
+    await processContextIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 1, revision: firstRevision, operationId: crypto.randomUUID() }, "first-index", async () => ({ revision: firstRevision, files: [{ path: oldPath, content: oldContent }] }), encryptionKey);
+    await database.db.update(repositoryConnections).set({ currentRevision: nextRevision }).where(eq(repositoryConnections.id, connection!.id));
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision: nextRevision, url: connection!.url!, ref: connection!.ref!, sourceTimestamp: new Date() });
+
+    await expect(processContextIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 1, revision: nextRevision, operationId: crypto.randomUUID() }, "failed-index", async () => { throw new Error(secret); }, encryptionKey)).rejects.toThrow(secret);
+
+    expect(await database.db.select().from(contextIndexRuns)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revision: firstRevision, status: "completed", current: true }),
+      expect.objectContaining({ revision: nextRevision, status: "failed", current: false, attempts: 1, errorCode: "context_index_failed", retryAt: expect.any(Date) }),
+    ]));
+    const persisted = JSON.stringify({ events: await database.db.select().from(sessionEvents), audits: await database.db.select().from(auditEvents), runs: await database.db.select().from(contextIndexRuns) });
+    expect(persisted).not.toContain(secret);
+
+    await processContextIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 1, revision: nextRevision, operationId: crypto.randomUUID() }, "retry-index", async () => ({ revision: nextRevision, files: [] }), encryptionKey);
+
+    expect(await database.db.select().from(contextIndexRuns)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revision: firstRevision, status: "completed", current: false }),
+      expect.objectContaining({ revision: nextRevision, status: "failed", current: false, attempts: 1, errorCode: "context_index_failed", retryAt: expect.any(Date) }),
+      expect.objectContaining({ revision: nextRevision, status: "completed", current: true, attempts: 2, artifactCount: 0, errorCode: null, retryAt: null }),
+    ]));
+    const [completedRun] = await database.db.select().from(contextIndexRuns).where(and(eq(contextIndexRuns.revision, nextRevision), eq(contextIndexRuns.status, "completed")));
+    expect(await database.db.select().from(indexedContextArtifacts).where(eq(indexedContextArtifacts.runId, completedRun!.id))).toHaveLength(0);
+
+    const interruptedRevision = "c".repeat(40);
+    await database.db.update(repositoryConnections).set({ currentRevision: interruptedRevision }).where(eq(repositoryConnections.id, connection!.id));
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision: interruptedRevision, url: connection!.url!, ref: connection!.ref!, sourceTimestamp: new Date() });
+    let releaseInterruptedReader!: () => void;
+    let markInterruptedReaderStarted!: () => void;
+    const interruptedReaderStarted = new Promise<void>((resolve) => { markInterruptedReaderStarted = resolve; });
+    const interruptedReaderReleased = new Promise<void>((resolve) => { releaseInterruptedReader = resolve; });
+    const interruptedInput = { workspaceId, connectionId: connection!.id, generation: 1, revision: interruptedRevision, operationId: crypto.randomUUID() };
+    const interruptedAttempt = processContextIndex(database.db, interruptedInput, "interrupted-index", async () => {
+      markInterruptedReaderStarted();
+      await interruptedReaderReleased;
+      throw new Error("stale reader failure");
+    }, encryptionKey);
+    await interruptedReaderStarted;
+
+    await processContextIndex(database.db, interruptedInput, "interrupted-index", async () => ({ revision: interruptedRevision, files: [] }), encryptionKey);
+    releaseInterruptedReader();
+    await interruptedAttempt;
+
+    expect(await database.db.select().from(contextIndexRuns).where(eq(contextIndexRuns.revision, interruptedRevision))).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: "failed", current: false, attempts: 1, errorCode: "context_index_interrupted" }),
+      expect.objectContaining({ status: "completed", current: true, attempts: 2, errorCode: null }),
+    ]));
   });
 
   test("an inaccessible update does not replace the verified repository", async () => {
@@ -902,6 +1024,8 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ currentRevision: mergeRevision, status: "current" }]);
     expect(await database.db.select().from(repositoryRevisions)).toMatchObject([{ operationId: expect.any(String), revision: mergeRevision }]);
     expect(await database.db.select().from(jobOutbox)).toEqual(expect.arrayContaining([expect.objectContaining({ queue: "context-reindex", payload: { workspaceId, connectionId: fixture.repository.id, generation: fixture.repository.generation, revision: mergeRevision, operationId: expect.any(String) } })]));
+    const [reindex] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-reindex"));
+    expect(reindex!.payload.operationId).toBe(reindex!.id);
     expect(await database.db.select().from(repositoryRevisions)).toHaveLength(1);
     expect(await database.db.select().from(jobOutbox)).toHaveLength(2);
   });
@@ -980,7 +1104,7 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(contextReviews)).toMatchObject([{ state: "stale", mergedRevision: null }]);
     expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "reviewing", publishedRevision: null }]);
     expect(await database.db.select().from(forgejoWebhookDeliveries).where(eq(forgejoWebhookDeliveries.deliveryId, deliveryId))).toMatchObject([{ status: "processed" }]);
-    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-reindex"))).toHaveLength(0);
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-reindex"))).toMatchObject([{ payload: { connectionId: fixture.repository.id, revision: mergeRevision } }]);
   });
 
   test("an exhausted merge read-back records an unavailable review and terminal delivery without leaking the remote error", async () => {

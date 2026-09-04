@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import type { ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import type { ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
 export const repositoryKind = pgEnum("repository_kind", ["context", "primary_application"]);
@@ -13,6 +13,7 @@ export const forgejoErrorCode = pgEnum("forgejo_error_code", ["forgejo_credentia
 export const forgejoWebhookDeliveryStatus = pgEnum("forgejo_webhook_delivery_status", ["pending", "processed", "ignored", "failed"]);
 export const workspaceProvisioningStatus = pgEnum("workspace_provisioning_status", ["provisioning", "failed", "ready"]);
 export const themePreference = pgEnum("theme_preference", ["system", "light", "dark"]);
+export const contextIndexRunStatus = pgEnum("context_index_run_status", ["pending", "completed", "failed"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -190,6 +191,88 @@ export const repositoryRevisions = pgTable("repository_revisions", {
 }, (table) => [
   uniqueIndex("repository_revision_operation_unique").on(table.operationId),
   index("repository_revision_connection_idx").on(table.connectionId, table.synchronizedAt),
+]);
+
+export const contextIndexRuns = pgTable("context_index_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  connectionId: uuid("connection_id").notNull().references(() => repositoryConnections.id, { onDelete: "cascade" }),
+  revision: text("revision").notNull(),
+  jobId: text("job_id").notNull(),
+  status: contextIndexRunStatus("status").notNull().default("pending"),
+  current: boolean("current").notNull().default(false),
+  attempts: integer("attempts").notNull().default(0),
+  artifactCount: integer("artifact_count").notNull().default(0),
+  errorCode: text("error_code"),
+  retryAt: timestamp("retry_at", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("context_index_run_connection_revision_completed_unique").on(table.connectionId, table.revision).where(sql`${table.status} = 'completed'`),
+  uniqueIndex("context_index_run_workspace_current_unique").on(table.workspaceId).where(sql`${table.current} = true`),
+  index("context_index_run_workspace_created_idx").on(table.workspaceId, table.createdAt),
+  check("context_index_run_revision_valid", sql`${table.revision} ~ '^[0-9a-f]{40,64}$'`),
+  check("context_index_run_attempts_nonnegative", sql`${table.attempts} >= 0`),
+]);
+
+export const indexedContextArtifacts = pgTable("indexed_context_artifacts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  runId: uuid("run_id").notNull().references(() => contextIndexRuns.id, { onDelete: "cascade" }),
+  path: text("path").notNull(),
+  stableId: text("stable_id"),
+  type: text("type").$type<ArtifactType>(),
+  title: text("title"),
+  status: text("status").$type<ArtifactStatus>(),
+  owners: text("owners").array().notNull().default(sql`ARRAY[]::text[]`),
+  capabilities: text("capabilities").array().$type<Capability[]>().notNull().default(sql`ARRAY[]::text[]`),
+  properties: jsonb("properties").$type<Record<string, unknown>>().notNull().default({}),
+  markdown: text("markdown").notNull(),
+  authoritative: boolean("authoritative").notNull(),
+  validationErrors: jsonb("validation_errors").$type<ArtifactValidationError[]>().notNull().default([]),
+  searchDocument: text("search_document").notNull(),
+}, (table) => [
+  uniqueIndex("indexed_context_artifact_run_path_unique").on(table.runId, table.path),
+  uniqueIndex("indexed_context_artifact_run_id_unique").on(table.runId, table.id),
+  index("indexed_context_artifact_run_stable_id_idx").on(table.runId, table.stableId),
+  index("indexed_context_artifact_search_idx").using("gin", sql`to_tsvector('simple', ${table.searchDocument})`),
+]);
+
+export const indexedContextLinks = pgTable("indexed_context_links", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  runId: uuid("run_id").notNull().references(() => contextIndexRuns.id, { onDelete: "cascade" }),
+  sourceArtifactId: uuid("source_artifact_id").notNull(),
+  resolvedTargetArtifactId: uuid("resolved_target_artifact_id"),
+  key: text("key").notNull(),
+  kind: text("kind").$type<ArtifactLink["kind"]>().notNull(),
+  label: text("label").notNull(),
+  target: text("target").notNull(),
+  targetPath: text("target_path"),
+  start: integer("start_offset").notNull(),
+  end: integer("end_offset").notNull(),
+}, (table) => [
+  uniqueIndex("indexed_context_link_run_key_unique").on(table.runId, table.key),
+  index("indexed_context_link_target_idx").on(table.runId, table.resolvedTargetArtifactId),
+  foreignKey({ columns: [table.runId, table.sourceArtifactId], foreignColumns: [indexedContextArtifacts.runId, indexedContextArtifacts.id], name: "indexed_context_link_source_run_fk" }).onDelete("cascade"),
+  foreignKey({ columns: [table.runId, table.resolvedTargetArtifactId], foreignColumns: [indexedContextArtifacts.runId, indexedContextArtifacts.id], name: "indexed_context_link_target_run_fk" }).onDelete("cascade"),
+]);
+
+export const indexedContextRelationships = pgTable("indexed_context_relationships", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  runId: uuid("run_id").notNull().references(() => contextIndexRuns.id, { onDelete: "cascade" }),
+  sourceArtifactId: uuid("source_artifact_id").notNull(),
+  resolvedTargetArtifactId: uuid("resolved_target_artifact_id"),
+  key: text("key").notNull(),
+  type: text("type").$type<ArtifactRelationshipType>().notNull(),
+  target: text("target").notNull(),
+  targetPath: text("target_path"),
+}, (table) => [
+  uniqueIndex("indexed_context_relationship_run_key_unique").on(table.runId, table.key),
+  index("indexed_context_relationship_source_idx").on(table.runId, table.sourceArtifactId),
+  index("indexed_context_relationship_target_idx").on(table.runId, table.resolvedTargetArtifactId),
+  foreignKey({ columns: [table.runId, table.sourceArtifactId], foreignColumns: [indexedContextArtifacts.runId, indexedContextArtifacts.id], name: "indexed_context_relationship_source_run_fk" }).onDelete("cascade"),
+  foreignKey({ columns: [table.runId, table.resolvedTargetArtifactId], foreignColumns: [indexedContextArtifacts.runId, indexedContextArtifacts.id], name: "indexed_context_relationship_target_run_fk" }).onDelete("cascade"),
 ]);
 
 export const contextDrafts = pgTable("context_drafts", {

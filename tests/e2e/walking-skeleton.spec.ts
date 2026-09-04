@@ -127,14 +127,51 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(pinnedRevision).not.toHaveText(managedRevision!);
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 15_000 });
 
+  await page.route(/\/api\/workspaces\/[^/]+\/artifacts(?:\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const body = await response.json() as Record<string, unknown>;
+    await route.fulfill({ response, json: { ...body, indexStatus: "stale", sourceStatus: "stale", sourceRevision: "f".repeat(40) } });
+  });
   await page.getByRole("link", { name: "Artifacts" }).click();
-  await expect(page.getByRole("heading", { name: "Reliable payments" })).toBeVisible();
-  await expect(page.getByText(/validation errors/)).toBeVisible();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Reliable payments" })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+  await expect(page.getByText("The source has moved. Showing the last completed index as a fallback while indexing catches up.")).toBeVisible();
+  await expect(page.getByRole("link", { name: /screen broken\.md context/ }).getByText(/validation errors/)).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search" }).fill("payments");
+  await page.getByLabel("Type").selectOption(["feature", "requirement"]);
+  await page.getByLabel("Status").selectOption("active");
+  await page.getByLabel("Owner").fill("product@example.com");
+  await page.getByLabel("Capability").selectOption("product");
+  await page.getByRole("searchbox", { name: "Search" }).press("Enter");
+  await expect(page).toHaveURL(/q=payments/);
+  expect(new URL(page.url()).searchParams.get("type")).toBe('["feature","requirement"]');
+  await page.reload();
+  await expect(page.getByRole("searchbox", { name: "Search" })).toHaveValue("payments");
+  await expect(page.getByLabel("Type")).toHaveValues(["feature", "requirement"]);
+  await expect(page.getByText("1 result", { exact: true })).toBeVisible();
+  await expect(page.getByRole("list", { name: "Active filters" })).toContainText("product@example.com");
   await page.getByRole("heading", { name: "Reliable payments" }).click();
   await expect(page.getByText("feature-payments")).toBeVisible();
-  await expect(page.getByRole("link", { name: "requirement-checkout" })).toBeVisible();
+  const outgoing = page.locator('section[aria-labelledby="outgoing-relationships-heading"]');
+  await expect(outgoing.getByText("implements", { exact: true })).toBeVisible();
+  await expect(outgoing.getByRole("link", { name: "requirement-checkout" })).toBeVisible();
+  await expect(outgoing.getByText("missing-evidence", { exact: true })).toBeVisible();
+  await expect(outgoing.getByText("Unresolved", { exact: true })).toBeVisible();
+  await expect(page.getByText("Unresolved: ../requirements/deleted.md", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Deleted requirement" })).toHaveCount(0);
+  await expect(outgoing.getByText(/^revision [0-9a-f]{40,64}$/).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Related context" })).toBeVisible();
+  await page.getByLabel("Depth").selectOption("2");
+  await expect(page.getByRole("list", { name: "Relationships at distance 1" })).toContainText("implements");
+  await expect(page.getByRole("list", { name: "Relationships at distance 1" })).toContainText("depends-on");
   await page.getByRole("link", { name: "the checkout requirement" }).click();
   await expect(page.getByRole("heading", { name: "Checkout requirement", exact: true }).first()).toBeVisible();
+  const incoming = page.locator('section[aria-labelledby="incoming-traceability-heading"]');
+  await expect(incoming.getByText("implements", { exact: true })).toBeVisible();
+  await expect(incoming.getByText("wikilink backlink", { exact: true })).toBeVisible();
+  await expect(incoming.getByRole("link", { name: "the checkout requirement" })).toBeVisible();
   await expect(page.locator("body")).toHaveCSS("background-color", "rgb(16, 24, 30)");
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
