@@ -1,8 +1,8 @@
-# 13: Control session network and secret access
+# 15: Control session network and secret access
 
 **What to build:** Let reviewers grant narrowly scoped network or secret access to one approved command while Concord denies undeclared access and removes granted material after execution.
 
-**Blocked by:** 12: Approve and execute an isolated command.
+**Blocked by:** 14: Approve and execute an isolated command.
 
 **Status:** ready-for-agent
 

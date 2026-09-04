@@ -1,8 +1,8 @@
-# 17: Review requirement and design impact
+# 19: Review requirement and design impact
 
 **What to build:** Let a user compare a changed requirement or design revision with its prior version and receive an evidence-backed impact report across available context, code, symbols, and tests.
 
-**Blocked by:** 15: Validate a feature proposal.
+**Blocked by:** 17: Validate a feature proposal.
 
 **Status:** ready-for-agent
 

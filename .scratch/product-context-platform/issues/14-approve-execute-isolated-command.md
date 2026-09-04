@@ -1,8 +1,8 @@
-# 12: Approve and execute an isolated command
+# 14: Approve and execute an isolated command
 
 **What to build:** Let an agent session request a command, pause for human approval when required, execute it in a disposable rootless Docker workspace, and expose the complete result and audit trail.
 
-**Blocked by:** 11: Run an evidence-backed fake agent session.
+**Blocked by:** 13: Run an evidence-backed fake agent session.
 
 **Status:** ready-for-agent
 

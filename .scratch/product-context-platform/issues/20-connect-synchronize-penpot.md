@@ -1,4 +1,4 @@
-# 18: Connect and synchronize Penpot
+# 20: Connect and synchronize Penpot
 
 **What to build:** Let a workspace owner connect Penpot and import revisioned design snapshots through authenticated, deduplicated, retryable synchronization without making Penpot authoritative for product context.
 

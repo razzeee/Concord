@@ -1,8 +1,8 @@
-# 16: Produce an implementation plan
+# 18: Produce an implementation plan
 
 **What to build:** Let users turn approved requirements and available designs into a reviewable implementation plan tied to affected code, tests, dependencies, acceptance evidence, and exact source revisions.
 
-**Blocked by:** 15: Validate a feature proposal.
+**Blocked by:** 17: Validate a feature proposal.
 
 **Status:** ready-for-agent
 

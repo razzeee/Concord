@@ -1,8 +1,8 @@
-# 11: Run an evidence-backed fake agent session
+# 13: Run an evidence-backed fake agent session
 
 **What to build:** Let a user start a deterministic analysis session that pins available context and code, streams durable progress, and returns findings whose evidence and uncertainty can be inspected and replayed.
 
-**Blocked by:** 02: Enforce workspace roles and capabilities; 09: Search artifacts and navigate traceability; 10: Index application code and symbols.
+**Blocked by:** 02: Enforce workspace roles and capabilities; 11: Search artifacts and navigate traceability; 12: Index application code and symbols.
 
 **Status:** ready-for-agent
 

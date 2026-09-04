@@ -1,8 +1,8 @@
-# 15: Validate a feature proposal
+# 17: Validate a feature proposal
 
 **What to build:** Let a product contributor create a feature proposal, connect its requirements and available design context, and receive a code-aware validation report that states feasibility, affected areas, gaps, risks, evidence, and uncertainty.
 
-**Blocked by:** 14: Run OpenCode against pinned repositories.
+**Blocked by:** 16: Run OpenCode against pinned repositories.
 
 **Status:** ready-for-agent
 

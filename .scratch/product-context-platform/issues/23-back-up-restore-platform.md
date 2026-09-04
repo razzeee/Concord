@@ -1,8 +1,8 @@
-# 21: Back up and restore the self-hosted platform
+# 23: Back up and restore the self-hosted platform
 
 **What to build:** Give administrators documented, tested procedures to back up and restore every authoritative or operational state category needed to recover a Concord installation.
 
-**Blocked by:** 19: Map Penpot designs into product workflows; 20: Operate failed jobs and interrupted sessions.
+**Blocked by:** 21: Map Penpot designs into product workflows; 22: Operate failed jobs and interrupted sessions.
 
 **Status:** ready-for-agent
 

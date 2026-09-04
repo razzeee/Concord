@@ -1,8 +1,8 @@
-# 14: Run OpenCode against pinned repositories
+# 16: Run OpenCode against pinned repositories
 
 **What to build:** Let a user run real OpenCode against isolated context and application worktrees, review its conversation and changes, and open a human-reviewed Forgejo pull request with reproducible evidence.
 
-**Blocked by:** 08: Publish context changes for Forgejo review; 13: Control session network and secret access.
+**Blocked by:** 08: Publish context changes for Forgejo review; 15: Control session network and secret access.
 
 **Status:** ready-for-agent
 

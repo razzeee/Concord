@@ -1,8 +1,8 @@
-# 19: Map Penpot designs into product workflows
+# 21: Map Penpot designs into product workflows
 
 **What to build:** Let product and design users map Penpot design objects to canonical context artifacts, compare revisions, and include pinned design evidence in validation and impact reports.
 
-**Blocked by:** 15: Validate a feature proposal; 17: Review requirement and design impact; 18: Connect and synchronize Penpot.
+**Blocked by:** 17: Validate a feature proposal; 19: Review requirement and design impact; 20: Connect and synchronize Penpot.
 
 **Status:** ready-for-agent
 
