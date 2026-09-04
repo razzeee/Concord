@@ -78,6 +78,13 @@
       "when": 1788445562108,
       "tag": "0010_black_boom_boom",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1788509918648,
+      "tag": "0011_smiling_roughhouse",
+      "breakpoints": true
     }
   ]
 }

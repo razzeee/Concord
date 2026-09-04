@@ -26,6 +26,7 @@ describe("workspace contract", () => {
   it("requires the requesting user in workspace jobs", () => {
     expect(workspaceJobSchema.safeParse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), action: "workspace.setup" }).success).toBe(false);
     expect(workspaceJobSchema.safeParse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "product.use" }).success).toBe(false);
+    expect(workspaceJobSchema.parse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "workspace.setup", systemOperation: true })).toMatchObject({ systemOperation: true });
   });
 
   it("publishes workspace context directly unless review mode is explicitly selected", () => {

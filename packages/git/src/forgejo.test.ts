@@ -77,6 +77,79 @@ describe("createForgejoProvider", () => {
     ]);
   });
 
+  it("creates and then reuses a marked private repository with its exact initial revision", async () => {
+    const marker = "concord-workspace:01234567-89ab-4def-8123-456789abcdef:context";
+    const repository = {
+      id: 73,
+      full_name: "concord/concord-01234567-context",
+      clone_url: "https://forge.example.test/concord/concord-01234567-context.git",
+      default_branch: "main",
+      private: true,
+      description: marker,
+      permissions: { pull: true, push: true, admin: true },
+    };
+    const createdCommit = { commit: { sha: "a".repeat(40), created: "2026-09-04T10:15:00Z" } };
+    const listedCommit = { sha: "a".repeat(40), commit: { message: `${marker}\n`, author: { date: "2026-09-04T10:15:00Z" } } };
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ id: 42, login: "concord" }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json(repository, { status: 201 }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(Response.json(createdCommit, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ id: 42, login: "concord" }))
+      .mockResolvedValueOnce(Response.json(repository))
+      .mockResolvedValueOnce(Response.json([listedCommit]));
+    const provider = createForgejoProvider("https://forge.example.test", "secret-token", request);
+    const input = {
+      name: "concord-01234567-context",
+      marker,
+    };
+
+    await expect(provider.ensureWorkspaceRepository(input)).resolves.toMatchObject({
+      id: 73,
+      fullName: "concord/concord-01234567-context",
+      defaultBranch: "main",
+      revision: "a".repeat(40),
+      sourceTimestamp: "2026-09-04T10:15:00.000Z",
+    });
+    await expect(provider.ensureWorkspaceRepository(input)).resolves.toMatchObject({ id: 73, revision: "a".repeat(40) });
+
+    expect(request.mock.calls.filter(([url, init]) => init?.method === "POST" && url.toString().endsWith("/api/v1/user/repos"))).toHaveLength(1);
+    expect(request.mock.calls[2]?.[1]).toMatchObject({
+      method: "POST",
+      body: JSON.stringify({
+        name: input.name,
+        description: input.marker,
+        private: true,
+        auto_init: true,
+        default_branch: "main",
+      }),
+    });
+  });
+
+  it("recovers a concurrent repository creation conflict by adopting only the matching marker", async () => {
+    const marker = "concord-workspace:01234567-89ab-4def-8123-456789abcdef:context";
+    const repository = {
+      id: 73,
+      full_name: "concord/concord-01234567-context",
+      clone_url: "https://forge.example.test/concord/concord-01234567-context.git",
+      default_branch: "main",
+      private: true,
+      description: marker,
+      permissions: { pull: true, push: true, admin: true },
+    };
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ id: 42, login: "concord" }))
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockResolvedValueOnce(Response.json(repository))
+      .mockResolvedValueOnce(Response.json([{ sha: "a".repeat(40), commit: { message: marker, author: { date: "2026-09-04T10:15:00Z" } } }]));
+
+    await expect(createForgejoProvider("https://forge.example.test", "token", request).ensureWorkspaceRepository({ name: "concord-01234567-context", marker }))
+      .resolves.toMatchObject({ id: 73, revision: "a".repeat(40) });
+    expect(request.mock.calls.map(([, init]) => init?.method)).toEqual(["GET", "GET", "POST", "GET", "GET"]);
+  });
+
   it.each([
     [401, "forgejo_credential_revoked"],
     [403, "forgejo_credential_revoked"],
@@ -169,12 +242,15 @@ describe("createForgejoProvider", () => {
   });
 
   it("creates a repository webhook when no active matching callback exists", async () => {
+    const created = { id: 91, type: "forgejo", active: true, config: { url: "https://concord.example.test/hook" } };
     const request = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json([
         { id: 5, type: "slack", active: true, config: { url: "https://concord.example.test/webhooks/forgejo" } },
         { id: 6, type: "forgejo", active: false, config: { url: "https://concord.example.test/webhooks/forgejo" } },
       ]))
-      .mockResolvedValueOnce(Response.json({ id: 91 }, { status: 201 }));
+      .mockResolvedValueOnce(Response.json({ id: 91 }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json([created]))
+      .mockResolvedValueOnce(Response.json({ id: 91 }));
 
     const result = await createForgejoProvider("https://forge.example.test", "token", request)
       .ensureRepositoryWebhook({ fullName: "team/context", callbackUrl: "https://concord.example.test/hook", secret: "secret" });
@@ -199,6 +275,8 @@ describe("createForgejoProvider", () => {
       .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(Response.json(created, { status: 201 }))
       .mockResolvedValueOnce(Response.json([created]))
+      .mockResolvedValueOnce(Response.json({ id: 17 }))
+      .mockResolvedValueOnce(Response.json([created]))
       .mockResolvedValueOnce(Response.json({ id: 17 }));
     const provider = createForgejoProvider("https://forge.example.test", "token", request);
     const input = { fullName: "team/context", callbackUrl: "https://concord.example.test/hook", secret: "rotated-secret" };
@@ -207,7 +285,26 @@ describe("createForgejoProvider", () => {
     await expect(provider.ensureRepositoryWebhook(input)).resolves.toEqual({ id: 17 });
 
     expect(request.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
-    expect(request.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(1);
+    expect(request.mock.calls.filter(([, init]) => init?.method === "PATCH")).toHaveLength(2);
+  });
+
+  it("converges concurrent matching callbacks to the lowest Forgejo hook ID", async () => {
+    const callbackUrl = "https://concord.example.test/hook";
+    const canonical = { id: 17, type: "forgejo", active: true, config: { url: callbackUrl } };
+    const duplicate = { id: 18, type: "forgejo", active: true, config: { url: callbackUrl } };
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json({ id: 18 }, { status: 201 }))
+      .mockResolvedValueOnce(Response.json([canonical, duplicate]))
+      .mockResolvedValueOnce(Response.json({ id: 17 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+
+    await expect(createForgejoProvider("https://forge.example.test", "token", request)
+      .ensureRepositoryWebhook({ fullName: "team/context", callbackUrl, secret: "secret" })).resolves.toEqual({ id: 17 });
+
+    expect(request.mock.calls[3]?.[0].toString()).toMatch(/\/hooks\/17$/);
+    expect(request.mock.calls[4]?.[0].toString()).toMatch(/\/hooks\/18$/);
+    expect(request.mock.calls[4]?.[1]?.method).toBe("DELETE");
   });
 
   it("reuses an open or closed pull request with the same head, base, and operation marker", async () => {

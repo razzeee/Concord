@@ -42,9 +42,15 @@ test("administrator creates a workspace and replays its durable activity", async
 
   await page.getByRole("link", { name: "Sources" }).click();
   const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
+  const applicationSource = page.locator(".repository-card").filter({ hasText: "Primary application" });
+  await expect(contextSource.getByText("Current", { exact: true })).toBeVisible();
+  await expect(applicationSource.getByText("Current", { exact: true })).toBeVisible();
+  const pinnedRevision = contextSource.locator("dt").filter({ hasText: "Pinned revision" }).locator("..").locator("dd");
+  const managedRevision = await pinnedRevision.textContent();
   await contextSource.getByLabel("Repository URL").fill("/tmp/concord-context-fixture");
   await contextSource.getByLabel("Reference").fill("main");
-  await contextSource.getByRole("button", { name: "Register source" }).click();
+  await contextSource.getByRole("button", { name: "Update connection" }).click();
+  await expect(pinnedRevision).not.toHaveText(managedRevision!);
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 15_000 });
 
   await page.getByRole("link", { name: "Artifacts" }).click();

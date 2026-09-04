@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { auditEvents, contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
-import { encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
+import { auditEvents, contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
+import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
 import { dispatchOutbox, processContextDraftPublication, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -20,7 +20,7 @@ integration("workspace worker durability", () => {
     } catch (error) {
       if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
     }
-    await database.db.execute(sql`truncate table context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, workspace_provisioning, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
     const [user] = await database.db.insert(users).values({ email: "worker@example.com", name: "Worker", passwordHash: "unused" }).returning();
     const [workspace] = await database.db.insert(workspaces).values({ name: "Worker", slug: "worker", capabilities: ["core"] }).returning();
     await database.db.insert(workspaceMemberships).values({ workspaceId: workspace!.id, userId: user!.id, role: "owner" });
@@ -53,6 +53,97 @@ integration("workspace worker durability", () => {
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ type: "workspace.ready", operationKey: `workspace-created:${data.operationId}`, payload: { jobId: "first-job-id", operationId: data.operationId } });
     expect(await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId))).toMatchObject([{ action: "workspace.ready", outcome: "succeeded" }]);
+  });
+
+  test("workspace setup provisions two managed sources with exact revisions and no exposed service credential", async () => {
+    const token = "platform-service-secret";
+    const operationId = crypto.randomUUID();
+    const ensureWorkspaceRepository = vi.fn<ForgejoProvider["ensureWorkspaceRepository"]>(async ({ name }) => ({
+      id: name.endsWith("-context") ? 101 : 102,
+      fullName: `concord/${name}`,
+      cloneUrl: `https://forge.example.test/concord/${name}.git`,
+      defaultBranch: "main",
+      permissions: { push: true, admin: true },
+      revision: name.endsWith("-context") ? "a".repeat(40) : "b".repeat(40),
+      sourceTimestamp: "2026-09-04T10:15:00.000Z",
+    }));
+    const ensureRepositoryWebhook = vi.fn<ForgejoProvider["ensureRepositoryWebhook"]>(async ({ fullName }) => ({ id: fullName.endsWith("-context") ? 201 : 202 }));
+    const provider: ForgejoProvider = {
+      testConnection: async () => ({ id: 42, username: "concord" }),
+      listRepositories: async () => [],
+      ensureWorkspaceRepository,
+      ensureRepositoryWebhook,
+      ensurePullRequest: async () => { throw new Error("not used"); },
+    };
+    const data = { workspaceId, operationId, requestedByUserId: userId, action: "workspace.setup" as const };
+
+    await processWorkspaceCreated(database.db, data, "provision-job", {
+      baseUrl: "https://forge.example.test",
+      token,
+      publicApiUrl: "https://api.example.test",
+      encryptionKey,
+      providerFactory: () => provider,
+    });
+    await processWorkspaceCreated(database.db, data, "duplicate-job", {
+      baseUrl: "https://forge.example.test",
+      token,
+      publicApiUrl: "https://api.example.test",
+      encryptionKey,
+      providerFactory: () => provider,
+    });
+
+    expect(ensureWorkspaceRepository).toHaveBeenCalledTimes(2);
+    expect(ensureRepositoryWebhook).toHaveBeenCalledTimes(2);
+    expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "ready", step: "ready", attempts: 1, errorCode: null }]);
+    expect(await database.db.select().from(forgejoConnections)).toMatchObject([{ managed: true, accountUsername: "concord", status: "current" }]);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([
+      { kind: "context", managed: true, status: "current", currentRevision: "a".repeat(40) },
+      { kind: "primary_application", managed: true, status: "current", currentRevision: "b".repeat(40) },
+    ]);
+    expect(await database.db.select().from(repositoryRevisions)).toHaveLength(2);
+    const visible = JSON.stringify({ events: await database.db.select().from(sessionEvents), audits: await database.db.select().from(auditEvents) });
+    expect(visible).not.toContain(token);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `workspace-created:${operationId}`))).toMatchObject([{ type: "workspace.ready" }]);
+  });
+
+  test("workspace provisioning resumes after a partial external failure without duplicating its completed source", async () => {
+    const operationId = crypto.randomUUID();
+    let applicationAttempts = 0;
+    const ensureWorkspaceRepository = vi.fn<ForgejoProvider["ensureWorkspaceRepository"]>(async ({ name }) => {
+      if (name.endsWith("-application") && applicationAttempts++ === 0) throw new ForgejoError("forgejo_unavailable");
+      return {
+        id: name.endsWith("-context") ? 101 : 102,
+        fullName: `concord/${name}`,
+        cloneUrl: `https://forge.example.test/concord/${name}.git`,
+        defaultBranch: "main",
+        permissions: { push: true, admin: true },
+        revision: name.endsWith("-context") ? "a".repeat(40) : "b".repeat(40),
+        sourceTimestamp: "2026-09-04T10:15:00.000Z",
+      };
+    });
+    const provider: ForgejoProvider = {
+      testConnection: async () => ({ id: 42, username: "concord" }),
+      listRepositories: async () => [],
+      ensureWorkspaceRepository,
+      ensureRepositoryWebhook: async () => ({ id: 201 }),
+      ensurePullRequest: async () => { throw new Error("not used"); },
+    };
+    const data = { workspaceId, operationId, requestedByUserId: userId, action: "workspace.setup" as const };
+    const options = { baseUrl: "https://forge.example.test", token: "revoked-service-token", publicApiUrl: "https://api.example.test", encryptionKey, providerFactory: () => provider };
+
+    await expect(processWorkspaceCreated(database.db, data, "failed-job", options)).rejects.toMatchObject({ code: "forgejo_unavailable" });
+    expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "failed", step: "context_repository_ready", attempts: 1, errorCode: "forgejo_unavailable" }]);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ kind: "context", status: "current" }]);
+
+    await processWorkspaceCreated(database.db, data, "retry-job", { ...options, token: "replacement-service-token" });
+
+    expect(ensureWorkspaceRepository.mock.calls.filter(([input]) => input.name.endsWith("-context"))).toHaveLength(1);
+    expect(ensureWorkspaceRepository.mock.calls.filter(([input]) => input.name.endsWith("-application"))).toHaveLength(2);
+    expect(await database.db.select().from(repositoryConnections)).toHaveLength(2);
+    expect(await database.db.select().from(repositoryRevisions)).toHaveLength(2);
+    expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "ready", attempts: 2 }]);
+    const sources = await database.db.select().from(repositoryConnections);
+    expect(sources.map((source) => decryptRepositoryCredential(source.credentialEncrypted!, encryptionKey).token)).toEqual(["replacement-service-token", "replacement-service-token"]);
   });
 
   test("a crash after send can redispatch without duplicating the visible result", async () => {
@@ -558,7 +649,7 @@ integration("workspace worker durability", () => {
     const ensurePullRequest = vi.fn<ForgejoProvider["ensurePullRequest"]>()
       .mockRejectedValueOnce(new Error(`remote leaked ${fixture.token}`))
       .mockResolvedValueOnce(pullRequest);
-    const providerFactory = vi.fn((_baseUrl: string, _token: string): ForgejoProvider => ({ testConnection: vi.fn(), listRepositories: vi.fn(), ensureRepositoryWebhook: vi.fn(), ensurePullRequest }));
+    const providerFactory = vi.fn((_baseUrl: string, _token: string): ForgejoProvider => ({ testConnection: vi.fn(), listRepositories: vi.fn(), ensureWorkspaceRepository: vi.fn(), ensureRepositoryWebhook: vi.fn(), ensurePullRequest }));
     const job = { workspaceId, draftId: fixture.draft.id, reviewId: review!.id, generation: 1, operationId: fixture.operationId, requestedByUserId: userId, action: "product.use" as const };
 
     await expect(processContextReviewOpening(database.db, job, "open-failed", providerFactory, encryptionKey)).rejects.toThrow();
@@ -588,7 +679,7 @@ integration("workspace worker durability", () => {
     const [review] = await database.db.select().from(contextReviews);
     const pullRequest = { id: 91, number: 12, url: "https://forge.example.test/worker/context/pulls/12", state: "open" as const, head: { ref: review!.headBranch, revision: fixture.headRevision }, base: { ref: "main", revision: "3".repeat(40) }, merged: false, mergeRevision: null };
     const ensurePullRequest = vi.fn<ForgejoProvider["ensurePullRequest"]>(async () => pullRequest);
-    const providerFactory = vi.fn((_baseUrl: string, _token: string): ForgejoProvider => ({ testConnection: vi.fn(), listRepositories: vi.fn(), ensureRepositoryWebhook: vi.fn(), ensurePullRequest }));
+    const providerFactory = vi.fn((_baseUrl: string, _token: string): ForgejoProvider => ({ testConnection: vi.fn(), listRepositories: vi.fn(), ensureWorkspaceRepository: vi.fn(), ensureRepositoryWebhook: vi.fn(), ensurePullRequest }));
     const job = { workspaceId, draftId: fixture.draft.id, reviewId: review!.id, generation: 1, operationId: fixture.operationId, requestedByUserId: userId, action: "product.use" as const };
 
     await processContextReviewOpening(database.db, job, "open-stale", providerFactory, encryptionKey);

@@ -171,6 +171,8 @@ function WorkspaceDialog({ create }: { create: ReturnType<typeof useMutation<Wor
 function WorkspacePage() {
   const { workspaceId } = workspaceRoute.useParams();
   const [events, setEvents] = useState<Event[]>([]);
+  const { data: session } = useQuery(sessionQuery());
+  const retryProvisioning = useMutation({ mutationFn: () => api(`/api/system/workspaces/${workspaceId}/provisioning/retry`, { method: "POST" }) });
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   useEffect(() => {
@@ -180,6 +182,11 @@ function WorkspacePage() {
       setEvents((current) => current.some((item) => item.id === event.id) ? current : [...current, event].toSorted((a, b) => a.id - b.id));
     };
     source.addEventListener("workspace.created", receive as EventListener);
+    source.addEventListener("workspace.provisioning_started", receive as EventListener);
+    source.addEventListener("workspace.context_repository_ready", receive as EventListener);
+    source.addEventListener("workspace.application_repository_ready", receive as EventListener);
+    source.addEventListener("workspace.provisioning_failed", receive as EventListener);
+    source.addEventListener("workspace.provisioning_retry_requested", receive as EventListener);
     source.addEventListener("workspace.ready", receive as EventListener);
     source.addEventListener("workspace.setup_denied", receive as EventListener);
     source.onerror = () => { void api<Session>("/api/session").catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
@@ -187,14 +194,30 @@ function WorkspacePage() {
   }, [workspaceId]);
   const eventCopy: Record<string, { title: string; description: string }> = {
     "workspace.created": { title: "Workspace recorded", description: "The context boundary and owner membership committed together." },
-    "workspace.ready": { title: "Workspace is ready", description: "The background worker accepted the PostgreSQL-backed setup job." },
+    "workspace.provisioning_started": { title: "Provisioning sources", description: "The durable setup job is preparing dedicated Forgejo repositories." },
+    "workspace.context_repository_ready": { title: "Context source ready", description: "The context repository is seeded, connected, and pinned to its initial revision." },
+    "workspace.application_repository_ready": { title: "Application source ready", description: "The application repository is seeded, connected, and pinned to its initial revision." },
+    "workspace.provisioning_failed": { title: "Source provisioning failed", description: "Forgejo could not complete setup. An administrator can retry after the service or credential is restored." },
+    "workspace.provisioning_retry_requested": { title: "Provisioning retry requested", description: "An administrator placed the original setup operation back on the durable queue." },
+    "workspace.ready": { title: "Workspace is ready", description: "Both managed sources and their authenticated webhooks are ready." },
     "workspace.setup_denied": { title: "Workspace setup denied", description: "The requesting user no longer has permission to complete setup." },
   };
+  const latestFailure = events.findLast((event) => event.type === "workspace.provisioning_failed");
+  const latestRecovery = events.findLast((event) => event.type === "workspace.ready" || event.type === "workspace.provisioning_retry_requested");
+  const canRetry = session?.user.isAdministrator && latestFailure && (!latestRecovery || latestFailure.id > latestRecovery.id);
   return <WorkspaceShell workspace={workspace} active="activity"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><p className={`${eyebrow} mb-3`}>Pinned context</p><PageHeading>{workspace?.name ?? "Workspace"}</PageHeading><div className="mt-12 max-w-[840px]">
-    {events.map((event) => <Revision key={event.id} time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} title={eventCopy[event.type]?.title ?? event.type} description={eventCopy[event.type]?.description ?? "A durable workspace event was recorded."} code={`event ${event.id}`} />)}
+    {events.map((event) => <Revision key={event.id} time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} title={eventCopy[event.type]?.title ?? event.type} description={workspaceEventDescription(event, eventCopy[event.type]?.description ?? "A durable workspace event was recorded.")} code={`event ${event.id}`} />)}
     {events.length === 0 ? <Revision time="Now" title="Loading activity" description="Replaying the durable event log." /> : null}
-    <Revision time="Next" title="Connect repositories" description="Canonical context begins with pinned Git revisions." muted />
+    {canRetry ? <div className="ml-16 border-l pb-10 pl-7 sm:ml-[85px] sm:pl-9"><Button disabled={retryProvisioning.isPending} onClick={() => retryProvisioning.mutate()}>{retryProvisioning.isPending ? "Requesting retry..." : "Retry provisioning"}</Button>{retryProvisioning.isError ? <div className="mt-4"><RequestErrorAlert error={retryProvisioning.error} /></div> : null}</div> : null}
+    <Revision time="Next" title="Inspect pinned sources" description="Canonical context and application work now begin from recorded Git revisions." muted />
   </div></section></WorkspaceShell>;
+}
+
+function workspaceEventDescription(event: Event, fallback: string) {
+  if (event.type !== "workspace.provisioning_failed") return fallback;
+  const errorCode = typeof event.payload.errorCode === "string" ? event.payload.errorCode : null;
+  const retryAt = typeof event.payload.retryAt === "string" ? Date.parse(event.payload.retryAt) : Number.NaN;
+  return `${fallback}${errorCode ? ` Error: ${errorCode}.` : ""}${Number.isFinite(retryAt) ? ` Retry after ${new Date(retryAt).toLocaleString()}.` : ""}`;
 }
 
 function Revision({ time, title, description, code, muted = false }: { time: string; title: string; description: string; code?: string; muted?: boolean }) {
@@ -259,7 +282,7 @@ function RepositoriesPage() {
         <CardHeader className="border-b pb-5"><p className={eyebrow}>{kind === "context" ? "Authority" : "Implementation"}</p><CardTitle className="font-heading text-3xl">{title}</CardTitle><CardDescription>{description}</CardDescription><CardAction><Badge role="status" className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
         <CardContent>{connection ? <dl className="my-1">{[["Repository", connection.url], ["Provider", connection.provider ? `Forgejo · ${connection.provider.fullName}` : "Generic Git"], ["Reference", connection.ref], ["Pinned revision", connection.revision ?? "Pending first synchronization"], ["Source time", connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"], ["Last checked", connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"], ["Error code", connection.errorCode]].filter(([, value]) => value !== null).map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[115px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`min-w-0 overflow-wrap-anywhere text-xs ${term === "Pinned revision" ? "font-mono text-primary" : term === "Error code" ? "font-mono text-destructive" : ""}`}>{value}</dd></div>)}</dl> : <p className="my-6 min-h-20 text-sm leading-6 text-muted-foreground">Register this source to verify access and record its first immutable revision.</p>}
           {canManage && forgejo.data && !connection?.provider ? <ForgejoRepositoryForm kind={kind} repositories={accessibleRepositories.data} loading={accessibleRepositories.isFetching} connect={connectForgejo} /> : null}
-          {canManage && !connection?.provider ? <RepositoryForm kind={kind} connection={connection} save={save} separated={Boolean(forgejo.data)} /> : null}
+          {canManage ? <RepositoryForm kind={kind} connection={connection} save={save} separated={Boolean(forgejo.data)} /> : null}
         </CardContent>
         {canManage && connection ? <CardFooter className="gap-3 rounded-none bg-transparent"><Button variant="outline" disabled={synchronize.isPending} onClick={() => synchronize.mutate(kind)}>Synchronize</Button><Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(kind)}>Remove</Button></CardFooter> : null}
       </Card></article>;

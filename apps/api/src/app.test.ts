@@ -16,6 +16,7 @@ import {
   sessionEvents,
   users,
   workspaceMemberships,
+  workspaceProvisioning,
   workspaces,
 } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, type ForgejoProvider, type ForgejoRepository } from "@concord/git";
@@ -56,6 +57,7 @@ integration("walking-skeleton API", () => {
           if (forgejoFailure) throw forgejoFailure;
           return forgejoRepositories;
         },
+        ensureWorkspaceRepository: async () => { throw new Error("not used by API tests"); },
         ensureRepositoryWebhook: async (input) => {
           if (forgejoWebhookFailure) throw forgejoWebhookFailure;
           forgejoWebhookCalls.push(input);
@@ -74,7 +76,7 @@ integration("walking-skeleton API", () => {
     forgejoFailure = undefined;
     forgejoWebhookFailure = undefined;
     forgejoWebhookCalls = [];
-    await database.db.execute(sql`truncate table context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, workspace_provisioning, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
   });
 
   afterAll(async () => {
@@ -188,6 +190,30 @@ integration("walking-skeleton API", () => {
       await database.db.execute(sql`drop trigger if exists reject_acceptance_outbox on job_outbox`);
       await database.db.execute(sql`drop function if exists reject_acceptance_outbox()`);
     }
+  });
+
+  test("only administrators redrive a failed workspace provisioning operation", async () => {
+    const cookie = await signIn();
+    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Retry", slug: "retry", capabilities: ["core"] } });
+    const workspaceId = created.json<{ id: string }>().id;
+    const [initialJob] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "workspace-created"));
+    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId: initialJob!.id, requestedByUserId: initialJob!.payload.requestedByUserId as string, status: "failed", attempts: 3, errorCode: "forgejo_credential_revoked" });
+
+    const retried = await app.inject({ method: "POST", url: `/api/system/workspaces/${workspaceId}/provisioning/retry`, headers: { cookie, origin } });
+
+    expect(retried.statusCode, retried.body).toBe(202);
+    expect(retried.json()).toMatchObject({ workspaceId, operationId: initialJob!.id, status: "provisioning" });
+    const jobs = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "workspace-created"));
+    expect(jobs).toHaveLength(2);
+    expect(jobs[1]?.payload).toMatchObject({ workspaceId, operationId: initialJob!.id, requestedByUserId: expect.any(String), action: "workspace.setup", systemOperation: true });
+    expect(JSON.stringify(jobs)).not.toContain("forgejo_credential_revoked");
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "workspace.provisioning_retry_requested"))).toHaveLength(1);
+
+    const [administrator] = await database.db.select().from(users).where(eq(users.email, "admin@example.com"));
+    await database.db.update(users).set({ isAdministrator: false }).where(eq(users.id, administrator!.id));
+    await database.db.update(workspaceProvisioning).set({ status: "failed" }).where(eq(workspaceProvisioning.workspaceId, workspaceId));
+    const forbidden = await app.inject({ method: "POST", url: `/api/system/workspaces/${workspaceId}/provisioning/retry`, headers: { cookie, origin } });
+    expect(forbidden.statusCode).toBe(403);
   });
 
   test("event streams reject unauthorized and invalid-origin requests", async () => {
@@ -379,6 +405,30 @@ integration("walking-skeleton API", () => {
     expect(connections).toHaveLength(1);
     expect(connections[0]?.webhookSecretEncrypted).toBe(originalWebhookSecretEncrypted);
     expect(await database.db.select().from(forgejoWebhookDeliveries)).toHaveLength(0);
+  });
+
+  test("managed Forgejo service credentials are not exposed as workspace connections", async () => {
+    const cookie = await signIn();
+    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Managed", slug: "managed", capabilities: ["core"] } });
+    const workspaceId = created.json<{ id: string }>().id;
+    const secret = "platform-service-secret";
+    await database.db.insert(forgejoConnections).values({
+      workspaceId,
+      baseUrl: "https://forge.example.test",
+      apiTokenEncrypted: encryptRepositoryCredential({ token: secret }, Buffer.alloc(32, 7).toString("base64")),
+      webhookSecretEncrypted: encryptRepositoryCredential({ token: "webhook-secret" }, Buffer.alloc(32, 7).toString("base64")),
+      accountId: 42,
+      accountUsername: "platform",
+      managed: true,
+    });
+
+    const connection = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie } });
+    const repositories = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie } });
+
+    expect(connection.statusCode).toBe(404);
+    expect(repositories.statusCode).toBe(404);
+    expect(connection.body + repositories.body).not.toContain(secret);
+    expect(forgejoWebhookCalls).toHaveLength(0);
   });
 
   test("testing replacement credentials does not damage the saved Forgejo status", async () => {

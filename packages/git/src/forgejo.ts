@@ -19,8 +19,19 @@ export interface ForgejoRepository {
 export interface ForgejoProvider {
   testConnection(): Promise<ForgejoConnection>;
   listRepositories(): Promise<ForgejoRepository[]>;
+  ensureWorkspaceRepository(input: ForgejoWorkspaceRepositoryInput): Promise<ForgejoWorkspaceRepository>;
   ensureRepositoryWebhook(input: ForgejoRepositoryWebhookInput): Promise<ForgejoRepositoryWebhook>;
   ensurePullRequest(input: ForgejoPullRequestInput): Promise<ForgejoPullRequest>;
+}
+
+export interface ForgejoWorkspaceRepositoryInput {
+  name: string;
+  marker: string;
+}
+
+export interface ForgejoWorkspaceRepository extends ForgejoRepository {
+  revision: string;
+  sourceTimestamp: string;
 }
 
 export interface ForgejoRepositoryWebhookInput {
@@ -221,7 +232,7 @@ export function createForgejoProvider(baseUrl: string, token: string, fetchImple
   if (url.username || url.password) throw new Error("Forgejo base URL must not contain credentials");
   url.pathname = `${url.pathname.replace(/\/+$/, "")}/`;
 
-  const request = async (method: "GET" | "POST" | "PATCH", path: string, body?: unknown) => {
+  const request = async (method: "GET" | "POST" | "PATCH" | "DELETE", path: string, body?: unknown, acceptedStatuses: number[] = []) => {
     let response: Response;
     try {
       response = await fetchImplementation(new URL(path, url), {
@@ -244,19 +255,20 @@ export function createForgejoProvider(baseUrl: string, token: string, fetchImple
     if (response.status === 429) {
       throw new ForgejoError("forgejo_rate_limited", parseRetryAt(response.headers.get("retry-after")));
     }
-    if (!response.ok) throw new ForgejoError("forgejo_unavailable");
+    if (!response.ok && !acceptedStatuses.includes(response.status)) throw new ForgejoError("forgejo_unavailable");
     return response;
+  };
+  const loadAccount = async () => {
+    const response = await request("GET", "api/v1/user");
+    const body: unknown = await readJson(response);
+    if (!isRecord(body) || !Number.isInteger(body.id) || typeof body.login !== "string") {
+      throw new ForgejoError("forgejo_unavailable");
+    }
+    return { id: body.id as number, username: body.login };
   };
 
   return {
-    async testConnection() {
-      const response = await request("GET", "api/v1/user");
-      const body: unknown = await readJson(response);
-      if (!isRecord(body) || !Number.isInteger(body.id) || typeof body.login !== "string") {
-        throw new ForgejoError("forgejo_unavailable");
-      }
-      return { id: body.id as number, username: body.login };
-    },
+    testConnection: loadAccount,
     async listRepositories() {
       const repositories: ForgejoRepository[] = [];
       for (let page = 1; ; page += 1) {
@@ -267,29 +279,81 @@ export function createForgejoProvider(baseUrl: string, token: string, fetchImple
         if (body.length < 50) return repositories;
       }
     },
+    async ensureWorkspaceRepository(input) {
+      if (!/^[a-z0-9][a-z0-9._-]{0,99}$/.test(input.name) || !input.marker || /[\r\n]/.test(input.marker)) {
+        throw new Error("Invalid managed Forgejo repository identity");
+      }
+      const account = await loadAccount();
+      const repositoryPath = `api/v1/repos/${encodeURIComponent(account.username)}/${encodeURIComponent(input.name)}`;
+      let response = await request("GET", repositoryPath, undefined, [404]);
+      if (response.status === 404) {
+        response = await request("POST", "api/v1/user/repos", {
+          name: input.name,
+          description: input.marker,
+          private: true,
+          auto_init: true,
+          default_branch: "main",
+        }, [409]);
+        if (response.status === 409) response = await request("GET", repositoryPath);
+      }
+      const body: unknown = await readJson(response);
+      const repository = parseManagedRepository(body, input.marker);
+      const commitsPath = `${repositoryPath}/commits?sha=${encodeURIComponent(repository.defaultBranch)}&path=.concord-provisioning&limit=1&page=1`;
+      const loadSeedCommit = async () => {
+        const response = await request("GET", commitsPath, undefined, [404]);
+        if (response.status === 404) return null;
+        const commits = await readJson(response);
+        if (!Array.isArray(commits)) throw new ForgejoError("forgejo_unavailable");
+        const match = commits.find((commit) => isRecord(commit)
+          && isRecord(commit.commit)
+          && typeof commit.commit.message === "string"
+          && commit.commit.message.trimEnd() === input.marker);
+        return match ? parseProvisioningCommit(match) : null;
+      };
+      let seedCommit = await loadSeedCommit();
+      if (!seedCommit) {
+        const seedResponse = await request("POST", `${repositoryPath}/contents/.concord-provisioning`, {
+          content: Buffer.from(`${input.marker}\n`).toString("base64"),
+          message: input.marker,
+          branch: repository.defaultBranch,
+        }, [409, 422]);
+        seedCommit = seedResponse.ok ? parseProvisioningCommit(await readJson(seedResponse)) : await loadSeedCommit();
+      }
+      if (!seedCommit) throw new ForgejoError("forgejo_unavailable");
+      return { ...repository, revision: seedCommit.revision, sourceTimestamp: seedCommit.sourceTimestamp };
+    },
     async ensureRepositoryWebhook(input) {
       const [owner, repository] = repositoryParts(input.fullName);
       const hooksPath = `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/hooks`;
-      let existing: ForgejoHook | undefined;
-      for (let page = 1; ; page += 1) {
-        const response = await request("GET", `${hooksPath}?limit=50&page=${page}`);
-        const body: unknown = await readJson(response);
-        if (!Array.isArray(body)) throw new ForgejoError("forgejo_unavailable");
-        const hooks = body.map(parseHook);
-        existing = hooks.find((hook) => hook.active
-          && (hook.type === "forgejo" || hook.type === "gitea")
-          && hook.url === input.callbackUrl);
-        if (existing || body.length < 50) break;
-      }
-
       const configuration = {
         active: true,
         config: { url: input.callbackUrl, content_type: "json", secret: input.secret },
         events: ["push", "create", "delete", "pull_request", "pull_request_review_approved", "pull_request_review_rejected"],
       };
-      const response = existing
-        ? await request("PATCH", `${hooksPath}/${existing.id}`, configuration)
-        : await request("POST", hooksPath, { type: "forgejo", ...configuration });
+      const loadMatchingHooks = async () => {
+        const matching: ForgejoHook[] = [];
+        for (let page = 1; ; page += 1) {
+          const response = await request("GET", `${hooksPath}?limit=50&page=${page}`);
+          const body: unknown = await readJson(response);
+          if (!Array.isArray(body)) throw new ForgejoError("forgejo_unavailable");
+          matching.push(...body.map(parseHook).filter((hook) => hook.active
+            && (hook.type === "forgejo" || hook.type === "gitea")
+            && hook.url === input.callbackUrl));
+          if (body.length < 50) return matching;
+        }
+      };
+      let matching = await loadMatchingHooks();
+      let created: ForgejoRepositoryWebhook | null = null;
+      if (matching.length === 0) {
+        created = parseWebhook(await readJson(await request("POST", hooksPath, { type: "forgejo", ...configuration })));
+        matching = await loadMatchingHooks();
+      }
+      const canonicalId = matching.map((hook) => hook.id).concat(created ? [created.id] : []).toSorted((a, b) => a - b)[0];
+      if (!canonicalId) throw new ForgejoError("forgejo_unavailable");
+      const response = await request("PATCH", `${hooksPath}/${canonicalId}`, configuration);
+      for (const duplicateId of matching.map((hook) => hook.id).filter((id) => id !== canonicalId)) {
+        await request("DELETE", `${hooksPath}/${duplicateId}`);
+      }
       return parseWebhook(await readJson(response));
     },
     async ensurePullRequest(input) {
@@ -324,6 +388,34 @@ export function createForgejoProvider(baseUrl: string, token: string, fetchImple
       return parsePullRequest(await readJson(response)).pullRequest;
     },
   };
+}
+
+function parseManagedRepository(value: unknown, marker: string): ForgejoRepository {
+  if (!isRecord(value) || value.private !== true || value.description !== marker) {
+    throw new ForgejoError("forgejo_unavailable");
+  }
+  const repository = parseRepository(value);
+  if (!repository.permissions.admin || !repository.permissions.push) throw new ForgejoError("forgejo_credential_revoked");
+  return repository;
+}
+
+function parseProvisioningCommit(value: unknown): { revision: string; sourceTimestamp: string } {
+  const commit = isRecord(value) && isRecord(value.commit) ? value.commit : value;
+  const revision = isRecord(value) && typeof value.sha === "string" ? value.sha
+    : isRecord(commit) && typeof commit.sha === "string" ? commit.sha
+    : null;
+  const author = isRecord(commit) && isRecord(commit.author) ? commit.author : null;
+  const committer = isRecord(commit) && isRecord(commit.committer) ? commit.committer : null;
+  const timestamp = author && typeof author.date === "string" ? author.date
+    : committer && typeof committer.date === "string" ? committer.date
+    : isRecord(commit) && typeof commit.created === "string" ? commit.created
+    : null;
+  if (!revision || !validRevision(revision) || !timestamp) {
+    throw new ForgejoError("forgejo_unavailable");
+  }
+  const milliseconds = Date.parse(timestamp);
+  if (!Number.isFinite(milliseconds)) throw new ForgejoError("forgejo_unavailable");
+  return { revision, sourceTimestamp: new Date(milliseconds).toISOString() };
 }
 
 interface ForgejoHook {

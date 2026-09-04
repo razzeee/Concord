@@ -7,9 +7,9 @@ import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
 import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateWorkspaceSchema, workspaceModuleSchema, type Capability, type DraftArtifactInput, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
 import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
-import { contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaces } from "@concord/database";
+import { contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
-import { decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
+import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -157,7 +157,7 @@ export async function createApp(options: AppOptions) {
 
   async function listForgejoRepositories(userId: string, workspaceId: string, requestId: string) {
     const [connection] = await db.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId)).limit(1);
-    if (!connection) throw new HttpError(404, "forgejo_connection_not_found", "Forgejo connection was not found");
+    if (!connection || connection.managed) throw new HttpError(404, "forgejo_connection_not_found", "Forgejo connection was not found");
     const token = decryptRepositoryCredential(connection.apiTokenEncrypted, options.repositoryEncryptionKey).token;
     try {
       const repositories = await options.forgejoProviderFactory(connection.baseUrl, token).listRepositories();
@@ -371,6 +371,27 @@ export async function createApp(options: AppOptions) {
     return reply.code(201).send({ ...workspace, role: "owner", actions: getWorkspaceActions("owner", workspace.capabilities as Capability[]), createdAt: workspace.createdAt.toISOString() });
   });
 
+  app.post("/api/system/workspaces/:workspaceId/provisioning/retry", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const decision = decideSystemAction(user.isAdministrator, "system.operate");
+    if (decision.outcome !== "allow") throw new HttpError(403, decision.reason, "You do not have permission to operate the system");
+    const { workspaceId } = request.params as { workspaceId: string };
+    if (!idSchema.safeParse(workspaceId).success) throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
+    const provisioning = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:provisioning`}))`);
+      const [current] = await tx.select().from(workspaceProvisioning).where(eq(workspaceProvisioning.workspaceId, workspaceId)).limit(1).for("update");
+      if (!current) throw new HttpError(404, "workspace_provisioning_not_found", "Workspace provisioning was not found");
+      if (current.status !== "failed") throw new HttpError(409, "workspace_provisioning_not_failed", "Workspace provisioning is not waiting for retry");
+      await tx.update(workspaceProvisioning).set({ status: "provisioning", step: "retry_requested", errorCode: null, retryAt: null, updatedAt: new Date() }).where(eq(workspaceProvisioning.workspaceId, workspaceId));
+      await tx.insert(jobOutbox).values({ queue: "workspace-created", payload: { workspaceId, operationId: current.operationId, requestedByUserId: user.id, action: "workspace.setup", systemOperation: true } });
+      await tx.insert(sessionEvents).values({ workspaceId, type: "workspace.provisioning_retry_requested", payload: { operationId: current.operationId } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.provisioning_retry_requested", targetType: "workspace", targetId: workspaceId, requestId: request.id, outcome: "succeeded", metadata: { operationId: current.operationId } });
+      return current;
+    });
+    return reply.code(202).send({ workspaceId, operationId: provisioning.operationId, status: "provisioning" });
+  });
+
   app.patch("/api/workspaces/:workspaceId", async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
@@ -391,7 +412,7 @@ export async function createApp(options: AppOptions) {
           isNull(repositoryConnections.deletedAt),
         )).limit(1);
         const [forgejo] = repository?.forgejoConnectionId
-          ? await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.id, repository.forgejoConnectionId), eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.status, "current"))).limit(1)
+          ? await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.id, repository.forgejoConnectionId), eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false), eq(forgejoConnections.status, "current"))).limit(1)
           : [];
         if (!repository || !forgejo) throw new HttpError(409, "forgejo_review_unavailable", "Attach and synchronize the context repository through the current Forgejo connection before requiring review");
       }
@@ -520,7 +541,7 @@ export async function createApp(options: AppOptions) {
       await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
       const [existing] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId)).limit(1);
       const now = new Date();
-      const providerChanged = Boolean(existing && (existing.baseUrl !== input.baseUrl || existing.accountId !== account.id));
+      const providerChanged = Boolean(existing && (existing.managed || existing.baseUrl !== input.baseUrl || existing.accountId !== account.id));
       const repositoryCredentialEncrypted = encryptRepositoryCredential({ username: account.username, token: input.token }, options.repositoryEncryptionKey);
       const values = {
         workspaceId,
@@ -530,6 +551,7 @@ export async function createApp(options: AppOptions) {
         ...(providerChanged ? { webhookId: crypto.randomUUID() } : {}),
         accountId: account.id,
         accountUsername: account.username,
+        managed: false,
         status: "current" as const,
         errorCode: null,
         generation: (existing?.generation ?? 0) + 1,
@@ -560,7 +582,7 @@ export async function createApp(options: AppOptions) {
     const { workspaceId } = request.params as { workspaceId: string };
     await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
     const [connection] = await db.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId)).limit(1);
-    if (!connection) throw new HttpError(404, "forgejo_connection_not_found", "Forgejo connection was not found");
+    if (!connection || connection.managed) throw new HttpError(404, "forgejo_connection_not_found", "Forgejo connection was not found");
     return publicForgejoConnection(connection);
   });
 
@@ -887,6 +909,7 @@ export async function createApp(options: AppOptions) {
         fullName: null,
         defaultBranch: null,
         kind,
+        managed: false,
         url: existing?.url ?? null,
         ref: existing?.ref ?? null,
         credentialEncrypted: existing?.credentialEncrypted ?? null,

@@ -73,6 +73,7 @@ export const workspaceJobSchema = z.object({
   operationId: idSchema,
   requestedByUserId: idSchema,
   action: z.literal("workspace.setup"),
+  systemOperation: z.literal(true).optional(),
 });
 
 export const repositoryKindSchema = z.enum(["context", "primary_application"]);

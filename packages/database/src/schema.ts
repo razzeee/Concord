@@ -11,6 +11,7 @@ export const contextReviewState = pgEnum("context_review_state", ["open", "appro
 export const forgejoConnectionStatus = pgEnum("forgejo_connection_status", ["current", "unavailable"]);
 export const forgejoErrorCode = pgEnum("forgejo_error_code", ["forgejo_credential_revoked", "forgejo_rate_limited", "forgejo_unavailable", "forgejo_invalid_webhook_signature", "forgejo_invalid_webhook_payload"]);
 export const forgejoWebhookDeliveryStatus = pgEnum("forgejo_webhook_delivery_status", ["pending", "processed", "ignored", "failed"]);
+export const workspaceProvisioningStatus = pgEnum("workspace_provisioning_status", ["provisioning", "failed", "ready"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -96,6 +97,7 @@ export const forgejoConnections = pgTable("forgejo_connections", {
   webhookId: uuid("webhook_id").notNull().defaultRandom().unique(),
   accountId: bigint("account_id", { mode: "number" }).notNull(),
   accountUsername: text("account_username").notNull(),
+  managed: boolean("managed").notNull().default(false),
   status: forgejoConnectionStatus("status").notNull().default("current"),
   errorCode: forgejoErrorCode("error_code"),
   generation: integer("generation").notNull().default(1),
@@ -115,6 +117,7 @@ export const repositoryConnections = pgTable("repository_connections", {
   fullName: text("full_name"),
   defaultBranch: text("default_branch"),
   kind: repositoryKind("kind").notNull(),
+  managed: boolean("managed").notNull().default(false),
   url: text("url"),
   ref: text("ref"),
   credentialEncrypted: text("credential_encrypted"),
@@ -136,6 +139,21 @@ export const repositoryConnections = pgTable("repository_connections", {
     ${table.forgejoConnectionId} is null
     or (${table.externalRepositoryId} is not null and ${table.externalRepositoryId} > 0 and ${table.fullName} is not null and ${table.defaultBranch} is not null)
   `),
+]);
+
+export const workspaceProvisioning = pgTable("workspace_provisioning", {
+  workspaceId: uuid("workspace_id").primaryKey().references(() => workspaces.id, { onDelete: "cascade" }),
+  operationId: uuid("operation_id").notNull().unique(),
+  requestedByUserId: uuid("requested_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  status: workspaceProvisioningStatus("status").notNull().default("provisioning"),
+  step: text("step").notNull().default("starting"),
+  attempts: integer("attempts").notNull().default(0),
+  errorCode: text("error_code"),
+  retryAt: timestamp("retry_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check("workspace_provisioning_attempts_nonnegative", sql`${table.attempts} >= 0`),
 ]);
 
 export const forgejoWebhookDeliveries = pgTable("forgejo_webhook_deliveries", {

@@ -7,12 +7,20 @@ const runnerUrl = process.env.RUNNER_URL;
 const runnerToken = process.env.RUNNER_TOKEN;
 const repositoryEncryptionKey = process.env.REPOSITORY_ENCRYPTION_KEY;
 if (!runnerUrl || !runnerToken || !repositoryEncryptionKey) throw new Error("RUNNER_URL, RUNNER_TOKEN, and REPOSITORY_ENCRYPTION_KEY are required");
+const provisioningUrl = process.env.PROVISIONING_FORGEJO_URL;
+const provisioningToken = process.env.PROVISIONING_FORGEJO_TOKEN;
+if (Boolean(provisioningUrl) !== Boolean(provisioningToken)) throw new Error("PROVISIONING_FORGEJO_URL and PROVISIONING_FORGEJO_TOKEN must be configured together");
 const stopWorker = await startWorker(databaseUrl, Number(process.env.WORKER_PORT ?? 4101), {
   resolver: createRunnerRepositoryResolver(runnerUrl, runnerToken),
   snapshotReader: createRunnerRepositorySnapshotReader(runnerUrl, runnerToken),
   draftPublisher: createRunnerRepositoryDraftPublisher(runnerUrl, runnerToken),
   forgejoProviderFactory: createForgejoProvider,
   encryptionKey: repositoryEncryptionKey,
+  ...(provisioningUrl && provisioningToken ? { provisioning: {
+    baseUrl: provisioningUrl,
+    token: provisioningToken,
+    publicApiUrl: process.env.PUBLIC_API_URL ?? "http://api:4100",
+  } } : {}),
 });
 
 async function shutdown() {

@@ -27,6 +27,20 @@ integration("Forgejo provider integration", () => {
       });
   });
 
+  it("creates and recovers one initialized workspace repository", async () => {
+    const provider = createForgejoProvider(url!, token!);
+    const name = `concord-integration-${randomUUID().slice(0, 8)}`;
+    const input = { name, marker: `concord-integration:${name}` };
+
+    const created = await provider.ensureWorkspaceRepository(input);
+    const recovered = await provider.ensureWorkspaceRepository(input);
+
+    expect(created).toMatchObject({ fullName: `${process.env.FORGEJO_TEST_USERNAME}/${name}`, defaultBranch: "main", permissions: { push: true, admin: true } });
+    expect(created.revision).toMatch(/^[0-9a-f]{40,64}$/);
+    expect(new Date(created.sourceTimestamp).toISOString()).toBe(created.sourceTimestamp);
+    expect(recovered).toEqual(created);
+  });
+
   it("creates one webhook and updates it on retry", async () => {
     const methods: string[] = [];
     const provider = createForgejoProvider(url!, token!, async (input, init) => {
@@ -45,7 +59,7 @@ integration("Forgejo provider integration", () => {
 
     expect(updated).toEqual(created);
     expect(methods.filter((method) => method === "POST")).toHaveLength(1);
-    expect(methods.filter((method) => method === "PATCH")).toHaveLength(1);
+    expect(methods.filter((method) => method === "PATCH")).toHaveLength(2);
     const response = await fetch(new URL(
       `/api/v1/repos/${input.fullName}/hooks`,
       url,
