@@ -146,6 +146,67 @@ integration("workspace worker durability", () => {
     expect(sources.map((source) => decryptRepositoryCredential(source.credentialEncrypted!, encryptionKey).token)).toEqual(["replacement-service-token", "replacement-service-token"]);
   });
 
+  test.each([
+    "credential",
+    "context_repository",
+    "context_webhook",
+    "application_repository",
+    "application_webhook",
+  ])("workspace provisioning recovers after the %s external effect fails", async (failedEffect) => {
+    const operationId = crypto.randomUUID();
+    let failurePending = true;
+    const failOnce = (effect: string) => {
+      if (failurePending && effect === failedEffect) {
+        failurePending = false;
+        throw new ForgejoError(effect === "credential" ? "forgejo_credential_revoked" : "forgejo_unavailable");
+      }
+    };
+    const provider: ForgejoProvider = {
+      testConnection: async () => { failOnce("credential"); return { id: 42, username: "concord" }; },
+      listRepositories: async () => [],
+      ensureWorkspaceRepository: async ({ name }) => {
+        const repositoryKind = name.endsWith("-context") ? "context" : "application";
+        failOnce(`${repositoryKind}_repository`);
+        return { id: repositoryKind === "context" ? 101 : 102, fullName: `concord/${name}`, cloneUrl: `https://forge.example.test/concord/${name}.git`, defaultBranch: "main", permissions: { push: true, admin: true }, revision: repositoryKind === "context" ? "a".repeat(40) : "b".repeat(40), sourceTimestamp: "2026-09-04T10:15:00.000Z" };
+      },
+      ensureRepositoryWebhook: async ({ fullName }) => { failOnce(`${fullName.endsWith("-context") ? "context" : "application"}_webhook`); return { id: 201 }; },
+      ensurePullRequest: async () => { throw new Error("not used"); },
+    };
+    const data = { workspaceId, operationId, requestedByUserId: userId, action: "workspace.setup" as const };
+    const options = { baseUrl: "https://forge.example.test", token: "service-token", publicApiUrl: "https://api.example.test", encryptionKey, providerFactory: () => provider };
+
+    await expect(processWorkspaceCreated(database.db, data, "failed-job", options)).rejects.toBeInstanceOf(ForgejoError);
+    await processWorkspaceCreated(database.db, data, "retry-job", options);
+
+    expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "ready", attempts: 2, errorCode: null }]);
+    expect(await database.db.select().from(repositoryConnections)).toHaveLength(2);
+    expect(await database.db.select().from(repositoryRevisions)).toHaveLength(2);
+  });
+
+  test("concurrent workspace provisioning keeps deterministic sources isolated", async () => {
+    const [otherWorkspace] = await database.db.insert(workspaces).values({ name: "Other", slug: "other", capabilities: ["core"] }).returning();
+    await database.db.insert(workspaceMemberships).values({ workspaceId: otherWorkspace!.id, userId, role: "owner" });
+    let repositoryId = 100;
+    const names: string[] = [];
+    const provider: ForgejoProvider = {
+      testConnection: async () => ({ id: 42, username: "concord" }),
+      listRepositories: async () => [],
+      ensureWorkspaceRepository: async ({ name }) => {
+        names.push(name);
+        return { id: ++repositoryId, fullName: `concord/${name}`, cloneUrl: `https://forge.example.test/concord/${name}.git`, defaultBranch: "main", permissions: { push: true, admin: true }, revision: "a".repeat(40), sourceTimestamp: "2026-09-04T10:15:00.000Z" };
+      },
+      ensureRepositoryWebhook: async () => ({ id: 201 }),
+      ensurePullRequest: async () => { throw new Error("not used"); },
+    };
+    const options = { baseUrl: "https://forge.example.test", token: "service-token", publicApiUrl: "https://api.example.test", encryptionKey, providerFactory: () => provider };
+
+    await Promise.all([workspaceId, otherWorkspace!.id].map((id) => processWorkspaceCreated(database.db, { workspaceId: id, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "workspace.setup" }, `job-${id}`, options)));
+
+    expect(new Set(names)).toHaveProperty("size", 4);
+    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, workspaceId))).toHaveLength(2);
+    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, otherWorkspace!.id))).toHaveLength(2);
+  });
+
   test("a crash after send can redispatch without duplicating the visible result", async () => {
     const operationId = crypto.randomUUID();
     const payload = { workspaceId, operationId, requestedByUserId: userId, action: "workspace.setup" };
