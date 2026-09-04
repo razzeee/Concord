@@ -5,7 +5,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { and, asc, desc, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateWorkspaceSchema, workspaceModuleSchema, type Capability, type DraftArtifactInput, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type Capability, type DraftArtifactInput, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
 import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
 import { contextDrafts, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
@@ -324,7 +324,7 @@ export async function createApp(options: AppOptions) {
     await revokeSession(db, request.cookies[sessionCookieName]);
     const session = await createSession(db, user.id);
     reply.setCookie(sessionCookieName, session.token, { httpOnly: true, secure: options.cookieSecure, sameSite: "lax", path: "/", expires: session.expiresAt });
-    return { user: { id: user.id, email: user.email, name: user.name, isAdministrator: user.isAdministrator } };
+    return { user: { id: user.id, email: user.email, name: user.name, isAdministrator: user.isAdministrator, themePreference: user.themePreference } };
   });
 
   app.post("/api/auth/logout", async (request, reply) => {
@@ -336,6 +336,20 @@ export async function createApp(options: AppOptions) {
   app.get("/api/session", async (request, reply) => {
     const user = await requireUser(request, reply);
     return user ? { user } : undefined;
+  });
+
+  app.get("/api/account/theme", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    return user ? { themePreference: user.themePreference } : undefined;
+  });
+
+  app.patch("/api/account/theme", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const input = updateThemePreferenceSchema.parse(request.body);
+    const [updated] = await db.update(users).set({ themePreference: input.themePreference }).where(eq(users.id, user.id)).returning({ themePreference: users.themePreference });
+    if (!updated) throw new HttpError(404, "user_not_found", "Account was not found");
+    return updated;
   });
 
   app.get("/api/workspaces", async (request, reply) => {

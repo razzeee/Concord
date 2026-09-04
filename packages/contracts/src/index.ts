@@ -15,14 +15,17 @@ export const healthSchema = z.object({
   service: z.enum(["api", "worker", "runner"]),
 });
 
+export const themePreferenceSchema = z.enum(["system", "light", "dark"]);
 export const userSchema = z.object({
   id: idSchema,
   email: z.string().email(),
   name: z.string().min(1),
   isAdministrator: z.boolean(),
+  themePreference: themePreferenceSchema,
 });
 
 export const sessionSchema = z.object({ user: userSchema });
+export const updateThemePreferenceSchema = z.object({ themePreference: themePreferenceSchema }).strict();
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(12).max(256),
@@ -364,6 +367,8 @@ export const eventSchema = z.object({
 
 export type Login = z.infer<typeof loginSchema>;
 export type Session = z.infer<typeof sessionSchema>;
+export type ThemePreference = z.infer<typeof themePreferenceSchema>;
+export type UpdateThemePreference = z.infer<typeof updateThemePreferenceSchema>;
 export type Capability = z.infer<typeof capabilitySchema>;
 export type ContextPublicationMode = z.infer<typeof contextPublicationModeSchema>;
 export type WorkspaceRole = z.infer<typeof workspaceRoleSchema>;

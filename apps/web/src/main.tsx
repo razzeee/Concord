@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
-import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -16,9 +16,14 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { createThemeController } from "@/theme";
 import "./styles.css";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
+const themeController = createThemeController(document.documentElement, window.matchMedia.bind(window), document.querySelector<HTMLMetaElement>("#theme-color") ?? undefined);
+const bootstrappedTheme = document.documentElement.dataset.themePreference;
+themeController.apply(bootstrappedTheme === "light" || bootstrappedTheme === "dark" ? bootstrappedTheme : "system");
 const pageTitle = "font-heading text-[clamp(2.8rem,6vw,5.8rem)] leading-[.95] font-medium tracking-[-.04em]";
 const sectionTitle = "font-heading text-2xl font-medium leading-tight";
 const eyebrow = "font-mono text-[.72rem] font-medium tracking-[.1em] text-primary uppercase";
@@ -45,8 +50,14 @@ const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
   beforeLoad: async () => {
-    try { await queryClient.ensureQueryData(sessionQuery()); }
-    catch { throw redirect({ to: "/login" }); }
+    try {
+      const session = await queryClient.ensureQueryData(sessionQuery());
+      themeController.apply(session.user.themePreference);
+    }
+    catch {
+      themeController.apply("system");
+      throw redirect({ to: "/login" });
+    }
   },
   component: AppLayout,
 });
@@ -81,7 +92,7 @@ function LoginPage() {
   const [message, setMessage] = useState("");
   const login = useMutation({
     mutationFn: (credentials: { email: string; password: string }) => api<Session>("/api/auth/login", { method: "POST", body: JSON.stringify(credentials) }),
-    onSuccess: async (session) => { queryClient.setQueryData(["session"], session); await router.navigate({ to: "/" }); },
+    onSuccess: async (session) => { themeController.apply(session.user.themePreference); queryClient.setQueryData(["session"], session); await router.navigate({ to: "/" }); },
     onError: (error) => setMessage(error.message),
   });
   return <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.35fr_minmax(340px,.65fr)]">
@@ -116,10 +127,25 @@ function AppLayout() {
     <header className="flex h-[68px] items-center gap-4 border-b bg-card/60 px-[clamp(1.2rem,4vw,4rem)] sm:gap-8">
       <Link to="/" className="font-mono text-base font-medium tracking-[.08em] uppercase no-underline">Concord</Link>
       <span className="mr-auto hidden font-mono text-xs text-muted-foreground sm:inline"><i className="mr-2 inline-block size-[7px] rounded-full bg-success" /> Local system</span>
-      <div className="flex items-center gap-3 text-xs"><span className="hidden sm:inline">{data?.user.name}</span><Button variant="link" className="h-auto px-0" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</Button></div>
+      <div className="flex items-center gap-3 text-xs"><span className="hidden sm:inline">{data?.user.name}</span>{data ? <ThemeControl preference={data.user.themePreference} /> : null}<Button variant="link" className="h-auto px-0" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</Button></div>
     </header>
     <Outlet />
   </div>;
+}
+
+function ThemeControl({ preference }: { preference: ThemePreference }) {
+  const client = useQueryClient();
+  const update = useMutation({
+    mutationFn: async (next: ThemePreference) => {
+      themeController.apply(next);
+      try { return await api<{ themePreference: ThemePreference }>("/api/account/theme", { method: "PATCH", body: JSON.stringify({ themePreference: next }) }); }
+      catch (error) { themeController.apply(preference); throw error; }
+    },
+    onSuccess: ({ themePreference }) => client.setQueryData<Session>(["session"], (session) => session ? { user: { ...session.user, themePreference } } : session),
+  });
+  return <ToggleGroup aria-label="Color theme" value={[preference]} onValueChange={(value) => { const next = value[0] as ThemePreference | undefined; if (next) update.mutate(next); }} variant="outline" size="sm" spacing={0} disabled={update.isPending}>
+    {(["system", "light", "dark"] as const).map((theme) => <ToggleGroupItem key={theme} value={theme} aria-label={`Use ${theme} theme`} className="capitalize"><span className="hidden md:inline">{theme}</span><span aria-hidden className="md:hidden">{theme.slice(0, 1).toUpperCase()}</span></ToggleGroupItem>)}
+  </ToggleGroup>;
 }
 
 function WorkspacesPage() {

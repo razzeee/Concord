@@ -1,5 +1,76 @@
 import { expect, test } from "@playwright/test";
 
+test("account theme persists, follows the system, and resets on sign-out", async ({ page }) => {
+  const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
+  const password = process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password";
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      if (document.querySelector("main h1")) {
+        document.documentElement.dataset.themeAtContent = document.documentElement.classList.contains("dark") ? "dark" : "light";
+        observer.disconnect();
+      }
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+
+  await page.goto("/login");
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(237, 240, 242)");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  const dark = page.getByRole("button", { name: "Use dark theme" });
+  await dark.click();
+  await expect(dark).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(16, 24, 30)");
+  await expect(page.locator("#theme-color")).toHaveAttribute("content", "#10181e");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme-at-bootstrap", "dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme-at-content", "dark");
+
+  await page.evaluate(() => { document.cookie = "concord_theme=light; Path=/; SameSite=Lax"; });
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme-at-bootstrap", "dark");
+  await expect(page.locator("html")).toHaveAttribute("data-theme-at-content", "dark");
+  await expect(page.locator("html")).toHaveClass(/dark/);
+
+  const system = page.getByRole("button", { name: "Use system theme" });
+  await system.click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+
+  const light = page.getByRole("button", { name: "Use light theme" });
+  await light.click();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await expect(page.locator("#theme-color")).toHaveAttribute("content", "#edf0f2");
+
+  await dark.click();
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await expect(page.getByRole("button", { name: "Use dark theme" })).toHaveCount(0);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveClass(/dark/);
+
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  const reset = page.getByRole("button", { name: "Use system theme" });
+  await reset.click();
+  await expect(reset).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Sign out" }).click();
+});
+
 test("administrator creates a workspace and replays its durable activity", async ({ page }, testInfo) => {
   const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
   const memberEmail = process.env.MEMBER_EMAIL ?? "member@example.com";
@@ -12,6 +83,9 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: /Choose the context/ })).toBeVisible();
+  const darkTheme = page.getByRole("button", { name: "Use dark theme" });
+  await darkTheme.click();
+  await expect(darkTheme).toHaveAttribute("aria-pressed", "true");
 
   const newWorkspace = page.getByRole("button", { name: "New workspace" });
   await newWorkspace.focus();
@@ -61,6 +135,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("link", { name: "requirement-checkout" })).toBeVisible();
   await page.getByRole("link", { name: "the checkout requirement" }).click();
   await expect(page.getByRole("heading", { name: "Checkout requirement", exact: true }).first()).toBeVisible();
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(16, 24, 30)");
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
   await page.getByRole("link", { name: "Members" }).click();
@@ -71,6 +146,9 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.getByLabel(`Role for ${memberEmail}`).selectOption("product_contributor");
   await expect(page.getByLabel(`Role for ${memberEmail}`)).toHaveValue("product_contributor");
 
+  const systemTheme = page.getByRole("button", { name: "Use system theme" });
+  await systemTheme.click();
+  await expect(systemTheme).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.getByLabel("Email").fill(memberEmail);

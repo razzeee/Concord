@@ -109,7 +109,25 @@ integration("walking-skeleton API", () => {
       payload: { email: "admin@example.com", password },
     });
     expect(response.statusCode).toBe(200);
-    expect(response.headers["set-cookie"]).toContain("HttpOnly");
+    expect(String(response.headers["set-cookie"])).toContain("HttpOnly");
+    expect(response.json()).toMatchObject({ user: { themePreference: "system" } });
+  });
+
+  test("a signed-in user persists only their own theme preference", async () => {
+    const unauthorized = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { origin }, payload: { themePreference: "dark" } });
+    expect(unauthorized.statusCode).toBe(401);
+
+    const cookie = await signIn();
+    const updated = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin }, payload: { themePreference: "dark" } });
+    expect(updated.statusCode).toBe(200);
+    expect(updated.json()).toEqual({ themePreference: "dark" });
+    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie } })).json()).toEqual({ themePreference: "dark" });
+    expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie } })).json()).toMatchObject({ user: { themePreference: "dark" } });
+    expect(await database.db.select({ themePreference: users.themePreference }).from(users)).toEqual([{ themePreference: "dark" }]);
+
+    const targeted = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin }, payload: { themePreference: "light", userId: crypto.randomUUID() } });
+    expect(targeted.statusCode).toBe(400);
+    expect(await database.db.select({ themePreference: users.themePreference }).from(users)).toEqual([{ themePreference: "dark" }]);
   });
 
   test("workspace creation commits its owner, audit, activity, and outbox together", async () => {

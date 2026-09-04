@@ -3,7 +3,8 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#edf0f2" />
+    <meta id="theme-color" name="theme-color" content="#edf0f2" />
+    <script>(()=>{let preference="system";if(location.pathname!=="/login"){try{const request=new XMLHttpRequest();request.open("GET","/api/account/theme",false);request.send();if(request.status===200)preference=JSON.parse(request.responseText).themePreference}catch{}}const dark=preference==="dark"||(preference==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",dark);document.documentElement.dataset.themePreference=preference;document.documentElement.dataset.themeAtBootstrap=dark?"dark":"light";document.documentElement.style.colorScheme=dark?"dark":"light";document.querySelector("#theme-color").content=dark?"#10181e":"#edf0f2"})()</script>
     <title>Concord</title>
   </head>
   <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>

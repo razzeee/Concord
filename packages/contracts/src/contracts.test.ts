@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { addWorkspaceMemberSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, contextDraftSchema, contextPublicationModeSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, contextReviewSchema, contextReviewStateSchema, createWorkspaceSchema, forgejoConnectionSchema, forgejoConnectionStatusSchema, forgejoErrorCodeSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, forgejoWebhookDeliveryDedupeKey, forgejoWebhookDeliveryKeySchema, forgejoWebhookDeliveryStatusSchema, forgejoWebhookJobSchema, saveForgejoConnectionSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, resolveContextDraftSchema, testForgejoConnectionSchema, updateWorkspaceSchema, workspaceJobSchema, workspaceRoleSchema, workspaceSchema } from "./index.js";
+import { addWorkspaceMemberSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, contextDraftSchema, contextPublicationModeSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, contextReviewSchema, contextReviewStateSchema, createWorkspaceSchema, forgejoConnectionSchema, forgejoConnectionStatusSchema, forgejoErrorCodeSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, forgejoWebhookDeliveryDedupeKey, forgejoWebhookDeliveryKeySchema, forgejoWebhookDeliveryStatusSchema, forgejoWebhookJobSchema, saveForgejoConnectionSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, resolveContextDraftSchema, sessionSchema, testForgejoConnectionSchema, themePreferenceSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceJobSchema, workspaceRoleSchema, workspaceSchema } from "./index.js";
 
 describe("workspace contract", () => {
+  it("defines strict account theme preferences", () => {
+    expect(themePreferenceSchema.options).toEqual(["system", "light", "dark"]);
+    expect(updateThemePreferenceSchema.parse({ themePreference: "dark" })).toEqual({ themePreference: "dark" });
+    expect(updateThemePreferenceSchema.safeParse({ themePreference: "light", userId: crypto.randomUUID() }).success).toBe(false);
+    expect(sessionSchema.parse({ user: { id: crypto.randomUUID(), email: "user@example.com", name: "User", isAdministrator: false, themePreference: "system" } }).user.themePreference).toBe("system");
+  });
+
   it("requires the core capability", () => {
     const result = createWorkspaceSchema.safeParse({
       name: "Concord",

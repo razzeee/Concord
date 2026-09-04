@@ -12,6 +12,7 @@ export const forgejoConnectionStatus = pgEnum("forgejo_connection_status", ["cur
 export const forgejoErrorCode = pgEnum("forgejo_error_code", ["forgejo_credential_revoked", "forgejo_rate_limited", "forgejo_unavailable", "forgejo_invalid_webhook_signature", "forgejo_invalid_webhook_payload"]);
 export const forgejoWebhookDeliveryStatus = pgEnum("forgejo_webhook_delivery_status", ["pending", "processed", "ignored", "failed"]);
 export const workspaceProvisioningStatus = pgEnum("workspace_provisioning_status", ["provisioning", "failed", "ready"]);
+export const themePreference = pgEnum("theme_preference", ["system", "light", "dark"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -19,6 +20,7 @@ export const users = pgTable("users", {
   name: text("name").notNull(),
   passwordHash: text("password_hash").notNull(),
   isAdministrator: boolean("is_administrator").notNull().default(false),
+  themePreference: themePreference("theme_preference").notNull().default("system"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [uniqueIndex("users_email_unique").on(sql`lower(${table.email})`)]);
 
