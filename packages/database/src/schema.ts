@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import type { ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import type { ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
 export const repositoryKind = pgEnum("repository_kind", ["context", "primary_application"]);
@@ -14,6 +14,7 @@ export const forgejoWebhookDeliveryStatus = pgEnum("forgejo_webhook_delivery_sta
 export const workspaceProvisioningStatus = pgEnum("workspace_provisioning_status", ["provisioning", "failed", "ready"]);
 export const themePreference = pgEnum("theme_preference", ["system", "light", "dark"]);
 export const contextIndexRunStatus = pgEnum("context_index_run_status", ["pending", "completed", "failed"]);
+export const applicationIndexRunStatus = pgEnum("application_index_run_status", ["pending", "completed", "failed"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -127,7 +128,13 @@ export const repositoryConnections = pgTable("repository_connections", {
   pendingUrl: text("pending_url"),
   pendingRef: text("pending_ref"),
   pendingCredentialEncrypted: text("pending_credential_encrypted"),
+  pendingForgejoConnectionId: uuid("pending_forgejo_connection_id").references(() => forgejoConnections.id, { onDelete: "set null" }),
+  pendingExternalRepositoryId: bigint("pending_external_repository_id", { mode: "number" }),
+  pendingFullName: text("pending_full_name"),
+  pendingDefaultBranch: text("pending_default_branch"),
+  pendingSourceGeneration: integer("pending_source_generation"),
   generation: integer("generation").notNull().default(1),
+  sourceGeneration: integer("source_generation").notNull().default(1),
   status: repositoryStatus("status").notNull().default("never_synchronized"),
   currentRevision: text("current_revision"),
   sourceTimestamp: timestamp("source_timestamp", { withTimezone: true }),
@@ -142,6 +149,8 @@ export const repositoryConnections = pgTable("repository_connections", {
     ${table.forgejoConnectionId} is null
     or (${table.externalRepositoryId} is not null and ${table.externalRepositoryId} > 0 and ${table.fullName} is not null and ${table.defaultBranch} is not null)
   `),
+  check("repository_connection_source_generation_positive", sql`${table.sourceGeneration} > 0`),
+  check("repository_connection_pending_source_generation_positive", sql`${table.pendingSourceGeneration} is null or ${table.pendingSourceGeneration} > 0`),
 ]);
 
 export const workspaceProvisioning = pgTable("workspace_provisioning", {
@@ -186,11 +195,13 @@ export const repositoryRevisions = pgTable("repository_revisions", {
   revision: text("revision").notNull(),
   url: text("url").notNull(),
   ref: text("ref").notNull(),
+  sourceGeneration: integer("source_generation").notNull().default(1),
   sourceTimestamp: timestamp("source_timestamp", { withTimezone: true }).notNull(),
   synchronizedAt: timestamp("synchronized_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   uniqueIndex("repository_revision_operation_unique").on(table.operationId),
   index("repository_revision_connection_idx").on(table.connectionId, table.synchronizedAt),
+  check("repository_revision_source_generation_positive", sql`${table.sourceGeneration} > 0`),
 ]);
 
 export const contextIndexRuns = pgTable("context_index_runs", {
@@ -273,6 +284,75 @@ export const indexedContextRelationships = pgTable("indexed_context_relationship
   index("indexed_context_relationship_target_idx").on(table.runId, table.resolvedTargetArtifactId),
   foreignKey({ columns: [table.runId, table.sourceArtifactId], foreignColumns: [indexedContextArtifacts.runId, indexedContextArtifacts.id], name: "indexed_context_relationship_source_run_fk" }).onDelete("cascade"),
   foreignKey({ columns: [table.runId, table.resolvedTargetArtifactId], foreignColumns: [indexedContextArtifacts.runId, indexedContextArtifacts.id], name: "indexed_context_relationship_target_run_fk" }).onDelete("cascade"),
+]);
+
+export const applicationIndexRuns = pgTable("application_index_runs", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  connectionId: uuid("connection_id").notNull().references(() => repositoryConnections.id, { onDelete: "cascade" }),
+  revision: text("revision").notNull(),
+  sourceUrl: text("source_url").notNull(),
+  sourceRef: text("source_ref").notNull(),
+  sourceFullName: text("source_full_name"),
+  sourceGeneration: integer("source_generation").notNull().default(1),
+  jobId: text("job_id").notNull(),
+  status: applicationIndexRunStatus("status").notNull().default("pending"),
+  current: boolean("current").notNull().default(false),
+  attempts: integer("attempts").notNull().default(0),
+  fileCount: integer("file_count").notNull().default(0),
+  symbolCount: integer("symbol_count").notNull().default(0),
+  coverage: jsonb("coverage").$type<ApplicationIndexCoverage>(),
+  errorCode: text("error_code"),
+  retryAt: timestamp("retry_at", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("application_index_run_source_revision_completed_unique").on(table.connectionId, table.revision, table.sourceGeneration).where(sql`${table.status} = 'completed'`),
+  uniqueIndex("application_index_run_workspace_current_unique").on(table.workspaceId).where(sql`${table.current} = true`),
+  index("application_index_run_workspace_created_idx").on(table.workspaceId, table.createdAt),
+  check("application_index_run_revision_valid", sql`${table.revision} ~ '^[0-9a-f]{40,64}$'`),
+  check("application_index_run_attempts_nonnegative", sql`${table.attempts} >= 0`),
+  check("application_index_run_source_generation_positive", sql`${table.sourceGeneration} > 0`),
+  check("application_index_run_counts_nonnegative", sql`${table.fileCount} >= 0 and ${table.symbolCount} >= 0`),
+  check("application_index_run_completed_coverage_present", sql`${table.status} <> 'completed' or ${table.coverage} is not null`),
+]);
+
+export const indexedApplicationFiles = pgTable("indexed_application_files", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  runId: uuid("run_id").notNull().references(() => applicationIndexRuns.id, { onDelete: "cascade" }),
+  path: text("path").notNull(),
+  language: text("language"),
+  content: text("content").notNull(),
+  byteCount: integer("byte_count").notNull(),
+  checksum: text("checksum").notNull(),
+  searchDocument: text("search_document").notNull(),
+}, (table) => [
+  uniqueIndex("indexed_application_file_run_path_unique").on(table.runId, table.path),
+  unique("indexed_application_file_run_id_unique").on(table.runId, table.id),
+  index("indexed_application_file_search_idx").using("gin", sql`to_tsvector('simple', ${table.searchDocument})`),
+  check("indexed_application_file_byte_count_nonnegative", sql`${table.byteCount} >= 0`),
+  check("indexed_application_file_checksum_valid", sql`${table.checksum} ~ '^[0-9a-f]{64}$'`),
+]);
+
+export const indexedApplicationSymbols = pgTable("indexed_application_symbols", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  runId: uuid("run_id").notNull().references(() => applicationIndexRuns.id, { onDelete: "cascade" }),
+  fileId: uuid("file_id").notNull(),
+  name: text("name").notNull(),
+  kind: text("kind").$type<ApplicationSymbolKind>().notNull(),
+  startLine: integer("start_line").notNull(),
+  startColumn: integer("start_column").notNull(),
+  endLine: integer("end_line").notNull(),
+  endColumn: integer("end_column").notNull(),
+  searchDocument: text("search_document").notNull(),
+}, (table) => [
+  index("indexed_application_symbol_run_name_idx").on(table.runId, table.name),
+  index("indexed_application_symbol_search_idx").using("gin", sql`to_tsvector('simple', ${table.searchDocument})`),
+  foreignKey({ columns: [table.runId, table.fileId], foreignColumns: [indexedApplicationFiles.runId, indexedApplicationFiles.id], name: "indexed_application_symbol_file_run_fk" }).onDelete("cascade"),
+  check("indexed_application_symbol_kind_valid", sql`${table.kind} in ('function', 'class', 'interface', 'type_alias', 'enum', 'variable', 'method')`),
+  check("indexed_application_symbol_location_valid", sql`${table.startLine} > 0 and ${table.startColumn} > 0 and ${table.endLine} > 0 and ${table.endColumn} > 0 and (${table.endLine} > ${table.startLine} or (${table.endLine} = ${table.startLine} and ${table.endColumn} >= ${table.startColumn}))`),
 ]);
 
 export const contextDrafts = pgTable("context_drafts", {

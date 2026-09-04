@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { repositoryCredentialSchema, runnerDraftPreviewResponseSchema, runnerDraftPublicationResponseSchema, runnerResolveResponseSchema, runnerSnapshotResponseSchema, type RepositoryCredential, type RepositorySnapshotFile, type RunnerDraftPublication } from "@concord/contracts";
+import { applicationRepositorySnapshotResponseSchema, repositoryCredentialSchema, runnerDraftPreviewResponseSchema, runnerDraftPublicationResponseSchema, runnerResolveResponseSchema, runnerSnapshotResponseSchema, type ApplicationRepositorySnapshotResponse, type RepositoryCredential, type RepositorySnapshotFile, type RunnerDraftPublication } from "@concord/contracts";
 
 export * from "./forgejo.js";
 
@@ -26,6 +26,7 @@ export function decryptRepositoryCredential(value: string, encodedKey: string): 
 
 export type RepositoryResolver = (input: { url: string; ref: string; credential?: RepositoryCredential }) => Promise<{ revision: string; sourceTimestamp: string }>;
 export type RepositorySnapshotReader = (input: { url: string; revision: string; credential?: RepositoryCredential }) => Promise<{ revision: string; files: RepositorySnapshotFile[] }>;
+export type ApplicationRepositorySnapshotReader = (input: { url: string; revision: string; isolationKey: string; credential?: RepositoryCredential }) => Promise<ApplicationRepositorySnapshotResponse>;
 export type RepositoryDraftPreviewer = (input: { path: string; baseContent: string | null; content: string }) => Promise<{ diff: string }>;
 export type RepositoryDraftPublisher = (input: RunnerDraftPublication) => Promise<{ branch: string; revision: string; path: string; content: string }>;
 
@@ -73,5 +74,17 @@ export function createRunnerRepositorySnapshotReader(runnerUrl: string, token: s
     });
     if (!response.ok) throw new Error("repository_snapshot_unavailable");
     return runnerSnapshotResponseSchema.parse(await response.json());
+  };
+}
+
+export function createRunnerApplicationSnapshotReader(runnerUrl: string, token: string): ApplicationRepositorySnapshotReader {
+  return async (input) => {
+    const response = await fetch(new URL("/repositories/application-snapshot", runnerUrl), {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (!response.ok) throw new Error("application_repository_snapshot_unavailable");
+    return applicationRepositorySnapshotResponseSchema.parse(await response.json());
   };
 }

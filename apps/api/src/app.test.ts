@@ -5,6 +5,7 @@ import { bootstrapAdministrator } from "@concord/auth";
 import type { DraftArtifactInput } from "@concord/contracts";
 import {
   auditEvents,
+  applicationIndexRuns,
   createDatabase,
   contextDrafts,
   contextIndexRuns,
@@ -15,6 +16,8 @@ import {
   indexedContextArtifacts,
   indexedContextLinks,
   indexedContextRelationships,
+  indexedApplicationFiles,
+  indexedApplicationSymbols,
   migrateDatabase,
   repositoryConnections,
   sessionEvents,
@@ -80,7 +83,7 @@ integration("walking-skeleton API", () => {
     forgejoFailure = undefined;
     forgejoWebhookFailure = undefined;
     forgejoWebhookCalls = [];
-    await database.db.execute(sql`truncate table indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, workspace_provisioning, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, workspace_provisioning, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
   });
 
   afterAll(async () => {
@@ -422,7 +425,7 @@ integration("walking-skeleton API", () => {
     const originalWebhookSecretEncrypted = stored!.webhookSecretEncrypted;
     const updated = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie: ownerCookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "replacement-token" } });
     expect(updated.statusCode, updated.body).toBe(200);
-    expect(updated.json()).toMatchObject({ id: saved.json<{ id: string }>().id, generation: 2 });
+    expect(updated.json()).toMatchObject({ id: saved.json<{ id: string }>().id, generation: 1 });
     const connections = await database.db.select().from(forgejoConnections);
     expect(connections).toHaveLength(1);
     expect(connections[0]?.webhookSecretEncrypted).toBe(originalWebhookSecretEncrypted);
@@ -492,13 +495,16 @@ integration("walking-skeleton API", () => {
     const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Refresh", slug: "refresh", capabilities: ["core"] } })).json<{ id: string }>().id;
     await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "old-token" } });
     const [connection] = await database.db.select().from(forgejoConnections);
-    await database.db.insert(repositoryConnections).values({ workspaceId, forgejoConnectionId: connection!.id, externalRepositoryId: 101, fullName: "team/context", defaultBranch: "main", kind: "context", url: "https://forge.example.test/team/context.git", ref: "main", credentialEncrypted: encryptRepositoryCredential({ username: "acceptance", token: "old-token" }, Buffer.alloc(32, 7).toString("base64")), status: "current", currentRevision: "a".repeat(40) });
+    const [application] = await database.db.insert(repositoryConnections).values({ workspaceId, forgejoConnectionId: connection!.id, externalRepositoryId: 101, fullName: "team/application", defaultBranch: "main", kind: "primary_application", url: "https://forge.example.test/team/application.git", ref: "main", credentialEncrypted: encryptRepositoryCredential({ username: "acceptance", token: "old-token" }, Buffer.alloc(32, 7).toString("base64")), status: "current", currentRevision: "a".repeat(40) }).returning();
+    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: application!.id, revision: application!.currentRevision!, sourceUrl: application!.url!, sourceRef: application!.ref!, sourceFullName: application!.fullName, sourceGeneration: application!.sourceGeneration, jobId: "credential-refresh-index", status: "completed", current: true, coverage, completedAt: new Date() });
 
     await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://forge.example.test", token: "new-token" } });
 
     const [repository] = await database.db.select().from(repositoryConnections);
-    expect(repository).toMatchObject({ forgejoConnectionId: connection!.id, generation: 2, status: "current" });
+    expect(repository).toMatchObject({ forgejoConnectionId: connection!.id, generation: 1, sourceGeneration: 1, status: "current" });
     expect(decryptRepositoryCredential(repository!.credentialEncrypted!, Buffer.alloc(32, 7).toString("base64"))).toEqual({ username: "acceptance", token: "new-token" });
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ indexStatus: "current" });
   });
 
   test("owners list only provider-visible Forgejo repositories and select one for synchronization", async () => {
@@ -538,7 +544,7 @@ integration("walking-skeleton API", () => {
       provider: { type: "forgejo", externalRepositoryId: 101, fullName: "team/context", defaultBranch: "main", connectionId: expect.any(String) },
     });
     const [stored] = await database.db.select().from(repositoryConnections);
-    expect(stored).toMatchObject({ forgejoConnectionId: expect.any(String), externalRepositoryId: 101, fullName: "team/context", defaultBranch: "main", pendingUrl: "https://forge.example.test/team/context.git", pendingRef: "main", generation: 1 });
+    expect(stored).toMatchObject({ forgejoConnectionId: null, externalRepositoryId: null, fullName: null, defaultBranch: null, pendingForgejoConnectionId: expect.any(String), pendingExternalRepositoryId: 101, pendingFullName: "team/context", pendingDefaultBranch: "main", pendingUrl: "https://forge.example.test/team/context.git", pendingRef: "main", generation: 1 });
     expect(stored?.pendingCredentialEncrypted).toBeTruthy();
     const [forgejoConnection] = await database.db.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId));
     const webhookSecret = decryptRepositoryCredential(forgejoConnection!.webhookSecretEncrypted, Buffer.alloc(32, 7).toString("base64")).token;
@@ -659,6 +665,212 @@ integration("walking-skeleton API", () => {
 
     const outsiderCookie = await signIn("outsider@example.com");
     expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/artifacts`, headers: { cookie: outsiderCookie } })).statusCode).toBe(404);
+  });
+
+  test("code browsing requires a completed current application index and hides workspaces from outsiders", async () => {
+    const ownerCookie = await signIn();
+    const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie: ownerCookie, origin }, payload: { name: "Application", slug: "application", capabilities: ["core"] } });
+    const workspaceId = created.json<{ id: string }>().id;
+
+    const missing = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie: ownerCookie } });
+    expect(missing.statusCode).toBe(409);
+    expect(missing.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+
+    const outsiderCookie = await signIn("code-outsider@example.com");
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie: outsiderCookie } })).statusCode).toBe(404);
+  });
+
+  test("re-registering a removed application source does not expose its old index", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Removed application", slug: "removed-application", capabilities: ["core"] } })).json<{ id: string }>().id;
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example.test/old.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
+    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, jobId: "removed-index", status: "completed", current: true, coverage, completedAt: new Date() });
+
+    expect((await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/repositories/primary_application`, headers: { cookie, origin } })).statusCode).toBe(204);
+    expect((await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/primary_application`, headers: { cookie, origin }, payload: { url: "https://git.example.test/replacement.git", ref: "main" } })).statusCode).toBe(202);
+
+    const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+  });
+
+  test("code collection searches paths, source, and symbols with normalized scopes and provenance", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Code search", slug: "code-search", capabilities: ["core"] } })).json<{ id: string }>().id;
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example.test/team/application.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
+    const coverage = { totalFileCount: 3, indexedFileCount: 3, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    const [run] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "code-search-index", status: "completed", current: true, fileCount: 3, symbolCount: 3, coverage, completedAt: new Date() }).returning();
+    const [literalPath, payment, readme] = await database.db.insert(indexedApplicationFiles).values([
+      { runId: run!.id, path: "src/account_100%.ts", language: "typescript", content: "export class AccountController {}", byteCount: 33, checksum: "1".repeat(64), searchDocument: "src/account_100%.ts export class AccountController" },
+      { runId: run!.id, path: "src/payment.ts", language: "typescript", content: "export function settleInvoice() {}", byteCount: 34, checksum: "2".repeat(64), searchDocument: "src/payment.ts export function settleInvoice" },
+      { runId: run!.id, path: "README.md", language: "markdown", content: "Settlement invoice guide", byteCount: 24, checksum: "3".repeat(64), searchDocument: "README.md Settlement invoice guide" },
+    ]).returning();
+    await database.db.insert(indexedApplicationSymbols).values([
+      { runId: run!.id, fileId: literalPath!.id, name: "AccountController", kind: "class", startLine: 1, startColumn: 8, endLine: 1, endColumn: 34, searchDocument: "AccountController class src/account_100%.ts" },
+      { runId: run!.id, fileId: payment!.id, name: "settleInvoice", kind: "function", startLine: 1, startColumn: 8, endLine: 1, endColumn: 35, searchDocument: "settleInvoice function src/payment.ts" },
+      { runId: run!.id, fileId: payment!.id, name: "SettlementHandler", kind: "class", startLine: 3, startColumn: 1, endLine: 8, endColumn: 2, searchDocument: "SettlementHandler class src/payment.ts" },
+    ]);
+
+    const listed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?q=%20Settlement%20&scope=all&symbolKind=function&symbolKind=class&symbolKind=function`, headers: { cookie } });
+    expect(listed.statusCode, listed.body).toBe(200);
+    expect(listed.json()).toMatchObject({
+      repository: { connectionId: connection!.id, kind: "primary_application", url: connection!.url, ref: "main", fullName: null },
+      indexedRevision: pinnedRevision,
+      sourceRevision: pinnedRevision,
+      sourceStatus: "current",
+      sourceErrorCode: null,
+      indexStatus: "current",
+      coverage,
+      filters: { q: "Settlement", scope: "all", symbolKinds: ["class", "function"] },
+    });
+    expect(listed.json<{ files: { connectionId: string; revision: string; path: string }[] }>().files).toEqual([
+      expect.objectContaining({ connectionId: connection!.id, revision: pinnedRevision, path: readme!.path }),
+    ]);
+    expect(listed.json<{ symbols: { connectionId: string; revision: string; path: string; name: string }[] }>().symbols).toEqual([
+      expect.objectContaining({ connectionId: connection!.id, revision: pinnedRevision, path: payment!.path, name: "SettlementHandler" }),
+    ]);
+
+    const cases = [
+      ["q=ACCOUNT_100%25&scope=files", [literalPath!.path], []],
+      ["q=export%20function&scope=files", [payment!.path], []],
+      ["q=Handler&scope=symbols", [], ["SettlementHandler"]],
+      ["q=settleInvoice&scope=symbols", [], ["settleInvoice"]],
+      ["scope=symbols&symbolKind=class", [], ["AccountController", "SettlementHandler"]],
+    ] as const;
+    for (const [query, paths, names] of cases) {
+      const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?${query}`, headers: { cookie } });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json<{ files: { path: string }[] }>().files.map(({ path }) => path)).toEqual(paths);
+      expect(response.json<{ symbols: { name: string }[] }>().symbols.map(({ name }) => name)).toEqual(names);
+    }
+
+    const unfiltered = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } });
+    expect(unfiltered.json<{ files: { path: string }[]; symbols: { name: string }[] }>().files.map(({ path }) => path)).toEqual(["README.md", "src/account_100%.ts", "src/payment.ts"]);
+    expect(unfiltered.json<{ symbols: { name: string }[] }>().symbols.map(({ name }) => name)).toEqual(["AccountController", "SettlementHandler", "settleInvoice"]);
+
+    await database.db.update(repositoryConnections).set({ sourceGeneration: 2 }).where(eq(repositoryConnections.id, connection!.id));
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ indexedRevision: pinnedRevision, sourceRevision: pinnedRevision, indexStatus: "stale" });
+    await database.db.update(repositoryConnections).set({ sourceGeneration: 1 }).where(eq(repositoryConnections.id, connection!.id));
+
+    for (const query of [`q=${"x".repeat(201)}`, "scope=other", "symbolKind=namespace", "q=one&q=two"]) {
+      const invalid = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?${query}`, headers: { cookie } });
+      expect(invalid.statusCode).toBe(400);
+      expect(invalid.json()).toMatchObject({ error: { code: "invalid_code_filters" } });
+    }
+
+    await database.db.update(repositoryConnections).set({ status: "unavailable", errorCode: "repository_unavailable" }).where(eq(repositoryConnections.id, connection!.id));
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ sourceStatus: "unavailable", sourceErrorCode: "repository_unavailable", indexStatus: "stale" });
+
+    const sourceRevision = "b".repeat(40);
+    await database.db.update(repositoryConnections).set({ currentRevision: sourceRevision, status: "current", errorCode: null }).where(eq(repositoryConnections.id, connection!.id));
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ indexedRevision: pinnedRevision, sourceRevision, indexStatus: "stale" });
+    await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: sourceRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "failed-code-index", status: "failed", current: false, attempts: 1, errorCode: "application_index_failed", updatedAt: new Date(Date.now() + 1_000) });
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json()).toMatchObject({ indexedRevision: pinnedRevision, sourceRevision, sourceStatus: "current", sourceErrorCode: null, indexStatus: "failed" });
+  });
+
+  test("code file detail stays revision-pinned and validates workspace-scoped identity", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Code detail", slug: "code-detail", capabilities: ["core"] } })).json<{ id: string }>().id;
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example.test/team/application.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
+    const coverage = { totalFileCount: 1, indexedFileCount: 1, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    const [oldRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "old-code-index", status: "completed", current: true, fileCount: 1, symbolCount: 2, coverage, completedAt: new Date() }).returning();
+    const [oldFile] = await database.db.insert(indexedApplicationFiles).values({ runId: oldRun!.id, path: "src/main.ts", language: "typescript", content: "old source", byteCount: 10, checksum: "4".repeat(64), searchDocument: "src/main.ts old source" }).returning();
+    await database.db.insert(indexedApplicationSymbols).values([
+      { runId: oldRun!.id, fileId: oldFile!.id, name: "later", kind: "function", startLine: 5, startColumn: 1, endLine: 6, endColumn: 2, searchDocument: "later function src/main.ts" },
+      { runId: oldRun!.id, fileId: oldFile!.id, name: "first", kind: "class", startLine: 1, startColumn: 1, endLine: 3, endColumn: 2, searchDocument: "first class src/main.ts" },
+    ]);
+    const newRevision = "c".repeat(40);
+    await database.db.update(applicationIndexRuns).set({ current: false }).where(eq(applicationIndexRuns.id, oldRun!.id));
+    await database.db.update(repositoryConnections).set({ currentRevision: newRevision }).where(eq(repositoryConnections.id, connection!.id));
+    const [newRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: newRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "new-code-index", status: "completed", current: true, fileCount: 1, symbolCount: 0, coverage, completedAt: new Date(Date.now() + 1_000) }).returning();
+    await database.db.insert(indexedApplicationFiles).values({ runId: newRun!.id, path: "src/main.ts", language: "typescript", content: "new source", byteCount: 10, checksum: "5".repeat(64), searchDocument: "src/main.ts new source" });
+
+    const detailUrl = `/api/workspaces/${workspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=src%2Fmain.ts`;
+    const detail = await app.inject({ method: "GET", url: detailUrl, headers: { cookie } });
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json()).toMatchObject({ repository: { connectionId: connection!.id, kind: "primary_application", fullName: null }, indexedRevision: pinnedRevision, sourceRevision: newRevision, indexStatus: "stale", connectionId: connection!.id, revision: pinnedRevision, path: "src/main.ts", content: "old source", coverage });
+    expect(detail.json<{ symbols: { name: string }[] }>().symbols.map(({ name }) => name)).toEqual(["first", "later"]);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code`, headers: { cookie } })).json<{ files: { revision: string }[] }>().files).toEqual([expect.objectContaining({ revision: newRevision })]);
+
+    const invalidQueries = [
+      `connectionId=not-a-uuid&sourceGeneration=1&revision=${pinnedRevision}&path=src%2Fmain.ts`,
+      `connectionId=${connection!.id}&sourceGeneration=0&revision=${pinnedRevision}&path=src%2Fmain.ts`,
+      `connectionId=${connection!.id}&sourceGeneration=2147483648&revision=${pinnedRevision}&path=src%2Fmain.ts`,
+      `connectionId=${connection!.id}&sourceGeneration=1&revision=${"A".repeat(40)}&path=src%2Fmain.ts`,
+      `connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=..%2Fsecret`,
+      `connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=`,
+    ];
+    for (const query of invalidQueries) expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code/file?${query}`, headers: { cookie } })).statusCode).toBe(400);
+    const missingFile = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${newRevision}&path=missing.ts`, headers: { cookie } });
+    expect(missingFile.statusCode).toBe(404);
+    expect(missingFile.json()).toMatchObject({ error: { code: "code_file_not_found" } });
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${"d".repeat(40)}&path=src%2Fmain.ts`, headers: { cookie } })).json()).toMatchObject({ error: { code: "application_not_indexed" } });
+
+    const otherWorkspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Other code", slug: "other-code", capabilities: ["core"] } })).json<{ id: string }>().id;
+    const crossWorkspace = await app.inject({ method: "GET", url: `/api/workspaces/${otherWorkspaceId}/code/file?connectionId=${connection!.id}&sourceGeneration=1&revision=${pinnedRevision}&path=src%2Fmain.ts`, headers: { cookie } });
+    expect(crossWorkspace.statusCode).toBe(409);
+    expect(crossWorkspace.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+
+    await database.db.update(repositoryConnections).set({ ref: "release", fullName: "replacement/application" }).where(eq(repositoryConnections.id, connection!.id));
+    const persistedProvenance = await app.inject({ method: "GET", url: detailUrl, headers: { cookie } });
+    expect(persistedProvenance.statusCode, persistedProvenance.body).toBe(200);
+    expect(persistedProvenance.json()).toMatchObject({ repository: { url: "https://git.example.test/team/application.git", ref: "main", fullName: null } });
+
+    await database.db.update(repositoryConnections).set({ url: "https://git.example.test/replacement/application.git" }).where(eq(repositoryConnections.id, connection!.id));
+    const replaced = await app.inject({ method: "GET", url: detailUrl, headers: { cookie } });
+    expect(replaced.statusCode).toBe(409);
+    expect(replaced.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+
+    await database.db.update(repositoryConnections).set({ url: connection!.url, deletedAt: new Date() }).where(eq(repositoryConnections.id, connection!.id));
+    for (const url of [`/api/workspaces/${workspaceId}/code`, detailUrl]) {
+      const removed = await app.inject({ method: "GET", url, headers: { cookie } });
+      expect(removed.statusCode).toBe(409);
+      expect(removed.json()).toMatchObject({ error: { code: "application_not_indexed" } });
+    }
+  });
+
+  test("code collection returns deterministic bounded results with total match counts", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Code limits", slug: "code-limits", capabilities: ["core"] } })).json<{ id: string }>().id;
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example.test/large.git", ref: "main", status: "current", currentRevision: pinnedRevision }).returning();
+    const coverage = { totalFileCount: 501, indexedFileCount: 501, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    const [run] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: connection!.id, revision: pinnedRevision, sourceUrl: connection!.url!, sourceRef: connection!.ref!, sourceFullName: connection!.fullName, jobId: "large-code-index", status: "completed", current: true, fileCount: 501, symbolCount: 1_001, coverage, completedAt: new Date() }).returning();
+    const files = await database.db.insert(indexedApplicationFiles).values(Array.from({ length: 501 }, (_, index) => ({
+      runId: run!.id,
+      path: `src/file-${String(index).padStart(3, "0")}.ts`,
+      language: "typescript",
+      content: "",
+      byteCount: 0,
+      checksum: "6".repeat(64),
+      searchDocument: `src file ${index}`,
+    }))).returning();
+    await database.db.insert(indexedApplicationSymbols).values(Array.from({ length: 1_001 }, (_, index) => ({
+      runId: run!.id,
+      fileId: files[0]!.id,
+      name: `symbol${String(index).padStart(4, "0")}`,
+      kind: "function" as const,
+      startLine: index + 1,
+      startColumn: 1,
+      endLine: index + 1,
+      endColumn: 2,
+      searchDocument: `symbol ${index}`,
+    })));
+
+    const fileResults = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?scope=files`, headers: { cookie } });
+    expect(fileResults.statusCode, fileResults.body).toBe(200);
+    expect(fileResults.json<{ fileMatchCount: number; symbolMatchCount: number; files: { path: string }[]; symbols: unknown[] }>()).toMatchObject({ fileMatchCount: 501, symbolMatchCount: 0, symbols: [] });
+    expect(fileResults.json<{ files: { path: string }[] }>().files).toHaveLength(500);
+    expect(fileResults.json<{ files: { path: string }[] }>().files.at(-1)?.path).toBe("src/file-499.ts");
+
+    const symbolResults = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?scope=symbols`, headers: { cookie } });
+    expect(symbolResults.statusCode, symbolResults.body).toBe(200);
+    expect(symbolResults.json<{ fileMatchCount: number; symbolMatchCount: number; files: unknown[] }>()).toMatchObject({ fileMatchCount: 0, symbolMatchCount: 1_001, files: [] });
+    expect(symbolResults.json<{ symbols: { name: string }[] }>().symbols).toHaveLength(1_000);
+    expect(symbolResults.json<{ symbols: { name: string }[] }>().symbols.at(-1)?.name).toBe("symbol0999");
+
+    const narrowed = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/code?q=file-500&scope=files`, headers: { cookie } });
+    expect(narrowed.json<{ fileMatchCount: number; files: { path: string }[] }>()).toMatchObject({ fileMatchCount: 1, files: [expect.objectContaining({ path: "src/file-500.ts" })] });
   });
 
   test("artifact collection combines normalized search filters and rejects disabled capabilities", async () => {

@@ -1,4 +1,30 @@
-import type { ArtifactLink, ArtifactRelationship, ArtifactRelationshipType, ContextArtifact } from "@concord/contracts";
+import type { ApplicationRepositorySnapshotFile, ApplicationSymbolKind, ArtifactLink, ArtifactRelationship, ArtifactRelationshipType, ContextArtifact } from "@concord/contracts";
+import { createHash } from "node:crypto";
+import ts from "typescript";
+
+export interface ApplicationFileIndexRow extends ApplicationRepositorySnapshotFile {
+  key: string;
+  checksum: string;
+  searchDocument: string;
+}
+
+export interface ApplicationSymbolIndexRow {
+  key: string;
+  fileKey: string;
+  path: string;
+  name: string;
+  kind: ApplicationSymbolKind;
+  startLine: number;
+  startColumn: number;
+  endLine: number;
+  endColumn: number;
+  searchDocument: string;
+}
+
+export interface ApplicationIndex {
+  files: ApplicationFileIndexRow[];
+  symbols: ApplicationSymbolIndexRow[];
+}
 
 export interface ContextArtifactIndexRow extends Omit<ContextArtifact, "links" | "relationships"> {
   key: string;
@@ -69,6 +95,83 @@ function scalarValues(value: unknown): string[] {
 
 function normalizeSearch(parts: readonly string[]): string {
   return parts.join(" ").replace(/\s+/g, " ").trim();
+}
+
+function applicationFileKey(path: string): string {
+  return `file:${path}`;
+}
+
+function scriptKind(path: string): ts.ScriptKind | undefined {
+  const extension = path.slice(path.lastIndexOf(".")).toLowerCase();
+  if (extension === ".ts") return ts.ScriptKind.TS;
+  if (extension === ".tsx") return ts.ScriptKind.TSX;
+  if ([".js", ".mjs", ".cjs"].includes(extension)) return ts.ScriptKind.JS;
+  if (extension === ".jsx") return ts.ScriptKind.JSX;
+  return undefined;
+}
+
+function symbolKind(node: ts.Node): ApplicationSymbolKind | undefined {
+  if (ts.isFunctionDeclaration(node)) return "function";
+  if (ts.isClassDeclaration(node)) return "class";
+  if (ts.isInterfaceDeclaration(node)) return "interface";
+  if (ts.isTypeAliasDeclaration(node)) return "type_alias";
+  if (ts.isEnumDeclaration(node)) return "enum";
+  if (ts.isVariableDeclaration(node)) return "variable";
+  if (ts.isMethodDeclaration(node) || ts.isMethodSignature(node)) return "method";
+  return undefined;
+}
+
+function symbolName(node: ts.Node): string | undefined {
+  if (ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) return node.name?.text;
+  if (ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) || ts.isEnumDeclaration(node)) return node.name.text;
+  if (ts.isVariableDeclaration(node)) return ts.isIdentifier(node.name) ? node.name.text : undefined;
+  if (ts.isMethodDeclaration(node) || ts.isMethodSignature(node)) return node.name?.getText();
+  return undefined;
+}
+
+export function deriveApplicationIndex(input: readonly ApplicationRepositorySnapshotFile[]): ApplicationIndex {
+  const files = input.slice().sort((left, right) => compareText(left.path, right.path)).map((file): ApplicationFileIndexRow => ({
+    ...file,
+    key: applicationFileKey(file.path),
+    checksum: createHash("sha256").update(file.content).digest("hex"),
+    searchDocument: normalizeSearch([file.path, file.content]),
+  }));
+  const symbols = files.flatMap((file): ApplicationSymbolIndexRow[] => {
+    const kind = scriptKind(file.path);
+    if (kind === undefined) return [];
+    const source = ts.createSourceFile(file.path, file.content, ts.ScriptTarget.Latest, true, kind);
+    const rows: ApplicationSymbolIndexRow[] = [];
+    const visit = (node: ts.Node): void => {
+      const extractedKind = symbolKind(node);
+      const name = extractedKind === undefined ? undefined : symbolName(node);
+      if (extractedKind !== undefined && name !== undefined) {
+        const start = source.getLineAndCharacterOfPosition(node.getStart(source));
+        const end = source.getLineAndCharacterOfPosition(node.end);
+        rows.push({
+          key: `symbol:${JSON.stringify([file.path, extractedKind, name, start.line + 1, start.character + 1, end.line + 1, end.character + 1])}`,
+          fileKey: file.key,
+          path: file.path,
+          name,
+          kind: extractedKind,
+          startLine: start.line + 1,
+          startColumn: start.character + 1,
+          endLine: end.line + 1,
+          endColumn: end.character + 1,
+          searchDocument: normalizeSearch([name, extractedKind, file.path]),
+        });
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return rows;
+  }).sort((left, right) => compareText(left.path, right.path)
+    || left.startLine - right.startLine
+    || left.startColumn - right.startColumn
+    || left.endLine - right.endLine
+    || left.endColumn - right.endColumn
+    || compareText(left.kind, right.kind)
+    || compareText(left.name, right.name));
+  return { files, symbols };
 }
 
 function compareRelationships(left: ContextRelationshipIndexRow, right: ContextRelationshipIndexRow): number {

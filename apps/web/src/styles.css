@@ -158,6 +158,6 @@
 }
 
 @media (max-width: 420px) {
-  .artifact-filter-grid [data-slot="native-select-wrapper"], .artifact-filter-grid button { width: 100%; }
+  .artifact-filter-grid [data-slot="native-select-wrapper"], .artifact-filter-grid button, .code-filter-grid [data-slot="native-select-wrapper"], .code-filter-grid button { width: 100%; }
   .related-edge-grid > * { min-width: 0; }
 }

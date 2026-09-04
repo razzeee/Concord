@@ -2,7 +2,8 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
-import type { AddWorkspaceMember, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import { applicationRepositoryPathSchema, applicationSymbolKindSchema, codeSearchScopeSchema, idSchema } from "@concord/contracts";
+import type { AddWorkspaceMember, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +30,8 @@ const sectionTitle = "font-heading text-2xl font-medium leading-tight";
 const eyebrow = "font-mono text-[.72rem] font-medium tracking-[.1em] text-primary uppercase";
 const artifactTypes: ArtifactType[] = ["initiative", "feature", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"];
 const artifactStatuses: ArtifactStatus[] = ["proposed", "active", "approved", "deprecated", "superseded", "archived"];
+const codeScopes = codeSearchScopeSchema.options;
+const applicationSymbolKinds = applicationSymbolKindSchema.options;
 
 function normalizedSearchValues(value: unknown) {
   const values = Array.isArray(value) ? value : value === undefined ? [] : [value];
@@ -55,6 +58,10 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 const sessionQuery = () => ({ queryKey: ["session"], queryFn: () => api<Session>("/api/session"), retry: false });
+function positiveIntegerSearch(value: unknown) {
+  const parsed = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : 0;
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
+}
 const rootRoute = createRootRoute({ component: () => <Outlet /> });
 const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", component: LoginPage });
 const appRoute = createRoute({
@@ -88,6 +95,27 @@ const artifactsRoute = createRoute({
   }),
   component: ArtifactsPage,
 });
+const codeRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workspaces/$workspaceId/code",
+  validateSearch: (search: Record<string, unknown>) => ({
+    q: typeof search.q === "string" && search.q.length <= 200 ? search.q.trim() : "",
+    scope: codeSearchScopeSchema.safeParse(search.scope).data ?? "all",
+    symbolKind: normalizedEnumValues(search.symbolKind, applicationSymbolKinds),
+  }),
+  component: CodePage,
+});
+const codeFileRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workspaces/$workspaceId/code/file",
+  validateSearch: (search: Record<string, unknown>) => ({
+    connectionId: idSchema.safeParse(search.connectionId).data ?? "",
+    sourceGeneration: positiveIntegerSearch(search.sourceGeneration),
+    revision: typeof search.revision === "string" && /^[0-9a-f]{40,64}$/.test(search.revision) ? search.revision : "",
+    path: applicationRepositoryPathSchema.safeParse(search.path).data ?? "",
+  }),
+  component: CodeFilePage,
+});
 const artifactRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/workspaces/$workspaceId/artifact",
@@ -97,7 +125,7 @@ const artifactRoute = createRoute({
 const newDraftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/new", component: NewDraftPage });
 const draftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/$draftId", component: DraftPage });
 const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/modules/$module", component: ModulePage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, artifactRoute, newDraftRoute, draftRoute, moduleRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, newDraftRoute, draftRoute, moduleRoute])]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
@@ -283,6 +311,7 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
     <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Activity</Link>
     <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Sources</Link>
     <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a><a className={navLink("")}>Sessions</a>
+    <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
     {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} className={navLink("product")}>Product</Link> : null}
     {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>Design</Link> : null}
     {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
@@ -404,9 +433,9 @@ function workspaceFor(workspaceId: string) {
   return { queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces"), select: (workspaces: Workspace[]) => workspaces.find((workspace) => workspace.id === workspaceId) };
 }
 
-function SourceNotice({ sourceStatus, errorCode, indexedRevision, sourceRevision, indexStatus }: Pick<ArtifactCollection, "sourceStatus" | "indexedRevision" | "sourceRevision" | "indexStatus"> & { errorCode: string | null }) {
+function SourceNotice({ sourceStatus, errorCode, indexedRevision, sourceRevision, indexStatus, subject = "context" }: Pick<ArtifactCollection, "sourceStatus" | "indexedRevision" | "sourceRevision" | "indexStatus"> & { errorCode: string | null; subject?: "context" | "application" }) {
   const description = indexStatus === "current"
-    ? "The index matches the current pinned context revision."
+    ? `The index matches the current pinned ${subject} revision.`
     : indexStatus === "failed"
       ? "The latest indexing attempt failed. Showing the last completed index as a fallback."
       : sourceRevision !== indexedRevision
@@ -417,6 +446,85 @@ function SourceNotice({ sourceStatus, errorCode, indexedRevision, sourceRevision
     <AlertDescription>{description}</AlertDescription>
     <dl className="grid min-w-0 grid-cols-1 gap-3 pt-3 text-xs sm:col-start-2 sm:grid-cols-2"><div className="min-w-0"><dt className="text-muted-foreground">Indexed revision</dt><dd className="overflow-wrap-anywhere font-mono text-primary">{indexedRevision}</dd></div><div className="min-w-0"><dt className="text-muted-foreground">Source revision</dt><dd className="overflow-wrap-anywhere font-mono">{sourceRevision ?? "Not recorded"}</dd></div></dl>{errorCode ? <small className="overflow-wrap-anywhere font-mono text-xs sm:col-start-2">{errorCode}</small> : null}
   </Alert>;
+}
+
+function codeFileSearch(result: { connectionId: string; sourceGeneration: number; revision: string; path: string }) {
+  return { connectionId: result.connectionId, sourceGeneration: result.sourceGeneration, revision: result.revision, path: result.path };
+}
+
+function RepositoryProvenance({ data }: { data: Pick<CodeSearchCollection, "repository" | "indexedRevision" | "coverage"> }) {
+  const reasonLabels: Record<keyof CodeSearchCollection["coverage"]["exclusionCounts"], string> = {
+    binary: "binary",
+    oversized: "oversized",
+    generated: "generated",
+    ignored: "ignored",
+    policyDenied: "policy denied",
+    symlink: "symlink",
+  };
+  return <Card className="my-6 min-w-0 rounded-sm border-t-4 border-t-primary">
+    <CardHeader className="border-b"><p className={eyebrow}>Primary application</p><CardTitle className="overflow-wrap-anywhere font-heading text-2xl">{data.repository.fullName ?? data.repository.url}</CardTitle>{data.repository.fullName ? <CardDescription className="overflow-wrap-anywhere font-mono text-xs">{data.repository.url}</CardDescription> : null}</CardHeader>
+    <CardContent className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+      <dl className="min-w-0 text-xs"><div className="border-b py-2"><dt className="text-muted-foreground">Reference</dt><dd className="overflow-wrap-anywhere font-mono">{data.repository.ref}</dd></div><div className="py-2"><dt className="text-muted-foreground">Indexed revision</dt><dd className="overflow-wrap-anywhere font-mono text-primary">{data.indexedRevision}</dd></div></dl>
+      <div><div className="flex flex-wrap gap-2"><Badge variant="outline">{data.coverage.totalFileCount} total files</Badge><Badge variant="outline">{data.coverage.indexedFileCount} indexed</Badge><Badge variant="outline">{data.coverage.excludedFileCount} excluded</Badge></div><ul aria-label="Exclusion reasons" className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 font-mono text-[.67rem] text-muted-foreground sm:grid-cols-3">{Object.entries(data.coverage.exclusionCounts).map(([reason, count]) => <li key={reason}>{reasonLabels[reason as keyof typeof reasonLabels]} {count}</li>)}</ul></div>
+    </CardContent>
+  </Card>;
+}
+
+function CodePage() {
+  const { workspaceId } = codeRoute.useParams();
+  const search = codeRoute.useSearch();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const code = useQuery({ queryKey: ["workspaces", workspaceId, "code", search.q, search.scope, search.symbolKind], queryFn: () => {
+    const query = new URLSearchParams();
+    if (search.q) query.set("q", search.q);
+    query.set("scope", search.scope);
+    search.symbolKind.forEach((kind) => query.append("symbolKind", kind));
+    return api<CodeSearchCollection>(`/api/workspaces/${workspaceId}/code?${query}`);
+  }, refetchInterval: (query) => query.state.data?.indexStatus === "current" ? false : 2_000 });
+  const hasFilters = Boolean(search.q || search.scope !== "all" || search.symbolKind.length);
+  return <WorkspaceShell workspace={workspace} active="code"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <p className={`${eyebrow} mb-3`}>Pinned implementation</p><PageHeading>Code</PageHeading>
+    <form className="border-b border-foreground py-6" aria-label="Search and filter code" onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: String(data.get("q") ?? "").trim(), scope: codeSearchScopeSchema.safeParse(data.get("scope")).data ?? "all", symbolKind: normalizedEnumValues(data.getAll("symbolKind"), applicationSymbolKinds) } });
+    }}>
+      <FieldGroup key={JSON.stringify(search)} className="code-filter-grid grid grid-cols-1 items-end gap-4 md:grid-cols-2 xl:grid-cols-[minmax(240px,1.5fr)_minmax(140px,.6fr)_minmax(220px,1fr)_auto]">
+        <Field><FieldLabel htmlFor="code-search">Search code</FieldLabel><Input id="code-search" name="q" type="search" defaultValue={search.q} maxLength={200} placeholder="Path, source, or symbol" /></Field>
+        <Field><FieldLabel htmlFor="code-scope">Scope</FieldLabel><NativeSelect id="code-scope" name="scope" defaultValue={search.scope} className="w-full">{codeScopes.map((scope) => <NativeSelectOption key={scope} value={scope}>{scope[0]?.toUpperCase()}{scope.slice(1)}</NativeSelectOption>)}</NativeSelect></Field>
+        <Field><FieldLabel htmlFor="code-symbol-kinds">Symbol kinds</FieldLabel><NativeSelect id="code-symbol-kinds" name="symbolKind" multiple defaultValue={search.symbolKind} className="w-full">{applicationSymbolKinds.map((kind) => <NativeSelectOption key={kind} value={kind}>{kind.replace("_", " ")}</NativeSelectOption>)}</NativeSelect></Field>
+        <div className="flex flex-wrap gap-2"><Button type="submit">Apply</Button>{hasFilters ? <Button type="button" variant="outline" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: "", scope: "all", symbolKind: [] } })}>Clear</Button> : null}</div>
+      </FieldGroup>
+    </form>
+    {code.isError ? <div className="mt-6"><RequestErrorAlert error={code.error} /></div> : null}
+    {code.isPending ? <p role="status" className="mt-6 text-sm text-muted-foreground">Loading application index...</p> : null}
+    {code.data ? <><SourceNotice sourceStatus={code.data.sourceStatus} errorCode={code.data.sourceErrorCode} indexedRevision={code.data.indexedRevision} sourceRevision={code.data.sourceRevision} indexStatus={code.data.indexStatus} subject="application" /><RepositoryProvenance data={code.data} />
+      <section className="mt-10" aria-labelledby="file-results-heading"><div className="flex items-baseline justify-between gap-4 border-b border-foreground pb-3"><h2 id="file-results-heading" className={sectionTitle}>Files</h2><span className="font-mono text-xs text-muted-foreground">{code.data.files.length < code.data.fileMatchCount ? `${code.data.files.length} of ${code.data.fileMatchCount}` : code.data.files.length} results</span></div>{code.data.files.length ? <ul>{code.data.files.map((file) => <li key={file.path} className="border-b"><Link to="/workspaces/$workspaceId/code/file" params={{ workspaceId }} search={codeFileSearch(file)} className="grid min-w-0 grid-cols-1 gap-2 px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><span className="overflow-wrap-anywhere font-heading text-xl">{file.path}</span><span className="font-mono text-[.67rem] text-muted-foreground">{file.language ?? "text"} · {file.byteCount} bytes</span></Link></li>)}</ul> : <p className="py-8 text-sm text-muted-foreground">No files match these filters.</p>}</section>
+      <section className="mt-10" aria-labelledby="symbol-results-heading"><div className="flex items-baseline justify-between gap-4 border-b border-foreground pb-3"><h2 id="symbol-results-heading" className={sectionTitle}>Symbols</h2><span className="font-mono text-xs text-muted-foreground">{code.data.symbols.length < code.data.symbolMatchCount ? `${code.data.symbols.length} of ${code.data.symbolMatchCount}` : code.data.symbols.length} results</span></div>{code.data.symbols.length ? <ul>{code.data.symbols.map((symbol) => <li key={`${symbol.path}:${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`} className="border-b"><Link to="/workspaces/$workspaceId/code/file" params={{ workspaceId }} search={codeFileSearch(symbol)} className="grid min-w-0 grid-cols-1 gap-3 px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="font-mono text-[.67rem] text-primary">{symbol.kind}</p><h3 className="overflow-wrap-anywhere font-heading text-2xl font-medium">{symbol.name}</h3><p className="overflow-wrap-anywhere font-mono text-[.67rem] text-muted-foreground">{symbol.path}</p></div><span className="font-mono text-xs text-muted-foreground">line {symbol.startLine}, column {symbol.startColumn}</span></Link></li>)}</ul> : <p className="py-8 text-sm text-muted-foreground">No symbols match these filters.</p>}</section>
+    </> : null}
+  </section></WorkspaceShell>;
+}
+
+function CodeFilePage() {
+  const { workspaceId } = codeFileRoute.useParams();
+  const search = codeFileRoute.useSearch();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const validSearch = Boolean(search.connectionId && search.sourceGeneration > 0 && search.revision && search.path);
+  const detail = useQuery({ queryKey: ["workspaces", workspaceId, "code", "file", search.connectionId, search.sourceGeneration, search.revision, search.path], queryFn: () => {
+    const query = new URLSearchParams({ ...search, sourceGeneration: String(search.sourceGeneration) });
+    return api<ApplicationFileDetail>(`/api/workspaces/${workspaceId}/code/file?${query}`);
+  }, enabled: validSearch });
+  return <WorkspaceShell workspace={workspace} active="code"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className="mb-8 inline-block text-xs">← All code</Link>
+    {!validSearch ? <ErrorAlert message="This file link is missing valid pinned repository parameters." /> : null}
+    {detail.isError ? <RequestErrorAlert error={detail.error} /> : null}
+    {detail.data ? <><p className={`${eyebrow} mb-3`}>Primary application</p><h1 className={`${pageTitle} overflow-wrap-anywhere pb-8`}>{detail.data.path}</h1><Separator className="bg-foreground" />
+      <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} subject="application" />
+      <RepositoryProvenance data={detail.data} />
+      <section className="mt-10" aria-labelledby="file-symbols-heading"><h2 id="file-symbols-heading" className={`${sectionTitle} border-b border-foreground pb-3`}>Symbols</h2>{detail.data.symbols.length ? <ul className="divide-y">{detail.data.symbols.map((symbol) => <li key={`${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`} className="grid min-w-0 grid-cols-1 gap-2 py-4 sm:grid-cols-[minmax(0,1fr)_auto]"><div className="min-w-0"><p className="font-mono text-[.67rem] text-primary">{symbol.kind}</p><h3 className="overflow-wrap-anywhere font-heading text-xl">{symbol.name}</h3></div><span className="font-mono text-xs text-muted-foreground">line {symbol.startLine}, column {symbol.startColumn}</span></li>)}</ul> : <p className="py-6 text-sm text-muted-foreground">No supported symbols in this file.</p>}</section>
+      <section className="mt-10 min-w-0" aria-labelledby="source-code-heading"><h2 id="source-code-heading" className={`${sectionTitle} border-b border-foreground pb-3`}>Source</h2><pre className="mt-5 max-w-full overflow-x-auto bg-secondary p-5 text-xs"><code aria-label="Source code" className="block w-max min-w-full whitespace-pre font-mono">{detail.data.content}</code></pre></section>
+    </> : null}
+  </section></WorkspaceShell>;
 }
 
 function ArtifactsPage() {

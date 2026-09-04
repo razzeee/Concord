@@ -5,9 +5,9 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, changeWorkspaceMemberRoleSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { addWorkspaceMemberSchema, applicationFileDetailSchema, applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, changeWorkspaceMemberRoleSchema, codeSearchCollectionSchema, codeSearchScopeSchema, contextDraftPreviewSchema, contextDraftSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type ApplicationSymbolKind, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type CodeSearchFilters, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
 import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
-import { contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
+import { applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
@@ -41,6 +41,8 @@ type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type SqlExecutor = Database | Transaction;
 const maxContextArtifacts = 500;
 const maxNeighborhoodEdges = 1_000;
+const maxApplicationFiles = 500;
+const maxApplicationSymbols = 1_000;
 
 async function authorizeWorkspace(executor: SqlExecutor, userId: string, workspaceId: string, action: WorkspaceAction) {
   if (!idSchema.safeParse(workspaceId).success) throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
@@ -118,12 +120,12 @@ export async function createApp(options: AppOptions) {
       sourceTimestamp: connection.sourceTimestamp?.toISOString() ?? null,
       synchronizedAt: connection.synchronizedAt?.toISOString() ?? null,
       errorCode: connection.errorCode,
-      provider: connection.forgejoConnectionId ? {
+      provider: (connection.pendingForgejoConnectionId ?? connection.forgejoConnectionId) ? {
         type: "forgejo",
-        connectionId: connection.forgejoConnectionId,
-        externalRepositoryId: connection.externalRepositoryId,
-        fullName: connection.fullName,
-        defaultBranch: connection.defaultBranch,
+        connectionId: connection.pendingForgejoConnectionId ?? connection.forgejoConnectionId,
+        externalRepositoryId: connection.pendingExternalRepositoryId ?? connection.externalRepositoryId,
+        fullName: connection.pendingFullName ?? connection.fullName,
+        defaultBranch: connection.pendingDefaultBranch ?? connection.defaultBranch,
       } : null,
     });
   }
@@ -296,6 +298,78 @@ export async function createApp(options: AppOptions) {
         indexStatus,
       },
     };
+  }
+
+  async function indexedApplication(userId: string, workspaceId: string) {
+    await authorizeWorkspace(db, userId, workspaceId, "workspace.view");
+    const [run] = await db.select().from(applicationIndexRuns).where(and(
+      eq(applicationIndexRuns.workspaceId, workspaceId),
+      eq(applicationIndexRuns.status, "completed"),
+      eq(applicationIndexRuns.current, true),
+    )).orderBy(desc(applicationIndexRuns.completedAt), desc(applicationIndexRuns.createdAt)).limit(1);
+    if (!run) throw new HttpError(409, "application_not_indexed", "The workspace application has not been indexed");
+    return applicationIndexMetadata(workspaceId, run);
+  }
+
+  async function applicationIndexMetadata(workspaceId: string, run: typeof applicationIndexRuns.$inferSelect) {
+    const [connection] = await db.select().from(repositoryConnections).where(and(
+      eq(repositoryConnections.id, run.connectionId),
+      eq(repositoryConnections.workspaceId, workspaceId),
+      eq(repositoryConnections.kind, "primary_application"),
+      isNull(repositoryConnections.deletedAt),
+    )).limit(1);
+    if (!connection?.url || connection.url !== run.sourceUrl || !run.coverage) throw new HttpError(409, "application_not_indexed", "The indexed application source is unavailable");
+    const [latestSourceRun] = connection.currentRevision
+      ? await db.select({ status: applicationIndexRuns.status }).from(applicationIndexRuns).where(and(
+        eq(applicationIndexRuns.workspaceId, workspaceId),
+        eq(applicationIndexRuns.connectionId, connection.id),
+        eq(applicationIndexRuns.revision, connection.currentRevision),
+        eq(applicationIndexRuns.sourceGeneration, connection.sourceGeneration),
+      )).orderBy(desc(applicationIndexRuns.updatedAt), desc(applicationIndexRuns.createdAt)).limit(1)
+      : [];
+    const indexStatus = latestSourceRun?.status === "failed"
+      ? "failed" as const
+      : connection.currentRevision === run.revision && connection.sourceGeneration === run.sourceGeneration && connection.status === "current" ? "current" as const : "stale" as const;
+    return {
+      run,
+      connection,
+      metadata: {
+        repository: { connectionId: run.connectionId, kind: "primary_application" as const, url: run.sourceUrl, ref: run.sourceRef, fullName: run.sourceFullName },
+        indexedRevision: run.revision,
+        sourceRevision: connection.currentRevision,
+        sourceStatus: connection.status,
+        sourceErrorCode: connection.errorCode,
+        indexStatus,
+        coverage: run.coverage,
+      },
+    };
+  }
+
+  function codeFilters(query: Record<string, unknown>): CodeSearchFilters {
+    if (query.q !== undefined && typeof query.q !== "string") throw new HttpError(400, "invalid_code_filters", "Code search query must be text");
+    const q = ((query.q as string | undefined) ?? "").trim();
+    if (q.length > 200) throw new HttpError(400, "invalid_code_filters", "Code search query must be at most 200 characters");
+    if (query.scope !== undefined && typeof query.scope !== "string") throw new HttpError(400, "invalid_code_filters", "Code search scope must be a single value");
+    const scope = codeSearchScopeSchema.safeParse(query.scope ?? "all");
+    if (!scope.success) throw new HttpError(400, "invalid_code_filters", "Code search scope is invalid");
+    const rawKinds = query.symbolKind === undefined ? [] : Array.isArray(query.symbolKind) ? query.symbolKind : [query.symbolKind];
+    if (rawKinds.some((kind) => typeof kind !== "string")) throw new HttpError(400, "invalid_code_filters", "Code symbol kinds must be text");
+    const symbolKinds: ApplicationSymbolKind[] = [];
+    for (const value of rawKinds as string[]) {
+      const kind = applicationSymbolKindSchema.safeParse(value);
+      if (!kind.success) throw new HttpError(400, "invalid_code_filters", "Code symbol kind is invalid");
+      if (!symbolKinds.includes(kind.data)) symbolKinds.push(kind.data);
+    }
+    symbolKinds.sort();
+    return { q, scope: scope.data, symbolKinds };
+  }
+
+  function publicApplicationFile(file: typeof indexedApplicationFiles.$inferSelect, connectionId: string, sourceGeneration: number, revision: string) {
+    return { connectionId, sourceGeneration, revision, path: file.path, checksum: file.checksum, byteCount: file.byteCount, language: file.language };
+  }
+
+  function publicApplicationSymbol(symbol: typeof indexedApplicationSymbols.$inferSelect, path: string, connectionId: string, sourceGeneration: number, revision: string) {
+    return { connectionId, sourceGeneration, revision, path, name: symbol.name, kind: symbol.kind, startLine: symbol.startLine, startColumn: symbol.startColumn, endLine: symbol.endLine, endColumn: symbol.endColumn };
   }
 
   async function loadIndexEdges(runId: string, sourceArtifactIds?: readonly string[]) {
@@ -665,7 +739,7 @@ export async function createApp(options: AppOptions) {
         managed: false,
         status: "current" as const,
         errorCode: null,
-        generation: (existing?.generation ?? 0) + 1,
+        generation: existing ? providerChanged ? existing.generation + 1 : existing.generation : 1,
         updatedAt: now,
       };
       const [saved] = existing
@@ -674,12 +748,12 @@ export async function createApp(options: AppOptions) {
       if (!saved) throw new Error("Forgejo connection was not saved");
       if (providerChanged) {
         await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", processedAt: now, updatedAt: now }).where(and(eq(forgejoWebhookDeliveries.connectionId, saved.id), eq(forgejoWebhookDeliveries.status, "pending")));
-        await tx.update(repositoryConnections).set({ status: "stale", updatedAt: now }).where(and(eq(repositoryConnections.forgejoConnectionId, saved.id), isNotNull(repositoryConnections.currentRevision), isNull(repositoryConnections.deletedAt)));
-        await tx.update(repositoryConnections).set({ forgejoConnectionId: null, externalRepositoryId: null, fullName: null, defaultBranch: null, credentialEncrypted: null, pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, generation: sql`${repositoryConnections.generation} + 1`, updatedAt: now }).where(and(eq(repositoryConnections.forgejoConnectionId, saved.id), isNull(repositoryConnections.deletedAt)));
+        const linkedProvider = or(eq(repositoryConnections.forgejoConnectionId, saved.id), eq(repositoryConnections.pendingForgejoConnectionId, saved.id));
+        await tx.update(repositoryConnections).set({ status: "stale", updatedAt: now }).where(and(linkedProvider, isNotNull(repositoryConnections.currentRevision), isNull(repositoryConnections.deletedAt)));
+        await tx.update(repositoryConnections).set({ forgejoConnectionId: null, externalRepositoryId: null, fullName: null, defaultBranch: null, credentialEncrypted: null, pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, generation: sql`${repositoryConnections.generation} + 1`, updatedAt: now }).where(and(linkedProvider, isNull(repositoryConnections.deletedAt)));
       } else if (existing) {
-        await tx.update(repositoryConnections).set({ generation: sql`${repositoryConnections.generation} + 1`, updatedAt: now }).where(and(eq(repositoryConnections.forgejoConnectionId, saved.id), isNull(repositoryConnections.deletedAt)));
         await tx.update(repositoryConnections).set({ credentialEncrypted: repositoryCredentialEncrypted, updatedAt: now }).where(and(eq(repositoryConnections.forgejoConnectionId, saved.id), isNotNull(repositoryConnections.url), isNull(repositoryConnections.deletedAt)));
-        await tx.update(repositoryConnections).set({ pendingCredentialEncrypted: repositoryCredentialEncrypted, updatedAt: now }).where(and(eq(repositoryConnections.forgejoConnectionId, saved.id), isNotNull(repositoryConnections.pendingUrl), isNull(repositoryConnections.deletedAt)));
+        await tx.update(repositoryConnections).set({ pendingCredentialEncrypted: repositoryCredentialEncrypted, updatedAt: now }).where(and(eq(repositoryConnections.pendingForgejoConnectionId, saved.id), isNotNull(repositoryConnections.pendingUrl), isNull(repositoryConnections.deletedAt)));
       }
       await recordAudit(tx, { workspaceId, actorId: user.id, action: existing ? "forgejo.connection_updated" : "forgejo.connection_created", targetType: "forgejo_connection", targetId: saved.id, requestId: request.id, outcome: "succeeded", metadata: { baseUrl: input.baseUrl, accountId: account.id, accountUsername: account.username, generation: saved.generation } });
       return saved;
@@ -738,12 +812,15 @@ export async function createApp(options: AppOptions) {
       }
       const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, input.kind))).limit(1);
       const generation = (existing?.generation ?? 0) + 1;
+      const samePendingSource = existing?.pendingUrl === repository.cloneUrl && existing.pendingRef === repository.defaultBranch && existing.pendingForgejoConnectionId === currentForgejo.id && existing.pendingExternalRepositoryId === repository.id && existing.pendingFullName === repository.fullName;
+      const sameCurrentSource = !existing?.pendingUrl && existing?.url === repository.cloneUrl && existing.ref === repository.defaultBranch && existing.forgejoConnectionId === currentForgejo.id && existing.externalRepositoryId === repository.id && existing.fullName === repository.fullName;
+      const pendingSourceGeneration = samePendingSource ? existing!.pendingSourceGeneration! : sameCurrentSource ? existing!.sourceGeneration : (existing?.sourceGeneration ?? 0) + 1;
       const values = {
         workspaceId,
-        forgejoConnectionId: currentForgejo.id,
-        externalRepositoryId: repository.id,
-        fullName: repository.fullName,
-        defaultBranch: repository.defaultBranch,
+        forgejoConnectionId: existing?.forgejoConnectionId ?? null,
+        externalRepositoryId: existing?.externalRepositoryId ?? null,
+        fullName: existing?.fullName ?? null,
+        defaultBranch: existing?.defaultBranch ?? null,
         kind: input.kind,
         url: existing?.url ?? null,
         ref: existing?.ref ?? null,
@@ -751,6 +828,11 @@ export async function createApp(options: AppOptions) {
         pendingUrl: repository.cloneUrl,
         pendingRef: repository.defaultBranch,
         pendingCredentialEncrypted: encryptRepositoryCredential({ username: currentForgejo.accountUsername, token: providerState.token }, options.repositoryEncryptionKey),
+        pendingForgejoConnectionId: currentForgejo.id,
+        pendingExternalRepositoryId: repository.id,
+        pendingFullName: repository.fullName,
+        pendingDefaultBranch: repository.defaultBranch,
+        pendingSourceGeneration,
         generation,
         status: existing?.currentRevision ? "stale" as const : "never_synchronized" as const,
         currentRevision: existing?.currentRevision ?? null,
@@ -780,6 +862,96 @@ export async function createApp(options: AppOptions) {
     await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
     const rows = await db.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), isNull(repositoryConnections.deletedAt))).orderBy(asc(repositoryConnections.kind));
     return rows.map(publicRepository);
+  });
+
+  app.get("/api/workspaces/:workspaceId/code", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    const application = await indexedApplication(user.id, workspaceId);
+    const filters = codeFilters(request.query as Record<string, unknown>);
+    const escapedQuery = filters.q.replace(/[\\%_]/g, "\\$&");
+    const containsQuery = `%${escapedQuery}%`;
+    const fileConditions = [eq(indexedApplicationFiles.runId, application.run.id)];
+    if (filters.q) fileConditions.push(or(
+      sql`${indexedApplicationFiles.path} ilike ${containsQuery} escape E'\\\\'`,
+      sql`to_tsvector('simple', ${indexedApplicationFiles.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`,
+    )!);
+    const symbolConditions = [eq(indexedApplicationSymbols.runId, application.run.id)];
+    if (filters.symbolKinds.length > 0) symbolConditions.push(inArray(indexedApplicationSymbols.kind, filters.symbolKinds));
+    if (filters.q) symbolConditions.push(or(
+      sql`lower(${indexedApplicationSymbols.name}) = lower(${filters.q})`,
+      sql`${indexedApplicationSymbols.name} ilike ${containsQuery} escape E'\\\\'`,
+      sql`to_tsvector('simple', ${indexedApplicationSymbols.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`,
+    )!);
+    const fileRank = sql<number>`ts_rank(to_tsvector('simple', ${indexedApplicationFiles.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
+    const symbolRank = sql<number>`case when lower(${indexedApplicationSymbols.name}) = lower(${filters.q}) then 2 when ${indexedApplicationSymbols.name} ilike ${containsQuery} escape E'\\\\' then 1 else 0 end + ts_rank(to_tsvector('simple', ${indexedApplicationSymbols.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
+    const [files, symbolRows, [fileCount], [symbolCount]] = await Promise.all([
+      filters.scope === "symbols" ? [] : db.select().from(indexedApplicationFiles).where(and(...fileConditions))
+        .orderBy(...(filters.q ? [desc(fileRank), asc(indexedApplicationFiles.path)] : [asc(indexedApplicationFiles.path)]))
+        .limit(maxApplicationFiles),
+      filters.scope === "files" ? [] : db.select({ symbol: indexedApplicationSymbols, path: indexedApplicationFiles.path }).from(indexedApplicationSymbols)
+        .innerJoin(indexedApplicationFiles, and(eq(indexedApplicationFiles.runId, indexedApplicationSymbols.runId), eq(indexedApplicationFiles.id, indexedApplicationSymbols.fileId)))
+        .where(and(...symbolConditions))
+        .orderBy(...(filters.q
+          ? [desc(symbolRank), asc(indexedApplicationFiles.path), asc(indexedApplicationSymbols.name), asc(indexedApplicationSymbols.startLine), asc(indexedApplicationSymbols.startColumn)]
+          : [asc(indexedApplicationFiles.path), asc(indexedApplicationSymbols.name), asc(indexedApplicationSymbols.startLine), asc(indexedApplicationSymbols.startColumn)]))
+        .limit(maxApplicationSymbols),
+      filters.scope === "symbols" ? [] : db.select({ value: sql<number>`count(*)::integer` }).from(indexedApplicationFiles).where(and(...fileConditions)),
+      filters.scope === "files" ? [] : db.select({ value: sql<number>`count(*)::integer` }).from(indexedApplicationSymbols).where(and(...symbolConditions)),
+    ]);
+    return codeSearchCollectionSchema.parse({
+      ...application.metadata,
+      filters,
+      fileMatchCount: fileCount?.value ?? 0,
+      symbolMatchCount: symbolCount?.value ?? 0,
+      files: files.map((file) => publicApplicationFile(file, application.connection.id, application.run.sourceGeneration, application.run.revision)),
+      symbols: symbolRows.map(({ symbol, path }) => publicApplicationSymbol(symbol, path, application.connection.id, application.run.sourceGeneration, application.run.revision)),
+    });
+  });
+
+  app.get("/api/workspaces/:workspaceId/code/file", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+    const query = request.query as Record<string, unknown>;
+    if (typeof query.connectionId !== "string" || !idSchema.safeParse(query.connectionId).success) throw new HttpError(400, "invalid_code_file_connection", "Code file connection ID is invalid");
+    const sourceGeneration = typeof query.sourceGeneration === "string" && /^\d+$/.test(query.sourceGeneration) ? Number(query.sourceGeneration) : 0;
+    if (!Number.isSafeInteger(sourceGeneration) || sourceGeneration < 1 || sourceGeneration > 2_147_483_647) throw new HttpError(400, "invalid_code_file_generation", "Code file source generation is invalid");
+    if (typeof query.revision !== "string" || !/^[0-9a-f]{40,64}$/.test(query.revision)) throw new HttpError(400, "invalid_code_file_revision", "Code file revision is invalid");
+    if (typeof query.path !== "string" || !applicationRepositoryPathSchema.safeParse(query.path).success) throw new HttpError(400, "invalid_code_file_path", "Code file path is invalid");
+    const [run] = await db.select().from(applicationIndexRuns).where(and(
+      eq(applicationIndexRuns.workspaceId, workspaceId),
+      eq(applicationIndexRuns.connectionId, query.connectionId),
+      eq(applicationIndexRuns.sourceGeneration, sourceGeneration),
+      eq(applicationIndexRuns.revision, query.revision),
+      eq(applicationIndexRuns.status, "completed"),
+    )).orderBy(desc(applicationIndexRuns.completedAt), desc(applicationIndexRuns.createdAt)).limit(1);
+    if (!run) throw new HttpError(409, "application_not_indexed", "The requested application revision has not been indexed");
+    const application = await applicationIndexMetadata(workspaceId, run);
+    const [file] = await db.select().from(indexedApplicationFiles).where(and(
+      eq(indexedApplicationFiles.runId, run.id),
+      eq(indexedApplicationFiles.path, query.path),
+    )).limit(1);
+    if (!file) throw new HttpError(404, "code_file_not_found", "Code file was not found in the indexed revision");
+    const symbols = await db.select().from(indexedApplicationSymbols).where(and(
+      eq(indexedApplicationSymbols.runId, run.id),
+      eq(indexedApplicationSymbols.fileId, file.id),
+    )).orderBy(
+      asc(indexedApplicationSymbols.startLine),
+      asc(indexedApplicationSymbols.startColumn),
+      asc(indexedApplicationSymbols.endLine),
+      asc(indexedApplicationSymbols.endColumn),
+      asc(indexedApplicationSymbols.name),
+      asc(indexedApplicationSymbols.kind),
+    );
+    return applicationFileDetailSchema.parse({
+      ...application.metadata,
+      ...publicApplicationFile(file, application.connection.id, run.sourceGeneration, run.revision),
+      content: file.content,
+      symbols: symbols.map((symbol) => publicApplicationSymbol(symbol, file.path, application.connection.id, run.sourceGeneration, run.revision)),
+    });
   });
 
   app.get("/api/workspaces/:workspaceId/artifacts", async (request, reply) => {
@@ -1178,6 +1350,10 @@ export async function createApp(options: AppOptions) {
         : input.clearCredential ? null
         : reusableCredential;
       const generation = (existing?.generation ?? 0) + 1;
+      const selectedUrl = existing?.pendingUrl ?? existing?.url;
+      const selectedRef = existing?.pendingRef ?? existing?.ref;
+      const directSourceSelected = existing && !existing.forgejoConnectionId && !existing.pendingForgejoConnectionId && !existing.fullName && !existing.pendingFullName;
+      const pendingSourceGeneration = directSourceSelected && selectedUrl === input.url && selectedRef === input.ref ? existing.pendingSourceGeneration ?? existing.sourceGeneration : (existing?.sourceGeneration ?? 0) + 1;
       const values = {
         workspaceId,
         forgejoConnectionId: null,
@@ -1192,6 +1368,11 @@ export async function createApp(options: AppOptions) {
         pendingUrl: input.url,
         pendingRef: input.ref,
         pendingCredentialEncrypted,
+        pendingForgejoConnectionId: null,
+        pendingExternalRepositoryId: null,
+        pendingFullName: null,
+        pendingDefaultBranch: null,
+        pendingSourceGeneration,
         generation,
         status: existing?.currentRevision ? "stale" as const : "never_synchronized" as const,
         currentRevision: existing?.currentRevision ?? null,
@@ -1255,8 +1436,9 @@ export async function createApp(options: AppOptions) {
     await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`);
       await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [connection] = await tx.update(repositoryConnections).set({ credentialEncrypted: null, pendingCredentialEncrypted: null, pendingUrl: null, pendingRef: null, deletedAt: new Date(), generation: sql`${repositoryConnections.generation} + 1`, updatedAt: new Date() }).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).returning();
+      const [connection] = await tx.update(repositoryConnections).set({ credentialEncrypted: null, pendingCredentialEncrypted: null, pendingUrl: null, pendingRef: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, deletedAt: new Date(), generation: sql`${repositoryConnections.generation} + 1`, updatedAt: new Date() }).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).returning();
       if (!connection) throw new HttpError(404, "repository_not_found", "Repository connection was not found");
+      if (kind === "primary_application") await tx.update(applicationIndexRuns).set({ current: false, updatedAt: new Date() }).where(and(eq(applicationIndexRuns.workspaceId, workspaceId), eq(applicationIndexRuns.current, true)));
       await recordAudit(tx, { workspaceId, actorId: user.id, action: "repository.removed", targetType: "repository", targetId: connection.id, requestId: request.id, outcome: "succeeded", metadata: { kind } });
     });
     return reply.code(204).send();

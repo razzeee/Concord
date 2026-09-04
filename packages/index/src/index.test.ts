@@ -1,6 +1,6 @@
 import type { ContextArtifact } from "@concord/contracts";
 import { describe, expect, test } from "vitest";
-import { deriveContextIndex, traverseContextNeighborhood } from "./index.js";
+import { deriveApplicationIndex, deriveContextIndex, traverseContextNeighborhood } from "./index.js";
 
 function artifact(path: string, overrides: Partial<ContextArtifact> = {}): ContextArtifact {
   const name = path.slice(path.lastIndexOf("/") + 1, -3);
@@ -21,6 +21,112 @@ function artifact(path: string, overrides: Partial<ContextArtifact> = {}): Conte
     ...overrides,
   };
 }
+
+describe("deriveApplicationIndex", () => {
+  test("derives a searchable file and its TypeScript function symbol", () => {
+    const result = deriveApplicationIndex([{
+      path: "src/greet.ts",
+      content: "export function greet(name: string) {\n  return `Hello ${name}`;\n}\n",
+      byteCount: 67,
+      language: "typescript",
+    }]);
+
+    expect(result.files).toEqual([expect.objectContaining({
+      key: "file:src/greet.ts",
+      path: "src/greet.ts",
+      searchDocument: expect.stringContaining("Hello"),
+      checksum: expect.stringMatching(/^[0-9a-f]{64}$/),
+    })]);
+    expect(result.symbols).toEqual([expect.objectContaining({
+      fileKey: "file:src/greet.ts",
+      path: "src/greet.ts",
+      name: "greet",
+      kind: "function",
+      startLine: 1,
+      startColumn: 1,
+      endLine: 3,
+      endColumn: 2,
+      searchDocument: expect.stringContaining("greet"),
+    })]);
+  });
+
+  test("keeps unsupported text searchable without inventing symbols", () => {
+    const result = deriveApplicationIndex([{
+      path: "scripts/deploy.py",
+      content: "def deploy_release():\n    return 'searchable-marker'\n",
+      byteCount: 54,
+      language: "python",
+    }]);
+
+    expect(result.files[0]?.searchDocument).toContain("searchable-marker");
+    expect(result.symbols).toEqual([]);
+  });
+
+  test("extracts supported declarations and orders files and symbols deterministically", () => {
+    const declarations = {
+      path: "src/declarations.tsx",
+      content: [
+        "export interface Account { id: string }",
+        "export type AccountId = string;",
+        "export enum State { Ready }",
+        "export const accountId = '1';",
+        "export class AccountService {",
+        "  find() { return accountId; }",
+        "}",
+        "export function createAccount() { return <div />; }",
+      ].join("\n"),
+      byteCount: 248,
+      language: "tsx",
+    };
+    const javascript = {
+      path: "src/entry.mjs",
+      content: "export function main() {}\n",
+      byteCount: 26,
+      language: "javascript",
+    };
+
+    const forward = deriveApplicationIndex([javascript, declarations]);
+    const reverse = deriveApplicationIndex([declarations, javascript]);
+
+    expect(forward).toEqual(reverse);
+    expect(forward.files.map(({ path }) => path)).toEqual([declarations.path, javascript.path]);
+    expect(forward.symbols.map(({ name, kind }) => [name, kind])).toEqual([
+      ["Account", "interface"],
+      ["AccountId", "type_alias"],
+      ["State", "enum"],
+      ["accountId", "variable"],
+      ["AccountService", "class"],
+      ["find", "method"],
+      ["createAccount", "function"],
+      ["main", "function"],
+    ]);
+  });
+
+  test("changes derived rows when source changes", () => {
+    const file = { path: "src/value.cjs", content: "const value = 1;\n", byteCount: 17, language: "javascript" };
+    const before = deriveApplicationIndex([file]);
+    const after = deriveApplicationIndex([{ ...file, content: "const renamed = 2;\n", byteCount: 19 }]);
+
+    expect(after.files[0]?.checksum).not.toBe(before.files[0]?.checksum);
+    expect(before.symbols[0]?.name).toBe("value");
+    expect(after.symbols[0]?.name).toBe("renamed");
+  });
+
+  test("keeps duplicate symbol names distinct with accurate locations", () => {
+    const result = deriveApplicationIndex([{
+      path: "src/duplicate.js",
+      content: "function same() {}\n\nfunction same() {\n  return true;\n}\n",
+      byteCount: 56,
+      language: "javascript",
+    }]);
+
+    expect(result.symbols.map(({ name, startLine, startColumn, endLine, endColumn }) => ({ name, startLine, startColumn, endLine, endColumn }))).toEqual([
+      { name: "same", startLine: 1, startColumn: 1, endLine: 1, endColumn: 19 },
+      { name: "same", startLine: 3, startColumn: 1, endLine: 5, endColumn: 2 },
+    ]);
+    expect(new Set(result.symbols.map(({ key }) => key)).size).toBe(2);
+  });
+});
 
 describe("deriveContextIndex", () => {
   test("derives stable path-ordered rows and normalized searchable scalar values", () => {

@@ -72,6 +72,7 @@ test("account theme persists, follows the system, and resets on sign-out", async
 });
 
 test("administrator creates a workspace and replays its durable activity", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
   const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
   const memberEmail = process.env.MEMBER_EMAIL ?? "member@example.com";
   const password = process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password";
@@ -126,6 +127,52 @@ test("administrator creates a workspace and replays its durable activity", async
   await contextSource.getByRole("button", { name: "Update connection" }).click();
   await expect(pinnedRevision).not.toHaveText(managedRevision!);
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  const applicationRevision = applicationSource.locator("dt").filter({ hasText: "Pinned revision" }).locator("..").locator("dd");
+  const managedApplicationRevision = await applicationRevision.textContent();
+  await applicationSource.getByLabel("Repository URL").fill("/tmp/concord-application-fixture");
+  await applicationSource.getByLabel("Reference").fill("main");
+  await applicationSource.getByRole("button", { name: "Update connection" }).click();
+  await expect(applicationRevision).not.toHaveText(managedApplicationRevision!);
+  await expect(applicationSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 15_000 });
+  const fixtureApplicationRevision = await applicationRevision.textContent();
+  expect(fixtureApplicationRevision).toBeTruthy();
+
+  await page.getByRole("link", { name: "Code" }).click();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByText("Index current", { exact: true })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+  await expect(page.getByText("/tmp/concord-application-fixture", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 total files", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 indexed", { exact: true })).toBeVisible();
+  await expect(page.getByText("0 excluded", { exact: true })).toBeVisible();
+  await expect(page.getByText(/binary 0/)).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search code" }).fill("formatReceipt");
+  await page.getByLabel("Scope").selectOption("symbols");
+  await page.getByLabel("Symbol kinds").selectOption("function");
+  await page.getByRole("button", { name: "Apply" }).click();
+  await expect(page).toHaveURL(/q=formatReceipt/);
+  await page.reload();
+  await expect(page.getByRole("searchbox", { name: "Search code" })).toHaveValue("formatReceipt");
+  await expect(page.getByLabel("Scope")).toHaveValue("symbols");
+  await expect(page.getByLabel("Symbol kinds")).toHaveValues(["function"]);
+  await expect(page.getByRole("heading", { name: "formatReceipt" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /formatReceipt/ }).getByText("function", { exact: true })).toBeVisible();
+  await expect(page.getByText("src/receipt.ts", { exact: true })).toBeVisible();
+  await expect(page.getByText("line 3, column 1", { exact: true })).toBeVisible();
+  const symbolLink = page.getByRole("link", { name: /formatReceipt/ });
+  const symbolHref = await symbolLink.getAttribute("href");
+  expect(symbolHref).toContain(`connectionId=`);
+  expect(symbolHref).toContain(`revision=${fixtureApplicationRevision}`);
+  expect(symbolHref).toContain("path=src%2Freceipt.ts");
+  await symbolLink.click();
+  await expect(page.getByRole("heading", { name: "src/receipt.ts" })).toBeVisible();
+  await expect(page.getByText("Primary application", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(fixtureApplicationRevision!, { exact: true }).first()).toBeVisible();
+  await expect(page.getByLabel("Source code")).toContainText('return `Receipt ${receiptId}`;');
+  await expect(page.getByRole("heading", { name: "formatReceipt" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
   await page.route(/\/api\/workspaces\/[^/]+\/artifacts(?:\?.*)?$/, async (route) => {
     const response = await route.fetch();

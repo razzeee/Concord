@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -102,6 +102,108 @@ describe("repository runner", () => {
     expect(missing.statusCode).toBe(422);
     expect(missing.body).toContain("revision_not_found");
     expect(missing.body).not.toContain("do-not-leak");
+  });
+
+  test("reads an application snapshot from the exact revision and reports aggregate exclusions", async () => {
+    const fixture = await fixtureRepository();
+    const submodule = await fixtureRepository();
+    await mkdir(join(fixture.directory, "src"));
+    await mkdir(join(fixture.directory, "dist"));
+    await writeFile(join(fixture.directory, "src", "main.ts"), "export const version = 'old';\n");
+    await writeFile(join(fixture.directory, "notes.odd"), "unsupported text stays searchable\n");
+    await writeFile(join(fixture.directory, "image.bin"), Buffer.from([0, 1, 2]));
+    await writeFile(join(fixture.directory, "invalid-utf8.txt"), Buffer.from([0xc3, 0x28]));
+    await writeFile(join(fixture.directory, "large.txt"), "x".repeat(1024 * 1024 + 1));
+    await writeFile(join(fixture.directory, "dist", "bundle.js"), "generated\n");
+    await writeFile(join(fixture.directory, ".gitignore"), "ignored.log\n");
+    await writeFile(join(fixture.directory, "ignored.log"), "forced\n");
+    await writeFile(join(fixture.directory, ".env.production"), "TOKEN=do-not-return\n");
+    await symlink("artifact.md", join(fixture.directory, "linked.md"));
+    await exec("git", ["add", "."], { cwd: fixture.directory });
+    await exec("git", ["add", "--force", "ignored.log"], { cwd: fixture.directory });
+    await exec("git", ["update-index", "--add", "--cacheinfo", `160000,${submodule.revision},vendor/submodule`], { cwd: fixture.directory });
+    await exec("git", ["commit", "-m", "application snapshot"], { cwd: fixture.directory });
+    const revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })).stdout.trim();
+
+    await writeFile(join(fixture.directory, "src", "main.ts"), "export const version = 'new';\n");
+    await exec("git", ["commit", "-am", "advance"], { cwd: fixture.directory });
+    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/application-snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: { url: fixture.directory, revision, isolationKey: crypto.randomUUID() },
+    });
+
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toEqual({
+      revision,
+      files: [
+        { path: ".gitignore", content: "ignored.log\n", byteCount: 12, language: null },
+        { path: "artifact.md", content: "first\n", byteCount: 6, language: "markdown" },
+        { path: "context/product/features/checkout.md", content: "pinned artifact\n", byteCount: 16, language: "markdown" },
+        { path: "notes.odd", content: "unsupported text stays searchable\n", byteCount: 34, language: null },
+        { path: "src/main.ts", content: "export const version = 'old';\n", byteCount: 30, language: "typescript" },
+      ],
+      coverage: {
+        totalFileCount: 13,
+        indexedFileCount: 5,
+        excludedFileCount: 8,
+        exclusionCounts: { binary: 2, oversized: 1, generated: 1, ignored: 1, policyDenied: 2, symlink: 1 },
+      },
+    });
+    expect(response.body).not.toContain("do-not-return");
+    expect(response.body).not.toContain(".env.production");
+    expect(await readdir(join(root, "application-checkouts"))).toEqual([]);
+  });
+
+  test("removes a disposable application checkout when the included content is too large", async () => {
+    const fixture = await fixtureRepository();
+    await mkdir(join(fixture.directory, "bulk"));
+    await Promise.all(Array.from({ length: 33 }, (_, index) => writeFile(join(fixture.directory, "bulk", `${index}.txt`), "x".repeat(1024 * 1024))));
+    await exec("git", ["add", "."], { cwd: fixture.directory });
+    await exec("git", ["commit", "-m", "oversized aggregate"], { cwd: fixture.directory });
+    const revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })).stdout.trim();
+    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+
+    const response = await app.inject({ method: "POST", url: "/repositories/application-snapshot", headers: { authorization: `Bearer ${token}` }, payload: { url: fixture.directory, revision, isolationKey: crypto.randomUUID() } });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toMatchObject({ error: { code: "snapshot_too_large" } });
+    expect(await readdir(join(root, "application-checkouts"))).toEqual([]);
+  });
+
+  test("rejects more than 10,000 tracked application snapshot candidates instead of truncating", async () => {
+    const fixture = await fixtureRepository();
+    await mkdir(join(fixture.directory, "many"));
+    await Promise.all(Array.from({ length: 9_999 }, (_, index) => writeFile(join(fixture.directory, "many", `${index}.txt`), "")));
+    await exec("git", ["add", "."], { cwd: fixture.directory });
+    await exec("git", ["commit", "-m", "too many files"], { cwd: fixture.directory });
+    const revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })).stdout.trim();
+    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+
+    const response = await app.inject({ method: "POST", url: "/repositories/application-snapshot", headers: { authorization: `Bearer ${token}` }, payload: { url: fixture.directory, revision, isolationKey: crypto.randomUUID() } });
+
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toMatchObject({ error: { code: "snapshot_too_large" } });
+    expect(await readdir(join(root, "application-checkouts"))).toEqual([]);
+  });
+
+  test("namespaces application mirrors by isolation key and repository URL", async () => {
+    const fixture = await fixtureRepository();
+    const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
+    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    const request = (isolationKey: string) => app!.inject({ method: "POST", url: "/repositories/application-snapshot", headers: { authorization: `Bearer ${token}` }, payload: { url: fixture.directory, revision: fixture.revision, isolationKey } });
+
+    const first = await request("11111111-1111-4111-8111-111111111111");
+    const second = await request("22222222-2222-4222-8222-222222222222");
+
+    expect(first.statusCode).toBe(200);
+    expect(second.statusCode).toBe(200);
+    expect(await readdir(join(root, "application-repositories"))).toHaveLength(2);
   });
 
   test("previews the exact file diff and publishes one deterministic branch commit after retry", async () => {

@@ -1,5 +1,5 @@
 import { startWorker } from "./service.js";
-import { createForgejoProvider, createRunnerRepositoryDraftPublisher, createRunnerRepositoryResolver, createRunnerRepositorySnapshotReader } from "@concord/git";
+import { createForgejoProvider, createRunnerApplicationSnapshotReader, createRunnerRepositoryDraftPublisher, createRunnerRepositoryResolver, createRunnerRepositorySnapshotReader } from "@concord/git";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
@@ -13,6 +13,7 @@ if (Boolean(provisioningUrl) !== Boolean(provisioningToken)) throw new Error("PR
 const stopWorker = await startWorker(databaseUrl, Number(process.env.WORKER_PORT ?? 4101), {
   resolver: createRunnerRepositoryResolver(runnerUrl, runnerToken),
   snapshotReader: createRunnerRepositorySnapshotReader(runnerUrl, runnerToken),
+  applicationSnapshotReader: createRunnerApplicationSnapshotReader(runnerUrl, runnerToken),
   draftPublisher: createRunnerRepositoryDraftPublisher(runnerUrl, runnerToken),
   forgejoProviderFactory: createForgejoProvider,
   encryptionKey: repositoryEncryptionKey,

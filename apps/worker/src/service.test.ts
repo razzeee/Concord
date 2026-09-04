@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { auditEvents, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
-import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
-import { dispatchOutbox, processContextDraftPublication, processContextIndex, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
+import { applicationIndexRuns, auditEvents, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
+import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ApplicationRepositorySnapshotReader, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
+import { dispatchOutbox, processApplicationIndex, processContextDraftPublication, processContextIndex, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -16,11 +16,11 @@ integration("workspace worker durability", () => {
   beforeAll(() => migrateDatabase(databaseUrl!));
   beforeEach(async () => {
     try {
-      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'forgejo-webhook')`);
+      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'application-reindex', 'forgejo-webhook')`);
     } catch (error) {
       if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
     }
-    await database.db.execute(sql`truncate table indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, workspace_provisioning, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, workspace_provisioning, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
     const [user] = await database.db.insert(users).values({ email: "worker@example.com", name: "Worker", passwordHash: "unused" }).returning();
     const [workspace] = await database.db.insert(workspaces).values({ name: "Worker", slug: "worker", capabilities: ["core"] }).returning();
     await database.db.insert(workspaceMemberships).values({ workspaceId: workspace!.id, userId: user!.id, role: "owner" });
@@ -44,10 +44,10 @@ integration("workspace worker durability", () => {
     expect(outbox?.dispatchedAt).toBeInstanceOf(Date);
   });
 
-  test("outbox dispatch does not acknowledge a context index payload changed while sending", async () => {
+  test.each(["context-reindex", "application-reindex"])("outbox dispatch does not acknowledge a %s payload changed while sending", async (queue) => {
     const operationId = crypto.randomUUID();
     const payload = { workspaceId, connectionId: crypto.randomUUID(), generation: 1, revision: "a".repeat(40), operationId };
-    await database.db.insert(jobOutbox).values({ id: operationId, queue: "context-reindex", payload });
+    await database.db.insert(jobOutbox).values({ id: operationId, queue, payload });
     const sender = { send: vi.fn(async () => {
       await database.db.update(jobOutbox).set({ payload: { ...payload, generation: 2 }, dispatchedAt: null }).where(eq(jobOutbox.id, operationId));
       return "job-id";
@@ -55,7 +55,7 @@ integration("workspace worker durability", () => {
 
     await dispatchOutbox(database.db, sender);
 
-    expect(sender.send).toHaveBeenCalledWith("context-reindex", payload, { singletonKey: `${operationId}:1` });
+    expect(sender.send).toHaveBeenCalledWith(queue, payload, { singletonKey: `${operationId}:1` });
     expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.id, operationId))).toMatchObject([{ payload: { generation: 2 }, dispatchedAt: null }]);
   });
 
@@ -116,7 +116,10 @@ integration("workspace worker durability", () => {
       { kind: "primary_application", managed: true, status: "current", currentRevision: "b".repeat(40) },
     ]);
     expect(await database.db.select().from(repositoryRevisions)).toHaveLength(2);
-    expect(await database.db.select().from(jobOutbox)).toMatchObject([{ queue: "context-reindex", payload: { workspaceId, connectionId: expect.any(String), generation: 1, revision: "a".repeat(40), operationId: expect.any(String) } }]);
+    expect(await database.db.select().from(jobOutbox)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ queue: "context-reindex", payload: { workspaceId, connectionId: expect.any(String), generation: 1, revision: "a".repeat(40), operationId: expect.any(String) } }),
+      expect.objectContaining({ queue: "application-reindex", payload: { workspaceId, connectionId: expect.any(String), generation: 1, revision: "b".repeat(40), operationId: expect.any(String) } }),
+    ]));
     const visible = JSON.stringify({ events: await database.db.select().from(sessionEvents), audits: await database.db.select().from(auditEvents) });
     expect(visible).not.toContain(token);
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `workspace-created:${operationId}`))).toMatchObject([{ type: "workspace.ready" }]);
@@ -275,6 +278,22 @@ integration("workspace worker durability", () => {
     }
   });
 
+  test("pg-boss processes an application reindex outbox job", async () => {
+    const revision = "5".repeat(40);
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/app.git", ref: "main", status: "current", currentRevision: revision }).returning();
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision, url: connection!.url!, ref: connection!.ref!, sourceTimestamp: new Date() });
+    const operationId = crypto.randomUUID();
+    await database.db.insert(jobOutbox).values({ id: operationId, queue: "application-reindex", payload: { workspaceId, connectionId: connection!.id, generation: 1, revision, operationId } });
+    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    const stop = await startWorker(databaseUrl!, 0, { resolver: vi.fn(), applicationSnapshotReader: async () => ({ revision, files: [], coverage }), encryptionKey });
+    try {
+      await expect.poll(async () => (await database.db.select().from(applicationIndexRuns).where(eq(applicationIndexRuns.current, true))).length, { timeout: 15_000 }).toBe(1);
+      expect(await database.db.select().from(applicationIndexRuns)).toMatchObject([{ status: "completed", revision }]);
+    } finally {
+      await stop();
+    }
+  });
+
   test("repository synchronization records one exact revision without exposing its credential", async () => {
     const secret = "worker-repository-secret";
     const [connection] = await database.db.insert(repositoryConnections).values({
@@ -313,6 +332,17 @@ integration("workspace worker durability", () => {
 
     expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "unavailable", currentRevision: "b".repeat(40), errorCode: "repository_unavailable" }]);
     expect(JSON.stringify(await database.db.select().from(sessionEvents))).not.toContain("remote included a secret");
+  });
+
+  test("primary application synchronization schedules its exact revision for indexing", async () => {
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/app.git", ref: "main" }).returning();
+    const revision = "e".repeat(40);
+    const data = { workspaceId, connectionId: connection!.id, generation: 1, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" as const };
+
+    await processRepositorySynchronization(database.db, data, "application-sync", async () => ({ revision, sourceTimestamp: "2026-09-04T12:00:00.000Z" }), encryptionKey);
+
+    const [reindex] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "application-reindex"));
+    expect(reindex).toMatchObject({ payload: { workspaceId, connectionId: connection!.id, generation: 1, revision, operationId: reindex!.id } });
   });
 
   test("context indexing reads and atomically persists one exact recorded revision", async () => {
@@ -358,6 +388,134 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(indexedContextRelationships)).toMatchObject([{ sourceArtifactId: featureRow.id, resolvedTargetArtifactId: requirementRow.id, type: "implements", targetPath: requirementPath }]);
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.type, "context.indexed"))).toMatchObject([{ payload: { connectionId: connection!.id, revision, artifactCount: 2 } }]);
     expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "context.indexed"))).toMatchObject([{ requestId: "index-job", outcome: "succeeded", metadata: { revision, artifactCount: 2 } }]);
+  });
+
+  test("application indexing reads and persists one exact recorded revision once", async () => {
+    const token = "application-index-secret";
+    const revision = "6".repeat(40);
+    const recordedUrl = "https://git.example/recorded-app.git";
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/current-app.git", ref: "main", credentialEncrypted: encryptRepositoryCredential({ username: "worker", token }, encryptionKey), status: "current", currentRevision: revision }).returning();
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision, url: recordedUrl, ref: "refs/heads/main", sourceTimestamp: new Date() });
+    const coverage = { totalFileCount: 2, indexedFileCount: 1, excludedFileCount: 1, exclusionCounts: { binary: 1, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    const content = "export function checkout(total: number) { return total; }\n";
+    const reader = vi.fn<ApplicationRepositorySnapshotReader>(async () => ({ revision, files: [{ path: "src/checkout.ts", content, byteCount: Buffer.byteLength(content), language: "TypeScript" }], coverage }));
+    const input = { workspaceId, connectionId: connection!.id, generation: 1, revision, operationId: crypto.randomUUID() };
+
+    await processApplicationIndex(database.db, input, "application-index", reader, encryptionKey);
+    await processApplicationIndex(database.db, input, "duplicate-index", reader, encryptionKey);
+
+    expect(reader).toHaveBeenCalledOnce();
+    expect(reader).toHaveBeenCalledWith({ url: recordedUrl, revision, isolationKey: connection!.id, credential: { username: "worker", token } });
+    expect(await database.db.select().from(applicationIndexRuns)).toMatchObject([{ revision, status: "completed", current: true, attempts: 1, fileCount: 1, symbolCount: 1, coverage, errorCode: null }]);
+    const [file] = await database.db.select().from(indexedApplicationFiles);
+    expect(file).toMatchObject({ path: "src/checkout.ts", language: "TypeScript", content, byteCount: Buffer.byteLength(content), checksum: expect.stringMatching(/^[0-9a-f]{64}$/), searchDocument: expect.stringContaining("checkout") });
+    expect(await database.db.select().from(indexedApplicationSymbols)).toMatchObject([{ runId: file!.runId, fileId: file!.id, name: "checkout", kind: "function", startLine: 1, startColumn: 1, searchDocument: expect.stringContaining("checkout") }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.type, "application.indexed"))).toMatchObject([{ payload: { connectionId: connection!.id, revision, fileCount: 1, symbolCount: 1, coverage } }]);
+  });
+
+  test("application indexing retains the current run across sanitized failure and fences stale jobs", async () => {
+    const firstRevision = "7".repeat(40);
+    const nextRevision = "8".repeat(40);
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/app.git", ref: "main", status: "current", currentRevision: firstRevision }).returning();
+    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision: firstRevision, url: connection!.url!, ref: connection!.ref!, sourceTimestamp: new Date() });
+    await processApplicationIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 1, revision: firstRevision, operationId: crypto.randomUUID() }, "first", async () => ({ revision: firstRevision, files: [], coverage }), encryptionKey);
+    await database.db.update(repositoryConnections).set({ currentRevision: nextRevision }).where(eq(repositoryConnections.id, connection!.id));
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision: nextRevision, url: connection!.url!, ref: connection!.ref!, sourceTimestamp: new Date() });
+    const secret = "remote-secret-must-not-persist";
+    const nextInput = { workspaceId, connectionId: connection!.id, generation: 1, revision: nextRevision, operationId: crypto.randomUUID() };
+
+    await expect(processApplicationIndex(database.db, nextInput, "failed", async () => { throw new Error(secret); }, encryptionKey)).rejects.toThrow(secret);
+    expect(await database.db.select().from(applicationIndexRuns)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revision: firstRevision, status: "completed", current: true }),
+      expect.objectContaining({ revision: nextRevision, status: "failed", current: false, attempts: 1, errorCode: "application_index_failed", retryAt: expect.any(Date) }),
+    ]));
+    expect(JSON.stringify({ runs: await database.db.select().from(applicationIndexRuns), events: await database.db.select().from(sessionEvents), audits: await database.db.select().from(auditEvents) })).not.toContain(secret);
+
+    await processApplicationIndex(database.db, nextInput, "retry", async () => ({ revision: nextRevision, files: [], coverage }), encryptionKey);
+    expect(await database.db.select().from(applicationIndexRuns)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revision: firstRevision, current: false }),
+      expect.objectContaining({ revision: nextRevision, status: "completed", current: true, attempts: 2 }),
+    ]));
+    const staleReader = vi.fn<ApplicationRepositorySnapshotReader>();
+    await processApplicationIndex(database.db, { ...nextInput, generation: 2, revision: "9".repeat(40) }, "stale", staleReader, encryptionKey);
+    await processApplicationIndex(database.db, { ...nextInput, workspaceId: crypto.randomUUID(), revision: "9".repeat(40) }, "cross-workspace", staleReader, encryptionKey);
+    expect(staleReader).not.toHaveBeenCalled();
+  });
+
+  test("application indexing reactivates a completed revision without rereading its snapshot", async () => {
+    const firstRevision = "1".repeat(40);
+    const secondRevision = "2".repeat(40);
+    const sourceUrl = "https://git.example/app.git";
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: sourceUrl, ref: "main", fullName: "team/app", status: "current", currentRevision: firstRevision }).returning();
+    await database.db.insert(repositoryRevisions).values([
+      { connectionId: connection!.id, operationId: crypto.randomUUID(), revision: firstRevision, url: sourceUrl, ref: "refs/heads/main", sourceTimestamp: new Date() },
+      { connectionId: connection!.id, operationId: crypto.randomUUID(), revision: secondRevision, url: sourceUrl, ref: "refs/heads/main", sourceTimestamp: new Date() },
+    ]);
+    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    const reader = vi.fn<ApplicationRepositorySnapshotReader>(async ({ revision }) => ({ revision, files: [], coverage }));
+
+    await processApplicationIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 1, revision: firstRevision, operationId: crypto.randomUUID() }, "first", reader, encryptionKey);
+    await database.db.update(repositoryConnections).set({ currentRevision: secondRevision }).where(eq(repositoryConnections.id, connection!.id));
+    await processApplicationIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 1, revision: secondRevision, operationId: crypto.randomUUID() }, "second", reader, encryptionKey);
+    await database.db.update(repositoryConnections).set({ currentRevision: firstRevision }).where(eq(repositoryConnections.id, connection!.id));
+
+    await processApplicationIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 1, revision: firstRevision, operationId: crypto.randomUUID() }, "reactivate", reader, encryptionKey);
+
+    expect(reader).toHaveBeenCalledTimes(2);
+    expect(await database.db.select().from(applicationIndexRuns)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revision: firstRevision, status: "completed", current: true, coverage, sourceUrl, sourceRef: "refs/heads/main", sourceFullName: "team/app" }),
+      expect.objectContaining({ revision: secondRevision, status: "completed", current: false }),
+    ]));
+  });
+
+  test("application indexing rebuilds the same revision when its source provenance changes", async () => {
+    const revision = "3".repeat(40);
+    const firstUrl = "https://git.example/first.git";
+    const replacementUrl = "https://git.example/replacement.git";
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: firstUrl, ref: "main", status: "current", currentRevision: revision }).returning();
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision, url: firstUrl, ref: "refs/heads/main", sourceTimestamp: new Date(1), synchronizedAt: new Date(1) });
+    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    const reader = vi.fn<ApplicationRepositorySnapshotReader>(async ({ revision: requestedRevision }) => ({ revision: requestedRevision, files: [], coverage }));
+
+    await processApplicationIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 1, revision, operationId: crypto.randomUUID() }, "first", reader, encryptionKey);
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision, url: firstUrl, ref: "refs/heads/release", sourceGeneration: 2, sourceTimestamp: new Date(2), synchronizedAt: new Date(2) });
+    await database.db.update(repositoryConnections).set({ ref: "release", generation: 2, sourceGeneration: 2 }).where(eq(repositoryConnections.id, connection!.id));
+    await processApplicationIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 2, revision, operationId: crypto.randomUUID() }, "changed-ref", reader, encryptionKey);
+
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision, url: replacementUrl, ref: "refs/heads/main", sourceGeneration: 3, sourceTimestamp: new Date(3), synchronizedAt: new Date(3) });
+    await database.db.update(repositoryConnections).set({ url: replacementUrl, ref: "main", generation: 3, sourceGeneration: 3 }).where(eq(repositoryConnections.id, connection!.id));
+    await processApplicationIndex(database.db, { workspaceId, connectionId: connection!.id, generation: 3, revision, operationId: crypto.randomUUID() }, "replacement", reader, encryptionKey);
+
+    expect(reader).toHaveBeenCalledTimes(3);
+    expect(await database.db.select().from(applicationIndexRuns)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ revision, sourceUrl: firstUrl, sourceRef: "refs/heads/main", current: false }),
+      expect.objectContaining({ revision, sourceUrl: firstUrl, sourceRef: "refs/heads/release", current: false }),
+      expect.objectContaining({ revision, sourceUrl: replacementUrl, sourceRef: "refs/heads/main", current: true }),
+    ]));
+  });
+
+  test("application indexing records an interrupted attempt before recovering", async () => {
+    const revision = "a".repeat(40);
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/app.git", ref: "main", status: "current", currentRevision: revision }).returning();
+    await database.db.insert(repositoryRevisions).values({ connectionId: connection!.id, operationId: crypto.randomUUID(), revision, url: connection!.url!, ref: connection!.ref!, sourceTimestamp: new Date() });
+    const coverage = { totalFileCount: 0, indexedFileCount: 0, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    const input = { workspaceId, connectionId: connection!.id, generation: 1, revision, operationId: crypto.randomUUID() };
+    let release!: () => void;
+    let started!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const readerStarted = new Promise<void>((resolve) => { started = resolve; });
+    const interrupted = processApplicationIndex(database.db, input, "same-job", async () => { started(); await gate; throw new Error("stale failure"); }, encryptionKey);
+    await readerStarted;
+
+    await processApplicationIndex(database.db, input, "same-job", async () => ({ revision, files: [], coverage }), encryptionKey);
+    release();
+    await interrupted;
+
+    expect(await database.db.select().from(applicationIndexRuns)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ status: "failed", attempts: 1, current: false, errorCode: "application_index_interrupted" }),
+      expect.objectContaining({ status: "completed", attempts: 2, current: true, errorCode: null }),
+    ]));
   });
 
   test("failed and interrupted context indexes retain attempt history and converge on retry", async () => {
@@ -429,6 +587,7 @@ integration("workspace worker durability", () => {
       synchronizedAt: new Date("2026-09-01T10:01:00.000Z"),
       pendingUrl: "https://git.example/unavailable.git",
       pendingRef: "main",
+      pendingSourceGeneration: 2,
       generation: 2,
     }).returning();
     const data = { workspaceId, connectionId: connection!.id, generation: 2, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" as const };
@@ -441,12 +600,30 @@ integration("workspace worker durability", () => {
       currentRevision: "c".repeat(40),
       pendingUrl: null,
       pendingRef: null,
+      sourceGeneration: 1,
+      pendingSourceGeneration: null,
       status: "current",
       errorCode: "repository_unavailable",
     }]);
   });
 
-  async function createForgejoDelivery(options: { deliveryId?: string; event?: string; repositoryId?: number; ref?: string; before?: string; after?: string; deleted?: boolean; sourceTimestamp?: string } = {}) {
+  test("a credential refresh during synchronization preserves the pending replacement for retry", async () => {
+    const oldCredential = encryptRepositoryCredential({ token: "old" }, encryptionKey);
+    const newCredential = encryptRepositoryCredential({ token: "new" }, encryptionKey);
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/verified.git", ref: "main", status: "stale", currentRevision: "c".repeat(40), pendingUrl: "https://git.example/replacement.git", pendingRef: "main", pendingCredentialEncrypted: oldCredential, pendingSourceGeneration: 2, generation: 2 }).returning();
+    const data = { workspaceId, connectionId: connection!.id, generation: 2, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" as const };
+
+    await expect(processRepositorySynchronization(database.db, data, "credential-race", async () => {
+      await database.db.update(repositoryConnections).set({ pendingCredentialEncrypted: newCredential }).where(eq(repositoryConnections.id, connection!.id));
+      throw new Error("old credential rejected");
+    }, encryptionKey)).rejects.toThrow("repository_credentials_changed");
+
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ pendingUrl: "https://git.example/replacement.git", pendingCredentialEncrypted: newCredential, pendingSourceGeneration: 2 }]);
+    await processRepositorySynchronization(database.db, data, "credential-race-retry", async () => ({ revision: "d".repeat(40), sourceTimestamp: "2026-09-04T12:00:00.000Z" }), encryptionKey);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ url: "https://git.example/replacement.git", sourceGeneration: 2, pendingUrl: null, pendingCredentialEncrypted: null }]);
+  });
+
+  async function createForgejoDelivery(options: { deliveryId?: string; event?: string; repositoryId?: number; ref?: string; before?: string; after?: string; deleted?: boolean; sourceTimestamp?: string; kind?: "context" | "primary_application" } = {}) {
     const token = "forgejo-api-secret";
     const [forgejoConnection] = await database.db.insert(forgejoConnections).values({
       workspaceId,
@@ -460,10 +637,10 @@ integration("workspace worker durability", () => {
       workspaceId,
       forgejoConnectionId: forgejoConnection!.id,
       externalRepositoryId: 84,
-      fullName: "worker/context",
+      fullName: options.kind === "primary_application" ? "worker/application" : "worker/context",
       defaultBranch: "main",
-      kind: "context",
-      url: "https://forge.example.test/worker/context.git",
+      kind: options.kind ?? "context",
+      url: options.kind === "primary_application" ? "https://forge.example.test/worker/application.git" : "https://forge.example.test/worker/context.git",
       ref: "main",
       credentialEncrypted: encryptRepositoryCredential({ username: "worker", token }, encryptionKey),
     }).returning();
@@ -504,6 +681,13 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "processed", attempts: 1, errorCode: null, processedAt: expect.any(Date) }]);
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `forgejo-webhook:${fixture.delivery.id}:result`))).toHaveLength(1);
     expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "forgejo.webhook_processed"))).toHaveLength(1);
+  });
+
+  test("Forgejo push schedules application indexing for a primary application repository", async () => {
+    const fixture = await createForgejoDelivery({ kind: "primary_application" });
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId }, "application-push", async ({ ref }) => ({ revision: ref, sourceTimestamp: "2026-09-03T10:30:00.000Z" }), encryptionKey);
+
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "application-reindex"))).toMatchObject([{ payload: { workspaceId, connectionId: fixture.repository.id, generation: 1, revision: fixture.after, operationId: expect.any(String) } }]);
   });
 
   test("a delayed Forgejo push cannot regress a newer repository revision", async () => {

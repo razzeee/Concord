@@ -210,6 +210,132 @@ export const runnerSnapshotResponseSchema = z.object({
   files: z.array(repositorySnapshotFileSchema).max(500),
 }).strict();
 
+export const applicationRepositoryPathSchema = z.string().min(1).max(4096).refine(
+  (path) => !path.startsWith("/")
+    && !path.includes("\\")
+    && !/[\u0000-\u001f\u007f]/.test(path)
+    && path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== ".."),
+  "Application repository path must be relative and traversal-safe",
+);
+export const applicationRepositorySnapshotRequestSchema = z.object({
+  url: saveRepositoryConnectionSchema.shape.url,
+  revision: runnerCheckoutSchema.shape.revision,
+  isolationKey: idSchema,
+  credential: repositoryCredentialSchema.optional(),
+}).strict();
+export const applicationRepositorySnapshotFileSchema = z.object({
+  path: applicationRepositoryPathSchema,
+  content: z.string().max(1024 * 1024),
+  byteCount: z.number().int().nonnegative().max(1024 * 1024),
+  language: z.string().trim().min(1).max(100).nullable(),
+}).strict().superRefine((file, context) => {
+  if (new TextEncoder().encode(file.content).byteLength > 1024 * 1024) {
+    context.addIssue({ code: "custom", path: ["content"], message: "Snapshot file content must not exceed 1 MiB" });
+  }
+});
+export const coverageExclusionReasonSchema = z.enum(["binary", "oversized", "generated", "ignored", "policyDenied", "symlink"]);
+export const applicationCoverageExclusionSchema = z.object({
+  path: applicationRepositoryPathSchema,
+  reason: coverageExclusionReasonSchema,
+}).strict();
+export const applicationCoverageExclusionCountsSchema = z.object({
+  binary: z.number().int().nonnegative(),
+  oversized: z.number().int().nonnegative(),
+  generated: z.number().int().nonnegative(),
+  ignored: z.number().int().nonnegative(),
+  policyDenied: z.number().int().nonnegative(),
+  symlink: z.number().int().nonnegative(),
+}).strict();
+export const applicationIndexCoverageSchema = z.object({
+  totalFileCount: z.number().int().nonnegative(),
+  indexedFileCount: z.number().int().nonnegative(),
+  excludedFileCount: z.number().int().nonnegative(),
+  exclusionCounts: applicationCoverageExclusionCountsSchema,
+}).strict().superRefine((coverage, context) => {
+  const countedExclusions = Object.values(coverage.exclusionCounts).reduce((total, count) => total + count, 0);
+  if (countedExclusions !== coverage.excludedFileCount) {
+    context.addIssue({ code: "custom", path: ["excludedFileCount"], message: "Excluded file count must match exclusion counts" });
+  }
+  if (coverage.indexedFileCount + coverage.excludedFileCount !== coverage.totalFileCount) {
+    context.addIssue({ code: "custom", path: ["totalFileCount"], message: "Total file count must equal indexed and excluded files" });
+  }
+});
+export const applicationRepositorySnapshotResponseSchema = z.object({
+  revision: runnerCheckoutSchema.shape.revision,
+  files: z.array(applicationRepositorySnapshotFileSchema).max(10_000),
+  coverage: applicationIndexCoverageSchema,
+}).strict();
+export const applicationReindexJobSchema = z.object({
+  workspaceId: idSchema,
+  connectionId: idSchema,
+  generation: z.number().int().positive(),
+  revision: runnerCheckoutSchema.shape.revision,
+  operationId: idSchema,
+}).strict();
+export const codeSearchScopeSchema = z.enum(["all", "files", "symbols"]);
+export const applicationSymbolKindSchema = z.enum(["function", "class", "interface", "type_alias", "enum", "variable", "method"]);
+export const codeSearchFiltersSchema = z.object({
+  q: z.string().max(200),
+  scope: codeSearchScopeSchema,
+  symbolKinds: z.array(applicationSymbolKindSchema).max(applicationSymbolKindSchema.options.length),
+}).strict();
+export const repositoryProvenanceSchema = z.object({
+  connectionId: idSchema,
+  kind: z.literal("primary_application"),
+  url: saveRepositoryConnectionSchema.shape.url,
+  ref: z.string().trim().min(1).max(255),
+  fullName: z.string().trim().min(3).max(512).regex(/^[^/\s]+\/[^/\s]+$/).nullable(),
+}).strict();
+const revisionPinnedPathSchema = z.object({
+  connectionId: idSchema,
+  sourceGeneration: z.number().int().positive(),
+  revision: runnerCheckoutSchema.shape.revision,
+  path: applicationRepositoryPathSchema,
+}).strict();
+export const fileSearchResultSchema = revisionPinnedPathSchema.extend({
+  checksum: z.string().regex(/^[0-9a-f]{64}$/),
+  byteCount: z.number().int().nonnegative().max(1024 * 1024),
+  language: z.string().trim().min(1).max(100).nullable(),
+}).strict();
+export const symbolSearchResultSchema = revisionPinnedPathSchema.extend({
+  name: z.string().min(1).max(512),
+  kind: applicationSymbolKindSchema,
+  startLine: z.number().int().positive(),
+  startColumn: z.number().int().positive(),
+  endLine: z.number().int().positive(),
+  endColumn: z.number().int().positive(),
+}).strict().superRefine((symbol, context) => {
+  if (symbol.endLine < symbol.startLine || (symbol.endLine === symbol.startLine && symbol.endColumn < symbol.startColumn)) {
+    context.addIssue({ code: "custom", path: ["endLine"], message: "Symbol end must not precede its start" });
+  }
+});
+export const applicationIndexStatusSchema = z.enum(["current", "stale", "failed"]);
+const applicationIndexMetadataSchema = z.object({
+  repository: repositoryProvenanceSchema,
+  indexedRevision: runnerCheckoutSchema.shape.revision,
+  sourceRevision: runnerCheckoutSchema.shape.revision.nullable(),
+  sourceStatus: repositoryStatusSchema,
+  sourceErrorCode: z.string().nullable(),
+  indexStatus: applicationIndexStatusSchema,
+  coverage: applicationIndexCoverageSchema,
+}).strict();
+export const codeSearchCollectionSchema = z.object({
+  ...applicationIndexMetadataSchema.shape,
+  filters: codeSearchFiltersSchema,
+  fileMatchCount: z.number().int().nonnegative(),
+  symbolMatchCount: z.number().int().nonnegative(),
+  files: z.array(fileSearchResultSchema).max(500),
+  symbols: z.array(symbolSearchResultSchema).max(1_000),
+}).strict().superRefine((collection, context) => {
+  if (collection.fileMatchCount < collection.files.length) context.addIssue({ code: "custom", path: ["fileMatchCount"], message: "File match count must include every returned file" });
+  if (collection.symbolMatchCount < collection.symbols.length) context.addIssue({ code: "custom", path: ["symbolMatchCount"], message: "Symbol match count must include every returned symbol" });
+});
+export const applicationFileDetailSchema = applicationIndexMetadataSchema.extend({
+  ...fileSearchResultSchema.shape,
+  content: z.string().max(1024 * 1024),
+  symbols: z.array(symbolSearchResultSchema),
+}).strict();
+
 export const artifactTypeSchema = z.enum(["initiative", "feature", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"]);
 export const artifactStatusSchema = z.enum(["proposed", "active", "approved", "deprecated", "superseded", "archived"]);
 export const artifactRelationshipTypeSchema = z.enum(["implements", "verified-by", "represented-by", "depends-on", "supersedes"]);
@@ -445,6 +571,23 @@ export type RepositoryConnection = z.infer<typeof repositoryConnectionSchema>;
 export type RepositorySynchronizationJob = z.infer<typeof repositorySynchronizationJobSchema>;
 export type RepositoryRevision = z.infer<typeof repositoryRevisionSchema>;
 export type RepositorySnapshotFile = z.infer<typeof repositorySnapshotFileSchema>;
+export type ApplicationRepositorySnapshotRequest = z.infer<typeof applicationRepositorySnapshotRequestSchema>;
+export type ApplicationRepositorySnapshotFile = z.infer<typeof applicationRepositorySnapshotFileSchema>;
+export type ApplicationRepositorySnapshotResponse = z.infer<typeof applicationRepositorySnapshotResponseSchema>;
+export type CoverageExclusionReason = z.infer<typeof coverageExclusionReasonSchema>;
+export type ApplicationCoverageExclusion = z.infer<typeof applicationCoverageExclusionSchema>;
+export type ApplicationCoverageExclusionCounts = z.infer<typeof applicationCoverageExclusionCountsSchema>;
+export type ApplicationIndexCoverage = z.infer<typeof applicationIndexCoverageSchema>;
+export type ApplicationReindexJob = z.infer<typeof applicationReindexJobSchema>;
+export type CodeSearchScope = z.infer<typeof codeSearchScopeSchema>;
+export type ApplicationSymbolKind = z.infer<typeof applicationSymbolKindSchema>;
+export type ApplicationIndexStatus = z.infer<typeof applicationIndexStatusSchema>;
+export type CodeSearchFilters = z.infer<typeof codeSearchFiltersSchema>;
+export type RepositoryProvenance = z.infer<typeof repositoryProvenanceSchema>;
+export type FileSearchResult = z.infer<typeof fileSearchResultSchema>;
+export type SymbolSearchResult = z.infer<typeof symbolSearchResultSchema>;
+export type CodeSearchCollection = z.infer<typeof codeSearchCollectionSchema>;
+export type ApplicationFileDetail = z.infer<typeof applicationFileDetailSchema>;
 export type ArtifactType = z.infer<typeof artifactTypeSchema>;
 export type ArtifactStatus = z.infer<typeof artifactStatusSchema>;
 export type ArtifactRelationshipType = z.infer<typeof artifactRelationshipTypeSchema>;

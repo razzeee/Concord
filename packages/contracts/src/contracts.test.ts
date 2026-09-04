@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addWorkspaceMemberSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, contextDraftSchema, contextPublicationModeSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, contextReviewSchema, contextReviewStateSchema, createWorkspaceSchema, forgejoConnectionSchema, forgejoConnectionStatusSchema, forgejoErrorCodeSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, forgejoWebhookDeliveryDedupeKey, forgejoWebhookDeliveryKeySchema, forgejoWebhookDeliveryStatusSchema, forgejoWebhookJobSchema, saveForgejoConnectionSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, resolveContextDraftSchema, sessionSchema, testForgejoConnectionSchema, themePreferenceSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceJobSchema, workspaceRoleSchema, workspaceSchema } from "./index.js";
+import { addWorkspaceMemberSchema, applicationFileDetailSchema, applicationIndexCoverageSchema, applicationReindexJobSchema, applicationRepositorySnapshotFileSchema, applicationRepositorySnapshotRequestSchema, applicationRepositorySnapshotResponseSchema, codeSearchCollectionSchema, codeSearchFiltersSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, contextDraftSchema, contextPublicationModeSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, contextReviewSchema, contextReviewStateSchema, coverageExclusionReasonSchema, createWorkspaceSchema, fileSearchResultSchema, forgejoConnectionSchema, forgejoConnectionStatusSchema, forgejoErrorCodeSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, forgejoWebhookDeliveryDedupeKey, forgejoWebhookDeliveryKeySchema, forgejoWebhookDeliveryStatusSchema, forgejoWebhookJobSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, sessionSchema, symbolSearchResultSchema, testForgejoConnectionSchema, themePreferenceSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceJobSchema, workspaceRoleSchema, workspaceSchema } from "./index.js";
 
 describe("workspace contract", () => {
   it("defines strict account theme preferences", () => {
@@ -186,6 +186,80 @@ describe("workspace contract", () => {
     const reindexJob = { workspaceId, connectionId, generation: 2, revision, operationId: crypto.randomUUID() };
     expect(contextReindexJobSchema.parse(reindexJob)).toEqual(reindexJob);
     expect(contextReindexJobSchema.safeParse({ ...reindexJob, files: [] }).success).toBe(false);
+  });
+});
+
+describe("application code index contracts", () => {
+  const revision = "a".repeat(40);
+  const connectionId = "11111111-1111-4111-8111-111111111111";
+
+  it("defines strict isolated snapshot input and bounded files", () => {
+    const request = {
+      url: "https://git.example.test/team/application.git",
+      revision,
+      isolationKey: "22222222-2222-4222-8222-222222222222",
+      credential: { token: "secret" },
+    };
+    expect(applicationRepositorySnapshotRequestSchema.parse(request)).toEqual(request);
+    expect(applicationRepositorySnapshotRequestSchema.safeParse({ ...request, ref: "main" }).success).toBe(false);
+    expect(applicationRepositorySnapshotRequestSchema.safeParse({ ...request, isolationKey: "shared" }).success).toBe(false);
+
+    const file = { path: "src/main.ts", content: "x".repeat(1024 * 1024), byteCount: 1024 * 1024, language: null };
+    expect(applicationRepositorySnapshotFileSchema.parse(file)).toEqual(file);
+    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, content: `${file.content}x` }).success).toBe(false);
+    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, byteCount: file.byteCount + 1 }).success).toBe(false);
+    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, content: "é".repeat(600_000), byteCount: 1_200_000 }).success).toBe(false);
+    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, executable: true }).success).toBe(false);
+    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, path: "src/../secret.ts" }).success).toBe(false);
+    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, path: "src//main.ts" }).success).toBe(false);
+
+    const coverage = { totalFileCount: 10_001, indexedFileCount: 10_001, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    expect(applicationRepositorySnapshotResponseSchema.safeParse({ revision, files: Array(10_001).fill({ path: "src/main.ts", content: "", byteCount: 0, language: null }), coverage }).success).toBe(false);
+    expect(applicationRepositorySnapshotResponseSchema.safeParse({ revision, files: [], exclusions: [], coverage: { ...coverage, totalFileCount: 0, indexedFileCount: 0 } }).success).toBe(false);
+  });
+
+  it("enumerates exclusions and rejects negative coverage counts", () => {
+    expect(coverageExclusionReasonSchema.options).toEqual(["binary", "oversized", "generated", "ignored", "policyDenied", "symlink"]);
+    const coverage = {
+      totalFileCount: 8,
+      indexedFileCount: 2,
+      excludedFileCount: 6,
+      exclusionCounts: { binary: 1, oversized: 1, generated: 1, ignored: 1, policyDenied: 1, symlink: 1 },
+    };
+    expect(applicationIndexCoverageSchema.parse(coverage)).toEqual(coverage);
+    expect(applicationIndexCoverageSchema.safeParse({ ...coverage, indexedFileCount: -1 }).success).toBe(false);
+    expect(applicationIndexCoverageSchema.safeParse({ ...coverage, exclusionCounts: { ...coverage.exclusionCounts, binary: -1 } }).success).toBe(false);
+  });
+
+  it("bounds code search and keeps the application job reference-only", () => {
+    expect(codeSearchFiltersSchema.parse({ q: "account", scope: "all", symbolKinds: ["class", "method"] })).toEqual({ q: "account", scope: "all", symbolKinds: ["class", "method"] });
+    expect(codeSearchFiltersSchema.safeParse({ q: "x".repeat(201), scope: "files", symbolKinds: [] }).success).toBe(false);
+
+    const job = { workspaceId: crypto.randomUUID(), connectionId, generation: 1, revision, operationId: crypto.randomUUID() };
+    expect(applicationReindexJobSchema.parse(job)).toEqual(job);
+    expect(applicationReindexJobSchema.safeParse({ ...job, files: [] }).success).toBe(false);
+  });
+
+  it("requires revision provenance on file and symbol results, collections, and file detail", () => {
+    const base = { connectionId, sourceGeneration: 1, revision, path: "src/main.ts" };
+    const file = { ...base, checksum: "b".repeat(64), byteCount: 12, language: "typescript" };
+    const symbol = { ...base, name: "main", kind: "function", startLine: 1, startColumn: 1, endLine: 1, endColumn: 19 };
+    expect(fileSearchResultSchema.parse(file)).toEqual(file);
+    expect(symbolSearchResultSchema.parse(symbol)).toEqual(symbol);
+    expect(fileSearchResultSchema.safeParse({ ...file, connectionId: undefined }).success).toBe(false);
+    expect(fileSearchResultSchema.safeParse({ ...file, sourceGeneration: undefined }).success).toBe(false);
+    expect(symbolSearchResultSchema.safeParse({ ...symbol, revision: undefined }).success).toBe(false);
+
+    const filters = { q: "main", scope: "all", symbolKinds: [] };
+    const repository = { connectionId, kind: "primary_application", url: "https://git.example.test/team/application.git", ref: "main", fullName: "team/application" };
+    const coverage = { totalFileCount: 1, indexedFileCount: 1, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
+    const metadata = { repository, indexedRevision: revision, sourceRevision: revision, sourceStatus: "current", sourceErrorCode: null, indexStatus: "current", coverage };
+    expect(codeSearchCollectionSchema.parse({ ...metadata, filters, fileMatchCount: 1, symbolMatchCount: 1, files: [file], symbols: [symbol] })).toBeDefined();
+    expect(codeSearchCollectionSchema.safeParse({ ...metadata, filters, fileMatchCount: 0, symbolMatchCount: 1, files: [file], symbols: [symbol] }).success).toBe(false);
+    expect(applicationFileDetailSchema.parse({ ...metadata, ...file, content: "function main() {}", symbols: [symbol] })).toMatchObject(base);
+    expect(applicationFileDetailSchema.safeParse({ ...metadata, ...file, content: "function main() {}", symbols: [symbol], ref: "latest" }).success).toBe(false);
+    expect(codeSearchCollectionSchema.safeParse({ ...metadata, repository: { ...repository, kind: "context" }, filters, fileMatchCount: 1, symbolMatchCount: 1, files: [file], symbols: [symbol] }).success).toBe(false);
+    expect(applicationFileDetailSchema.safeParse({ ...metadata, ...file, content: "function main() {}", symbols: [{ ...symbol, path: undefined }] }).success).toBe(false);
   });
 });
 
