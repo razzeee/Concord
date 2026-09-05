@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { asc, eq, sql } from "drizzle-orm";
 import { bootstrapAdministrator } from "@concord/auth";
 import type { DraftArtifactInput } from "@concord/contracts";
@@ -134,16 +135,46 @@ integration("walking-skeleton API", () => {
     expect(unauthorized.statusCode).toBe(401);
 
     const cookie = await signIn();
+    const otherCookie = await signIn("other@example.com");
+    await database.db.update(users).set({ isAdministrator: false }).where(eq(users.email, "other@example.com"));
+    const otherSession = (await app.inject({ method: "GET", url: "/api/session", headers: { cookie: otherCookie } })).json();
+    expect(otherSession).toMatchObject({ user: { themePreference: "system", isAdministrator: false } });
+    expect((await app.inject({ method: "GET", url: "/api/account/theme" })).statusCode).toBe(401);
     const updated = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin }, payload: { themePreference: "dark" } });
     expect(updated.statusCode).toBe(200);
     expect(updated.json()).toEqual({ themePreference: "dark" });
     expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie } })).json()).toEqual({ themePreference: "dark" });
     expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie } })).json()).toMatchObject({ user: { themePreference: "dark" } });
-    expect(await database.db.select({ themePreference: users.themePreference }).from(users)).toEqual([{ themePreference: "dark" }]);
+    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie: otherCookie } })).json()).toEqual({ themePreference: "system" });
 
-    const targeted = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin }, payload: { themePreference: "light", userId: crypto.randomUUID() } });
+    const targeted = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin }, payload: { themePreference: "light", userId: otherSession.user.id } });
     expect(targeted.statusCode).toBe(400);
-    expect(await database.db.select({ themePreference: users.themePreference }).from(users)).toEqual([{ themePreference: "dark" }]);
+    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie: otherCookie } })).json()).toEqual({ themePreference: "system" });
+    expect((await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin }, payload: { themePreference: "sepia" } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie, origin: "https://attacker.example" }, payload: { themePreference: "light" } })).statusCode).toBe(403);
+    for (const themePreference of ["light", "dark", "system"]) {
+      const response = await app.inject({ method: "PATCH", url: "/api/account/theme", headers: { cookie: otherCookie, origin }, payload: { themePreference } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ themePreference });
+      expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie: otherCookie } })).json()).toMatchObject({ user: { themePreference } });
+    }
+    await app.inject({ method: "POST", url: "/api/auth/logout", headers: { cookie, origin } });
+    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie } })).statusCode).toBe(401);
+    const freshCookie = await signIn();
+    expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie: freshCookie } })).json()).toMatchObject({ user: { themePreference: "dark" } });
+  });
+
+  test("the theme migration gives an existing account a system preference", async () => {
+    const cookie = await signIn();
+    const migration = await readFile(new URL("../../../packages/database/drizzle/0012_tricky_violations.sql", import.meta.url), "utf8");
+    // Recreate the pre-theme schema inside a transaction on the disposable test database.
+    await database.db.transaction(async (tx) => {
+      await tx.execute(sql`alter table users drop column theme_preference`);
+      await tx.execute(sql`drop type theme_preference`);
+      await tx.execute(sql.raw(migration));
+    });
+    expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie } })).json()).toMatchObject({ user: { themePreference: "system" } });
+    expect((await app.inject({ method: "GET", url: "/api/account/theme", headers: { cookie } })).json()).toEqual({ themePreference: "system" });
   });
 
   test("workspace creation commits its owner, audit, activity, and outbox together", async () => {

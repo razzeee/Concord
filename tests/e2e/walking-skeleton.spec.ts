@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectContrast } from "./contrast";
 
 test("account theme persists, follows the system, and resets on sign-out", async ({ page }) => {
   const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
@@ -172,6 +173,13 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByText("Primary application", { exact: true }).first()).toBeVisible();
   await expect(page.getByText(fixtureApplicationRevision!, { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Source code")).toContainText('return `Receipt ${receiptId}`;');
+  for (const theme of ["light", "dark"]) {
+    const choice = page.getByRole("button", { name: `Use ${theme} theme` });
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await expectContrast(page.getByLabel("Source code"));
+    await page.screenshot({ path: testInfo.outputPath(`source-${theme}.png`), fullPage: true });
+  }
   await expect(page.getByRole("heading", { name: "formatReceipt" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
@@ -208,6 +216,15 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(outgoing.getByText("missing-evidence", { exact: true })).toBeVisible();
   await expect(outgoing.getByText("Unresolved", { exact: true })).toBeVisible();
   await expect(page.getByText("Unresolved: ../requirements/deleted.md", { exact: true })).toBeVisible();
+  for (const theme of ["light", "dark"]) {
+    const choice = page.getByRole("button", { name: `Use ${theme} theme` });
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await expectContrast(page.locator(".markdown-body p").first());
+    await expectContrast(page.getByRole("link", { name: "the checkout requirement" }).first());
+    await expectContrast(outgoing.getByText("Unresolved", { exact: true }));
+    await page.screenshot({ path: testInfo.outputPath(`artifact-${theme}.png`), fullPage: true });
+  }
   await expect(page.getByRole("link", { name: "Deleted requirement" })).toHaveCount(0);
   await expect(outgoing.getByText(/^revision [0-9a-f]{40,64}$/).first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Related context" })).toBeVisible();
@@ -412,6 +429,15 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
   await page.getByRole("button", { name: "Save and preview" }).click();
   await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
   await expect(page.getByText("Reviewed through Forgejo.", { exact: false }).last()).toBeVisible();
+  for (const theme of ["dark", "light"]) {
+    const choice = page.getByRole("button", { name: `Use ${theme} theme` });
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await expectContrast(page.locator("pre").first());
+    await expectContrast(page.locator("pre").last());
+    await expectContrast(page.getByText("Snapshot valid", { exact: true }));
+    await page.screenshot({ path: testInfo.outputPath(`diff-${theme}.png`), fullPage: true });
+  }
   await page.getByRole("button", { name: "Send for Forgejo review" }).click();
 
   await expect(page.getByText("Review open", { exact: true })).toBeVisible({ timeout: 30_000 });

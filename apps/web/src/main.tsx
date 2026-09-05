@@ -1,4 +1,4 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
@@ -69,8 +69,7 @@ const appRoute = createRoute({
   id: "app",
   beforeLoad: async () => {
     try {
-      const session = await queryClient.ensureQueryData(sessionQuery());
-      themeController.apply(session.user.themePreference);
+      await queryClient.ensureQueryData(sessionQuery());
     }
     catch {
       themeController.apply("system");
@@ -184,28 +183,33 @@ function LoginPage() {
 
 function AppLayout() {
   const { data } = useQuery(sessionQuery());
+  const [themeError, setThemeError] = useState("");
   return <div className="min-h-dvh overflow-x-hidden">
     <header className="flex h-[68px] items-center gap-4 border-b bg-card/60 px-[clamp(1.2rem,4vw,4rem)] sm:gap-8">
       <Link to="/" className="font-mono text-base font-medium tracking-[.08em] uppercase no-underline">Concord</Link>
       <span className="mr-auto hidden font-mono text-xs text-muted-foreground sm:inline"><i className="mr-2 inline-block size-[7px] rounded-full bg-success" /> Local system</span>
-      <div className="flex items-center gap-3 text-xs"><span className="hidden sm:inline">{data?.user.name}</span>{data ? <ThemeControl preference={data.user.themePreference} /> : null}<Button variant="link" className="h-auto px-0" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</Button></div>
+      <div className="flex items-center gap-3 text-xs"><span className="hidden sm:inline">{data?.user.name}</span>{data ? <ThemeControl preference={data.user.themePreference} onError={setThemeError} /> : null}<Button variant="link" className="h-auto px-0" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</Button></div>
     </header>
+    {themeError ? <Alert variant="destructive"><AlertTitle>Could not save theme</AlertTitle><AlertDescription>{themeError} Your saved preference has been restored. Try again.</AlertDescription></Alert> : null}
     <Outlet />
   </div>;
 }
 
-function ThemeControl({ preference }: { preference: ThemePreference }) {
+function ThemeControl({ preference, onError }: { preference: ThemePreference; onError: (message: string) => void }) {
   const client = useQueryClient();
   const update = useMutation({
-    mutationFn: async (next: ThemePreference) => {
-      themeController.apply(next);
-      try { return await api<{ themePreference: ThemePreference }>("/api/account/theme", { method: "PATCH", body: JSON.stringify({ themePreference: next }) }); }
-      catch (error) { themeController.apply(preference); throw error; }
+    mutationFn: (next: ThemePreference) => api<{ themePreference: ThemePreference }>("/api/account/theme", { method: "PATCH", body: JSON.stringify({ themePreference: next }) }),
+    onMutate: () => onError(""),
+    onSuccess: async ({ themePreference }) => {
+      await client.cancelQueries({ queryKey: ["session"] });
+      client.setQueryData<Session>(["session"], (session) => session ? { user: { ...session.user, themePreference } } : session);
     },
-    onSuccess: ({ themePreference }) => client.setQueryData<Session>(["session"], (session) => session ? { user: { ...session.user, themePreference } } : session),
+    onError: (error) => onError(error.message),
   });
-  return <ToggleGroup aria-label="Color theme" value={[preference]} onValueChange={(value) => { const next = value[0] as ThemePreference | undefined; if (next) update.mutate(next); }} variant="outline" size="sm" spacing={0} disabled={update.isPending}>
-    {(["system", "light", "dark"] as const).map((theme) => <ToggleGroupItem key={theme} value={theme} aria-label={`Use ${theme} theme`} className="capitalize"><span className="hidden md:inline">{theme}</span><span aria-hidden className="md:hidden">{theme.slice(0, 1).toUpperCase()}</span></ToggleGroupItem>)}
+  const selected = update.isPending ? update.variables : preference;
+  useLayoutEffect(() => themeController.apply(selected), [selected]);
+  return <ToggleGroup aria-label="Color theme" value={[selected]} onValueChange={(value) => { const next = value[0] as ThemePreference | undefined; if (next) update.mutate(next); }} variant="outline" size="sm" spacing={0} disabled={update.isPending}>
+    {(["system", "light", "dark"] as const).map((theme) => <ToggleGroupItem key={theme} value={theme} aria-label={`Use ${theme} theme`} className="capitalize aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary aria-pressed:hover:text-primary-foreground aria-pressed:focus-visible:border-primary-foreground"><span className="hidden md:inline">{theme}</span><span aria-hidden className="md:hidden">{theme.slice(0, 1).toUpperCase()}</span></ToggleGroupItem>)}
   </ToggleGroup>;
 }
 
