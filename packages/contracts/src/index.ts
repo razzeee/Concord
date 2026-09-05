@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export * from "./commands.js";
+
 export const idSchema = z.string().uuid();
 
 export const errorSchema = z.object({

@@ -1,6 +1,8 @@
 import type { Capability, ContextPublicationMode, SystemAction, WorkspaceAction, WorkspaceRole } from "@concord/contracts";
 import { getRoleActions, roleAllowsAction } from "@concord/auth/workspace-roles";
 
+export { decideCommand } from "./commands.js";
+
 const actionCapabilities: Record<WorkspaceAction, Capability> = {
   "workspace.view": "core",
   "workspace.setup": "core",
