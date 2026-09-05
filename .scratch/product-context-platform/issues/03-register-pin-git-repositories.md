@@ -4,7 +4,7 @@
 
 **Blocked by:** 02: Enforce workspace roles and capabilities.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] An owner can register, update, and remove the context and primary application repository connections allowed by V1.
 - [x] Concord verifies repository access before accepting a connection and never exposes stored credentials in responses or audit metadata.

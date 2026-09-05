@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately).
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] A fresh Compose deployment migrates its empty PostgreSQL database and reports healthy API, worker, runner, web, PostgreSQL, and object-storage services.
 - [x] The bootstrap command is idempotent, and the administrator can sign in through the production web origin.

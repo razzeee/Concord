@@ -4,7 +4,7 @@
 
 **Blocked by:** 04: Browse canonical context artifacts.
 
-**Status:** ready-for-human
+**Status:** completed
 
 - [x] Indexing derives searchable text, properties, backlinks, and typed relationships from one pinned context revision.
 - [x] Users can search by text and filter by artifact type, status, owner, and enabled capability.

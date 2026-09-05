@@ -4,7 +4,7 @@
 
 **Blocked by:** 03: Register and pin Git repositories.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] An owner can test and save an encrypted Forgejo connection without exposing its credential afterward.
 - [x] Concord lists only repositories the credential may access and records the selected context and application repositories.

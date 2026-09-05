@@ -4,7 +4,7 @@
 
 **Blocked by:** 03: Register and pin Git repositories.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] Concord recognizes canonical artifact paths and validates stable ID, type, title, status, ownership, links, and capability metadata.
 - [x] Standard Markdown links, Obsidian wikilinks, properties, and embeds resolve without rewriting unsupported Markdown.
