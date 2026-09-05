@@ -167,6 +167,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@concord/agents':
+        specifier: workspace:*
+        version: link:../../packages/agents
       '@concord/audit':
         specifier: workspace:*
         version: link:../../packages/audit
@@ -204,6 +207,19 @@ importers:
       tsx:
         specifier: ^4.20.5
         version: 4.23.13
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@24.13.3)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.13)(yaml@2.9.0)
+
+  packages/agents:
+    dependencies:
+      '@concord/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+    devDependencies:
       typescript:
         specifier: ^5.9.2
         version: 5.9.3

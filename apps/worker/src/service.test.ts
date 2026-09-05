@@ -1,11 +1,19 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
-import { applicationIndexRuns, auditEvents, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
+import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, auditEvents, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ApplicationRepositorySnapshotReader, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
-import { dispatchOutbox, processApplicationIndex, processContextDraftPublication, processContextIndex, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker } from "./service.js";
+import { createDeterministicFakeAnalysisAdapter, type AgentSessionEvent } from "@concord/agents";
+import { dispatchOutbox, processAnalysisSession, processApplicationIndex, processContextDraftPublication, processContextIndex, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker, type AnalysisSessionAdapter } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
+const defaultAnalysisProvenance = { agent: "concord-analysis-agent", adapter: "deterministic-fake", model: "deterministic-v1", provider: "concord" };
+
+async function collect<T>(events: AsyncIterable<T>): Promise<T[]> {
+  const result: T[] = [];
+  for await (const event of events) result.push(event);
+  return result;
+}
 
 integration("workspace worker durability", () => {
   const database = createDatabase(databaseUrl ?? "postgres://unused:unused@127.0.0.1:1/unused");
@@ -16,11 +24,11 @@ integration("workspace worker durability", () => {
   beforeAll(() => migrateDatabase(databaseUrl!));
   beforeEach(async () => {
     try {
-      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'application-reindex', 'forgejo-webhook')`);
+      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'application-reindex', 'forgejo-webhook', 'analysis-session')`);
     } catch (error) {
       if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
     }
-    await database.db.execute(sql`truncate table indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, workspace_provisioning, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
+    await database.db.execute(sql`truncate table analysis_session_findings, analysis_session_events, analysis_session_attempts, analysis_session_sources, analysis_sessions, indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, workspace_provisioning, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
     const [user] = await database.db.insert(users).values({ email: "worker@example.com", name: "Worker", passwordHash: "unused" }).returning();
     const [workspace] = await database.db.insert(workspaces).values({ name: "Worker", slug: "worker", capabilities: ["core"] }).returning();
     await database.db.insert(workspaceMemberships).values({ workspaceId: workspace!.id, userId: user!.id, role: "owner" });
@@ -28,6 +36,443 @@ integration("workspace worker durability", () => {
     userId = user!.id;
   });
   afterAll(() => database.pool.end());
+
+  async function createQueuedAnalysis(options: { contextUnavailable?: boolean } = {}) {
+    const contextRevision = "d".repeat(40);
+    const codeRevision = "e".repeat(40);
+    const [contextConnection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: contextRevision }).returning();
+    const [codeConnection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/app.git", ref: "main", status: "current", currentRevision: codeRevision }).returning();
+    const [contextRun] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: contextConnection!.id, revision: contextRevision, jobId: "context-index", status: "completed", attempts: 1, completedAt: new Date() }).returning();
+    const [codeRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: codeConnection!.id, revision: codeRevision, sourceUrl: codeConnection!.url!, sourceRef: codeConnection!.ref!, jobId: "code-index", status: "completed", attempts: 1, coverage: { totalFileCount: 1, indexedFileCount: 1, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } }, completedAt: new Date() }).returning();
+    await database.db.insert(indexedApplicationFiles).values({ runId: codeRun!.id, path: "src/worker.ts", language: "TypeScript", content: "export const worker = true;", byteCount: 27, checksum: "f".repeat(64), searchDocument: "worker" });
+    const [session] = await database.db.insert(analysisSessions).values({ workspaceId, requestedByUserId: userId, operationId: crypto.randomUUID(), origin: { kind: "task", taskId: "issue-13" }, instruction: "Process the analysis", capabilities: ["core"], attemptCount: 1, executionProvenance: defaultAnalysisProvenance }).returning();
+    await database.db.insert(analysisSessionSources).values([
+      options.contextUnavailable
+        ? { workspaceId, analysisSessionId: session!.id, kind: "context" as const, availability: "unavailable" as const, connectionId: contextConnection!.id, sourceGeneration: 1, revision: contextRevision, unavailableReason: "optional product context unavailable" }
+        : { workspaceId, analysisSessionId: session!.id, kind: "context" as const, availability: "available" as const, connectionId: contextConnection!.id, sourceGeneration: 1, revision: contextRevision, contextIndexRunId: contextRun!.id },
+      { workspaceId, analysisSessionId: session!.id, kind: "code", availability: "available", connectionId: codeConnection!.id, sourceGeneration: 1, revision: codeRevision, applicationIndexRunId: codeRun!.id },
+    ]);
+    const operationId = crypto.randomUUID();
+    const [attempt] = await database.db.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: session!.id, attemptNumber: 1, operationId }).returning();
+    const job = { workspaceId, analysisSessionId: session!.id, attemptId: attempt!.id, attemptNumber: 1, operationId, requestedByUserId: userId, action: "engineering.use" as const };
+    return { session: session!, attempt: attempt!, job, contextRevision, codeRevision, contextRun: contextRun! };
+  }
+
+  test("analysis completes from exact pinned evidence with ordered provenance", async () => {
+    const contextRevision = "a".repeat(40);
+    const codeRevision = "b".repeat(40);
+    const [contextConnection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: contextRevision }).returning();
+    const [codeConnection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/app.git", ref: "main", status: "current", currentRevision: codeRevision }).returning();
+    const [contextRun] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: contextConnection!.id, revision: contextRevision, jobId: "context-index", status: "completed", attempts: 1, artifactCount: 1, completedAt: new Date() }).returning();
+    const [codeRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: codeConnection!.id, revision: codeRevision, sourceUrl: codeConnection!.url!, sourceRef: codeConnection!.ref!, jobId: "code-index", status: "completed", attempts: 1, fileCount: 1, symbolCount: 1, coverage: { totalFileCount: 1, indexedFileCount: 1, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } }, completedAt: new Date() }).returning();
+    const [requirement] = await database.db.insert(indexedContextArtifacts).values({ runId: contextRun!.id, path: "context/product/requirements/session.md", stableId: "session-requirement", type: "requirement", title: "Session processing", status: "approved", markdown: "Process pinned analysis sessions.", authoritative: true, searchDocument: "Session processing" }).returning();
+    await database.db.insert(indexedContextRelationships).values({ runId: contextRun!.id, sourceArtifactId: requirement!.id, key: "implements:worker", type: "implements", target: "worker-session", targetPath: "context/engineering/worker.md" });
+    const [file] = await database.db.insert(indexedApplicationFiles).values({ runId: codeRun!.id, path: "src/session.ts", language: "TypeScript", content: "export function processSession() {}", byteCount: 35, checksum: "c".repeat(64), searchDocument: "processSession" }).returning();
+    await database.db.insert(indexedApplicationSymbols).values({ runId: codeRun!.id, fileId: file!.id, name: "processSession", kind: "function", startLine: 1, startColumn: 1, endLine: 1, endColumn: 35, searchDocument: "processSession function" });
+    const [session] = await database.db.insert(analysisSessions).values({ workspaceId, requestedByUserId: userId, operationId: crypto.randomUUID(), origin: { kind: "task", taskId: "issue-13" }, instruction: "Review worker processing", capabilities: ["core"], attemptCount: 1, executionProvenance: defaultAnalysisProvenance }).returning();
+    await database.db.insert(analysisSessionSources).values([
+      { workspaceId, analysisSessionId: session!.id, kind: "context", availability: "available", connectionId: contextConnection!.id, sourceGeneration: 1, revision: contextRevision, contextIndexRunId: contextRun!.id },
+      { workspaceId, analysisSessionId: session!.id, kind: "code", availability: "available", connectionId: codeConnection!.id, sourceGeneration: 1, revision: codeRevision, applicationIndexRunId: codeRun!.id },
+    ]);
+    const operationId = crypto.randomUUID();
+    const [attempt] = await database.db.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: session!.id, attemptNumber: 1, operationId }).returning();
+
+    const executionProvenance = { agent: "review-agent", adapter: "test-adapter", model: "review-v2", provider: "test-provider" };
+    await processAnalysisSession(database.db, { workspaceId, analysisSessionId: session!.id, attemptId: attempt!.id, attemptNumber: 1, operationId, requestedByUserId: userId, action: "engineering.use" }, "analysis-job", createDeterministicFakeAnalysisAdapter({ executionProvenance }));
+
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "completed", startedAt: expect.any(Date), completedAt: expect.any(Date), errorCode: null, executionProvenance }]);
+    expect(await database.db.select().from(analysisSessionAttempts)).toMatchObject([{ status: "completed", jobId: "analysis-job", startedAt: expect.any(Date), completedAt: expect.any(Date) }]);
+    const events = await database.db.select().from(analysisSessionEvents).orderBy(analysisSessionEvents.sequence);
+    expect(events.map(({ sequence, type }) => [sequence, type])).toEqual([[1, "lifecycle"], [2, "progress"], [3, "progress"], [4, "conversation"], [5, "finding"], [6, "progress"], [7, "lifecycle"]]);
+    expect(events[4]?.payload).toMatchObject({ type: "finding", finding: { id: expect.stringMatching(/^[0-9a-f-]{36}$/), evidenceReferences: [
+      { source: "context", revision: contextRevision, reference: "context/product/requirements/session.md" },
+      { source: "code", revision: codeRevision, reference: "src/session.ts:1:1-1:35" },
+    ], relationships: [{ type: "implements", source: "session-requirement", target: "worker-session", provenance: "human_confirmed" }] } });
+    expect(await database.db.select().from(analysisSessionFindings)).toMatchObject([{ ordinal: 1, evidenceCoverage: { level: "complete", evidenceCount: 2 }, executionProvenance }]);
+    expect(await database.db.select().from(analysisSessionSources)).toHaveLength(2);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "analysis_session.completed"))).toMatchObject([{ actorId: userId, requestId: "analysis-job", outcome: "succeeded", metadata: { attemptNumber: 1, operationId } }]);
+  });
+
+  test("analysis completes with partial evidence when optional context is unavailable", async () => {
+    const fixture = await createQueuedAnalysis({ contextUnavailable: true });
+
+    await processAnalysisSession(database.db, fixture.job, "partial-analysis");
+
+    const [finding] = await database.db.select().from(analysisSessionFindings);
+    expect(finding).toMatchObject({ evidenceReferences: [{ source: "code", revision: fixture.codeRevision, reference: "src/worker.ts" }], evidenceCoverage: { level: "partial", availableSources: ["code"], unavailableSources: [{ source: "context", reason: "optional product context unavailable" }], evidenceCount: 1 }, uncertainty: "medium" });
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "completed" }]);
+  });
+
+  test("a core-only analysis cannot receive product-only context evidence or its relationships", async () => {
+    const fixture = await createQueuedAnalysis();
+    const [productArtifact] = await database.db.insert(indexedContextArtifacts).values({ runId: fixture.contextRun.id, path: "context/product/features/secret.md", stableId: "product-secret", type: "feature", title: "Product secret", status: "approved", capabilities: ["product"], markdown: "Product-only evidence", authoritative: true, searchDocument: "Product secret" }).returning();
+    await database.db.insert(indexedContextRelationships).values({ runId: fixture.contextRun.id, sourceArtifactId: productArtifact!.id, key: "depends-on:hidden", type: "depends-on", target: "hidden-target", targetPath: "context/product/requirements/hidden.md" });
+    let receivedInput: Parameters<ReturnType<typeof createDeterministicFakeAnalysisAdapter>["analyze"]>[0] | undefined;
+    const adapter = { executionProvenance: defaultAnalysisProvenance, analyze: async function* (input: NonNullable<typeof receivedInput>) {
+      receivedInput = input;
+      yield { sequence: 1, type: "progress", state: "completed", message: "Complete" } as const;
+    } };
+
+    await processAnalysisSession(database.db, fixture.job, "capability-filtered-analysis", adapter);
+
+    expect(receivedInput?.capabilities).toEqual(["core"]);
+    expect(receivedInput?.sources.context).toMatchObject({ availability: "available", evidence: [] });
+  });
+
+  test("analysis bounds evidence from large pinned indexes before invoking the adapter", async () => {
+    const fixture = await createQueuedAnalysis();
+    await database.db.insert(indexedContextArtifacts).values(Array.from({ length: 600 }, (_, index) => ({
+      runId: fixture.contextRun.id,
+      path: `context/engineering/evidence-${String(index).padStart(3, "0")}.md`,
+      stableId: `evidence-${index}`,
+      type: "feature" as const,
+      title: `Evidence ${index}`,
+      status: "active" as const,
+      markdown: `Evidence ${index}`,
+      authoritative: true,
+      searchDocument: `Evidence ${index}`,
+    })));
+    const [codeRun] = await database.db.select().from(applicationIndexRuns).where(eq(applicationIndexRuns.workspaceId, workspaceId));
+    await database.db.insert(indexedApplicationFiles).values(Array.from({ length: 600 }, (_, index) => ({
+      runId: codeRun!.id,
+      path: `src/evidence-${String(index).padStart(3, "0")}.ts`,
+      language: "TypeScript",
+      content: `export const evidence${index} = true;`,
+      byteCount: 33,
+      checksum: index.toString(16).padStart(64, "0"),
+      searchDocument: `evidence${index}`,
+    })));
+    let receivedInput: Parameters<ReturnType<typeof createDeterministicFakeAnalysisAdapter>["analyze"]>[0] | undefined;
+    const adapter = { executionProvenance: defaultAnalysisProvenance, analyze: async function* (input: NonNullable<typeof receivedInput>) {
+      receivedInput = input;
+      yield { sequence: 1, type: "progress", state: "completed", message: "Complete" } as const;
+    } };
+
+    await processAnalysisSession(database.db, fixture.job, "bounded-analysis", adapter);
+
+    expect(receivedInput?.sources.context).toMatchObject({ availability: "available", evidence: expect.any(Array) });
+    expect(receivedInput?.sources.code).toMatchObject({ availability: "available", evidence: expect.any(Array) });
+    expect(receivedInput?.sources.context.availability === "available" ? receivedInput.sources.context.evidence : []).toHaveLength(500);
+    expect(receivedInput?.sources.code.availability === "available" ? receivedInput.sources.code.evidence : []).toHaveLength(500);
+  });
+
+  test("analysis rejects adapter evidence outside the pinned inputs", async () => {
+    const fixture = await createQueuedAnalysis();
+    const adapter: AnalysisSessionAdapter = { executionProvenance: defaultAnalysisProvenance, analyze: async function* () {
+      const event: AgentSessionEvent = {
+        sequence: 1,
+        type: "finding",
+        finding: {
+          id: "fabricated-evidence",
+          title: "Fabricated evidence",
+          summary: "This reference was not supplied to the adapter.",
+          evidenceReferences: [{ source: "code", revision: fixture.codeRevision, reference: "src/missing.ts" }],
+          evidenceCoverage: { level: "complete", availableSources: ["context", "code"], unavailableSources: [], evidenceCount: 1 },
+          uncertainty: "low",
+          relationships: [],
+          executionProvenance: defaultAnalysisProvenance,
+        },
+      };
+      yield event;
+    } };
+
+    await processAnalysisSession(database.db, fixture.job, "fabricated-analysis", adapter);
+
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "failed", errorCode: "analysis_invalid_output" }]);
+    expect(await database.db.select().from(analysisSessionFindings)).toHaveLength(0);
+  });
+
+  test("analysis rejects human-confirmed relationships outside the pinned evidence", async () => {
+    const fixture = await createQueuedAnalysis();
+    const adapter: AnalysisSessionAdapter = { executionProvenance: defaultAnalysisProvenance, analyze: async function* () {
+      const event: AgentSessionEvent = {
+        sequence: 1,
+        type: "finding",
+        finding: {
+          id: "fabricated-relationship",
+          title: "Fabricated relationship",
+          summary: "This relationship was not supplied to the adapter.",
+          evidenceReferences: [{ source: "code", revision: fixture.codeRevision, reference: "src/worker.ts" }],
+          evidenceCoverage: { level: "complete", availableSources: ["context", "code"], unavailableSources: [], evidenceCount: 1 },
+          uncertainty: "low",
+          relationships: [{ type: "depends-on", source: "invented-source", target: "invented-target", provenance: "human_confirmed" }],
+          executionProvenance: defaultAnalysisProvenance,
+        },
+      };
+      yield event;
+    } };
+
+    await processAnalysisSession(database.db, fixture.job, "fabricated-relationship-analysis", adapter);
+
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "failed", errorCode: "analysis_invalid_output" }]);
+    expect(await database.db.select().from(analysisSessionFindings)).toHaveLength(0);
+  });
+
+  test("analysis rejects coverage that contradicts pinned source availability", async () => {
+    const fixture = await createQueuedAnalysis({ contextUnavailable: true });
+    const adapter: AnalysisSessionAdapter = { executionProvenance: defaultAnalysisProvenance, analyze: async function* () {
+      const event: AgentSessionEvent = {
+        sequence: 1,
+        type: "finding",
+        finding: {
+          id: "fabricated-coverage",
+          title: "Fabricated coverage",
+          summary: "Context was unavailable but reported as available.",
+          evidenceReferences: [{ source: "code", revision: fixture.codeRevision, reference: "src/worker.ts" }],
+          evidenceCoverage: { level: "complete", availableSources: ["context", "code"], unavailableSources: [], evidenceCount: 1 },
+          uncertainty: "low",
+          relationships: [],
+          executionProvenance: defaultAnalysisProvenance,
+        },
+      };
+      yield event;
+    } };
+
+    await processAnalysisSession(database.db, fixture.job, "fabricated-coverage-analysis", adapter);
+
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "failed", errorCode: "analysis_invalid_output" }]);
+    expect(await database.db.select().from(analysisSessionFindings)).toHaveLength(0);
+  });
+
+  test("analysis persists each event before requesting the next one", async () => {
+    const fixture = await createQueuedAnalysis();
+    let releaseLater!: () => void;
+    const later = new Promise<void>((resolve) => { releaseLater = resolve; });
+    const adapter = { executionProvenance: defaultAnalysisProvenance, analyze: vi.fn(async function* () {
+      yield { sequence: 1, type: "conversation", role: "assistant", message: "Durable first" } as const;
+      await later;
+      yield { sequence: 2, type: "progress", state: "completed", message: "Released later" } as const;
+    }) };
+
+    const processing = processAnalysisSession(database.db, fixture.job, "streaming-analysis", adapter);
+    await expect.poll(async () => (await database.db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.idempotencyKey, `${fixture.job.operationId}:adapter:1`))).length).toBe(1);
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "running" }]);
+
+    releaseLater();
+    await processing;
+
+    expect((await database.db.select().from(analysisSessionEvents).orderBy(analysisSessionEvents.sequence)).map(({ payload }) => payload)).toEqual([
+      { type: "lifecycle", status: "running", message: "Analysis started" },
+      { type: "conversation", role: "assistant", message: "Durable first" },
+      { type: "progress", message: "Released later" },
+      { type: "lifecycle", status: "completed", message: "Analysis completed" },
+    ]);
+  });
+
+  test("analysis cancellation preserves emitted output and stops consuming the stream", async () => {
+    const fixture = await createQueuedAnalysis();
+    let releaseLater!: () => void;
+    const later = new Promise<void>((resolve) => { releaseLater = resolve; });
+    const consumed: number[] = [];
+    const adapter = { executionProvenance: defaultAnalysisProvenance, analyze: vi.fn(async function* () {
+      consumed.push(1);
+      yield { sequence: 1, type: "conversation", role: "assistant", message: "Keep this" } as const;
+      await later;
+      consumed.push(2);
+      yield { sequence: 2, type: "conversation", role: "assistant", message: "Do not persist" } as const;
+      consumed.push(3);
+      yield { sequence: 3, type: "progress", state: "completed", message: "Do not consume" } as const;
+    }) };
+
+    const processing = processAnalysisSession(database.db, fixture.job, "cancelled-analysis", adapter);
+    await expect.poll(async () => (await database.db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.idempotencyKey, `${fixture.job.operationId}:adapter:1`))).length).toBe(1);
+    await database.db.update(analysisSessions).set({ cancellationRequestedAt: new Date(), cancellationRequestedByUserId: userId, cancellationReason: "No longer needed" }).where(eq(analysisSessions.id, fixture.session.id));
+    releaseLater();
+    await processing;
+    await processAnalysisSession(database.db, fixture.job, "duplicate-cancelled-analysis", adapter);
+
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "cancelled", completedAt: expect.any(Date) }]);
+    expect(await database.db.select().from(analysisSessionAttempts)).toMatchObject([{ status: "cancelled" }]);
+    expect(await database.db.select().from(analysisSessionFindings)).toHaveLength(0);
+    const events = await database.db.select().from(analysisSessionEvents).orderBy(analysisSessionEvents.sequence);
+    expect(events.at(-1)?.payload).toEqual({ type: "lifecycle", status: "cancelled", message: "Analysis cancelled" });
+    expect(events.map(({ sequence }) => sequence)).toEqual(Array.from({ length: events.length }, (_, index) => index + 1));
+    expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ payload: { type: "conversation", role: "assistant", message: "Keep this" } })]));
+    expect(events).not.toEqual(expect.arrayContaining([expect.objectContaining({ payload: expect.objectContaining({ message: "Do not persist" }) })]));
+    expect(consumed).toEqual([1, 2]);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "analysis_session.cancelled"))).toMatchObject([{ actorId: userId, requestId: "cancelled-analysis", outcome: "succeeded", metadata: { attemptNumber: 1, operationId: fixture.job.operationId } }]);
+  });
+
+  test("analysis cancellation aborts and finalizes while a non-cooperative iterator does not yield", async () => {
+    const fixture = await createQueuedAnalysis();
+    const [canceller] = await database.db.insert(users).values({ email: "canceller@example.com", name: "Canceller", passwordHash: "unused" }).returning();
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: canceller!.id, role: "engineer" });
+    let receivedSignal: AbortSignal | undefined;
+    const never = new Promise<IteratorResult<AgentSessionEvent>>(() => {});
+    const returnNever = new Promise<IteratorResult<AgentSessionEvent>>(() => {});
+    const iterator = { next: vi.fn(() => never), return: vi.fn(() => returnNever) };
+    const adapter = {
+      executionProvenance: defaultAnalysisProvenance,
+      analyze: vi.fn((_input: unknown, signal: AbortSignal) => {
+        receivedSignal = signal;
+        return { [Symbol.asyncIterator]: () => iterator };
+      }),
+    };
+
+    const processing = processAnalysisSession(database.db, fixture.job, "non-yielding-analysis", adapter);
+    await expect.poll(() => receivedSignal, { timeout: 1_000 }).toBeInstanceOf(AbortSignal);
+    await database.db.update(analysisSessions).set({ cancellationRequestedAt: new Date(), cancellationRequestedByUserId: canceller!.id, cancellationReason: "Stop stalled analysis" }).where(eq(analysisSessions.id, fixture.session.id));
+
+    await expect.poll(async () => (await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, fixture.session.id)))[0]?.status, { timeout: 1_000, interval: 10 }).toBe("cancelled");
+    await processing;
+
+    expect(receivedSignal?.aborted).toBe(true);
+    expect(iterator.return).toHaveBeenCalledOnce();
+    expect(await database.db.select().from(analysisSessionAttempts)).toMatchObject([{ status: "cancelled" }]);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "analysis_session.cancelled"))).toMatchObject([{ actorId: canceller!.id, requestId: "non-yielding-analysis" }]);
+  });
+
+  test("analysis preserves partial output and sanitizes deterministic failures", async () => {
+    const fixture = await createQueuedAnalysis();
+    const secret = "provider token secret-value";
+
+    await processAnalysisSession(database.db, fixture.job, "failed-analysis", createDeterministicFakeAnalysisAdapter({ failure: { code: "fake_provider_failure", message: secret, retryable: true } }));
+    await processAnalysisSession(database.db, fixture.job, "duplicate-failed-analysis");
+
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "failed", errorCode: "fake_provider_failure", errorMessage: "Analysis failed", errorRetryable: true }]);
+    expect(await database.db.select().from(analysisSessionAttempts)).toMatchObject([{ status: "failed", errorMessage: "Analysis failed" }]);
+    const events = await database.db.select().from(analysisSessionEvents).orderBy(analysisSessionEvents.sequence);
+    expect(events).toEqual(expect.arrayContaining([expect.objectContaining({ payload: { type: "conversation", role: "assistant", message: "Analyzing task: Process the analysis" } }), expect.objectContaining({ payload: { type: "failure", code: "fake_provider_failure", message: "Analysis failed", retryable: true } })]));
+    const audits = await database.db.select().from(auditEvents);
+    expect(audits).toMatchObject([{ action: "analysis_session.failed", actorId: userId, requestId: "failed-analysis", outcome: "failed", metadata: { attemptNumber: 1, operationId: fixture.job.operationId, errorCode: "fake_provider_failure", retryable: true } }]);
+    expect(JSON.stringify({ events, sessions: await database.db.select().from(analysisSessions), attempts: await database.db.select().from(analysisSessionAttempts), audits })).not.toContain(secret);
+  });
+
+  test("analysis converts malformed adapter findings to a sanitized terminal failure", async () => {
+    const fixture = await createQueuedAnalysis();
+    const secret = "malformed-provider-secret";
+    const adapter = {
+      executionProvenance: defaultAnalysisProvenance,
+      analyze: async function* () { yield { sequence: 1, type: "finding", finding: { id: "invalid", title: secret } } as never; },
+    };
+
+    await processAnalysisSession(database.db, fixture.job, "malformed-analysis", adapter);
+
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "failed", errorCode: "analysis_invalid_output", errorMessage: "Analysis failed", errorRetryable: false }]);
+    expect(await database.db.select().from(analysisSessionAttempts)).toMatchObject([{ status: "failed", errorCode: "analysis_invalid_output" }]);
+    expect(await database.db.select().from(analysisSessionFindings)).toHaveLength(0);
+    const visible = JSON.stringify({ events: await database.db.select().from(analysisSessionEvents), audits: await database.db.select().from(auditEvents) });
+    expect(visible).not.toContain(secret);
+    expect(await database.db.select().from(auditEvents)).toMatchObject([{ action: "analysis_session.failed", outcome: "failed", metadata: { errorCode: "analysis_invalid_output" } }]);
+  });
+
+  test("analysis resumes a persisted running attempt without duplicating adapter events", async () => {
+    const fixture = await createQueuedAnalysis();
+    const startedAt = new Date("2026-09-05T10:00:00.000Z");
+    const persistedProvenance = { agent: "original-agent", adapter: "original-adapter", model: "original-model", provider: "original-provider" };
+    await database.db.update(analysisSessionAttempts).set({ status: "running", jobId: "crashed-job", startedAt }).where(eq(analysisSessionAttempts.id, fixture.attempt.id));
+    await database.db.update(analysisSessions).set({ status: "running", startedAt, executionProvenance: persistedProvenance }).where(eq(analysisSessions.id, fixture.session.id));
+    await database.db.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: fixture.session.id, attemptId: fixture.attempt.id, sequence: 1, type: "lifecycle", idempotencyKey: `${fixture.job.operationId}:running`, payload: { type: "lifecycle", status: "running", message: "Analysis started" } });
+    await database.db.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: fixture.session.id, attemptId: fixture.attempt.id, sequence: 2, type: "conversation", idempotencyKey: `${fixture.job.operationId}:adapter:1`, payload: { type: "conversation", role: "assistant", message: "Persisted before crash" } });
+    const adapter = { executionProvenance: defaultAnalysisProvenance, analyze: vi.fn(async function* () {
+      yield { sequence: 1, type: "conversation", role: "assistant", message: "Persisted before crash" } as const;
+      yield { sequence: 2, type: "conversation", role: "assistant", message: "Resumed after crash" } as const;
+    }) };
+
+    await processAnalysisSession(database.db, fixture.job, "resumed-job", adapter);
+    await processAnalysisSession(database.db, fixture.job, "duplicate-resumed-job", adapter);
+
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "completed", startedAt, executionProvenance: persistedProvenance }]);
+    expect(await database.db.select().from(analysisSessionAttempts)).toMatchObject([{ status: "completed", jobId: "resumed-job", startedAt }]);
+    const events = await database.db.select().from(analysisSessionEvents).orderBy(analysisSessionEvents.sequence);
+    expect(events.filter(({ idempotencyKey }) => idempotencyKey === `${fixture.job.operationId}:running`)).toHaveLength(1);
+    expect(events.filter(({ idempotencyKey }) => idempotencyKey === `${fixture.job.operationId}:adapter:1`)).toHaveLength(1);
+    expect(events.filter(({ idempotencyKey }) => idempotencyKey === `${fixture.job.operationId}:adapter:2`)).toHaveLength(1);
+    expect(events.map(({ sequence }) => sequence)).toEqual(Array.from({ length: events.length }, (_, index) => index + 1));
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "analysis_session.completed"))).toHaveLength(1);
+  });
+
+  test("a persisted running attempt with requested cancellation finalizes without invoking the adapter", async () => {
+    const fixture = await createQueuedAnalysis();
+    const startedAt = new Date("2026-09-05T10:00:00.000Z");
+    await database.db.update(analysisSessionAttempts).set({ status: "running", jobId: "crashed-job", startedAt }).where(eq(analysisSessionAttempts.id, fixture.attempt.id));
+    await database.db.update(analysisSessions).set({ status: "running", startedAt, cancellationRequestedAt: new Date(), cancellationRequestedByUserId: userId, cancellationReason: "Cancel crashed work" }).where(eq(analysisSessions.id, fixture.session.id));
+    await database.db.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: fixture.session.id, attemptId: fixture.attempt.id, sequence: 1, type: "lifecycle", idempotencyKey: `${fixture.job.operationId}:running`, payload: { type: "lifecycle", status: "running", message: "Analysis started" } });
+    const adapter = { executionProvenance: defaultAnalysisProvenance, analyze: vi.fn(async function* () {
+      yield { sequence: 1, type: "conversation", role: "assistant", message: "Must not run" } as const;
+    }) };
+
+    await processAnalysisSession(database.db, fixture.job, "cancelled-resume", adapter);
+
+    expect(adapter.analyze).not.toHaveBeenCalled();
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "cancelled", startedAt, completedAt: expect.any(Date) }]);
+    expect((await database.db.select().from(analysisSessionEvents).orderBy(analysisSessionEvents.sequence)).map(({ type }) => type)).toEqual(["lifecycle", "lifecycle"]);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "analysis_session.cancelled"))).toHaveLength(1);
+  });
+
+  test("duplicate delivery is inert and an API-created retry appends ordered output once", async () => {
+    const fixture = await createQueuedAnalysis();
+    const successfulAdapter: AnalysisSessionAdapter = createDeterministicFakeAnalysisAdapter();
+    const successfulOutput = await collect(successfulAdapter.analyze({
+      sessionId: fixture.session.id,
+      requestedByUserId: userId,
+      task: { id: "issue-13", instruction: "Process the analysis" },
+      origin: { kind: "task", reference: "issue-13" },
+      capabilities: ["core"],
+      sources: {
+        context: { kind: "context", availability: "available", revision: fixture.contextRevision, evidence: [] },
+        code: { kind: "code", availability: "available", revision: fixture.codeRevision, evidence: [{ reference: "src/worker.ts", summary: "TypeScript source file" }] },
+      },
+    }, new AbortController().signal));
+    const failureEvents: AgentSessionEvent[] = [
+      ...successfulOutput.filter((event) => !(event.type === "progress" && event.state === "completed")),
+      { sequence: 5, type: "failure", code: "temporary_failure", message: "temporary", retryable: true },
+    ];
+    const failure = { executionProvenance: defaultAnalysisProvenance, analyze: async function* () { yield* failureEvents; } };
+    await processAnalysisSession(database.db, fixture.job, "failed-analysis", failure);
+    const eventCountAfterFailure = (await database.db.select().from(analysisSessionEvents)).length;
+
+    await processAnalysisSession(database.db, fixture.job, "duplicate-failed-analysis");
+    expect(await database.db.select().from(analysisSessionEvents)).toHaveLength(eventCountAfterFailure);
+
+    const retryOperationId = crypto.randomUUID();
+    const [retryingEngineer] = await database.db.insert(users).values({ email: "retry@example.com", name: "Retry Engineer", passwordHash: "unused" }).returning();
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: retryingEngineer!.id, role: "engineer" });
+    const [retry] = await database.db.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: fixture.session.id, attemptNumber: 2, operationId: retryOperationId }).returning();
+    await database.db.update(analysisSessions).set({ status: "queued", attemptCount: 2, errorCode: null, errorMessage: null, errorRetryable: null, completedAt: null }).where(eq(analysisSessions.id, fixture.session.id));
+    const retryJob = { ...fixture.job, attemptId: retry!.id, attemptNumber: 2, operationId: retryOperationId, requestedByUserId: retryingEngineer!.id };
+    await processAnalysisSession(database.db, retryJob, "retry-analysis");
+    await processAnalysisSession(database.db, retryJob, "duplicate-retry-analysis");
+
+    const events = await database.db.select().from(analysisSessionEvents).orderBy(analysisSessionEvents.sequence);
+    expect(events.map(({ sequence }) => sequence)).toEqual(Array.from({ length: events.length }, (_, index) => index + 1));
+    expect(events.filter(({ attemptId }) => attemptId === retry!.id).map(({ type }) => type)).toEqual(["lifecycle", "progress", "progress", "conversation", "finding", "progress", "lifecycle"]);
+    expect(await database.db.select().from(analysisSessionFindings)).toHaveLength(1);
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "completed", attemptCount: 2, requestedByUserId: userId }]);
+  });
+
+  test("analysis rejects cross-workspace identity and revoked engineering access", async () => {
+    const fixture = await createQueuedAnalysis();
+    const adapter = { executionProvenance: defaultAnalysisProvenance, analyze: vi.fn(async function* () {}) };
+
+    await processAnalysisSession(database.db, { ...fixture.job, workspaceId: crypto.randomUUID() }, "cross-workspace", adapter);
+    expect(adapter.analyze).not.toHaveBeenCalled();
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "queued" }]);
+
+    const [viewer] = await database.db.insert(users).values({ email: "viewer@example.com", name: "Viewer", passwordHash: "unused" }).returning();
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: viewer!.id, role: "viewer" });
+    const unauthorizedJob = { ...fixture.job, requestedByUserId: viewer!.id };
+    await processAnalysisSession(database.db, unauthorizedJob, "denied-analysis", adapter);
+    await processAnalysisSession(database.db, unauthorizedJob, "duplicate-denied-analysis", adapter);
+
+    expect(adapter.analyze).not.toHaveBeenCalled();
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "failed", errorCode: "analysis_access_denied", errorMessage: "Analysis access denied", errorRetryable: false }]);
+    expect((await database.db.select().from(analysisSessionEvents).orderBy(analysisSessionEvents.sequence)).map(({ type }) => type)).toEqual(["failure", "lifecycle"]);
+    expect(await database.db.select().from(auditEvents)).toMatchObject([{ action: "engineering.use", actorId: viewer!.id, requestId: "denied-analysis", outcome: "denied", metadata: { attemptNumber: 1, operationId: fixture.job.operationId, reason: "role_forbidden" } }]);
+  });
+
+  test("pg-boss dispatches an analysis-session outbox job", async () => {
+    const fixture = await createQueuedAnalysis();
+    await database.db.insert(jobOutbox).values({ id: fixture.job.operationId, queue: "analysis-session", payload: fixture.job });
+
+    const stop = await startWorker(databaseUrl!, 0);
+    try {
+      await expect.poll(async () => (await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, fixture.session.id)))[0]?.status, { timeout: 15_000 }).toBe("completed");
+      expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.id, fixture.job.operationId))).toMatchObject([{ dispatchedAt: expect.any(Date) }]);
+    } finally {
+      await stop();
+    }
+  });
 
   test("successful outbox dispatch is not sent twice", async () => {
     const operationId = crypto.randomUUID();

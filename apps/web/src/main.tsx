@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
 import { applicationRepositoryPathSchema, applicationSymbolKindSchema, codeSearchScopeSchema, idSchema } from "@concord/contracts";
-import type { AddWorkspaceMember, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import type { AddWorkspaceMember, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -124,8 +124,19 @@ const artifactRoute = createRoute({
 });
 const newDraftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/new", component: NewDraftPage });
 const draftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/$draftId", component: DraftPage });
+const sessionsRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/sessions", component: SessionsPage });
+const analysisSessionRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/sessions/$sessionId", component: AnalysisSessionPage });
+const analysisEvidenceRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workspaces/$workspaceId/sessions/$sessionId/evidence",
+  validateSearch: (search: Record<string, unknown>) => ({
+    source: search.source === "context" || search.source === "code" ? search.source : "context",
+    reference: typeof search.reference === "string" ? search.reference : "",
+  }),
+  component: AnalysisEvidencePage,
+});
 const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/modules/$module", component: ModulePage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, newDraftRoute, draftRoute, moduleRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, newDraftRoute, draftRoute, sessionsRoute, analysisSessionRoute, analysisEvidenceRoute, moduleRoute])]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
@@ -310,13 +321,143 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
   return <main className="grid min-h-[calc(100dvh-68px)] min-w-0 grid-cols-1 sm:grid-cols-[240px_minmax(0,1fr)]"><aside className="min-w-0 border-b bg-card/50 p-5 sm:border-r sm:border-b-0 sm:p-8"><Link to="/" className="text-xs">← All workspaces</Link><nav className="mt-6 flex min-w-0 gap-1 overflow-x-auto pb-2 sm:mt-16 sm:flex-col sm:overflow-visible">
     <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Activity</Link>
     <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Sources</Link>
-    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a><a className={navLink("")}>Sessions</a>
+    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a>{workspace?.actions.includes("engineering.use") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Sessions</Link> : null}
     <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
     {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} className={navLink("product")}>Product</Link> : null}
     {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>Design</Link> : null}
     {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
     {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={navLink("members")}>Members</Link> : null}
   </nav></aside>{children}</main>;
+}
+
+type AnalysisSessionDetail = { session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[] };
+
+const analysisStatusVariant = (status: AnalysisSession["status"]) => status === "failed" ? "destructive" as const : status === "completed" ? "default" as const : "outline" as const;
+const analysisStatusLabel = (status: AnalysisSession["status"]) => status[0]!.toUpperCase() + status.slice(1);
+
+function SessionsPage() {
+  const { workspaceId } = sessionsRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const client = useQueryClient();
+  const [selectedCapabilities, setSelectedCapabilities] = useState<Capability[]>([]);
+  const [originKind, setOriginKind] = useState<"task" | "artifact">("task");
+  const optionalCapabilities = workspace?.capabilities.filter((capability) => capability !== "core") ?? [];
+  useEffect(() => setSelectedCapabilities(optionalCapabilities), [workspaceId, workspace?.capabilities]);
+  const sessionsKey = ["workspaces", workspaceId, "analysis-sessions"] as const;
+  const sessions = useQuery({ queryKey: sessionsKey, queryFn: () => api<{ sessions: AnalysisSession[] }>(`/api/workspaces/${workspaceId}/analysis-sessions`) });
+  const start = useMutation({
+    mutationFn: (input: CreateAnalysisSessionRequest) => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions`, { method: "POST", body: JSON.stringify(input) }),
+    onSuccess: async ({ session }) => {
+      await client.invalidateQueries({ queryKey: sessionsKey });
+      await router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } });
+    },
+  });
+  const canStart = workspace?.actions.includes("engineering.use") ?? false;
+  return <WorkspaceShell workspace={workspace} active="sessions"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <p className={`${eyebrow} mb-3`}>Durable agent work</p><PageHeading>Analysis sessions</PageHeading>
+    {canStart ? <Card className="mt-8 rounded-sm border-0 border-t-4 border-t-primary bg-card"><CardHeader><CardTitle className="font-heading text-3xl">Start task analysis</CardTitle><CardDescription>Run the deterministic analyst against immutable snapshots of every available source.</CardDescription></CardHeader><CardContent><form onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      const reference = String(data.get("originReference"));
+      const origin = originKind === "task" ? { kind: "task" as const, taskId: reference } : { kind: "artifact" as const, artifactId: reference };
+      start.mutate({ origin, instruction: String(data.get("instruction")), capabilities: ["core", ...selectedCapabilities] });
+    }}><FieldGroup><FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-[180px_minmax(0,1fr)]"><Field><FieldLabel htmlFor="analysis-origin-kind">Origin type</FieldLabel><NativeSelect id="analysis-origin-kind" value={originKind} onChange={(event) => setOriginKind(event.target.value as "task" | "artifact")}><NativeSelectOption value="task">Task</NativeSelectOption><NativeSelectOption value="artifact">Artifact</NativeSelectOption></NativeSelect></Field><Field><FieldLabel htmlFor="analysis-origin-reference">{originKind === "task" ? "Task reference" : "Artifact reference"}</FieldLabel><Input id="analysis-origin-reference" name="originReference" placeholder={originKind === "task" ? "task-13" : "feature-checkout"} required maxLength={255} /></Field></FieldGroup><Field><FieldLabel htmlFor="analysis-instruction">Instruction</FieldLabel><Input id="analysis-instruction" name="instruction" placeholder="Review the pinned sources" required maxLength={20_000} /></Field><FieldSet className="border p-4"><FieldLegend>Enabled capabilities</FieldLegend><FieldGroup className="grid grid-cols-2 gap-3 sm:grid-cols-4"><Field orientation="horizontal" data-disabled><Checkbox id="analysis-capability-core" checked disabled /><FieldLabel htmlFor="analysis-capability-core">Core</FieldLabel></Field>{optionalCapabilities.map((capability) => <Field orientation="horizontal" key={capability}><Checkbox id={`analysis-capability-${capability}`} checked={selectedCapabilities.includes(capability)} onCheckedChange={(checked) => setSelectedCapabilities((current) => checked ? [...current, capability] : current.filter((item) => item !== capability))} /><FieldLabel className="capitalize" htmlFor={`analysis-capability-${capability}`}>{capability}</FieldLabel></Field>)}</FieldGroup></FieldSet>{start.isError ? <RequestErrorAlert error={start.error} /> : null}<Button className="w-fit" type="submit" disabled={start.isPending}>{start.isPending ? "Starting..." : "Start analysis"}</Button></FieldGroup></form></CardContent></Card> : null}
+    {sessions.isError ? <div className="mt-6"><RequestErrorAlert error={sessions.error} /></div> : null}
+    <section className="mt-12" aria-labelledby="session-ledger-heading"><div className="flex items-baseline justify-between gap-4 border-b border-foreground pb-3"><h2 id="session-ledger-heading" className={sectionTitle}>Session ledger</h2><span className="font-mono text-xs text-muted-foreground">{sessions.data?.sessions.length ?? 0} recorded</span></div>
+      {sessions.data?.sessions.map((session) => <Link key={session.id} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: session.id }} className="grid min-w-0 grid-cols-1 gap-4 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="font-mono text-[.67rem] text-primary uppercase">{session.origin.kind}</p><h3 className="overflow-wrap-anywhere font-heading text-2xl">{session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId}</h3><p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{session.instruction}</p></div><div className="flex flex-wrap items-center gap-2 sm:justify-end"><Badge variant={analysisStatusVariant(session.status)} className="rounded-sm font-mono text-[.62rem] uppercase">{analysisStatusLabel(session.status)}</Badge>{session.stale ? <Badge variant="outline" className="rounded-sm font-mono text-[.62rem] uppercase">Stale inputs</Badge> : null}<time className="w-full font-mono text-[.67rem] text-muted-foreground sm:text-right">{new Date(session.createdAt).toLocaleString()}</time></div></Link>)}
+      {sessions.data?.sessions.length === 0 ? <Empty className="rounded-none border-0 py-12"><EmptyHeader><EmptyTitle className={sectionTitle}>No analysis sessions</EmptyTitle><EmptyDescription>Start a task analysis to establish the first immutable receipt.</EmptyDescription></EmptyHeader></Empty> : null}
+    </section>
+  </section></WorkspaceShell>;
+}
+
+function AnalysisSessionPage() {
+  const { workspaceId, sessionId } = analysisSessionRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const client = useQueryClient();
+  const detailKey = ["workspaces", workspaceId, "analysis-sessions", sessionId] as const;
+  const detail = useQuery({ queryKey: detailKey, queryFn: () => api<AnalysisSessionDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`) });
+  const [events, setEvents] = useState<AnalysisSessionEvent[]>([]);
+  useEffect(() => setEvents([]), [sessionId]);
+  useEffect(() => {
+    if (!detail.data) return;
+    setEvents((current) => mergeAnalysisEvents(current, detail.data.events));
+  }, [detail.data]);
+  useEffect(() => {
+    if (!detail.isSuccess) return;
+    const source = new EventSource(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/events`, { withCredentials: true });
+    const receive = (message: MessageEvent<string>) => {
+      const event = JSON.parse(message.data) as AnalysisSessionEvent;
+      setEvents((current) => mergeAnalysisEvents(current, [event]));
+      void client.invalidateQueries({ queryKey: detailKey });
+      void client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true });
+    };
+    for (const type of ["lifecycle", "progress", "conversation", "finding", "failure"]) source.addEventListener(type, receive as EventListener);
+    source.onerror = () => { void api<Session>("/api/session").catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
+    return () => source.close();
+  }, [client, detail.isSuccess, sessionId, workspaceId]);
+  const transition = useMutation({
+    mutationFn: (action: "cancel" | "retry") => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/${action}`, { method: "POST", body: "{}" }),
+    onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: detailKey }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true })]); },
+  });
+  const current = detail.data?.session;
+  const origin = current?.origin.kind === "task" ? current.origin.taskId : current?.origin.artifactId;
+  return <WorkspaceShell workspace={workspace} active="sessions"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All sessions</Link>
+    {detail.isError ? <RequestErrorAlert error={detail.error} /> : null}
+    {current ? <><div className="flex flex-wrap items-end justify-between gap-6"><div className="min-w-0"><p className={`${eyebrow} mb-3`}>{current.origin.kind} analysis · attempt {current.attemptCount}</p><h1 className={`${pageTitle} overflow-wrap-anywhere pb-8`}>{origin}</h1></div><div className="mb-8 flex flex-wrap items-center gap-2" role="status" aria-label="Analysis status"><Badge variant={analysisStatusVariant(current.status)} className="rounded-sm font-mono text-[.7rem] uppercase">{analysisStatusLabel(current.status)}</Badge>{current.stale ? <Badge variant="outline" className="rounded-sm font-mono text-[.7rem] uppercase">Stale inputs</Badge> : null}</div></div><Separator className="bg-foreground" />
+      <div className="mt-8 flex flex-wrap items-start justify-between gap-5"><p className="max-w-3xl text-lg leading-8">{current.instruction}</p><div className="flex gap-3">{(current.status === "queued" || current.status === "running") && !current.cancellation ? <Button variant="outline" disabled={transition.isPending} onClick={() => transition.mutate("cancel")}>Cancel analysis</Button> : null}{current.status === "failed" && current.error?.retryable ? <Button disabled={transition.isPending} onClick={() => transition.mutate("retry")}>Retry analysis</Button> : null}</div></div>
+      {transition.isError ? <div className="mt-5"><RequestErrorAlert error={transition.error} /></div> : null}
+      {current.stale ? <Alert className="mt-6 rounded-sm" role="status"><AlertTitle>Pinned inputs are stale</AlertTitle><AlertDescription>Current workspace sources have moved. This receipt and its findings still refer to the immutable revisions below.</AlertDescription></Alert> : null}
+      {current.cancellation ? <Alert className="mt-6 rounded-sm"><AlertTitle>Cancellation recorded</AlertTitle><AlertDescription>{current.cancellation.reason ?? "No reason was provided."} Requested {new Date(current.cancellation.requestedAt).toLocaleString()}.</AlertDescription></Alert> : null}
+      {current.error ? <Alert variant="destructive" className="mt-6 rounded-sm"><AlertTitle>{current.error.code}</AlertTitle><AlertDescription>{current.error.message}{current.error.retryable ? " This failure can be retried." : " This failure is not retryable."}</AlertDescription></Alert> : null}
+      <section className="mt-12" aria-labelledby="pinned-inputs-heading"><p className={`${eyebrow} mb-2`}>Immutable receipt</p><h2 id="pinned-inputs-heading" className={sectionTitle}>Pinned inputs</h2><p className="mt-2 font-mono text-xs text-muted-foreground">{current.executionProvenance.agent} · {current.executionProvenance.adapter} · {current.executionProvenance.provider}/{current.executionProvenance.model}</p><div className="mt-5 grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2">{current.sources.map((source) => <Card key={source.kind} className="min-w-0 rounded-sm border-t-4 border-t-primary"><CardHeader><CardTitle className="font-heading text-2xl capitalize">{source.kind}</CardTitle><CardAction><Badge variant={source.availability === "available" ? "default" : "outline"} className="rounded-sm font-mono text-[.62rem] uppercase">{source.availability}</Badge></CardAction></CardHeader><CardContent>{source.availability === "available" ? <dl className="text-xs"><ReceiptRow term="Pinned revision" value={source.revision} accent /><ReceiptRow term="Snapshot" value={source.snapshotId} /><ReceiptRow term="Connection" value={source.connectionId} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <><p className="text-sm leading-6 text-muted-foreground">{source.reason}</p>{source.revision ? <dl className="mt-4 text-xs"><ReceiptRow term="Last known revision" value={source.revision} /><ReceiptRow term="Connection" value={source.connectionId!} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <p className="mt-4 font-mono text-xs text-muted-foreground">No source provenance was available.</p>}</>}</CardContent></Card>)}</div></section>
+      <section className="mt-14" aria-labelledby="replay-heading"><p className={`${eyebrow} mb-2`}>Ordered durable log</p><h2 id="replay-heading" className={sectionTitle}>Replay</h2><div className="mt-6 max-w-4xl">{events.map((event) => <AnalysisEventRevision event={event} key={event.id} />)}{events.length === 0 ? <Revision time="Now" title="Loading replay" description="Reading the durable event log before following live events." /> : null}</div></section>
+      <section className="mt-14" aria-labelledby="findings-heading"><div className="flex items-baseline justify-between gap-4 border-b border-foreground pb-3"><h2 id="findings-heading" className={sectionTitle}>Findings</h2><span className="font-mono text-xs text-muted-foreground">{detail.data?.findings.length ?? 0} recorded</span></div><div className="mt-6 grid min-w-0 grid-cols-1 gap-6">{detail.data?.findings.map((finding) => <AnalysisFindingCard key={finding.id} workspaceId={workspaceId} session={current} finding={finding} />)}{detail.data?.findings.length === 0 ? <p className="text-sm text-muted-foreground">No findings have been recorded.</p> : null}</div></section>
+    </> : <p role="status" className="text-sm text-muted-foreground">Loading analysis receipt...</p>}
+  </section></WorkspaceShell>;
+}
+
+function mergeAnalysisEvents(current: AnalysisSessionEvent[], incoming: AnalysisSessionEvent[]) {
+  const byId = new Map(current.map((event) => [event.id, event]));
+  for (const event of incoming) byId.set(event.id, event);
+  return [...byId.values()].toSorted((left, right) => left.sequence - right.sequence || left.id - right.id);
+}
+
+function ReceiptRow({ term, value, accent = false }: { term: string; value: string; accent?: boolean }) {
+  return <div className="border-b py-3 last:border-b-0"><dt className="text-muted-foreground">{term}</dt><dd className={`overflow-wrap-anywhere font-mono ${accent ? "text-primary" : ""}`}>{value}</dd></div>;
+}
+
+function AnalysisEventRevision({ event }: { event: AnalysisSessionEvent }) {
+  const title = event.type === "lifecycle" ? event.status : event.type === "conversation" ? `${event.role} message` : event.type === "finding" ? "Finding recorded" : event.type;
+  const description = event.type === "finding" ? event.finding.title : event.message;
+  return <Revision time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} title={title[0]!.toUpperCase() + title.slice(1)} description={description} code={`event ${event.id} · sequence ${event.sequence}${event.attemptNumber ? ` · attempt ${event.attemptNumber}` : ""}`} />;
+}
+
+function AnalysisFindingCard({ workspaceId, session, finding }: { workspaceId: string; session: AnalysisSession; finding: AnalysisSessionFinding }) {
+  return <Card className="min-w-0 rounded-sm border-0 border-t-4 border-t-primary bg-card"><CardHeader className="border-b"><p className={eyebrow}>Evidence-backed finding</p><CardTitle><h3 className="font-heading text-3xl">{finding.title}</h3></CardTitle><CardDescription className="text-base leading-7">{finding.summary}</CardDescription><CardAction className="flex flex-wrap gap-2"><Badge variant="outline" className="rounded-sm">Coverage {finding.evidenceCoverage.level}</Badge><Badge variant="outline" className="rounded-sm">Uncertainty {finding.uncertainty}</Badge></CardAction></CardHeader><CardContent className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-2"><section aria-label="Evidence references"><h4 className="font-heading text-xl">Evidence</h4><p className="mt-1 text-xs text-muted-foreground">{finding.evidenceCoverage.evidenceCount} references across {finding.evidenceCoverage.availableSources.length} available sources.</p><ul className="mt-4 flex min-w-0 flex-col gap-3">{finding.evidenceReferences.map((evidence, index) => <li key={`${evidence.source}-${evidence.reference}-${index}`} className="min-w-0 border-l-2 border-primary pl-4"><p className="overflow-wrap-anywhere font-mono text-[.62rem] text-muted-foreground uppercase">{evidence.source} · revision {evidence.revision}</p><EvidenceLink workspaceId={workspaceId} session={session} evidence={evidence} /></li>)}</ul>{finding.evidenceCoverage.unavailableSources.map((source) => <p key={source.source} className="mt-4 text-xs text-muted-foreground"><strong className="capitalize">{source.source} unavailable:</strong> {source.reason}</p>)}</section><section aria-label="Finding relationships"><h4 className="font-heading text-xl">Relationships</h4>{finding.relationships.length ? <ul className="mt-4 flex min-w-0 flex-col gap-4">{finding.relationships.map((relationship, index) => <li key={`${relationship.source}-${relationship.target}-${index}`} className="min-w-0 border-b pb-4"><div className="flex flex-wrap gap-2"><Badge variant="outline" className="rounded-sm font-mono text-[.62rem]">{relationship.type}</Badge><Badge variant={relationship.provenance === "human_confirmed" ? "default" : "outline"} className="rounded-sm font-mono text-[.62rem]">{relationship.provenance === "human_confirmed" ? "Human-confirmed" : "Agent-discovered"}</Badge></div><p className="mt-2 overflow-wrap-anywhere text-sm"><code>{relationship.source}</code> → <code>{relationship.target}</code></p></li>)}</ul> : <p className="mt-4 text-sm text-muted-foreground">No relationships were identified.</p>}</section></CardContent></Card>;
+}
+
+function EvidenceLink({ workspaceId, session, evidence }: { workspaceId: string; session: AnalysisSession; evidence: AnalysisSessionFinding["evidenceReferences"][number] }) {
+  const source = session.sources.find((item) => item.kind === "code" && item.availability === "available");
+  if (evidence.source === "code" && (!source || source.availability !== "available")) return <span className="overflow-wrap-anywhere text-sm">{evidence.reference}</span>;
+  return <Link className="overflow-wrap-anywhere text-sm" to="/workspaces/$workspaceId/sessions/$sessionId/evidence" params={{ workspaceId, sessionId: session.id }} search={{ source: evidence.source, reference: evidence.reference }}>{evidence.reference}</Link>;
+}
+
+function AnalysisEvidencePage() {
+  const { workspaceId, sessionId } = analysisEvidenceRoute.useParams();
+  const search = analysisEvidenceRoute.useSearch();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const evidence = useQuery({
+    queryKey: ["workspaces", workspaceId, "analysis-sessions", sessionId, "evidence", search.source, search.reference],
+    queryFn: () => api<AnalysisSessionEvidenceDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/evidence?source=${search.source}&reference=${encodeURIComponent(search.reference)}`),
+    enabled: Boolean(search.reference),
+  });
+  const title = evidence.data?.source === "context" ? evidence.data.metadata.title ?? evidence.data.metadata.path : evidence.data?.metadata.path;
+  return <WorkspaceShell workspace={workspace} active="sessions"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <Link to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId }} className="mb-8 inline-block text-xs">← Analysis receipt</Link>
+    {!search.reference ? <ErrorAlert message="This evidence link is invalid because it has no reference." /> : evidence.isError ? <RequestErrorAlert error={evidence.error} /> : null}
+    {search.reference ? evidence.data ? <><p className={`${eyebrow} mb-3`}>Pinned {evidence.data.source} evidence</p><h1 className={`${pageTitle} overflow-wrap-anywhere pb-8`}>{title}</h1><Separator className="bg-foreground" /><dl className="my-8 grid min-w-0 grid-cols-1 gap-4 text-xs sm:grid-cols-2"><ReceiptRow term="Reference" value={evidence.data.reference} /><ReceiptRow term="Pinned revision" value={evidence.data.revision} accent /></dl><pre className="max-w-full overflow-x-auto bg-secondary p-5 text-xs"><code aria-label="Pinned evidence content" className="block w-max min-w-full whitespace-pre font-mono">{evidence.data.content}</code></pre></> : <p role="status" className="text-sm text-muted-foreground">Loading pinned evidence...</p> : null}
+  </section></WorkspaceShell>;
 }
 
 const repositoryKinds: { kind: RepositoryKind; title: string; description: string }[] = [

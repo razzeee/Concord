@@ -261,6 +261,74 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
+test("engineer starts and replays an evidence-backed task analysis", async ({ page }, testInfo) => {
+  test.setTimeout(90_000);
+  const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
+  const password = process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password";
+  const suffix = `${testInfo.project.name}-${Date.now()}`;
+  const name = `Sessions ${suffix}`;
+
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "New workspace" }).click();
+  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Slug").fill(`sessions-${suffix}`);
+  await page.getByRole("checkbox", { name: "Product" }).click();
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await page.getByRole("link", { name: new RegExp(name) }).click();
+  await expect(page.getByRole("heading", { name: "Workspace is ready" })).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole("link", { name: "Sources" }).click();
+  const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
+  const contextRevision = contextSource.locator("dt").filter({ hasText: "Pinned revision" }).locator("..").locator("dd");
+  const managedContextRevision = await contextRevision.textContent();
+  await contextSource.getByLabel("Repository URL").fill("/tmp/concord-context-fixture");
+  await contextSource.getByLabel("Reference").fill("main");
+  await contextSource.getByRole("button", { name: "Update connection" }).click();
+  await expect(contextRevision).not.toHaveText(managedContextRevision!);
+  await page.getByRole("link", { name: "Artifacts" }).click();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Reliable payments" })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+
+  await page.getByRole("link", { name: "Code" }).click();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByText("Index current", { exact: true })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+
+  await page.getByRole("link", { name: "Sessions" }).click();
+  await expect(page.getByRole("heading", { name: "Analysis sessions" })).toBeVisible();
+  await page.getByLabel("Task reference").fill("task-13");
+  await page.getByLabel("Instruction").fill("Review the pinned sources");
+  await expect(page.getByRole("checkbox", { name: "Core" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Product" })).toBeChecked();
+  await page.getByRole("button", { name: "Start analysis" }).click();
+
+  await expect(page).toHaveURL(/\/sessions\/[0-9a-f-]+$/);
+  await expect(page.getByRole("status")).toContainText(/queued|running|completed/i);
+  await expect(page.getByRole("status")).toContainText("Completed", { timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "Analysis of task-13" })).toBeVisible();
+  await expect(page.getByText("Analyzing task: Review the pinned sources")).toBeVisible();
+  await expect(page.getByRole("link", { name: /context\/product\// }).first()).toBeVisible();
+  await expect(page.getByText("Coverage complete", { exact: true })).toBeVisible();
+  await expect(page.getByText("Uncertainty low", { exact: true })).toBeVisible();
+
+  const detailUrl = page.url();
+  await page.reload();
+  await expect(page).toHaveURL(detailUrl);
+  await expect(page.getByRole("status")).toContainText("Completed");
+  await expect(page.getByText("Analyzing task: Review the pinned sources")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Analysis of task-13" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+
+  await page.getByRole("link", { name: "All sessions" }).click();
+  await expect(page.getByRole("link", { name: /task-13/ })).toBeVisible();
+});
+
 test("owner publishes a context draft through Forgejo review", async ({ page, request }, testInfo) => {
   test.setTimeout(90_000);
   const forgejoUrl = process.env.FORGEJO_TEST_URL;

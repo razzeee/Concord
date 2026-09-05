@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
-import type { ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
+import type { AnalysisExecutionProvenance, AnalysisSessionEventPayload, AnalysisSessionEvidenceCoverage, AnalysisSessionEvidenceReference, AnalysisSessionFindingRelationship, AnalysisSessionOrigin, ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
 export const repositoryKind = pgEnum("repository_kind", ["context", "primary_application"]);
@@ -15,6 +15,10 @@ export const workspaceProvisioningStatus = pgEnum("workspace_provisioning_status
 export const themePreference = pgEnum("theme_preference", ["system", "light", "dark"]);
 export const contextIndexRunStatus = pgEnum("context_index_run_status", ["pending", "completed", "failed"]);
 export const applicationIndexRunStatus = pgEnum("application_index_run_status", ["pending", "completed", "failed"]);
+export const analysisSessionLifecycle = pgEnum("analysis_session_lifecycle", ["queued", "running", "completed", "failed", "cancelled"]);
+export const analysisSessionSourceKind = pgEnum("analysis_session_source_kind", ["context", "code"]);
+export const analysisSessionSourceAvailability = pgEnum("analysis_session_source_availability", ["available", "unavailable"]);
+export const analysisSessionUncertainty = pgEnum("analysis_session_uncertainty", ["low", "medium", "high"]);
 
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -145,6 +149,7 @@ export const repositoryConnections = pgTable("repository_connections", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   uniqueIndex("repository_connection_workspace_kind_unique").on(table.workspaceId, table.kind),
+  unique("repository_connection_workspace_id_unique").on(table.workspaceId, table.id),
   check("repository_connection_forgejo_metadata_complete", sql`
     ${table.forgejoConnectionId} is null
     or (${table.externalRepositoryId} is not null and ${table.externalRepositoryId} > 0 and ${table.fullName} is not null and ${table.defaultBranch} is not null)
@@ -223,6 +228,7 @@ export const contextIndexRuns = pgTable("context_index_runs", {
 }, (table) => [
   uniqueIndex("context_index_run_connection_revision_completed_unique").on(table.connectionId, table.revision).where(sql`${table.status} = 'completed'`),
   uniqueIndex("context_index_run_workspace_current_unique").on(table.workspaceId).where(sql`${table.current} = true`),
+  unique("context_index_run_workspace_id_unique").on(table.workspaceId, table.id),
   index("context_index_run_workspace_created_idx").on(table.workspaceId, table.createdAt),
   check("context_index_run_revision_valid", sql`${table.revision} ~ '^[0-9a-f]{40,64}$'`),
   check("context_index_run_attempts_nonnegative", sql`${table.attempts} >= 0`),
@@ -311,6 +317,7 @@ export const applicationIndexRuns = pgTable("application_index_runs", {
 }, (table) => [
   uniqueIndex("application_index_run_source_revision_completed_unique").on(table.connectionId, table.revision, table.sourceGeneration).where(sql`${table.status} = 'completed'`),
   uniqueIndex("application_index_run_workspace_current_unique").on(table.workspaceId).where(sql`${table.current} = true`),
+  unique("application_index_run_workspace_id_unique").on(table.workspaceId, table.id),
   index("application_index_run_workspace_created_idx").on(table.workspaceId, table.createdAt),
   check("application_index_run_revision_valid", sql`${table.revision} ~ '^[0-9a-f]{40,64}$'`),
   check("application_index_run_attempts_nonnegative", sql`${table.attempts} >= 0`),
@@ -440,3 +447,164 @@ export const loginAttempts = pgTable("login_attempts", {
   blockedUntil: timestamp("blocked_until", { withTimezone: true }),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("login_attempts_updated_idx").on(table.updatedAt)]);
+
+export const analysisSessions = pgTable("analysis_sessions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  requestedByUserId: uuid("requested_by_user_id").notNull().references(() => users.id),
+  operationId: uuid("operation_id").notNull().unique(),
+  origin: jsonb("origin").$type<AnalysisSessionOrigin>().notNull(),
+  instruction: text("instruction").notNull(),
+  capabilities: text("capabilities").array().$type<Capability[]>().notNull(),
+  status: analysisSessionLifecycle("status").notNull().default("queued"),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  staleAt: timestamp("stale_at", { withTimezone: true }),
+  cancellationRequestedAt: timestamp("cancellation_requested_at", { withTimezone: true }),
+  cancellationRequestedByUserId: uuid("cancellation_requested_by_user_id").references(() => users.id),
+  cancellationReason: text("cancellation_reason"),
+  errorCode: text("error_code"),
+  errorMessage: text("error_message"),
+  errorRetryable: boolean("error_retryable"),
+  executionProvenance: jsonb("execution_provenance").$type<AnalysisExecutionProvenance>().notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("analysis_session_workspace_id_unique").on(table.workspaceId, table.id),
+  index("analysis_session_workspace_created_idx").on(table.workspaceId, table.createdAt),
+  index("analysis_session_workspace_status_idx").on(table.workspaceId, table.status),
+  check("analysis_session_attempt_count_nonnegative", sql`${table.attemptCount} >= 0`),
+  check("analysis_session_instruction_present", sql`length(${table.instruction}) > 0`),
+  check("analysis_session_capabilities_valid", sql`
+    ${table.capabilities} @> ARRAY['core']::text[]
+    and cardinality(${table.capabilities}) =
+      (case when 'core' = any(${table.capabilities}) then 1 else 0 end) +
+      (case when 'product' = any(${table.capabilities}) then 1 else 0 end) +
+      (case when 'design' = any(${table.capabilities}) then 1 else 0 end) +
+      (case when 'delivery' = any(${table.capabilities}) then 1 else 0 end)
+  `),
+  check("analysis_session_cancellation_complete", sql`
+    (${table.cancellationRequestedAt} is null and ${table.cancellationRequestedByUserId} is null and ${table.cancellationReason} is null)
+    or (${table.cancellationRequestedAt} is not null and ${table.cancellationRequestedByUserId} is not null)
+  `),
+  check("analysis_session_error_complete", sql`
+    (${table.errorCode} is null and ${table.errorMessage} is null and ${table.errorRetryable} is null)
+    or (${table.errorCode} is not null and ${table.errorMessage} is not null and ${table.errorRetryable} is not null)
+  `),
+  check("analysis_session_terminal_completed_at", sql`
+    (${table.status} in ('completed', 'failed', 'cancelled') and ${table.completedAt} is not null)
+    or (${table.status} in ('queued', 'running') and ${table.completedAt} is null)
+  `),
+  check("analysis_session_cancelled_has_request", sql`${table.status} <> 'cancelled' or ${table.cancellationRequestedAt} is not null`),
+]);
+
+export const analysisSessionSources = pgTable("analysis_session_sources", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull(),
+  analysisSessionId: uuid("analysis_session_id").notNull(),
+  kind: analysisSessionSourceKind("kind").notNull(),
+  availability: analysisSessionSourceAvailability("availability").notNull(),
+  connectionId: uuid("connection_id"),
+  sourceGeneration: integer("source_generation"),
+  revision: text("revision"),
+  contextIndexRunId: uuid("context_index_run_id"),
+  applicationIndexRunId: uuid("application_index_run_id"),
+  unavailableReason: text("unavailable_reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("analysis_session_source_session_kind_unique").on(table.analysisSessionId, table.kind),
+  foreignKey({ columns: [table.workspaceId, table.analysisSessionId], foreignColumns: [analysisSessions.workspaceId, analysisSessions.id], name: "analysis_session_source_session_workspace_fk" }).onDelete("cascade"),
+  foreignKey({ columns: [table.workspaceId, table.connectionId], foreignColumns: [repositoryConnections.workspaceId, repositoryConnections.id], name: "analysis_session_source_connection_workspace_fk" }),
+  foreignKey({ columns: [table.workspaceId, table.contextIndexRunId], foreignColumns: [contextIndexRuns.workspaceId, contextIndexRuns.id], name: "analysis_session_source_context_run_workspace_fk" }),
+  foreignKey({ columns: [table.workspaceId, table.applicationIndexRunId], foreignColumns: [applicationIndexRuns.workspaceId, applicationIndexRuns.id], name: "analysis_session_source_application_run_workspace_fk" }),
+  check("analysis_session_source_generation_positive", sql`${table.sourceGeneration} is null or ${table.sourceGeneration} > 0`),
+  check("analysis_session_source_revision_valid", sql`${table.revision} is null or ${table.revision} ~ '^[0-9a-f]{40,64}$'`),
+  check("analysis_session_source_state_valid", sql`
+    (${table.availability} = 'available'
+      and ${table.connectionId} is not null and ${table.sourceGeneration} is not null and ${table.revision} is not null
+      and ((${table.kind} = 'context' and ${table.contextIndexRunId} is not null and ${table.applicationIndexRunId} is null)
+        or (${table.kind} = 'code' and ${table.contextIndexRunId} is null and ${table.applicationIndexRunId} is not null))
+      and ${table.unavailableReason} is null)
+    or (${table.availability} = 'unavailable'
+      and ${table.contextIndexRunId} is null and ${table.applicationIndexRunId} is null
+      and ${table.unavailableReason} is not null
+      and ((${table.connectionId} is null and ${table.sourceGeneration} is null and ${table.revision} is null)
+        or (${table.connectionId} is not null and ${table.sourceGeneration} is not null and ${table.revision} is not null)))
+  `),
+]);
+
+export const analysisSessionAttempts = pgTable("analysis_session_attempts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull(),
+  analysisSessionId: uuid("analysis_session_id").notNull(),
+  attemptNumber: integer("attempt_number").notNull(),
+  operationId: uuid("operation_id").notNull().unique(),
+  jobId: text("job_id"),
+  status: analysisSessionLifecycle("status").notNull().default("queued"),
+  errorCode: text("error_code"),
+  errorMessage: text("error_message"),
+  errorRetryable: boolean("error_retryable"),
+  retryAt: timestamp("retry_at", { withTimezone: true }),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("analysis_session_attempt_session_number_unique").on(table.analysisSessionId, table.attemptNumber),
+  unique("analysis_session_attempt_session_id_unique").on(table.analysisSessionId, table.id),
+  index("analysis_session_attempt_retry_idx").on(table.status, table.retryAt),
+  foreignKey({ columns: [table.workspaceId, table.analysisSessionId], foreignColumns: [analysisSessions.workspaceId, analysisSessions.id], name: "analysis_session_attempt_session_workspace_fk" }).onDelete("cascade"),
+  check("analysis_session_attempt_number_positive", sql`${table.attemptNumber} > 0`),
+  check("analysis_session_attempt_error_complete", sql`
+    (${table.errorCode} is null and ${table.errorMessage} is null and ${table.errorRetryable} is null)
+    or (${table.errorCode} is not null and ${table.errorMessage} is not null and ${table.errorRetryable} is not null)
+  `),
+  check("analysis_session_attempt_terminal_completed_at", sql`
+    (${table.status} in ('completed', 'failed', 'cancelled') and ${table.completedAt} is not null)
+    or (${table.status} in ('queued', 'running') and ${table.completedAt} is null)
+  `),
+  check("analysis_session_attempt_failed_has_error", sql`${table.status} <> 'failed' or ${table.errorCode} is not null`),
+]);
+
+export const analysisSessionEvents = pgTable("analysis_session_events", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  workspaceId: uuid("workspace_id").notNull(),
+  analysisSessionId: uuid("analysis_session_id").notNull(),
+  attemptId: uuid("attempt_id"),
+  sequence: integer("sequence").notNull(),
+  type: text("type").notNull(),
+  idempotencyKey: text("idempotency_key"),
+  payload: jsonb("payload").$type<AnalysisSessionEventPayload>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("analysis_session_event_session_sequence_unique").on(table.analysisSessionId, table.sequence),
+  uniqueIndex("analysis_session_event_session_idempotency_unique").on(table.analysisSessionId, table.idempotencyKey),
+  index("analysis_session_event_workspace_session_sequence_idx").on(table.workspaceId, table.analysisSessionId, table.sequence),
+  foreignKey({ columns: [table.workspaceId, table.analysisSessionId], foreignColumns: [analysisSessions.workspaceId, analysisSessions.id], name: "analysis_session_event_session_workspace_fk" }).onDelete("cascade"),
+  foreignKey({ columns: [table.analysisSessionId, table.attemptId], foreignColumns: [analysisSessionAttempts.analysisSessionId, analysisSessionAttempts.id], name: "analysis_session_event_attempt_session_fk" }),
+  check("analysis_session_event_sequence_positive", sql`${table.sequence} > 0`),
+  check("analysis_session_event_type_valid", sql`${table.type} in ('lifecycle', 'progress', 'conversation', 'finding', 'failure')`),
+  check("analysis_session_event_payload_type_matches", sql`${table.payload} ->> 'type' = ${table.type}`),
+]);
+
+export const analysisSessionFindings = pgTable("analysis_session_findings", {
+  id: uuid("id").primaryKey(),
+  workspaceId: uuid("workspace_id").notNull(),
+  analysisSessionId: uuid("analysis_session_id").notNull(),
+  ordinal: integer("ordinal").notNull(),
+  title: text("title").notNull(),
+  summary: text("summary").notNull(),
+  evidenceReferences: jsonb("evidence_references").$type<AnalysisSessionEvidenceReference[]>().notNull().default([]),
+  evidenceCoverage: jsonb("evidence_coverage").$type<AnalysisSessionEvidenceCoverage>().notNull(),
+  uncertainty: analysisSessionUncertainty("uncertainty").notNull(),
+  relationships: jsonb("relationships").$type<AnalysisSessionFindingRelationship[]>().notNull().default([]),
+  executionProvenance: jsonb("execution_provenance").$type<AnalysisExecutionProvenance>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("analysis_session_finding_session_ordinal_unique").on(table.analysisSessionId, table.ordinal),
+  index("analysis_session_finding_workspace_session_idx").on(table.workspaceId, table.analysisSessionId),
+  foreignKey({ columns: [table.workspaceId, table.analysisSessionId], foreignColumns: [analysisSessions.workspaceId, analysisSessions.id], name: "analysis_session_finding_session_workspace_fk" }).onDelete("cascade"),
+  check("analysis_session_finding_ordinal_positive", sql`${table.ordinal} > 0`),
+  check("analysis_session_finding_content_present", sql`length(${table.title}) > 0 and length(${table.summary}) > 0`),
+]);

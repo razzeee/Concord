@@ -106,6 +106,34 @@
       "when": 1788532657998,
       "tag": "0014_lowly_the_anarchist",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1788560164083,
+      "tag": "0015_huge_talisman",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1788562310651,
+      "tag": "0016_motionless_baron_strucker",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1788563606181,
+      "tag": "0017_analysis_session_source_staleness",
+      "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1788564363823,
+      "tag": "0018_analysis_session_unavailable_source_staleness",
+      "breakpoints": true
     }
   ]
 }
