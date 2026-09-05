@@ -19,7 +19,7 @@ Issue 14 includes:
 - Fifteen-minute reviews with separation of duties and one-time consumption.
 - A durable two-phase agent continuation.
 - Signed, replay-resistant worker-to-runner execution and cancellation requests.
-- A dedicated rootless Docker sidecar with no host Docker socket.
+- A dedicated systemd-managed rootless Docker service with no access to the host's rootful Docker socket.
 - Pinned read-only inputs, an isolated writable application workspace, no network, no secrets, and fixed resource limits.
 - Complete bounded stdout, stderr, and diff objects in MinIO with checksums and PostgreSQL metadata.
 - Durable command output, changed files, terminal outcomes, cleanup state, session events, and audit history.
@@ -44,7 +44,7 @@ The following remain out of scope:
 - Source movement blocks commands that have not started. A running command may finish against its immutable pins and its receipt is marked stale.
 - The deterministic agent resumes in a second worker job with a durable command outcome. No live iterator waits for a reviewer.
 - Complete output is capped and stored in MinIO. PostgreSQL and SSE carry bounded previews, checksums, and object references.
-- The reference runtime is a dedicated `docker:dind-rootless` sidecar. The runner receives only that daemon's private socket. Neither service receives the host Docker socket.
+- The reference runtime is a dedicated systemd user service running rootless Docker. The runner receives only that daemon's private Unix socket, never the host's rootful Docker socket. An administrator provisions a separate disk-backed workspace pool with hard per-directory quotas.
 - The first fixed limit profile is one CPU, 512 MiB memory, 128 processes, 1 GiB writable workspace, five minutes wall time, 10 MiB each for stdout and stderr, a 20 MiB diff, and 10,000 changed-file records.
 - API and SSE previews retain the first and last 32 KiB of each output stream and clearly mark omitted bytes. The MinIO object remains the complete retained output.
 
@@ -56,7 +56,7 @@ The worker owns durable orchestration. It reloads current workspace access, sess
 
 The runner verifies internal authentication, request signatures, freshness, replay identity, shared contracts, fixed policy fields, and operation idempotency. Before creating a sandbox, it asks a narrow authenticated API endpoint whether the decision ID, command digest, operation ID, pins, limits, and approval consumption match current PostgreSQL records. It cannot create policy decisions or approvals. It is the only application process that can reach the rootless Docker socket.
 
-The execution container receives no platform credentials, runner token, signing key, object-storage credential, database URL, host Docker socket, runner cache, repository mirror, or other workspace's files. It receives only explicit read-only source checkouts and command-specific temporary files.
+The execution container receives no platform credentials, runner token, signing key, object-storage credential, database URL, Docker socket, runner cache, repository mirror, or other workspace's files. It receives only explicit read-only source checkouts and its leased writable workspace. The runner cannot configure host quotas, mount filesystems, or use privileged host commands.
 
 ## Command identity
 
@@ -185,25 +185,39 @@ The signed body carries the immutable command, pins, recorded policy attestation
 
 ## Rootless execution
 
-Compose adds a dedicated rootless Docker daemon and a digest-pinned command image. The official rootless daemon sidecar requires outer-container `privileged` mode to establish its user namespace. That mode grants the infrastructure sidecar broad host capabilities and device access, so the sidecar is part of the trusted deployment boundary rather than a defense against host compromise. It receives no explicit host-path or host-socket mount, platform credential, or application network route beyond the runner-only network. Docker runs its daemon and execution containers in the sidecar's subordinate user namespace. The daemon's private Unix socket is mounted only into the runner. The runner itself remains non-root. The host Docker socket is absent.
+The reference deployment uses a dedicated host service account and a systemd-managed rootless Docker user service, not a privileged Docker-in-Docker sidecar. The account has non-overlapping subordinate UID/GID ranges, lingering enabled, and delegated cgroup v2 CPU, memory, and PID controllers. It is not a member of the host's rootful Docker group. The daemon listens only on its private Unix socket, with no TCP listener. Only the runner among Concord's application services receives that socket. The command image is digest-pinned and installed before execution is enabled.
 
-The reference deployment requires cgroup v2 delegation for rootless CPU, memory, and PID controls and a rootless-compatible storage backend with enforceable per-container 1 GiB quotas. Runner startup probes these capabilities by launching a disposable test container and checking the applied limits. `/health` and `/capabilities` report execution unavailable, and workers do not dispatch commands, when any required control is absent. Acceptance runs only on a host configured with those prerequisites and proves each control rather than trusting configuration text.
+An administrator provisions a dedicated XFS filesystem mounted with project-quota enforcement and a fixed pool of workspace directories. Each directory has its own project ID, inherited project membership, and a hard limit of 1,073,741,824 bytes of allocated filesystem blocks. The limit covers the checkout, Git data, tool caches, temporary files, and all command-created files together. It is not a guarantee of 1 GiB of usable file contents. Quota configuration and pool metadata are administrator-owned; neither the runner nor the execution UID can change them. The reference deployment does not enable quotas on the developer's existing home filesystem or format an existing device automatically.
+
+The runner leases one pool directory per execution using a durable operation-to-slot record and an exclusive lock. Retries recover that same lease. Pool exhaustion leaves the execution queued; it never falls back to an unbounded directory. A slot is not reused until its container is gone, artifacts have been collected or their failure recorded, and cleanup has verified the directory is empty. Cleanup failure quarantines the slot. Administrator provisioning is separate from normal execution; the runner receives no sudo rules, mount capabilities, or quota-management helper.
+
+The runner and daemon must see the same absolute paths for the workspace pool and sanitized source staging. Compose mounts only those dedicated paths into the runner, not a developer home directory or the daemon's data directory. Bind-mount sources resolve in the daemon's host filesystem namespace. Execution containers receive only the selected slot and selected read-only inputs, never the pool or staging parent. Provisioning verifies subordinate UID/GID ownership and SELinux labels for these paths without disabling SELinux. Mirrors, credentials, and runner state stay outside sanitized staging.
+
+Runner startup verifies the rootless daemon identity, systemd cgroup driver, delegated controllers, workspace pool configuration, and availability of the pinned image. A disposable probe must demonstrate actual resource and disk enforcement before command execution becomes available. `/health` remains usable for existing repository operations; `/capabilities` reports execution unavailable with a sanitized reason when a prerequisite is missing. Workers do not dispatch commands while execution is unavailable. No fallback to the rootful daemon, tmpfs, or container-layer quota is allowed.
 
 For each operation, the runner:
 
 1. Materializes exact context and application revisions in runner-private directories using existing repository locks and credentials.
-2. Makes base checkouts read-only and verifies their commit IDs.
-3. Creates a labeled rootless execution container with no network, non-root UID/GID, read-only root filesystem, dropped capabilities, `no-new-privileges`, one CPU, 512 MiB memory, and 128 PIDs.
-4. Mounts context and application bases read-only. It does not mount mirrors, runner cache, credentials, signing material, object-store configuration, or Docker sockets.
-5. Creates a writable workspace in the execution container's quota-limited rootless storage layer and clones the local read-only application base into it at the exact commit. Context remains separately readable and immutable. The daemon enforces a 1 GiB layer quota independently from the 512 MiB process-memory cgroup.
-6. Runs a small supervisor with an explicit environment containing only fixed `PATH`, `HOME`, locale, `CI`, and command identifiers.
+2. Publishes credential-free base checkouts in sanitized staging, makes them read-only, and verifies their commit IDs. Leases a verified quota-limited workspace slot for this operation.
+3. Creates a labeled rootless execution container with no network, non-root UID/GID, read-only root filesystem, dropped capabilities, `no-new-privileges`, one CPU, 512 MiB memory with swap disabled, and 128 PIDs.
+4. Mounts context and application bases read-only and the leased directory at `/workspace` read-write. It does not mount mirrors, runner cache, credentials, signing material, object-store configuration, or Docker sockets.
+5. Clones the local read-only application base into the leased workspace at the exact commit. Context remains separately readable and immutable. The host filesystem enforces the workspace quota independently from the process-memory cgroup and Docker storage driver.
+6. Runs a small supervisor with an explicit environment containing only fixed `PATH`, `HOME`, `TMPDIR`, locale, `CI`, command identifiers, and the Git settings specified by policy. Home, temporary files, and tool caches resolve inside the quota-limited workspace. No writable root layer or unbounded temporary mount is provided.
 7. Enforces a five-minute command deadline and 10 MiB per stdout/stderr stream. Crossing an output limit terminates the process group and records an explicit terminal reason; output already captured remains complete up to the enforced maximum.
 8. Computes at most 10,000 porcelain changed-file records and a binary-safe diff capped at 20 MiB against the pinned application base. Crossing either bound yields `failed` with reason `changed_file_limit` or `diff_limit`, rather than returning a partial successful receipt.
-9. Uploads stdout, stderr, and diff to MinIO with checksums, returns the strict result, removes the execution container and temporary checkouts, and reports cleanup status.
+9. Uploads stdout, stderr, and diff to MinIO with checksums, removes the execution container and temporary checkouts, cleans and releases the leased workspace slot, then returns the strict result with cleanup status. Failed slot cleanup leaves the lease quarantined.
 
 The supervisor remains available for result collection after the command exits so a restarted runner can find the operation by labels and recover its result before cleanup. On cancellation it terminates the complete process group, finalizes partial output and file metadata, and waits for collection. A runner retry reconciles labeled running or completed containers before creating anything new.
 
-The 1 GiB storage-layer quota is the writable disk limit. A command cannot write into read-only mounts or the read-only root filesystem. Disk and memory limits are independent and report distinct stable terminal reasons when the runtime identifies them.
+The 1 GiB project quota on the separately mounted workspace is the writable disk limit. A command cannot write into read-only mounts or the read-only root filesystem. Disk and memory limits are independent and report distinct stable terminal reasons when the runtime identifies them. Docker daemon storage, source staging, and retained runner output are outside this quota and require separate deployment capacity monitoring and cleanup; they are not writable mounts inside command containers.
+
+### Provisioning gate
+
+Read-only inspection on 2026-09-05 found cgroup v2 with CPU, memory, and PID delegation and a working systemd user manager on the development host. Rootless Docker launch tooling and a rootless daemon service were absent. No separate XFS workspace mount or verified project quota was available. The existing rootful daemon uses overlay2 on Btrfs; this is not evidence of workspace quota enforcement. No host configuration was changed during inspection.
+
+Before runtime acceptance, an administrator must install compatible rootless launch tools, provision the dedicated service identity and persistent daemon, and provide the separate quota-backed workspace pool. Storage selection remains an operator decision: no spare block device was observed, and allocating or formatting storage requires explicit approval. Unit tests may use injected runtime dependencies in the meantime, but cannot satisfy the isolation acceptance criteria.
+
+The deployment follows Docker's [rootless resource-limit requirements](https://docs.docker.com/engine/security/rootless/tips/#limiting-resources), [read-only filesystem semantics](https://docs.docker.com/reference/cli/docker/container/run/#read-only), and [daemon-side bind-mount resolution](https://docs.docker.com/engine/storage/bind-mounts/#considerations-and-constraints). Docker's [container storage options](https://docs.docker.com/reference/cli/docker/container/run/#storage-opt) do not enforce quotas on separate workspace mounts. A [tmpfs](https://docs.docker.com/engine/storage/tmpfs/) shares memory accounting and does not meet the independent disk requirement.
 
 ## Output and audit behavior
 
@@ -237,7 +251,7 @@ Worker tests use a runner fake to prove policy precedes invocation, denied and w
 
 Runner unit tests cover canonical signatures, timestamp and nonce rejection, operation replay, changed-body conflict, strict contracts, bounded collection, sanitized errors, and cleanup reconciliation.
 
-Real rootless-container tests prove no public or Compose network, DNS, metadata endpoint, Docker socket, platform credential, host workspace, runner cache, or cross-workspace file is accessible. They also prove exact pins, read-only bases, writable workspace changes, CPU, memory, PID, storage-layer quota, wall-time and output limits, process-tree cancellation, result recovery, and cleanup after success, nonzero exit, timeout, cancellation, setup failure, and collection failure.
+Real rootless-container tests prove no public or Compose network, DNS, metadata endpoint, Docker socket, platform credential, developer workspace, runner cache, or cross-workspace file is accessible. They also prove exact pins, read-only bases, writable workspace changes, CPU, memory, PID, project quota, wall-time and output limits, process-tree cancellation, result recovery, and cleanup after success, nonzero exit, timeout, cancellation, setup failure, and collection failure. Disk tests write and synchronize more than 512 MiB with bounded process memory, verify aggregate quota exhaustion across multiple files, and verify that a container cannot escape or change its project quota. Pool tests prove exclusive leases, restart recovery, no reuse before cleanup, quarantine on cleanup failure, and no unbounded fallback. Missing runtime prerequisites fail the isolation gate rather than silently skipping it.
 
 Playwright covers the deterministic request, waiting state, second-user approval, execution result, changed files, output and audit receipt, reload and SSE replay, denial, cancellation, stale review rejection, hidden controls, cross-workspace URLs, and desktop and narrow layouts.
 

@@ -31,6 +31,20 @@ Open `http://localhost:4180` after the stack becomes healthy. Set `WEB_PORT` and
 
 The API listens on port `4100`, the runner on loopback port `4102`, MinIO on `9000`, and the MinIO console on `9001`.
 
+## Runner host setup
+
+Isolated command execution will use a dedicated systemd-managed rootless Docker daemon on a Linux host, separate from the Docker daemon running Compose. The workspace filesystem will enforce disk quotas independently of container memory limits.
+
+Start the administrator-guided setup with:
+
+```sh
+bash scripts/setup-runner-host.sh
+```
+
+The wizard walks through compatible rootless packages, a dedicated service account, systemd delegation, and an administrator-selected XFS mount with project quotas. It does not install packages, format storage, change accounts, or restart services itself. It shows the manual steps and asks before running the read-only diagnostic with sudo. See [runner host operations](docs/runner-host.md) for scope and deployment requirements.
+
+This tooling currently checks prerequisites only. Workspace-pool provisioning, actual enforcement tests, and executor integration are not implemented yet. Passing the diagnostic does not enable command execution. The existing stack still starts with `docker compose up --build` without this setup.
+
 ## State ownership
 
 - PostgreSQL owns users, sessions, workspaces, memberships, audit events, durable jobs, and ordered session events.
