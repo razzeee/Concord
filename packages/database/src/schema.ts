@@ -112,7 +112,7 @@ export const forgejoConnections = pgTable("forgejo_connections", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  uniqueIndex("forgejo_connection_workspace_unique").on(table.workspaceId),
+  uniqueIndex("forgejo_connection_workspace_managed_unique").on(table.workspaceId, table.managed),
   check("forgejo_connection_account_id_positive", sql`${table.accountId} > 0`),
   check("forgejo_connection_generation_positive", sql`${table.generation} > 0`),
 ]);

@@ -22,6 +22,7 @@ export type AppOptions = {
   databaseUrl: string;
   webOrigin: string;
   publicApiUrl?: string;
+  provisioningEnabled?: boolean;
   cookieSecure: boolean;
   repositoryEncryptionKey: string;
   repositorySnapshotReader?: RepositorySnapshotReader;
@@ -126,7 +127,7 @@ export async function createApp(options: AppOptions) {
       sourceTimestamp: connection.sourceTimestamp?.toISOString() ?? null,
       synchronizedAt: connection.synchronizedAt?.toISOString() ?? null,
       errorCode: connection.errorCode,
-      provider: (connection.pendingForgejoConnectionId ?? connection.forgejoConnectionId) ? {
+      provider: (connection.pendingUrl ? connection.pendingForgejoConnectionId : connection.forgejoConnectionId) ? {
         type: "forgejo",
         connectionId: connection.pendingForgejoConnectionId ?? connection.forgejoConnectionId,
         externalRepositoryId: connection.pendingExternalRepositoryId ?? connection.externalRepositoryId,
@@ -160,14 +161,14 @@ export async function createApp(options: AppOptions) {
   async function recordForgejoFailure(userId: string, workspaceId: string, requestId: string, error: unknown): Promise<never> {
     const failure = providerHttpError(error);
     await db.transaction(async (tx) => {
-      await tx.update(forgejoConnections).set({ status: "unavailable", errorCode: failure.code, updatedAt: new Date() }).where(eq(forgejoConnections.workspaceId, workspaceId));
+      await tx.update(forgejoConnections).set({ status: "unavailable", errorCode: failure.code, updatedAt: new Date() }).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false)));
       await recordAudit(tx, { workspaceId, actorId: userId, action: "forgejo.provider_failed", targetType: "forgejo_connection", targetId: workspaceId, requestId, outcome: "failed", metadata: { errorCode: failure.code } });
     });
     throw failure.error;
   }
 
   async function listForgejoRepositories(userId: string, workspaceId: string, requestId: string) {
-    const [connection] = await db.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId)).limit(1);
+    const [connection] = await db.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false))).limit(1);
     if (!connection || connection.managed) throw new HttpError(404, "forgejo_connection_not_found", "Forgejo connection was not found");
     const token = decryptRepositoryCredential(connection.apiTokenEncrypted, options.repositoryEncryptionKey).token;
     try {
@@ -700,6 +701,7 @@ export async function createApp(options: AppOptions) {
       await recordAudit(tx, { workspaceId: created.id, actorId: user.id, action: "workspace.created", targetType: "workspace", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { capabilities: input.capabilities } });
       await tx.insert(sessionEvents).values({ workspaceId: created.id, type: "workspace.created", payload: { name: created.name, actorId: user.id } });
       await tx.insert(jobOutbox).values({ id: operationId, queue: "workspace-created", payload: { workspaceId: created.id, operationId, requestedByUserId: user.id, action: "workspace.setup" } });
+      if (options.provisioningEnabled) await tx.insert(workspaceProvisioning).values({ workspaceId: created.id, operationId, requestedByUserId: user.id });
       return created;
     });
     return reply.code(201).send({ ...workspace, role: "owner", actions: getWorkspaceActions("owner", workspace.capabilities as Capability[]), createdAt: workspace.createdAt.toISOString() });
@@ -873,9 +875,9 @@ export async function createApp(options: AppOptions) {
     const connection = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:forgejo`}))`);
       await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [existing] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId)).limit(1);
+      const [existing] = await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false))).limit(1).for("update");
       const now = new Date();
-      const providerChanged = Boolean(existing && (existing.managed || existing.baseUrl !== input.baseUrl || existing.accountId !== account.id));
+      const providerChanged = Boolean(existing && (existing.baseUrl !== input.baseUrl || existing.accountId !== account.id));
       const repositoryCredentialEncrypted = encryptRepositoryCredential({ username: account.username, token: input.token }, options.repositoryEncryptionKey);
       const values = {
         workspaceId,
@@ -897,9 +899,10 @@ export async function createApp(options: AppOptions) {
       if (!saved) throw new Error("Forgejo connection was not saved");
       if (providerChanged) {
         await tx.update(forgejoWebhookDeliveries).set({ status: "ignored", processedAt: now, updatedAt: now }).where(and(eq(forgejoWebhookDeliveries.connectionId, saved.id), eq(forgejoWebhookDeliveries.status, "pending")));
-        const linkedProvider = or(eq(repositoryConnections.forgejoConnectionId, saved.id), eq(repositoryConnections.pendingForgejoConnectionId, saved.id));
+        const linkedProvider = eq(repositoryConnections.forgejoConnectionId, saved.id);
         await tx.update(repositoryConnections).set({ status: "stale", updatedAt: now }).where(and(linkedProvider, isNotNull(repositoryConnections.currentRevision), isNull(repositoryConnections.deletedAt)));
         await tx.update(repositoryConnections).set({ forgejoConnectionId: null, externalRepositoryId: null, fullName: null, defaultBranch: null, credentialEncrypted: null, pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, generation: sql`${repositoryConnections.generation} + 1`, updatedAt: now }).where(and(linkedProvider, isNull(repositoryConnections.deletedAt)));
+        await tx.update(repositoryConnections).set({ pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, status: sql`case when ${repositoryConnections.currentRevision} is not null then 'current'::repository_status else 'never_synchronized'::repository_status end`, generation: sql`${repositoryConnections.generation} + 1`, updatedAt: now }).where(and(eq(repositoryConnections.pendingForgejoConnectionId, saved.id), isNull(repositoryConnections.deletedAt)));
       } else if (existing) {
         await tx.update(repositoryConnections).set({ credentialEncrypted: repositoryCredentialEncrypted, updatedAt: now }).where(and(eq(repositoryConnections.forgejoConnectionId, saved.id), isNotNull(repositoryConnections.url), isNull(repositoryConnections.deletedAt)));
         await tx.update(repositoryConnections).set({ pendingCredentialEncrypted: repositoryCredentialEncrypted, updatedAt: now }).where(and(eq(repositoryConnections.pendingForgejoConnectionId, saved.id), isNotNull(repositoryConnections.pendingUrl), isNull(repositoryConnections.deletedAt)));
@@ -915,7 +918,7 @@ export async function createApp(options: AppOptions) {
     if (!user) return;
     const { workspaceId } = request.params as { workspaceId: string };
     await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-    const [connection] = await db.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId)).limit(1);
+    const [connection] = await db.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false))).limit(1);
     if (!connection || connection.managed) throw new HttpError(404, "forgejo_connection_not_found", "Forgejo connection was not found");
     return publicForgejoConnection(connection);
   });
@@ -955,11 +958,11 @@ export async function createApp(options: AppOptions) {
     const saved = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${input.kind}`}))`);
       await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [currentForgejo] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, workspaceId)).limit(1);
+      const [currentForgejo] = await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, workspaceId), eq(forgejoConnections.managed, false))).limit(1).for("update");
       if (!currentForgejo || currentForgejo.id !== providerState.connection.id || currentForgejo.generation !== providerState.connection.generation) {
         throw new HttpError(409, "forgejo_connection_changed", "The Forgejo connection changed while selecting the repository");
       }
-      const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, input.kind))).limit(1);
+      const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, input.kind))).limit(1).for("update");
       const generation = (existing?.generation ?? 0) + 1;
       const samePendingSource = existing?.pendingUrl === repository.cloneUrl && existing.pendingRef === repository.defaultBranch && existing.pendingForgejoConnectionId === currentForgejo.id && existing.pendingExternalRepositoryId === repository.id && existing.pendingFullName === repository.fullName;
       const sameCurrentSource = !existing?.pendingUrl && existing?.url === repository.cloneUrl && existing.ref === repository.defaultBranch && existing.forgejoConnectionId === currentForgejo.id && existing.externalRepositoryId === repository.id && existing.fullName === repository.fullName;
@@ -976,7 +979,7 @@ export async function createApp(options: AppOptions) {
         credentialEncrypted: existing?.credentialEncrypted ?? null,
         pendingUrl: repository.cloneUrl,
         pendingRef: repository.defaultBranch,
-        pendingCredentialEncrypted: encryptRepositoryCredential({ username: currentForgejo.accountUsername, token: providerState.token }, options.repositoryEncryptionKey),
+        pendingCredentialEncrypted: encryptRepositoryCredential({ username: currentForgejo.accountUsername, token: decryptRepositoryCredential(currentForgejo.apiTokenEncrypted, options.repositoryEncryptionKey).token }, options.repositoryEncryptionKey),
         pendingForgejoConnectionId: currentForgejo.id,
         pendingExternalRepositoryId: repository.id,
         pendingFullName: repository.fullName,
@@ -1491,9 +1494,9 @@ export async function createApp(options: AppOptions) {
     const connection = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`);
       await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind))).limit(1);
+      const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind))).limit(1).for("update");
       const reusableCredential = existing?.pendingUrl === input.url ? existing.pendingCredentialEncrypted
-        : existing?.url === input.url ? existing.credentialEncrypted
+        : !existing?.managed && existing?.url === input.url ? existing.credentialEncrypted
         : null;
       const pendingCredentialEncrypted = input.credential ? encryptRepositoryCredential(input.credential, options.repositoryEncryptionKey)
         : input.clearCredential ? null
@@ -1505,12 +1508,12 @@ export async function createApp(options: AppOptions) {
       const pendingSourceGeneration = directSourceSelected && selectedUrl === input.url && selectedRef === input.ref ? existing.pendingSourceGeneration ?? existing.sourceGeneration : (existing?.sourceGeneration ?? 0) + 1;
       const values = {
         workspaceId,
-        forgejoConnectionId: null,
-        externalRepositoryId: null,
-        fullName: null,
-        defaultBranch: null,
+        forgejoConnectionId: existing?.forgejoConnectionId ?? null,
+        externalRepositoryId: existing?.externalRepositoryId ?? null,
+        fullName: existing?.fullName ?? null,
+        defaultBranch: existing?.defaultBranch ?? null,
         kind,
-        managed: false,
+        managed: existing?.managed ?? false,
         url: existing?.url ?? null,
         ref: existing?.ref ?? null,
         credentialEncrypted: existing?.credentialEncrypted ?? null,
@@ -1564,7 +1567,7 @@ export async function createApp(options: AppOptions) {
     const connection = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:repository:${kind}`}))`);
       await authorizeWorkspace(tx, user.id, workspaceId, "repositories.manage");
-      const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).limit(1);
+      const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
       if (!current) throw new HttpError(404, "repository_not_found", "Repository connection was not found");
       const operationId = crypto.randomUUID();
       const status = current.currentRevision ? "stale" as const : "never_synchronized" as const;

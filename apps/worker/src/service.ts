@@ -2,6 +2,8 @@ import Fastify from "fastify";
 import { PgBoss } from "pg-boss";
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import * as databaseSchema from "@concord/database/schema";
 import { recordAudit } from "@concord/audit";
 import { createDeterministicFakeAnalysisAdapter, type AgentAnalysisAdapter, type AgentSessionEvent, type AgentSessionInput, type PinnedSourceSnapshot, type SnapshotEvidence } from "@concord/agents";
 import { loadWorkspaceAccess } from "@concord/auth";
@@ -12,7 +14,7 @@ import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError,
 import { deriveApplicationIndex, deriveContextIndex } from "@concord/index";
 import { decideContextPublication, decideSystemAction, decideWorkspaceAction } from "@concord/policy";
 
-type Database = ReturnType<typeof createDatabase>["db"];
+type Database = NodePgDatabase<typeof databaseSchema>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type JobSender = {
   send(name: string, data: object, options: { singletonKey: string }): Promise<string | null>;
@@ -379,9 +381,27 @@ async function decideWorkspaceJob(tx: Transaction, data: WorkspaceJob) {
   return decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
 }
 
-export async function processWorkspaceCreated(db: Database, input: WorkspaceJob, jobId: string, provisioning?: WorkspaceProvisioningOptions) {
+export async function processWorkspaceCreated(db: ReturnType<typeof createDatabase>["db"], input: WorkspaceJob, jobId: string, provisioning?: WorkspaceProvisioningOptions) {
   const data = workspaceJobSchema.parse(input);
-  if (provisioning) return processWorkspaceProvisioning(db, data, jobId, provisioning);
+  const [eligible] = await db.select({ workspaceId: workspaceProvisioning.workspaceId }).from(workspaceProvisioning).where(eq(workspaceProvisioning.workspaceId, data.workspaceId)).limit(1);
+  if (eligible) {
+    // A session lock spans remote effects without keeping a transaction open.
+    const lock = await db.$client.connect();
+    const key = `${data.workspaceId}:provisioning-effects`;
+    let acquired = false;
+    try {
+      const { rows } = await lock.query<{ acquired: boolean }>("select pg_try_advisory_lock(hashtextextended($1, 0)) as acquired", [key]);
+      acquired = rows[0]?.acquired ?? false;
+      if (!acquired) throw new Error("workspace_provisioning_busy");
+      return await processWorkspaceProvisioning(drizzle(lock, { schema: databaseSchema }), data, jobId, provisioning);
+    } finally {
+      try {
+        if (acquired) await lock.query("select pg_advisory_unlock(hashtextextended($1, 0))", [key]);
+      } finally {
+        lock.release(true);
+      }
+    }
+  }
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
     const decision = await decideWorkspaceJob(tx, data);
@@ -406,20 +426,21 @@ export async function processWorkspaceCreated(db: Database, input: WorkspaceJob,
   });
 }
 
-async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jobId: string, options: WorkspaceProvisioningOptions) {
+async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jobId: string, options?: WorkspaceProvisioningOptions) {
   const operationKey = `workspace-created:${data.operationId}`;
   const attempt = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
     const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
     if (completed) return null;
+    const [current] = await tx.select().from(workspaceProvisioning).where(eq(workspaceProvisioning.workspaceId, data.workspaceId)).limit(1).for("update");
+    if (!current || current.operationId !== data.operationId) throw new Error("Workspace provisioning operation changed");
     const decision = await decideWorkspaceJob(tx, data);
     if (decision.outcome !== "allow") {
-      await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "workspace.setup_denied", operationKey, payload: { jobId, operationId: data.operationId, reason: decision.reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "workspace", targetId: data.workspaceId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason: decision.reason } });
+      await tx.update(workspaceProvisioning).set({ status: "failed", step: "authorization_denied", errorCode: "workspace_setup_denied", retryAt: null, updatedAt: new Date() }).where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
+      const [denied] = await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "workspace.setup_denied", operationKey: `${operationKey}:denied:${jobId}`, payload: { jobId, operationId: data.operationId, reason: decision.reason, retryable: true } }).onConflictDoNothing({ target: sessionEvents.operationKey }).returning({ id: sessionEvents.id });
+      if (denied) await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "workspace", targetId: data.workspaceId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason: decision.reason } });
       return null;
     }
-    const [current] = await tx.select().from(workspaceProvisioning).where(eq(workspaceProvisioning.workspaceId, data.workspaceId)).limit(1).for("update");
-    if (current && current.operationId !== data.operationId) throw new Error("Workspace provisioning operation changed");
     const nextAttempt = (current?.attempts ?? 0) + 1;
     await tx.insert(workspaceProvisioning).values({ workspaceId: data.workspaceId, operationId: data.operationId, requestedByUserId: data.requestedByUserId, attempts: nextAttempt })
       .onConflictDoUpdate({ target: workspaceProvisioning.workspaceId, set: { status: "provisioning", attempts: nextAttempt, errorCode: null, retryAt: null, updatedAt: new Date() } });
@@ -429,11 +450,12 @@ async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jo
   if (attempt === null) return;
 
   try {
+    if (!options) throw new ForgejoError("forgejo_unavailable");
     const provider = options.providerFactory(options.baseUrl, options.token);
     const account = await provider.testConnection();
     const connection = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
-      const [existing] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.workspaceId, data.workspaceId)).limit(1).for("update");
+      const [existing] = await tx.select().from(forgejoConnections).where(and(eq(forgejoConnections.workspaceId, data.workspaceId), eq(forgejoConnections.managed, true))).limit(1).for("update");
       if (existing && (!existing.managed || existing.baseUrl !== options.baseUrl || existing.accountId !== account.id)) {
         throw new ForgejoError("forgejo_unavailable");
       }
@@ -459,17 +481,22 @@ async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jo
 
     for (const kind of ["context", "primary_application"] as const) {
       const [existing] = await db.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, data.workspaceId), eq(repositoryConnections.kind, kind), isNull(repositoryConnections.deletedAt))).limit(1);
-      if (existing?.managed && existing.status === "current" && existing.currentRevision && existing.fullName) {
+      if (existing?.managed && existing.currentRevision && existing.fullName) {
         await provider.ensureRepositoryWebhook({
           fullName: existing.fullName,
           callbackUrl: `${options.publicApiUrl.replace(/\/+$/, "")}/api/webhooks/forgejo/${connection.webhookId}`,
           secret: webhookSecret,
         });
-        await db.update(repositoryConnections).set({
-          forgejoConnectionId: connection.id,
-          credentialEncrypted: encryptRepositoryCredential({ username: connection.accountUsername, token: options.token }, options.encryptionKey),
-          updatedAt: new Date(),
-        }).where(and(eq(repositoryConnections.id, existing.id), eq(repositoryConnections.managed, true)));
+        await db.transaction(async (tx) => {
+          const [current] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, existing.id)).limit(1).for("update");
+          if (!current?.managed || current.deletedAt || current.sourceGeneration !== existing.sourceGeneration || current.url !== existing.url || current.ref !== existing.ref || current.fullName !== existing.fullName || current.externalRepositoryId !== existing.externalRepositoryId || current.forgejoConnectionId !== connection.id) {
+            throw new ForgejoError("forgejo_unavailable");
+          }
+          await tx.update(repositoryConnections).set({
+            credentialEncrypted: encryptRepositoryCredential({ username: connection.accountUsername, token: options.token }, options.encryptionKey),
+            updatedAt: new Date(),
+          }).where(eq(repositoryConnections.id, current.id));
+        });
         continue;
       }
       if (existing && !existing.managed) throw new ForgejoError("forgejo_unavailable");
@@ -495,19 +522,25 @@ async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jo
   } catch (error) {
     const errorCode = error instanceof ForgejoError ? error.code : "forgejo_unavailable";
     const retryAt = error instanceof ForgejoError ? error.retryAt ?? null : null;
-    await db.transaction(async (tx) => {
+    const completed = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`);
+      const [ready] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
+      if (ready) return true;
       await tx.update(workspaceProvisioning).set({ status: "failed", errorCode, retryAt, updatedAt: new Date() }).where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
       await tx.update(forgejoConnections).set({ status: "unavailable", errorCode, updatedAt: new Date() }).where(and(eq(forgejoConnections.workspaceId, data.workspaceId), eq(forgejoConnections.managed, true)));
       await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "workspace.provisioning_failed", operationKey: `${operationKey}:failure:${attempt}`, payload: { operationId: data.operationId, attempt, errorCode, ...(retryAt ? { retryAt: retryAt.toISOString() } : {}) } }).onConflictDoNothing({ target: sessionEvents.operationKey });
       await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "workspace.provisioning_failed", targetType: "workspace", targetId: data.workspaceId, requestId: jobId, outcome: "failed", metadata: { operationId: data.operationId, attempt, errorCode } });
+      return false;
     });
-    if (attempt <= workspaceProvisioningRetryLimit) throw error;
+    if (!completed && attempt <= workspaceProvisioningRetryLimit) throw new ForgejoError(errorCode, retryAt ?? undefined);
   }
 }
 
 async function saveProvisionedRepository(db: Database, data: WorkspaceJob, forgejoConnectionId: string, repository: ForgejoWorkspaceRepository, kind: "context" | "primary_application", options: WorkspaceProvisioningOptions, jobId: string) {
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${data.workspaceId}:repository:${kind}`}))`);
+    const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, `workspace-created:${data.operationId}:${kind}`)).limit(1);
+    if (completed) return;
     const [existing] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.workspaceId, data.workspaceId), eq(repositoryConnections.kind, kind))).limit(1).for("update");
     if (existing && !existing.managed) throw new ForgejoError("forgejo_unavailable");
     const now = new Date();
@@ -556,7 +589,7 @@ export async function processRepositorySynchronization(db: Database, input: Repo
     if (completed) return null;
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
     const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
-    const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1);
+    const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
     if (decision.outcome === "allow" && current?.generation === data.generation) return current;
     const reason = decision.outcome === "allow" ? "superseded" : decision.reason;
     await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "repository.synchronization_denied", operationKey, payload: { connectionId: data.connectionId, operationId: data.operationId, reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
@@ -592,7 +625,7 @@ export async function processRepositorySynchronization(db: Database, input: Repo
     if (completed) return;
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
     const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
-    const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1);
+    const [current] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, data.connectionId), eq(repositoryConnections.workspaceId, data.workspaceId), isNull(repositoryConnections.deletedAt))).limit(1).for("update");
     if (decision.outcome !== "allow" || current?.generation !== data.generation) {
       const reason = decision.outcome === "allow" ? "superseded" : decision.reason;
       await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "repository.synchronization_denied", operationKey, payload: { connectionId: data.connectionId, operationId: data.operationId, reason } });
@@ -607,12 +640,12 @@ export async function processRepositorySynchronization(db: Database, input: Repo
       const sourceTimestamp = new Date(resolved.sourceTimestamp);
       const sourceGeneration = current.pendingSourceGeneration ?? current.sourceGeneration;
       await tx.insert(repositoryRevisions).values({ connectionId: current.id, operationId: data.operationId, revision: resolved.revision, url: synchronizedUrl, ref: synchronizedRef, sourceGeneration, sourceTimestamp, synchronizedAt }).onConflictDoNothing({ target: repositoryRevisions.operationId });
-      await tx.update(repositoryConnections).set({ url: synchronizedUrl, ref: synchronizedRef, credentialEncrypted: current.pendingUrl ? current.pendingCredentialEncrypted : current.credentialEncrypted, forgejoConnectionId: current.pendingUrl ? current.pendingForgejoConnectionId : current.forgejoConnectionId, externalRepositoryId: current.pendingUrl ? current.pendingExternalRepositoryId : current.externalRepositoryId, fullName: current.pendingUrl ? current.pendingFullName : current.fullName, defaultBranch: current.pendingUrl ? current.pendingDefaultBranch : current.defaultBranch, sourceGeneration, pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, status: "current", currentRevision: resolved.revision, sourceTimestamp, synchronizedAt, errorCode: null, updatedAt: synchronizedAt }).where(eq(repositoryConnections.id, current.id));
+      await tx.update(repositoryConnections).set({ managed: current.pendingUrl ? false : current.managed, url: synchronizedUrl, ref: synchronizedRef, credentialEncrypted: current.pendingUrl ? current.pendingCredentialEncrypted : current.credentialEncrypted, forgejoConnectionId: current.pendingUrl ? current.pendingForgejoConnectionId : current.forgejoConnectionId, externalRepositoryId: current.pendingUrl ? current.pendingExternalRepositoryId : current.externalRepositoryId, fullName: current.pendingUrl ? current.pendingFullName : current.fullName, defaultBranch: current.pendingUrl ? current.pendingDefaultBranch : current.defaultBranch, sourceGeneration, pendingUrl: null, pendingRef: null, pendingCredentialEncrypted: null, pendingForgejoConnectionId: null, pendingExternalRepositoryId: null, pendingFullName: null, pendingDefaultBranch: null, pendingSourceGeneration: null, status: "current", currentRevision: resolved.revision, sourceTimestamp, synchronizedAt, errorCode: null, updatedAt: synchronizedAt }).where(eq(repositoryConnections.id, current.id));
       await enqueueRepositoryReindex(tx, current, resolved.revision);
       await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "repository.synchronized", operationKey, payload: { connectionId: current.id, kind: current.kind, operationId: data.operationId, revision: resolved.revision, sourceTimestamp: resolved.sourceTimestamp } });
       await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: current.synchronizedAt ? "repository.synchronized" : "repository.registered", targetType: "repository", targetId: current.id, requestId: jobId, outcome: "succeeded", metadata: { operationId: data.operationId, kind: current.kind, revision: resolved.revision } });
     } else {
-      const candidateChanged = candidate && (current.pendingUrl ?? current.url) === candidate.url && (current.pendingRef ?? current.ref) === candidate.ref && (current.pendingCredentialEncrypted ?? current.credentialEncrypted) !== candidate.credentialEncrypted;
+      const candidateChanged = candidate && (current.pendingUrl ?? current.url) === candidate.url && (current.pendingRef ?? current.ref) === candidate.ref && (current.pendingUrl ? current.pendingCredentialEncrypted : current.credentialEncrypted) !== candidate.credentialEncrypted;
       if (candidateChanged) throw new Error("repository_credentials_changed");
       const rejectedUpdate = Boolean(current.pendingUrl && current.url);
       await tx.update(repositoryConnections).set({ pendingUrl: rejectedUpdate ? null : current.pendingUrl, pendingRef: rejectedUpdate ? null : current.pendingRef, pendingCredentialEncrypted: rejectedUpdate ? null : current.pendingCredentialEncrypted, pendingForgejoConnectionId: rejectedUpdate ? null : current.pendingForgejoConnectionId, pendingExternalRepositoryId: rejectedUpdate ? null : current.pendingExternalRepositoryId, pendingFullName: rejectedUpdate ? null : current.pendingFullName, pendingDefaultBranch: rejectedUpdate ? null : current.pendingDefaultBranch, pendingSourceGeneration: rejectedUpdate ? null : current.pendingSourceGeneration, status: rejectedUpdate ? "current" : "unavailable", errorCode: "repository_unavailable", updatedAt: synchronizedAt }).where(eq(repositoryConnections.id, current.id));

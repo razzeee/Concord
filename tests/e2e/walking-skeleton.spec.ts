@@ -116,6 +116,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
 
   await page.getByRole("link", { name: "Sources" }).click();
+  await expect(page.getByText("Automatically provisioned repositories are platform-owned.", { exact: false })).toBeVisible();
   const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
   const applicationSource = page.locator(".repository-card").filter({ hasText: "Primary application" });
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible();
@@ -356,6 +357,12 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
   await page.getByRole("link", { name: "Sources" }).click();
   await expect(page.getByText("Direct publication", { exact: true })).toBeVisible();
   await expect(page.getByLabel("How drafts are published").locator('option[value="forgejo_review"]')).toBeDisabled();
+  const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
+  const applicationSource = page.locator(".repository-card").filter({ hasText: "Primary application" });
+  await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(applicationSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 20_000 });
+  const managedContextRevision = await contextSource.getByText(/^[0-9a-f]{40,64}$/).textContent();
+  const managedApplicationRevision = await applicationSource.getByText(/^[0-9a-f]{40,64}$/).textContent();
 
   await page.getByLabel("Forgejo base URL").fill(forgejoInternalUrl!);
   await page.getByLabel("Access token", { exact: true }).fill(token!);
@@ -364,13 +371,17 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
   await page.getByRole("button", { name: "Save connection" }).click();
   await expect(page.getByText("Configured", { exact: true })).toBeVisible();
   await expect(page.getByLabel("New access token")).toHaveValue("");
+  await expect(applicationSource.getByText(/^[0-9a-f]{40,64}$/)).toHaveText(managedApplicationRevision!);
+  await expect(page.getByLabel("How drafts are published").locator('option[value="forgejo_review"]')).toBeDisabled();
 
   await page.getByRole("button", { name: "Load accessible repositories" }).click();
   await expect(page.getByText(/accessible repositories loaded/)).toBeVisible();
-  const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
   await contextSource.getByLabel("Forgejo repository").selectOption({ label: `${repository} · main` });
   await contextSource.getByRole("button", { name: "Connect Forgejo repository" }).click();
+  await expect(contextSource.getByText(/^[0-9a-f]{40,64}$/)).not.toHaveText(managedContextRevision!, { timeout: 20_000 });
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(applicationSource.getByText("Current", { exact: true })).toBeVisible();
+  await expect(applicationSource.getByText(/^[0-9a-f]{40,64}$/)).toHaveText(managedApplicationRevision!);
   const revision = contextSource.getByText(/^[0-9a-f]{40,64}$/);
   const firstRevision = await revision.textContent();
   expect(firstRevision).toBeTruthy();

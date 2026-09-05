@@ -31,6 +31,22 @@ Open `http://localhost:4180` after the stack becomes healthy. Set `WEB_PORT` and
 
 The API listens on port `4100`, the runner on loopback port `4102`, MinIO on `9000`, and the MinIO console on `9001`.
 
+## Automatic workspace sources
+
+Create a dedicated account in the bundled Forgejo and give its token permission to create private repositories, write repository contents, and administer repository webhooks. Set `PROVISIONING_FORGEJO_URL` and `PROVISIONING_FORGEJO_TOKEN` for the worker. Compose also passes the URL, but not the token, to the API. For a non-Compose deployment, set the same URL in the API environment. Set `PUBLIC_API_URL` to an address Forgejo can reach and allow that host in Forgejo's webhook settings.
+
+The API records provisioning eligibility in the workspace-creation transaction when `PROVISIONING_FORGEJO_URL` is set. Restart both API and worker after changing this configuration. Workspaces created before enablement, including queued setup jobs, are not provisioned later. Already eligible workspaces fail visibly rather than silently skip provisioning if worker configuration disappears.
+
+Setup activity reports progress and sanitized failures. After restoring Forgejo or replacing a revoked token and restarting the worker, a signed-in administrator can send `POST /api/system/workspaces/:workspaceId/provisioning/retry` to retry a failed operation. The operation resumes its deterministic repositories rather than creating new ones.
+
+Setup being ready means repositories and authenticated webhooks are provisioned, not that every selected ref is currently healthy. Credential refresh preserves source status, errors, and pinned revisions. Use Synchronize on the Sources page to verify the ref with the refreshed credential; a deleted branch remains stale until its source is repaired and synchronized.
+
+Automatically provisioned repositories remain platform-owned after a source is replaced or removed. Their contents and the service account's access are retained; replacement is not deletion or ownership transfer. Replacement sources never inherit the platform credential. Supply your own credential for a private replacement, even when using the original repository URL.
+
+Each workspace can retain one platform-managed Forgejo connection and configure one owner connection. Saving owner credentials does not overwrite the platform connection or disconnect its sources and authenticated webhooks. Selecting an owner repository stages a replacement; only successful synchronization switches the active source. The sibling source remains connected to its original provider.
+
+Provisioning serializes external effects per workspace using a PostgreSQL session advisory lock, without a transaction spanning Forgejo requests. Competing setup jobs retry before making external requests. Authorization-denied provisioning records a failed state and exposes administrator retry; the worker rechecks the retrying administrator's current authority.
+
 ## Runner host setup
 
 Isolated command execution will use a dedicated systemd-managed rootless Docker daemon on a Linux host, separate from the Docker daemon running Compose. The workspace filesystem will enforce disk quotas independently of container memory limits.

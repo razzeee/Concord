@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { createHmac } from "node:crypto";
 import { asc, eq, sql } from "drizzle-orm";
 import { bootstrapAdministrator } from "@concord/auth";
@@ -48,6 +48,7 @@ integration("walking-skeleton API", () => {
   let forgejoRepositories: ForgejoRepository[] = [];
   let forgejoFailure: Error | undefined;
   let forgejoWebhookFailure: Error | undefined;
+  let duringForgejoWebhook: (() => Promise<void>) | undefined;
   let forgejoWebhookCalls: { fullName: string; callbackUrl: string; secret: string }[] = [];
   let app: Awaited<ReturnType<typeof createApp>>;
 
@@ -74,6 +75,7 @@ integration("walking-skeleton API", () => {
         ensureRepositoryWebhook: async (input) => {
           if (forgejoWebhookFailure) throw forgejoWebhookFailure;
           forgejoWebhookCalls.push(input);
+          await duringForgejoWebhook?.();
           return { id: 77 };
         },
         ensurePullRequest: async () => { throw new Error("not used by API tests"); },
@@ -88,6 +90,7 @@ integration("walking-skeleton API", () => {
     forgejoRepositories = [];
     forgejoFailure = undefined;
     forgejoWebhookFailure = undefined;
+    duringForgejoWebhook = undefined;
     forgejoWebhookCalls = [];
     await database.db.execute(sql`truncate table analysis_session_findings, analysis_session_events, analysis_session_attempts, analysis_session_sources, analysis_sessions, indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, workspace_provisioning, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`);
   });
@@ -223,12 +226,28 @@ integration("walking-skeleton API", () => {
     }
   });
 
-  test("only administrators redrive a failed workspace provisioning operation", async () => {
+  test("workspace creation records provisioning eligibility before the worker runs", async () => {
+    const cookie = await signIn();
+    const enabledApp = await createApp({ databaseUrl: databaseUrl!, webOrigin: origin, cookieSecure: false, repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"), forgejoProviderFactory: () => { throw new Error("creation must not contact Forgejo"); }, provisioningEnabled: true, logger: false });
+    try {
+      const disabled = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Before", slug: "before", capabilities: ["core"] } });
+      const enabled = await enabledApp.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "After", slug: "after", capabilities: ["core"] } });
+      expect(disabled.statusCode).toBe(201);
+      expect(enabled.statusCode).toBe(201);
+      const jobs = await database.db.select().from(jobOutbox);
+      const job = jobs.find(({ payload }) => payload.workspaceId === enabled.json().id)!;
+      expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ workspaceId: enabled.json().id, operationId: job.id, status: "provisioning", attempts: 0 }]);
+    } finally {
+      await enabledApp.close();
+    }
+  });
+
+  test.each(["forgejo_credential_revoked", "workspace_setup_denied"])("only administrators redrive failed provisioning: %s", async (errorCode) => {
     const cookie = await signIn();
     const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Retry", slug: "retry", capabilities: ["core"] } });
     const workspaceId = created.json<{ id: string }>().id;
     const [initialJob] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "workspace-created"));
-    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId: initialJob!.id, requestedByUserId: initialJob!.payload.requestedByUserId as string, status: "failed", attempts: 3, errorCode: "forgejo_credential_revoked" });
+    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId: initialJob!.id, requestedByUserId: initialJob!.payload.requestedByUserId as string, status: "failed", attempts: 3, errorCode });
 
     const retried = await app.inject({ method: "POST", url: `/api/system/workspaces/${workspaceId}/provisioning/retry`, headers: { cookie, origin } });
 
@@ -789,6 +808,100 @@ integration("walking-skeleton API", () => {
     expect(repositories.statusCode).toBe(404);
     expect(connection.body + repositories.body).not.toContain(secret);
     expect(forgejoWebhookCalls).toHaveLength(0);
+  });
+
+  test.each(["same_url", "different_url"])("direct replacement never inherits a managed credential and preserves the active source until sync: %s", async (scenario) => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Managed", slug: "managed", capabilities: ["core"] } })).json<{ id: string }>().id;
+    const [provider] = await database.db.insert(forgejoConnections).values({ workspaceId, baseUrl: "https://forge.example.test", apiTokenEncrypted: "encrypted", webhookSecretEncrypted: "encrypted", accountId: 42, accountUsername: "platform", managed: true }).returning();
+    const url = "https://forge.example.test/platform/context.git";
+    const credentialEncrypted = encryptRepositoryCredential({ token: "platform-secret" }, Buffer.alloc(32, 7).toString("base64"));
+    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", managed: true, forgejoConnectionId: provider!.id, externalRepositoryId: 101, fullName: "platform/context", defaultBranch: "main", url, ref: "main", credentialEncrypted, status: "current", currentRevision: "a".repeat(40) });
+
+    const response = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/context`, headers: { cookie, origin }, payload: { url: scenario === "different_url" ? "https://git.example.test/team/context.git" : url, ref: "main" } });
+
+    expect(response.statusCode).toBe(202);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ managed: true, forgejoConnectionId: provider!.id, fullName: "platform/context", externalRepositoryId: 101, defaultBranch: "main", credentialEncrypted, pendingCredentialEncrypted: null }]);
+    expect(response.json()).toMatchObject({ provider: null });
+    expect(response.body).not.toContain("platform-secret");
+  });
+
+  test("an owner connection preserves both managed sources and their authenticated callback", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Managed", slug: "managed", capabilities: ["core"] } })).json().id;
+    const key = Buffer.alloc(32, 7).toString("base64");
+    const [managed] = await database.db.insert(forgejoConnections).values({ workspaceId, baseUrl: "https://platform.example.test", apiTokenEncrypted: encryptRepositoryCredential({ token: "platform-secret" }, key), webhookSecretEncrypted: encryptRepositoryCredential({ token: "platform-webhook" }, key), accountId: 7, accountUsername: "platform", managed: true }).returning();
+    const sources = await database.db.insert(repositoryConnections).values(["context", "primary_application"].map((kind, index) => ({ workspaceId, kind: kind as "context" | "primary_application", managed: true, forgejoConnectionId: managed!.id, externalRepositoryId: 100 + index, fullName: `platform/${kind}`, defaultBranch: "main", url: `https://platform.example.test/platform/${kind}.git`, ref: "main", credentialEncrypted: encryptRepositoryCredential({ token: "platform-secret" }, key), status: "current" as const, currentRevision: "a".repeat(40) }))).returning();
+
+    const saved = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://owner.example.test", token: "owner-secret" } });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json().id).not.toBe(managed!.id);
+    expect(await database.db.select().from(repositoryConnections)).toEqual(sources);
+    expect(await database.db.select().from(forgejoConnections).where(eq(forgejoConnections.id, managed!.id))).toEqual([managed]);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie } })).json().id).toBe(saved.json().id);
+
+    forgejoRepositories = [{ id: 500, fullName: "owner/replacement", cloneUrl: "https://owner.example.test/owner/replacement.git", defaultBranch: "main", permissions: { push: true, admin: true } }];
+    const selected = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie, origin }, payload: { kind: "context", externalRepositoryId: 500 } });
+    expect(selected.statusCode).toBe(202);
+    const [candidate] = await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, sources[0]!.id));
+    expect(candidate).toMatchObject({ managed: true, forgejoConnectionId: managed!.id, credentialEncrypted: sources[0]!.credentialEncrypted, pendingForgejoConnectionId: saved.json().id });
+    expect(decryptRepositoryCredential(candidate!.pendingCredentialEncrypted!, key).token).toBe("owner-secret");
+    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, sources[1]!.id))).toEqual([sources[1]]);
+    const payload = JSON.stringify({ zen: "still connected" });
+    const callback = await app.inject({ method: "POST", url: `/api/webhooks/forgejo/${managed!.webhookId}`, headers: { "content-type": "application/json", "x-forgejo-delivery": "managed-ping", "x-forgejo-event": "ping", "x-forgejo-signature": createHmac("sha256", "platform-webhook").update(payload).digest("hex") }, payload });
+    expect(callback.statusCode).toBe(202);
+    const changedOwner = await app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/forgejo`, headers: { cookie, origin }, payload: { baseUrl: "https://other-owner.example.test", token: "other-owner-secret" } });
+    expect(changedOwner.statusCode).toBe(200);
+    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, sources[0]!.id))).toMatchObject([{ managed: true, forgejoConnectionId: managed!.id, fullName: sources[0]!.fullName, credentialEncrypted: sources[0]!.credentialEncrypted, pendingUrl: null, status: "current" }]);
+    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, sources[1]!.id))).toEqual([sources[1]]);
+    forgejoFailure = new ForgejoError("forgejo_credential_revoked");
+    await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/forgejo/repositories`, headers: { cookie } });
+    expect(await database.db.select().from(forgejoConnections).where(eq(forgejoConnections.id, managed!.id))).toEqual([managed]);
+  });
+
+  test("repository PUT observes a synchronization committing while the request is in flight", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Race", slug: "race", capabilities: ["core"] } })).json().id;
+    const [source] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", managed: true, url: "https://platform.example/context.git", ref: "main", credentialEncrypted: "old-platform-credential", status: "stale", currentRevision: "a".repeat(40), pendingUrl: "https://owner.example/first.git", pendingRef: "main", generation: 2 }).returning();
+    const synchronizing = await database.pool.connect();
+    let request: Promise<{ statusCode: number }> | undefined;
+    try {
+      await synchronizing.query("begin");
+      await synchronizing.query("update repository_connections set managed = false, url = 'https://owner.example/first.git', credential_encrypted = null, pending_url = null, pending_ref = null, current_revision = $1, status = 'current' where id = $2", ["b".repeat(40), source!.id]);
+      request = app.inject({ method: "PUT", url: `/api/workspaces/${workspaceId}/repositories/context`, headers: { cookie, origin }, payload: { url: "https://owner.example/next.git", ref: "main" } });
+      // Wait for the request's read or write to reach the locked source row.
+      await vi.waitFor(async () => {
+        const waiting = await database.pool.query("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%repository_connections%'");
+        expect(waiting.rowCount).toBeGreaterThan(0);
+      });
+      await synchronizing.query("commit");
+      expect((await request).statusCode).toBe(202);
+      expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ managed: false, url: "https://owner.example/first.git", credentialEncrypted: null, currentRevision: "b".repeat(40), pendingUrl: "https://owner.example/next.git", generation: 3 }]);
+    } finally {
+      await synchronizing.query("rollback");
+      synchronizing.release();
+      await request;
+    }
+  });
+
+  test("owner selection uses the credential rotated during webhook registration", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Rotation", slug: "rotation", capabilities: ["core"] } })).json().id;
+    const url = `/api/workspaces/${workspaceId}/forgejo`;
+    await app.inject({ method: "PUT", url, headers: { cookie, origin }, payload: { baseUrl: "https://owner.example.test", token: "old-owner-token" } });
+    forgejoRepositories = [{ id: 500, fullName: "owner/context", cloneUrl: "https://owner.example.test/owner/context.git", defaultBranch: "main", permissions: { push: true, admin: true } }];
+    duringForgejoWebhook = async () => {
+      const rotated = await app.inject({ method: "PUT", url, headers: { cookie, origin }, payload: { baseUrl: "https://owner.example.test", token: "rotated-owner-token" } });
+      expect(rotated.statusCode).toBe(200);
+      expect(rotated.json().generation).toBe(1);
+    };
+
+    const selected = await app.inject({ method: "POST", url: `${url}/repositories`, headers: { cookie, origin }, payload: { kind: "context", externalRepositoryId: 500 } });
+
+    expect(selected.statusCode).toBe(202);
+    const [candidate] = await database.db.select().from(repositoryConnections);
+    expect(decryptRepositoryCredential(candidate!.pendingCredentialEncrypted!, Buffer.alloc(32, 7).toString("base64"))).toEqual({ username: "acceptance", token: "rotated-owner-token" });
+    expect(selected.body).not.toContain("owner-token");
   });
 
   test("testing replacement credentials does not damage the saved Forgejo status", async () => {

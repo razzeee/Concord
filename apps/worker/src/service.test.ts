@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { and, eq, sql } from "drizzle-orm";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, auditEvents, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
-import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ApplicationRepositorySnapshotReader, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
+import { createForgejoProvider, decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ApplicationRepositorySnapshotReader, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
 import { createDeterministicFakeAnalysisAdapter, type AgentSessionEvent } from "@concord/agents";
 import { dispatchOutbox, processAnalysisSession, processApplicationIndex, processContextDraftPublication, processContextIndex, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker, type AnalysisSessionAdapter } from "./service.js";
 
@@ -515,9 +515,60 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(auditEvents).where(eq(auditEvents.workspaceId, workspaceId))).toMatchObject([{ action: "workspace.ready", outcome: "succeeded" }]);
   });
 
+  test("enabling provisioning does not provision a workspace queued before enablement", async () => {
+    const providerFactory = vi.fn(() => { throw new Error("old workspaces must not contact Forgejo"); });
+    await processWorkspaceCreated(database.db, { workspaceId, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "workspace.setup" }, "old-workspace", { baseUrl: "https://forge.example.test", token: "secret", publicApiUrl: "https://api.example.test", encryptionKey, providerFactory });
+    expect(providerFactory).not.toHaveBeenCalled();
+    expect(await database.db.select().from(workspaceProvisioning)).toHaveLength(0);
+    expect(await database.db.select().from(repositoryConnections)).toHaveLength(0);
+    expect(await database.db.select().from(sessionEvents)).toMatchObject([{ type: "workspace.ready" }]);
+  });
+
+  test("eligible setup without worker configuration fails durably instead of reporting ready", async () => {
+    const operationId = crypto.randomUUID();
+    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId, requestedByUserId: userId });
+    const data = { workspaceId, operationId, requestedByUserId: userId, action: "workspace.setup" as const };
+    await expect(processWorkspaceCreated(database.db, data, "missing-config")).rejects.toMatchObject({ code: "forgejo_unavailable" });
+    expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "failed", attempts: 1, errorCode: "forgejo_unavailable" }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.type, "workspace.ready"))).toHaveLength(0);
+  });
+
+  test("provisioning excludes provider secrets from job failures as well as durable activity", async () => {
+    const operationId = crypto.randomUUID();
+    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId, requestedByUserId: userId });
+    const token = "sensitive-service-token";
+    const result = processWorkspaceCreated(database.db, { workspaceId, operationId, requestedByUserId: userId, action: "workspace.setup" }, "unsafe-provider-error", { baseUrl: "https://forge.example.test", token, publicApiUrl: "https://api.example.test", encryptionKey, providerFactory: () => { throw new Error(`provider rejected ${token}`); } });
+    await expect(result).rejects.toMatchObject({ message: "forgejo_unavailable", code: "forgejo_unavailable" });
+    expect(JSON.stringify({ events: await database.db.select().from(sessionEvents), audits: await database.db.select().from(auditEvents), provisioning: await database.db.select().from(workspaceProvisioning) })).not.toContain(token);
+  });
+
+  test("authorization-denied setup stays retryable for an authorized administrator", async () => {
+    const operationId = crypto.randomUUID();
+    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId, requestedByUserId: userId });
+    await database.db.update(workspaceMemberships).set({ role: "viewer" }).where(eq(workspaceMemberships.workspaceId, workspaceId));
+    const data = { workspaceId, operationId, requestedByUserId: userId, action: "workspace.setup" as const };
+    await processWorkspaceCreated(database.db, data, "denied");
+    expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "failed", step: "authorization_denied", errorCode: "workspace_setup_denied" }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.type, "workspace.setup_denied"))).toMatchObject([{ payload: { retryable: true } }]);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `workspace-created:${operationId}`))).toHaveLength(0);
+    await processWorkspaceCreated(database.db, { ...data, systemOperation: true }, "unauthorized-admin-retry");
+    expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "failed" }]);
+    expect(await database.db.select().from(repositoryConnections)).toHaveLength(0);
+    const [administrator] = await database.db.insert(users).values({ email: "admin@example.test", name: "Administrator", passwordHash: "unused", isAdministrator: true }).returning();
+    const provider: ForgejoProvider = {
+      testConnection: async () => ({ id: 42, username: "platform" }), listRepositories: async () => [],
+      ensureWorkspaceRepository: async ({ name }) => ({ id: name.endsWith("-context") ? 101 : 102, fullName: `platform/${name}`, cloneUrl: `https://forge.example.test/platform/${name}.git`, defaultBranch: "main", permissions: { push: true, admin: true }, revision: "a".repeat(40), sourceTimestamp: "2026-09-04T10:15:00.000Z" }),
+      ensureRepositoryWebhook: async () => ({ id: 201 }), ensurePullRequest: async () => { throw new Error("not used"); },
+    };
+    await processWorkspaceCreated(database.db, { ...data, requestedByUserId: administrator!.id, systemOperation: true }, "admin-retry", { baseUrl: "https://forge.example.test", token: "service-token", publicApiUrl: "https://api.example.test", encryptionKey, providerFactory: () => provider });
+    expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "ready" }]);
+    expect(await database.db.select().from(repositoryConnections)).toHaveLength(2);
+  });
+
   test("workspace setup provisions two managed sources with exact revisions and no exposed service credential", async () => {
     const token = "platform-service-secret";
     const operationId = crypto.randomUUID();
+    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId, requestedByUserId: userId });
     const ensureWorkspaceRepository = vi.fn<ForgejoProvider["ensureWorkspaceRepository"]>(async ({ name }) => ({
       id: name.endsWith("-context") ? 101 : 102,
       fullName: `concord/${name}`,
@@ -570,9 +621,11 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `workspace-created:${operationId}`))).toMatchObject([{ type: "workspace.ready" }]);
   });
 
-  test("workspace provisioning resumes after a partial external failure without duplicating its completed source", async () => {
+  test.each(["current", "unavailable", "stale", "branch_deleted", "pending", "pending_during_webhook", "replaced_during_webhook"])("provisioning retry rotates the completed managed source credential in state %s", async (state) => {
     const operationId = crypto.randomUUID();
+    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId, requestedByUserId: userId });
     let applicationAttempts = 0;
+    let onContextWebhook: (() => Promise<void>) | undefined;
     const ensureWorkspaceRepository = vi.fn<ForgejoProvider["ensureWorkspaceRepository"]>(async ({ name }) => {
       if (name.endsWith("-application") && applicationAttempts++ === 0) throw new ForgejoError("forgejo_unavailable");
       return {
@@ -589,7 +642,10 @@ integration("workspace worker durability", () => {
       testConnection: async () => ({ id: 42, username: "concord" }),
       listRepositories: async () => [],
       ensureWorkspaceRepository,
-      ensureRepositoryWebhook: async () => ({ id: 201 }),
+      ensureRepositoryWebhook: async ({ fullName }) => {
+        if (fullName.endsWith("-context")) await onContextWebhook?.();
+        return { id: 201 };
+      },
       ensurePullRequest: async () => { throw new Error("not used"); },
     };
     const data = { workspaceId, operationId, requestedByUserId: userId, action: "workspace.setup" as const };
@@ -599,15 +655,52 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "failed", step: "context_repository_ready", attempts: 1, errorCode: "forgejo_unavailable" }]);
     expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ kind: "context", status: "current" }]);
 
-    await processWorkspaceCreated(database.db, data, "retry-job", { ...options, token: "replacement-service-token" });
+    const [context] = await database.db.select().from(repositoryConnections);
+    const pendingCredential = encryptRepositoryCredential({ token: "owner-replacement-token" }, encryptionKey);
+    if (state !== "current") {
+      await processRepositorySynchronization(database.db, { workspaceId, connectionId: context!.id, generation: context!.generation, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" }, "revoked-context-sync", async () => { throw new Error("revoked credential"); }, encryptionKey);
+      expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "unavailable", errorCode: "repository_unavailable" }]);
+      if (state === "stale") await database.db.update(repositoryConnections).set({ status: "stale" }).where(eq(repositoryConnections.id, context!.id));
+      if (state === "branch_deleted") {
+        const deliveryId = crypto.randomUUID();
+        await database.db.insert(forgejoWebhookDeliveries).values({ connectionId: context!.forgejoConnectionId!, deliveryId, event: "push", checksum: "f".repeat(64), rawBody: JSON.stringify({ ref: "refs/heads/main", before: context!.currentRevision, after: "0".repeat(40), deleted: true, repository: { id: context!.externalRepositoryId, updated_at: "2026-09-05T10:00:00.000Z" }, head_commit: null }) });
+        const resolver = vi.fn<RepositoryResolver>();
+        await processForgejoWebhookDelivery(database.db, { connectionId: context!.forgejoConnectionId!, deliveryId }, "context-branch-deleted", resolver, encryptionKey);
+        expect(resolver).not.toHaveBeenCalled();
+        expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ status: "stale", errorCode: "repository_branch_deleted" }]);
+      }
+      if (state === "pending") await database.db.update(repositoryConnections).set({ status: "stale", pendingUrl: "https://owner.example/context.git", pendingRef: "main", pendingCredentialEncrypted: pendingCredential, pendingSourceGeneration: 2, generation: 2 }).where(eq(repositoryConnections.id, context!.id));
+    }
+    if (state === "pending_during_webhook") onContextWebhook = async () => {
+      await database.db.update(repositoryConnections).set({ status: "stale", pendingUrl: "https://owner.example/context.git", pendingRef: "main", pendingCredentialEncrypted: pendingCredential, pendingSourceGeneration: 2, generation: 2 }).where(eq(repositoryConnections.id, context!.id));
+    };
+    if (state === "replaced_during_webhook") onContextWebhook = async () => {
+      await database.db.update(repositoryConnections).set({ managed: false, url: "https://owner.example/context.git", forgejoConnectionId: null, externalRepositoryId: null, fullName: null, defaultBranch: null, credentialEncrypted: pendingCredential, sourceGeneration: 2, generation: 2 }).where(eq(repositoryConnections.id, context!.id));
+    };
+    const [administrator] = await database.db.insert(users).values({ email: "retry-admin@example.test", name: "Administrator", passwordHash: "unused", isAdministrator: true }).returning();
+    const retry = processWorkspaceCreated(database.db, { ...data, requestedByUserId: administrator!.id, systemOperation: true }, "retry-job", { ...options, token: "replacement-service-token" });
+    if (state === "replaced_during_webhook") {
+      await expect(retry).rejects.toMatchObject({ code: "forgejo_unavailable" });
+      expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ managed: false, credentialEncrypted: pendingCredential, sourceGeneration: 2 }]);
+      expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "failed" }]);
+      return;
+    }
+    await retry;
 
-    expect(ensureWorkspaceRepository.mock.calls.filter(([input]) => input.name.endsWith("-context"))).toHaveLength(1);
-    expect(ensureWorkspaceRepository.mock.calls.filter(([input]) => input.name.endsWith("-application"))).toHaveLength(2);
     expect(await database.db.select().from(repositoryConnections)).toHaveLength(2);
     expect(await database.db.select().from(repositoryRevisions)).toHaveLength(2);
     expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "ready", attempts: 2 }]);
     const sources = await database.db.select().from(repositoryConnections);
     expect(sources.map((source) => decryptRepositoryCredential(source.credentialEncrypted!, encryptionKey).token)).toEqual(["replacement-service-token", "replacement-service-token"]);
+    expect(sources.find((source) => source.id === context!.id)).toMatchObject({ currentRevision: context!.currentRevision, sourceTimestamp: context!.sourceTimestamp, synchronizedAt: context!.synchronizedAt, status: state === "current" ? "current" : state === "unavailable" ? "unavailable" : "stale", errorCode: state === "current" ? null : state === "branch_deleted" ? "repository_branch_deleted" : "repository_unavailable", ...(state.startsWith("pending") ? { pendingUrl: "https://owner.example/context.git", pendingCredentialEncrypted: pendingCredential, pendingSourceGeneration: 2, generation: 2 } : { pendingUrl: null }) });
+    expect(ensureWorkspaceRepository.mock.calls.filter(([input]) => input.name.endsWith("-context"))).toHaveLength(1);
+    expect(ensureWorkspaceRepository.mock.calls.filter(([input]) => input.name.endsWith("-application"))).toHaveLength(2);
+    if (state === "unavailable") {
+      const resolver = vi.fn<RepositoryResolver>(async () => ({ revision: context!.currentRevision!, sourceTimestamp: "2026-09-04T10:15:00.000Z" }));
+      await processRepositorySynchronization(database.db, { workspaceId, connectionId: context!.id, generation: context!.generation, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" }, "manual-sync-after-rotation", resolver, encryptionKey);
+      expect(resolver).toHaveBeenCalledWith({ url: context!.url, ref: context!.ref, credential: { username: "concord", token: "replacement-service-token" } });
+      expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, context!.id))).toMatchObject([{ status: "current", errorCode: null, currentRevision: context!.currentRevision }]);
+    }
   });
 
   test.each([
@@ -618,6 +711,7 @@ integration("workspace worker durability", () => {
     "application_webhook",
   ])("workspace provisioning recovers after the %s external effect fails", async (failedEffect) => {
     const operationId = crypto.randomUUID();
+    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId, requestedByUserId: userId });
     let failurePending = true;
     const failOnce = (effect: string) => {
       if (failurePending && effect === failedEffect) {
@@ -664,11 +758,69 @@ integration("workspace worker durability", () => {
     };
     const options = { baseUrl: "https://forge.example.test", token: "service-token", publicApiUrl: "https://api.example.test", encryptionKey, providerFactory: () => provider };
 
-    await Promise.all([workspaceId, otherWorkspace!.id].map((id) => processWorkspaceCreated(database.db, { workspaceId: id, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "workspace.setup" }, `job-${id}`, options)));
+    await Promise.all([workspaceId, otherWorkspace!.id].map(async (id) => {
+      const operationId = crypto.randomUUID();
+      await database.db.insert(workspaceProvisioning).values({ workspaceId: id, operationId, requestedByUserId: userId });
+      await processWorkspaceCreated(database.db, { workspaceId: id, operationId, requestedByUserId: userId, action: "workspace.setup" }, `job-${id}`, options);
+    }));
 
     expect(new Set(names)).toHaveProperty("size", 4);
     expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, workspaceId))).toHaveLength(2);
     expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, otherWorkspace!.id))).toHaveLength(2);
+  });
+
+  test("overlapping setup defers before external effects and creates only one webhook per source", async () => {
+    const operationId = crypto.randomUUID();
+    await database.db.insert(workspaceProvisioning).values({ workspaceId, operationId, requestedByUserId: userId });
+    let release!: () => void;
+    const postGate = new Promise<void>((resolve) => { release = resolve; });
+    let started!: () => void;
+    const postStarted = new Promise<void>((resolve) => { started = resolve; });
+    const hooks = new Map<string, { id: number; type: string; active: boolean; config: { url: string } }[]>();
+    let posts = 0;
+    const remote = createForgejoProvider("https://forge.example.test", "service-token", async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      if (init?.method === "GET") return Response.json(hooks.get(path) ?? []);
+      if (init?.method === "POST") {
+        const id = ++posts;
+        if (id === 1) { started(); await postGate; }
+        const hook = { ...JSON.parse(String(init.body)), id };
+        hooks.set(path, [...(hooks.get(path) ?? []), hook]);
+        return Response.json(hook);
+      }
+      if (init?.method === "PATCH") return Response.json({ id: Number(path.split("/").at(-1)) });
+      throw new Error("unexpected webhook request");
+    });
+    const provider: ForgejoProvider = {
+      testConnection: async () => ({ id: 42, username: "concord" }),
+      listRepositories: async () => [],
+      ensureWorkspaceRepository: async ({ name }) => {
+        return { id: name.endsWith("-context") ? 101 : 102, fullName: `concord/${name}`, cloneUrl: `https://forge.example.test/concord/${name}.git`, defaultBranch: "main", permissions: { push: true, admin: true }, revision: "a".repeat(40), sourceTimestamp: "2026-09-04T10:15:00.000Z" };
+      },
+      ensureRepositoryWebhook: remote.ensureRepositoryWebhook,
+      ensurePullRequest: async () => { throw new Error("not used"); },
+    };
+    const data = { workspaceId, operationId, requestedByUserId: userId, action: "workspace.setup" as const };
+    const options = { baseUrl: "https://forge.example.test", token: "service-token", publicApiUrl: "https://api.example.test", encryptionKey, providerFactory: () => provider };
+
+    const first = processWorkspaceCreated(database.db, data, "first", options);
+    try {
+      await postStarted;
+      await expect(processWorkspaceCreated(database.db, data, "duplicate", options)).rejects.toThrow("workspace_provisioning_busy");
+      expect(posts).toBe(1);
+    } finally {
+      release();
+      await first;
+    }
+    await processWorkspaceCreated(database.db, data, "deferred-retry", options);
+    expect(posts).toBe(2);
+    expect([...hooks.values()].map((items) => items.length)).toEqual([1, 1]);
+
+    expect(await database.db.select().from(repositoryConnections)).toHaveLength(2);
+    expect(await database.db.select().from(repositoryRevisions)).toHaveLength(2);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "repository.provisioned"))).toHaveLength(2);
+    expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.type, "workspace.ready"))).toHaveLength(1);
+    expect(await database.db.select().from(workspaceProvisioning)).toMatchObject([{ status: "ready", step: "ready" }]);
   });
 
   test("a crash after send can redispatch without duplicating the visible result", async () => {
@@ -1050,6 +1202,57 @@ integration("workspace worker durability", () => {
       status: "current",
       errorCode: "repository_unavailable",
     }]);
+  });
+
+  test.each([[true, false], [false, false], [true, true], [false, true]])("managed replacement preserves its sibling, success=%s owner-provider=%s", async (succeeds, ownerReplacement) => {
+    const [provider] = await database.db.insert(forgejoConnections).values({ workspaceId, baseUrl: "https://forge.example.test", apiTokenEncrypted: "encrypted", webhookSecretEncrypted: "encrypted", accountId: 42, accountUsername: "platform", managed: true }).returning();
+    const [owner] = await database.db.insert(forgejoConnections).values({ workspaceId, baseUrl: "https://owner.example.test", apiTokenEncrypted: "owner-encrypted", webhookSecretEncrypted: "owner-webhook-encrypted", accountId: 43, accountUsername: "owner", managed: false }).returning();
+    const credentialEncrypted = encryptRepositoryCredential({ token: "platform-secret" }, encryptionKey);
+    const ownerCredential = encryptRepositoryCredential({ token: "owner-secret" }, encryptionKey);
+    const url = "https://forge.example.test/platform/context.git";
+    const [sibling] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", managed: true, forgejoConnectionId: provider!.id, externalRepositoryId: 102, fullName: "platform/application", defaultBranch: "main", url: "https://forge.example.test/platform/application.git", ref: "main", credentialEncrypted, currentRevision: "c".repeat(40), status: "current" }).returning();
+    const [connection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", managed: true, forgejoConnectionId: provider!.id, externalRepositoryId: 101, fullName: "platform/context", defaultBranch: "main", url, ref: "main", credentialEncrypted, currentRevision: "a".repeat(40), status: "stale", pendingUrl: url, pendingRef: "main", pendingSourceGeneration: 2, generation: 2, ...(ownerReplacement ? { pendingForgejoConnectionId: owner!.id, pendingExternalRepositoryId: 201, pendingFullName: "owner/context", pendingDefaultBranch: "main", pendingCredentialEncrypted: ownerCredential } : {}) }).returning();
+    const resolver = vi.fn(async () => {
+      if (!succeeds) throw new Error("unavailable");
+      return { revision: "b".repeat(40), sourceTimestamp: "2026-09-04T12:00:00.000Z" };
+    });
+
+    await processRepositorySynchronization(database.db, { workspaceId, connectionId: connection!.id, generation: 2, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" }, "replacement", resolver, encryptionKey);
+
+    expect(resolver).toHaveBeenCalledWith({ url, ref: "main", credential: ownerReplacement ? { token: "owner-secret" } : undefined });
+    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, connection!.id))).toMatchObject([{
+      managed: !succeeds, forgejoConnectionId: succeeds ? ownerReplacement ? owner!.id : null : provider!.id,
+      fullName: succeeds ? ownerReplacement ? "owner/context" : null : "platform/context", credentialEncrypted: succeeds ? ownerReplacement ? ownerCredential : null : credentialEncrypted,
+      pendingUrl: null, status: "current", currentRevision: (succeeds ? "b" : "a").repeat(40),
+    }]);
+    expect(await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, sibling!.id))).toEqual([sibling]);
+    expect(await database.db.select().from(forgejoConnections).where(eq(forgejoConnections.id, provider!.id))).toEqual([provider]);
+  });
+
+  test.each([true, false])("synchronization cannot discard a newer candidate committing during completion: %s", async (succeeds) => {
+    const [source] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/active.git", ref: "main", currentRevision: "a".repeat(40), status: "stale", pendingUrl: "https://git.example/first.git", pendingRef: "main", generation: 2 }).returning();
+    const replacing = await database.pool.connect();
+    let synchronization: Promise<void> | undefined;
+    try {
+      await replacing.query("begin");
+      synchronization = processRepositorySynchronization(database.db, { workspaceId, connectionId: source!.id, generation: 2, operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" }, "racing-sync", async () => {
+        await replacing.query("update repository_connections set pending_url = 'https://git.example/newest.git', generation = 3 where id = $1", [source!.id]);
+        if (!succeeds) throw new Error("unavailable");
+        return { revision: "b".repeat(40), sourceTimestamp: "2026-09-04T12:00:00.000Z" };
+      }, encryptionKey);
+      await vi.waitFor(async () => {
+        const waiting = await database.pool.query("select 1 from pg_stat_activity where wait_event_type = 'Lock' and query like '%repository_connections%'");
+        expect(waiting.rowCount).toBeGreaterThan(0);
+      });
+      await replacing.query("commit");
+      await synchronization;
+      expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ url: "https://git.example/active.git", currentRevision: "a".repeat(40), pendingUrl: "https://git.example/newest.git", generation: 3 }]);
+      expect(await database.db.select().from(repositoryRevisions)).toHaveLength(0);
+    } finally {
+      await replacing.query("rollback");
+      replacing.release();
+      await synchronization;
+    }
   });
 
   test("a credential refresh during synchronization preserves the pending replacement for retry", async () => {

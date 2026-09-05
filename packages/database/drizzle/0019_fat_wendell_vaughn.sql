@@ -1,0 +1,2 @@
+DROP INDEX "forgejo_connection_workspace_unique";--> statement-breakpoint
+CREATE UNIQUE INDEX "forgejo_connection_workspace_managed_unique" ON "forgejo_connections" USING btree ("workspace_id","managed");

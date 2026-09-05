@@ -289,7 +289,7 @@ function WorkspacePage() {
     "workspace.ready": { title: "Workspace is ready", description: "Both managed sources and their authenticated webhooks are ready." },
     "workspace.setup_denied": { title: "Workspace setup denied", description: "The requesting user no longer has permission to complete setup." },
   };
-  const latestFailure = events.findLast((event) => event.type === "workspace.provisioning_failed");
+  const latestFailure = events.findLast((event) => event.type === "workspace.provisioning_failed" || (event.type === "workspace.setup_denied" && event.payload.retryable === true));
   const latestRecovery = events.findLast((event) => event.type === "workspace.ready" || event.type === "workspace.provisioning_retry_requested");
   const canRetry = session?.user.isAdministrator && latestFailure && (!latestRecovery || latestFailure.id > latestRecovery.id);
   return <WorkspaceShell workspace={workspace} active="activity"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><p className={`${eyebrow} mb-3`}>Pinned context</p><PageHeading>{workspace?.name ?? "Workspace"}</PageHeading><div className="mt-12 max-w-[840px]">
@@ -491,6 +491,7 @@ function RepositoriesPage() {
   return <WorkspaceShell workspace={workspace} active="repositories"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
     <p className={`${eyebrow} mb-3`}>Pinned Git inputs</p><PageHeading>Sources</PageHeading>
     <p className="mt-6 max-w-[650px] leading-7 text-muted-foreground">Each operation uses the recorded commit, even if its branch moves later.</p>
+    <p className="mt-3 max-w-[650px] text-sm leading-6 text-muted-foreground">Automatically provisioned repositories are platform-owned. Replacing or removing a source leaves the original repository and its contents with the platform, including service-account access. A replacement uses only the credentials you provide, never the platform service credential.</p>
     {error ? <div className="mt-6"><RequestErrorAlert error={error} /></div> : null}
     <ForgejoCard connection={forgejo.data} loadError={!forgejoMissing ? forgejo.error : null} canManage={canManage} loading={forgejo.isPending} test={testForgejo} save={saveForgejo} repositories={accessibleRepositories} onLoadRepositories={async () => { await accessibleRepositories.refetch(); await client.invalidateQueries({ queryKey: forgejoKey }); }} />
     <PublicationPolicyCard workspace={workspace} forgejo={forgejo.data} contextRepository={repositories.data?.find((item) => item.kind === "context")} save={savePublicationMode} />
@@ -499,7 +500,7 @@ function RepositoriesPage() {
       return <article className="repository-card min-w-0" key={kind}><Card className="h-full rounded-sm border-0 border-t-4 border-t-primary bg-card">
         <CardHeader className="border-b pb-5"><p className={eyebrow}>{kind === "context" ? "Authority" : "Implementation"}</p><CardTitle className="font-heading text-3xl">{title}</CardTitle><CardDescription>{description}</CardDescription><CardAction><Badge role="status" className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
         <CardContent>{connection ? <dl className="my-1">{[["Repository", connection.url], ["Provider", connection.provider ? `Forgejo · ${connection.provider.fullName}` : "Generic Git"], ["Reference", connection.ref], ["Pinned revision", connection.revision ?? "Pending first synchronization"], ["Source time", connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"], ["Last checked", connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"], ["Error code", connection.errorCode]].filter(([, value]) => value !== null).map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[115px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`min-w-0 overflow-wrap-anywhere text-xs ${term === "Pinned revision" ? "font-mono text-primary" : term === "Error code" ? "font-mono text-destructive" : ""}`}>{value}</dd></div>)}</dl> : <p className="my-6 min-h-20 text-sm leading-6 text-muted-foreground">Register this source to verify access and record its first immutable revision.</p>}
-          {canManage && forgejo.data && !connection?.provider ? <ForgejoRepositoryForm kind={kind} repositories={accessibleRepositories.data} loading={accessibleRepositories.isFetching} connect={connectForgejo} /> : null}
+          {canManage && forgejo.data && connection?.provider?.connectionId !== forgejo.data.id ? <ForgejoRepositoryForm kind={kind} repositories={accessibleRepositories.data} loading={accessibleRepositories.isFetching} connect={connectForgejo} /> : null}
           {canManage ? <RepositoryForm kind={kind} connection={connection} save={save} separated={Boolean(forgejo.data)} /> : null}
         </CardContent>
         {canManage && connection ? <CardFooter className="gap-3 rounded-none bg-transparent"><Button variant="outline" disabled={synchronize.isPending} onClick={() => synchronize.mutate(kind)}>Synchronize</Button><Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(kind)}>Remove</Button></CardFooter> : null}
@@ -509,7 +510,7 @@ function RepositoriesPage() {
 }
 
 function PublicationPolicyCard({ workspace, forgejo, contextRepository, save }: { workspace: Workspace | undefined; forgejo: ForgejoConnection | undefined; contextRepository: RepositoryConnection | undefined; save: ReturnType<typeof useMutation<Workspace, Error, Workspace["contextPublicationMode"]>> }) {
-  const reviewAvailable = forgejo?.status === "current" && contextRepository?.status === "current" && Boolean(contextRepository.revision) && Boolean(contextRepository.provider);
+  const reviewAvailable = forgejo?.status === "current" && contextRepository?.status === "current" && Boolean(contextRepository.revision) && contextRepository.provider?.connectionId === forgejo.id;
   const currentMode = workspace?.contextPublicationMode ?? "direct";
   const canChange = workspace?.actions.includes("workspace.setup") ?? false;
   return <Card className="mt-5 rounded-sm border-0 border-t-4 border-t-primary bg-card">

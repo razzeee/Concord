@@ -134,6 +134,13 @@
       "when": 1788564363823,
       "tag": "0018_analysis_session_unavailable_source_staleness",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1788639063580,
+      "tag": "0019_fat_wendell_vaughn",
+      "breakpoints": true
     }
   ]
 }
