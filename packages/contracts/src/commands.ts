@@ -99,6 +99,16 @@ export const commandPolicyDecisionSchema = z.discriminatedUnion("ruleId", [
 
 export type CommandPolicyDecision = z.infer<typeof commandPolicyDecisionSchema>;
 
+export const commandReviewRequestSchema = z.object({ note: z.string().max(1000).optional() }).strict();
+
+export const commandReviewExpiryJobSchema = z.object({
+  workspaceId: z.string().uuid(),
+  analysisSessionId: z.string().uuid(),
+  attemptId: z.string().uuid(),
+  commandId: z.string().uuid(),
+  policyDecisionId: z.string().uuid(),
+}).strict();
+
 export function canonicalizeCommandRequest(request: NormalizedCommandRequest): string {
   return JSON.stringify(commandRequestSchema.parse(request));
 }

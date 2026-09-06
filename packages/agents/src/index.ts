@@ -7,6 +7,9 @@ import type {
   AnalysisSessionRelationshipProvenance,
   AnalysisSessionSourceKind,
   Capability,
+  Command,
+  CommandResult,
+  CommandTerminalStatus,
 } from "@concord/contracts";
 
 export type RelationshipProvenance = AnalysisSessionRelationshipProvenance;
@@ -43,6 +46,7 @@ export type EvidenceCoverage = AnalysisSessionEvidenceCoverage;
 export type AgentFinding = AnalysisSessionFinding;
 
 export interface AgentSessionInput {
+  commandOutcome?: { status: CommandTerminalStatus; result: CommandResult | null };
   sessionId: string;
   requestedByUserId: string;
   task: { id: string; instruction: string };
@@ -55,6 +59,7 @@ export interface AgentSessionInput {
 }
 
 export type AgentSessionEvent =
+  | { sequence: number; type: "command"; command: Command }
   | { sequence: number; type: "progress"; state: "queued" | "running" | "completed" | "failed"; message: string }
   | { sequence: number; type: "conversation"; role: "assistant"; message: string }
   | { sequence: number; type: "finding"; finding: AgentFinding }
@@ -154,6 +159,24 @@ export function createDeterministicFakeAnalysisAdapter(options: DeterministicFak
         if (signal.aborted) return;
         yield event;
       }
+    },
+  };
+}
+
+export function createDeterministicCommandAnalysisAdapter(): AgentAnalysisAdapter {
+  const adapter = createDeterministicFakeAnalysisAdapter();
+  return {
+    executionProvenance: adapter.executionProvenance,
+    async *analyze(input, signal) {
+      if (signal.aborted) return;
+      if (!input.commandOutcome) {
+        const content = JSON.stringify({ task: input.task.id, adapter: "deterministic-command-v1" }) + "\n";
+        yield { sequence: 1, type: "command", command: { executable: "node", arguments: ["-e", `require('node:fs').writeFileSync('concord-analysis.txt',${JSON.stringify(content)})`], workingDirectory: "." } };
+        return;
+      }
+      const outcome = input.commandOutcome;
+      yield { sequence: 1, type: "conversation", role: "assistant", message: `Command outcome: ${outcome.status}${outcome.result ? `; exit code ${outcome.result.exitCode ?? "none"}; reason ${outcome.result.reason}; cleanup ${outcome.result.cleanup}` : ""}.` };
+      for await (const event of adapter.analyze(input, signal)) yield { ...event, sequence: event.sequence + 1 };
     },
   };
 }

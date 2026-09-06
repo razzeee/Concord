@@ -3,6 +3,16 @@ import { and, eq, sql } from "drizzle-orm";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, auditEvents, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, migrateDatabase, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { createForgejoProvider, decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, RepositoryPublicationError, type ApplicationRepositorySnapshotReader, type ForgejoProvider, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
 import { createDeterministicFakeAnalysisAdapter, type AgentSessionEvent } from "@concord/agents";
+import { recordCommandRequest, reviewCommand } from "@concord/commands";
+import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
+import { commandLimits, commandRequestSchema } from "@concord/contracts";
+import { commandPolicyDecisions, commandRequests } from "@concord/database";
+import { processCommandContinuation } from "./service.js";
+import { processCommandExecution, processCommandCancellation } from "./commands.js";
+import { prepareCommandExecution, requestCommandCancellation, reconcileStaleCommands, verifyExecutionAuthority } from "@concord/commands/execution";
+import { commandJobSchema } from "@concord/contracts";
+import { commandBodyDigest } from "@concord/commands/protocol";
+import { commandExecutions } from "@concord/database";
 import { dispatchOutbox, processAnalysisSession, processApplicationIndex, processContextDraftPublication, processContextIndex, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker, type AnalysisSessionAdapter } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -24,7 +34,7 @@ integration("workspace worker durability", () => {
   beforeAll(() => migrateDatabase(databaseUrl!));
   beforeEach(async () => {
     try {
-      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'application-reindex', 'forgejo-webhook', 'analysis-session')`);
+      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'application-reindex', 'forgejo-webhook', 'analysis-session', 'command-review-expire', 'analysis-command-resume', 'command-execute', 'command-cancel')`);
     } catch (error) {
       if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
     }
@@ -263,10 +273,13 @@ integration("workspace worker durability", () => {
     const fixture = await createQueuedAnalysis();
     let releaseLater!: () => void;
     const later = new Promise<void>((resolve) => { releaseLater = resolve; });
+    let secondPullRequested!: () => void;
+    const secondPull = new Promise<void>((resolve) => { secondPullRequested = resolve; });
     const consumed: number[] = [];
     const adapter = { executionProvenance: defaultAnalysisProvenance, analyze: vi.fn(async function* () {
       consumed.push(1);
       yield { sequence: 1, type: "conversation", role: "assistant", message: "Keep this" } as const;
+      secondPullRequested();
       await later;
       consumed.push(2);
       yield { sequence: 2, type: "conversation", role: "assistant", message: "Do not persist" } as const;
@@ -276,6 +289,7 @@ integration("workspace worker durability", () => {
 
     const processing = processAnalysisSession(database.db, fixture.job, "cancelled-analysis", adapter);
     await expect.poll(async () => (await database.db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.idempotencyKey, `${fixture.job.operationId}:adapter:1`))).length).toBe(1);
+    await secondPull;
     await database.db.update(analysisSessions).set({ cancellationRequestedAt: new Date(), cancellationRequestedByUserId: userId, cancellationReason: "No longer needed" }).where(eq(analysisSessions.id, fixture.session.id));
     releaseLater();
     await processing;
@@ -354,6 +368,15 @@ integration("workspace worker durability", () => {
     const visible = JSON.stringify({ events: await database.db.select().from(analysisSessionEvents), audits: await database.db.select().from(auditEvents) });
     expect(visible).not.toContain(secret);
     expect(await database.db.select().from(auditEvents)).toMatchObject([{ action: "analysis_session.failed", outcome: "failed", metadata: { errorCode: "analysis_invalid_output" } }]);
+  });
+
+  test.each([null, undefined])("analysis terminates and audits a malformed %s adapter yield", async (value) => {
+    const fixture = await createQueuedAnalysis();
+    const adapter = { executionProvenance: defaultAnalysisProvenance, analyze: async function* () { yield value as never; } };
+    await processAnalysisSession(database.db, fixture.job, "malformed-yield", adapter);
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "failed", errorCode: "analysis_invalid_output" }]);
+    expect(await database.db.select().from(analysisSessionAttempts)).toMatchObject([{ status: "failed", completedAt: expect.any(Date) }]);
+    expect(await database.db.select().from(auditEvents)).toMatchObject([{ action: "analysis_session.failed", metadata: { errorCode: "analysis_invalid_output" } }]);
   });
 
   test("analysis resumes a persisted running attempt without duplicating adapter events", async () => {
@@ -469,6 +492,137 @@ integration("workspace worker durability", () => {
     try {
       await expect.poll(async () => (await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, fixture.session.id)))[0]?.status, { timeout: 15_000 }).toBe("completed");
       expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.id, fixture.job.operationId))).toMatchObject([{ dispatchedAt: expect.any(Date) }]);
+    } finally {
+      await stop();
+    }
+  });
+
+  test("deterministic phase one waits durably and reviewer denial resumes phase two exactly once", async () => {
+    const fixture = await createQueuedAnalysis();
+    const adapter = createDeterministicCommandAnalysisAdapter();
+    await processAnalysisSession(database.db, fixture.job, "command-phase-one", adapter);
+    expect((await database.db.select().from(analysisSessions))[0]!.status).toBe("waiting_for_approval");
+    const [command] = await database.db.select().from(commandRequests);
+    const [reviewer] = await database.db.insert(users).values({ name: "Reviewer", email: "reviewer@example.com", passwordHash: "unused" }).returning();
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: reviewer!.id, role: "reviewer" });
+    await reviewCommand(database.db, { workspaceId, analysisSessionId: fixture.session.id, commandId: command!.id, reviewerUserId: reviewer!.id, outcome: "denied", requestId: "deny" });
+    const [outbox] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"));
+    await processCommandContinuation(database.db, outbox!.payload, "phase-two", adapter);
+    await processCommandContinuation(database.db, outbox!.payload, "phase-two-retry", adapter);
+    expect((await database.db.select().from(analysisSessions))[0]!.status).toBe("completed");
+    expect(await database.db.select().from(analysisSessionFindings)).toHaveLength(1);
+    expect((await database.db.select().from(analysisSessionEvents)).filter((event) => event.payload.type === "conversation" && event.payload.message.includes("review_denied"))).toHaveLength(1);
+  });
+
+  test.each(["completed", "stale", "cancelled", "cancelled-before-sandbox", "stale-before-start", "verification-denied"])("approved execution preserves its receipt and respects the %s terminal winner", async (winner) => {
+    const fixture = await createQueuedAnalysis();
+    const adapter = createDeterministicCommandAnalysisAdapter();
+    await processAnalysisSession(database.db, fixture.job, "phase-one", adapter);
+    const [command] = await database.db.select().from(commandRequests);
+    const [reviewer] = await database.db.insert(users).values({ name: "Reviewer", email: "reviewer@example.com", passwordHash: "unused" }).returning();
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: reviewer!.id, role: "reviewer" });
+    await reviewCommand(database.db, { workspaceId, analysisSessionId: fixture.session.id, commandId: command!.id, reviewerUserId: reviewer!.id, outcome: "approved", requestId: "approve" });
+    const [outbox] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "command-execute"));
+    if (winner === "cancelled-before-sandbox") {
+      const job = commandJobSchema.parse(outbox!.payload);
+      await prepareCommandExecution(database.db, job);
+      await database.db.transaction(async (tx) => {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${fixture.session.id}`}))`);
+        await tx.update(analysisSessions).set({ cancellationRequestedAt: new Date(), cancellationRequestedByUserId: userId }).where(eq(analysisSessions.id, fixture.session.id));
+        await requestCommandCancellation(tx, workspaceId, fixture.session.id);
+      });
+      const cancel = vi.fn(async () => ({ started: false }));
+      await processCommandCancellation(database.db, job, { available: async () => true, execute: async () => { throw new Error("must not execute"); }, cancel });
+      expect(cancel).toHaveBeenCalledTimes(1);
+      expect((await database.db.select().from(commandExecutions))[0]).toMatchObject({ state: "cancelled", result: null, cancellationOperationId: expect.any(String) });
+      expect((await database.db.select().from(analysisSessions))[0]!.status).toBe("cancelled");
+      return;
+    }
+    if (winner === "stale-before-start") {
+      await database.db.update(analysisSessions).set({ staleAt: new Date() }).where(eq(analysisSessions.id, fixture.session.id));
+      await reconcileStaleCommands(database.db);
+      expect((await database.db.select().from(commandRequests))[0]!.status).toBe("stale");
+      expect((await database.db.select().from(commandExecutions))[0]).toMatchObject({ state: "failed", stale: true, result: null });
+      return;
+    }
+    if (winner === "verification-denied") {
+      let loseResponse = true;
+      const execute = vi.fn(async (body: import("@concord/contracts").CommandExecutionRequest) => {
+        expect((await database.db.select().from(commandExecutions))[0]!.state).toBe("running");
+        await database.db.update(workspaceMemberships).set({ role: "viewer" }).where(eq(workspaceMemberships.userId, userId));
+        const signedBodyDigest = commandBodyDigest(JSON.stringify(body));
+        expect(await verifyExecutionAuthority(database.db, body.policyDecisionId, body.executionOperationId, signedBodyDigest)).toBeNull();
+        if (loseResponse) { loseResponse = false; throw new Error("response lost after permanent denial"); }
+        return { version: "command-not-started-v1" as const, executionOperationId: body.executionOperationId, commandDigest: body.commandDigest, signedBodyDigest, reason: "verification_denied" as const };
+      });
+      const runner = { available: async () => execute.mock.calls.length === 0, execute, cancel: async () => ({ started: false }) };
+      await expect(processCommandExecution(database.db, outbox!.payload, runner)).rejects.toThrow("response lost after permanent denial");
+      expect((await database.db.select().from(commandExecutions))[0]!.state).toBe("running");
+      await processCommandExecution(database.db, outbox!.payload, runner);
+      expect((await database.db.select().from(commandExecutions))[0]).toMatchObject({ state: "failed", completedAt: expect.any(Date), result: null });
+      expect((await database.db.select().from(analysisSessions))[0]).toMatchObject({ status: "failed", errorCode: "command_verification_denied", errorRetryable: false });
+      expect((await database.db.select().from(analysisSessionAttempts))[0]!.status).toBe("failed");
+      expect((await database.db.select().from(commandRequests))[0]!.status).toBe("failed");
+      await database.db.update(workspaceMemberships).set({ role: "owner" }).where(eq(workspaceMemberships.userId, userId));
+      await processCommandExecution(database.db, outbox!.payload, runner);
+      expect(execute).toHaveBeenCalledTimes(2);
+      expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "command.verification_denied"))).toHaveLength(1);
+      expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"))).toEqual([]);
+      return;
+    }
+    const runner = { available: async () => true, cancel: async () => ({ started: false }), execute: vi.fn(async (body: import("@concord/contracts").CommandExecutionRequest): Promise<import("@concord/contracts").CommandResult> => {
+      expect((await database.db.select().from(commandExecutions))[0]!.state).toBe("running");
+      if (winner === "stale") await database.db.update(analysisSessions).set({ staleAt: new Date() }).where(eq(analysisSessions.id, fixture.session.id));
+      if (winner === "cancelled") await database.db.update(analysisSessions).set({ cancellationRequestedAt: new Date(), cancellationRequestedByUserId: userId }).where(eq(analysisSessions.id, fixture.session.id));
+      const artifact = (name: string) => ({ bucket: "concord-results", key: `${body.objectPrefix}/${name}`, bytes: 0, mediaType: "application/octet-stream" as const, checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" });
+      return { version: "command-result-v1", executionOperationId: body.executionOperationId, commandDigest: body.commandDigest, verificationDigest: commandBodyDigest(`command-verification-v1\n${body.policyDecisionId}\n${body.executionOperationId}\n${commandBodyDigest(JSON.stringify(body))}`), state: "completed", reason: "process_exited", exitCode: 17, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" };
+    }) };
+    await processCommandExecution(database.db, outbox!.payload, runner);
+    await processCommandExecution(database.db, outbox!.payload, runner);
+    expect(runner.execute).toHaveBeenCalledTimes(1);
+    expect((await database.db.select().from(commandExecutions))[0]).toMatchObject({ stale: winner === "stale", result: { exitCode: 17, cleanup: "completed" } });
+    const resume = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"));
+    if (winner === "completed") {
+      expect(resume).toHaveLength(1);
+      await processCommandContinuation(database.db, resume[0]!.payload, "phase-two", adapter);
+      expect((await database.db.select().from(analysisSessions))[0]!.status).toBe("completed");
+    } else {
+      expect(resume).toEqual([]);
+      expect((await database.db.select().from(analysisSessions))[0]!.status).toBe(winner === "stale" ? "failed" : "cancelled");
+    }
+  });
+
+  test("outbox leaves delayed review expiry pending until its database deadline", async () => {
+    const [outbox] = await database.db.insert(jobOutbox).values({ queue: "command-review-expire", payload: {}, availableAt: new Date(Date.now() + 900_000) }).returning();
+    const sender = { send: vi.fn().mockResolvedValue("job") };
+    await dispatchOutbox(database.db, sender);
+    expect(sender.send).not.toHaveBeenCalled();
+    expect((await database.db.select().from(jobOutbox).where(eq(jobOutbox.id, outbox!.id)))[0]!.dispatchedAt).toBeNull();
+    await database.db.update(jobOutbox).set({ availableAt: new Date("2026-01-01T00:00:00Z") }).where(eq(jobOutbox.id, outbox!.id));
+    await dispatchOutbox(database.db, sender);
+    expect(sender.send).toHaveBeenCalledTimes(1);
+  });
+
+  test("pg-boss expires and resumes a durable review while unavailable execution remains undispatched", async () => {
+    const fixture = await createQueuedAnalysis();
+    await database.db.update(analysisSessions).set({ status: "running" }).where(eq(analysisSessions.id, fixture.session.id));
+    await database.db.update(analysisSessionAttempts).set({ status: "running" }).where(eq(analysisSessionAttempts.id, fixture.attempt.id));
+    const sources = await database.db.select().from(analysisSessionSources).where(eq(analysisSessionSources.analysisSessionId, fixture.session.id));
+    const command = await recordCommandRequest(database.db, commandRequestSchema.parse({ version: "command-request-v1", workspaceId, analysisSessionId: fixture.session.id, attemptId: fixture.attempt.id, commandRequestId: crypto.randomUUID(), generation: 1, command: { executable: "node", arguments: ["-e", "console.log('reviewed')"], workingDirectory: "." }, sources: sources.map((source) => ({ kind: source.kind, availability: source.availability, connectionId: source.connectionId, sourceGeneration: source.sourceGeneration, revision: source.revision, snapshotId: source.contextIndexRunId ?? source.applicationIndexRunId })), network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1" }), "agent-event-1");
+    await database.db.update(commandPolicyDecisions).set({ createdAt: new Date("2026-01-01T00:00:00Z"), expiresAt: new Date("2026-01-01T00:15:00Z") }).where(eq(commandPolicyDecisions.commandId, command.id));
+    await database.db.update(jobOutbox).set({ availableAt: new Date("2026-01-01T00:15:00Z") }).where(eq(jobOutbox.queue, "command-review-expire"));
+    await database.db.insert(jobOutbox).values({ queue: "command-execute", payload: {} });
+    const stop = await startWorker(databaseUrl!, 0);
+    try {
+      await expect.poll(async () => (await database.db.select().from(commandRequests).where(eq(commandRequests.id, command.id)))[0]?.status, { timeout: 15_000 }).toBe("review_expired");
+      await expect.poll(async () => (await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, fixture.session.id)))[0]?.status, { timeout: 15_000 }).toBe("completed");
+      const sender = { send: vi.fn().mockResolvedValue("job") };
+      await dispatchOutbox(database.db, sender);
+      expect(sender.send).not.toHaveBeenCalled();
+      expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"))).toMatchObject([{ dispatchedAt: expect.any(Date) }]);
+      await processAnalysisSession(database.db, fixture.job, "phase-one-redelivery");
+      expect((await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, fixture.session.id)))[0]!.status).toBe("completed");
+      expect(await database.db.select().from(analysisSessionFindings)).toHaveLength(1);
     } finally {
       await stop();
     }

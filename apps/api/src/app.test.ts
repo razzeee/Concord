@@ -3,7 +3,11 @@ import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { asc, eq, sql } from "drizzle-orm";
 import { bootstrapAdministrator } from "@concord/auth";
-import type { DraftArtifactInput } from "@concord/contracts";
+import { commandLimits, commandRequestSchema, type DraftArtifactInput } from "@concord/contracts";
+import { recordCommandRequest } from "@concord/commands";
+import { prepareCommandExecution } from "@concord/commands/execution";
+import { commandBodyDigest } from "@concord/commands/protocol";
+import { commandJobSchema } from "@concord/contracts";
 import {
   auditEvents,
   analysisSessionAttempts,
@@ -57,6 +61,7 @@ integration("walking-skeleton API", () => {
     await migrateDatabase(databaseUrl!);
     app = await createApp({
       databaseUrl: databaseUrl!,
+      runnerVerificationToken: "verification-test-token-123456789012345",
       webOrigin: origin,
       publicApiUrl: "https://api.example.test/base/",
       cookieSecure: false,
@@ -339,6 +344,55 @@ integration("walking-skeleton API", () => {
     expect(response.status).toBe(200);
     expect(chunk).toContain(`id: ${second!.id}`);
     expect(chunk).not.toContain(`id: ${first!.id}\n`);
+  });
+
+  test.each(["approve", "deny", "cancel"])("command %s enforces the session authorization and lifecycle", async (action) => {
+    const cookie = await signIn();
+    const reviewerCookie = await signIn("reviewer@example.com");
+    const outsiderCookie = await signIn("outsider@example.com");
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Commands", slug: "commands", capabilities: ["core"] } })).json<{ id: string }>().id;
+    const [reviewer] = await database.db.select().from(users).where(eq(users.email, "reviewer@example.com"));
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: reviewer!.id, role: "reviewer" });
+    const created = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions`, headers: { cookie, origin }, payload: { origin: { kind: "task", taskId: "issue-14" }, instruction: "Analyze", capabilities: ["core"] } });
+    const sessionId = created.json<{ session: { id: string } }>().session.id;
+    await database.db.update(analysisSessions).set({ status: "running" }).where(eq(analysisSessions.id, sessionId));
+    const [attempt] = await database.db.update(analysisSessionAttempts).set({ status: "running" }).where(eq(analysisSessionAttempts.analysisSessionId, sessionId)).returning();
+    const command = await recordCommandRequest(database.db, commandRequestSchema.parse({ version: "command-request-v1", workspaceId, analysisSessionId: sessionId, attemptId: attempt!.id, commandRequestId: crypto.randomUUID(), generation: 1, command: { executable: "node", arguments: ["-e", "console.log('reviewed')"], workingDirectory: "." }, sources: ["context", "code"].map((kind) => ({ kind, availability: "unavailable", connectionId: null, sourceGeneration: null, snapshotId: null, revision: null })), network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1" }), "agent-event-1");
+    const url = `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${command.id}/${action}`;
+    const detail = await app.inject({ url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`, headers: { cookie: reviewerCookie } });
+    expect(detail.statusCode, detail.body).toBe(200);
+    expect(detail.json()).toMatchObject({ commands: [{ id: command.id, status: "waiting_for_approval", request: { command: { executable: "node" } }, decision: { policy: { outcome: "approval_required" } } }] });
+    expect(detail.body).not.toContain("signedBodyDigest");
+    if (action === "cancel") {
+      const response = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`, headers: { cookie, origin }, payload: {} });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ session: { status: "cancelled" } });
+      const approval = await app.inject({ method: "POST", url: url.replace(/cancel$/, "approve"), headers: { cookie: reviewerCookie, origin }, payload: {} });
+      expect(approval.statusCode).toBe(409);
+      expect(approval.json()).toMatchObject({ error: { code: "command_cancelled" } });
+      return;
+    }
+    expect((await app.inject({ method: "POST", url, headers: { origin }, payload: {} })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin: "https://evil.example" }, payload: {} })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie }, payload: {} })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url, headers: { cookie: outsiderCookie, origin }, payload: {} })).statusCode).toBe(404);
+    expect((await app.inject({ method: "POST", url, headers: { cookie, origin }, payload: {} })).json()).toMatchObject({ error: { code: "command_self_review" } });
+    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin }, payload: { commandDigest: command.digest } })).statusCode).toBe(400);
+    const response = await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin }, payload: { note: "Reviewed exact argv" } });
+    expect(response.statusCode, response.body).toBe(200);
+    expect(response.json()).toMatchObject({ review: { commandId: command.id, reviewerUserId: reviewer!.id, outcome: action === "approve" ? "approved" : "denied", note: "Reviewed exact argv" } });
+    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin }, payload: {} })).statusCode).toBe(409);
+    if (action === "approve") {
+      const [operation] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "command-execute"));
+      const job = commandJobSchema.parse(operation!.payload);
+      const body = await prepareCommandExecution(database.db, job);
+      const verificationUrl = `/api/internal/command-policy-decisions/${job.policyDecisionId}/verify`;
+      const payload = { operationId: job.operationId, signedBodyDigest: commandBodyDigest(JSON.stringify(body)) };
+      expect((await app.inject({ method: "POST", url: verificationUrl, headers: { cookie, origin }, payload })).statusCode).toBe(403);
+      const headers = { authorization: "Bearer verification-test-token-123456789012345" };
+      expect((await app.inject({ method: "POST", url: verificationUrl, headers, payload })).json()).toMatchObject({ verified: true, verificationDigest: expect.any(String) });
+      expect((await app.inject({ method: "POST", url: verificationUrl, headers, payload: { ...payload, signedBodyDigest: "a".repeat(64) } })).json()).toEqual({ verified: false });
+    }
   });
 
   test("starting an analysis session pins current indexes and creates one durable attempt", async () => {

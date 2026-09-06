@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": { "build": "tsc -p tsconfig.json", "check": "tsc -p tsconfig.json --noEmit", "dev": "tsx watch src/server.ts", "start": "node dist/server.js", "test": "vitest run --passWithNoTests" },
-  "dependencies": { "@concord/contracts": "workspace:*", "fastify": "^5.6.0" },
+  "dependencies": { "@concord/contracts": "workspace:*", "@concord/commands": "workspace:*", "fastify": "^5.6.0" },
   "devDependencies": { "tsx": "^4.20.5", "typescript": "^5.9.2", "vitest": "^3.2.4" }
 }

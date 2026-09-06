@@ -14,6 +14,7 @@
     "@concord/audit": "workspace:*",
     "@concord/auth": "workspace:*",
     "@concord/contracts": "workspace:*",
+    "@concord/commands": "workspace:*",
     "@concord/context": "workspace:*",
     "@concord/database": "workspace:*",
     "@concord/git": "workspace:*",

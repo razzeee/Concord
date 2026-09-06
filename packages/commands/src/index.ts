@@ -1,0 +1,154 @@
+import { createHash } from "node:crypto";
+import { and, eq, inArray, sql } from "drizzle-orm";
+import { commandLimitsSchema, commandRequestSchema, digestCommandRequest, type Capability, type NormalizedCommandRequest } from "@concord/contracts";
+import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, type createDatabase, jobOutbox, workspaceMemberships, workspaces } from "@concord/database";
+import { decideCommand, decideWorkspaceAction } from "@concord/policy";
+
+type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
+type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+export class CommandConflict extends Error {
+  constructor(readonly code: string) { super(code); }
+}
+
+async function lockSession(tx: Transaction, workspaceId: string, sessionId: string, attemptId: string) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`);
+  const [session] = await tx.select().from(analysisSessions).where(and(eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.id, sessionId))).for("update");
+  const [attempt] = await tx.select().from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.analysisSessionId, sessionId), eq(analysisSessionAttempts.id, attemptId))).for("update");
+  if (!session || !attempt) throw new CommandConflict("command_not_found");
+  return { session, attempt };
+}
+
+async function recordTransition(tx: Transaction, command: typeof commandRequests.$inferSelect, action: string, actorId: string, requestId: string, metadata: Record<string, unknown> = {}) {
+  const [sequence] = await tx.select({ value: sql<number>`coalesce(max(${analysisSessionEvents.sequence}), 0) + 1` }).from(analysisSessionEvents).where(eq(analysisSessionEvents.analysisSessionId, command.analysisSessionId));
+  await tx.insert(analysisSessionEvents).values({ workspaceId: command.workspaceId, analysisSessionId: command.analysisSessionId, attemptId: command.attemptId, sequence: sequence!.value, type: "progress", idempotencyKey: `${command.id}:${action}`, payload: { type: "progress", message: `Command ${command.id}: ${action.replaceAll("_", " ")}` } });
+  await tx.insert(auditEvents).values({ workspaceId: command.workspaceId, actorId, action: `command.${action}`, targetType: "command", targetId: command.id, requestId, outcome: "succeeded", metadata: { commandDigest: command.digest, generation: command.generation, analysisSessionId: command.analysisSessionId, attemptId: command.attemptId, ...metadata } });
+}
+
+export async function recordCommandRequest(db: Database, input: NormalizedCommandRequest, agentEventIdentity: string) {
+  const request = commandRequestSchema.parse(input);
+  const digest = await digestCommandRequest(request);
+  const policy = decideCommand(request);
+  return db.transaction(async (tx) => {
+    const { session, attempt } = await lockSession(tx, request.workspaceId, request.analysisSessionId, request.attemptId);
+    const [existing] = await tx.select().from(commandRequests).where(eq(commandRequests.id, request.commandRequestId));
+    if (existing) {
+      if (existing.digest !== digest || existing.agentEventIdentity !== agentEventIdentity) throw new CommandConflict("command_digest_mismatch");
+      return existing;
+    }
+    if (session.cancellationRequestedAt) throw new CommandConflict("command_cancelled");
+    if (session.staleAt) throw new CommandConflict("command_stale");
+    if (session.status !== "running" || attempt.status !== "running" || attempt.attemptNumber !== session.attemptCount) throw new CommandConflict("command_state_changed");
+    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, session.workspaceId)).for("share");
+    const [membership] = await tx.select().from(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, session.workspaceId), eq(workspaceMemberships.userId, session.requestedByUserId))).for("share");
+    if (decideWorkspaceAction(membership?.role ?? null, workspace!.capabilities as Capability[], "engineering.use").outcome !== "allow") throw new CommandConflict("command_forbidden");
+    const sources = await tx.select().from(analysisSessionSources).where(eq(analysisSessionSources.analysisSessionId, session.id));
+    if (sources.length !== 2 || request.sources.some((pin) => {
+      const source = sources.find((source) => source.kind === pin.kind);
+      return !source || source.availability !== pin.availability || source.connectionId !== pin.connectionId || source.sourceGeneration !== pin.sourceGeneration || source.revision !== pin.revision || (source.contextIndexRunId ?? source.applicationIndexRunId) !== pin.snapshotId;
+    })) throw new CommandConflict("command_pins_mismatch");
+    const clock = await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`);
+    const now = new Date(clock.rows[0]!.now);
+    const [command] = await tx.insert(commandRequests).values({ id: request.commandRequestId, workspaceId: request.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, requestedByUserId: session.requestedByUserId, generation: request.generation, agentEventIdentity, request, digest, pinnedInputDigest: createHash("sha256").update(JSON.stringify(request.sources)).digest("hex"), status: policy.outcome === "approval_required" ? "waiting_for_approval" : policy.outcome === "deny" ? "policy_denied" : "execution_queued", completedAt: policy.outcome === "deny" ? now : null }).returning();
+    const expiresAt = policy.outcome === "approval_required" ? new Date(now.getTime() + 900_000) : null;
+    const [decision] = await tx.insert(commandPolicyDecisions).values({ commandId: command!.id, commandDigest: digest, ...policy, createdAt: now, expiresAt }).returning();
+    await recordTransition(tx, command!, "requested", session.requestedByUserId, agentEventIdentity);
+    await recordTransition(tx, command!, "policy_decided", session.requestedByUserId, agentEventIdentity, { policyDecisionId: decision!.id, ...policy, sources: request.sources, expiresAt: expiresAt?.toISOString() ?? null });
+    if (expiresAt) {
+      await tx.update(analysisSessions).set({ status: "waiting_for_approval", updatedAt: now }).where(eq(analysisSessions.id, session.id));
+      await tx.update(analysisSessionAttempts).set({ status: "waiting_for_approval", updatedAt: now }).where(eq(analysisSessionAttempts.id, attempt.id));
+      await tx.insert(jobOutbox).values({ queue: "command-review-expire", availableAt: expiresAt, payload: { workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, commandId: command!.id, policyDecisionId: decision!.id } });
+    } else {
+      await queueCommandOutcome(tx, command!, now, decision!);
+    }
+    return command!;
+  });
+}
+
+async function queueCommandOutcome(tx: Transaction, command: typeof commandRequests.$inferSelect, now: Date, decision: typeof commandPolicyDecisions.$inferSelect, review?: typeof commandReviews.$inferSelect) {
+  const operationId = review?.consumingOperationId ?? crypto.randomUUID();
+  const execute = decision.outcome === "allow" || review?.outcome === "approved";
+  if (execute) {
+    await tx.insert(commandExecutions).values({ workspaceId: command.workspaceId, analysisSessionId: command.analysisSessionId, attemptId: command.attemptId, commandId: command.id, policyDecisionId: decision.id, policyOutcome: decision.outcome === "allow" ? "allow" : "approval_required", reviewId: review?.id, operationId, commandDigest: command.digest, appliedLimits: decision.limits });
+    await recordTransition(tx, command, "execution_queued", review?.reviewerUserId ?? command.requestedByUserId, operationId, { operationId, policyDecisionId: decision.id, reviewId: review?.id ?? null, limits: decision.limits });
+  }
+  await tx.update(analysisSessions).set({ status: "queued", updatedAt: now }).where(eq(analysisSessions.id, command.analysisSessionId));
+  await tx.update(analysisSessionAttempts).set({ status: "queued", updatedAt: now }).where(eq(analysisSessionAttempts.id, command.attemptId));
+  await tx.insert(jobOutbox).values({ id: operationId, queue: execute ? "command-execute" : "analysis-command-resume", payload: { workspaceId: command.workspaceId, analysisSessionId: command.analysisSessionId, attemptId: command.attemptId, commandId: command.id, policyDecisionId: decision.id, operationId } });
+}
+
+export async function reviewCommand(db: Database, input: { workspaceId: string; analysisSessionId: string; commandId: string; reviewerUserId: string; outcome: "approved" | "denied"; note?: string; requestId: string }) {
+  if (!["approved", "denied"].includes(input.outcome) || (input.note?.length ?? 0) > 1000) throw new CommandConflict("command_review_invalid");
+  const result = await db.transaction(async (tx) => {
+    // The workspace lock follows membership mutation's lock order. Keep the
+    // membership row locked until the authority and outbox transaction commits.
+    await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${input.workspaceId}))`);
+    const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, input.workspaceId)).for("share");
+    const [membership] = await tx.select().from(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, input.workspaceId), eq(workspaceMemberships.userId, input.reviewerUserId))).for("share");
+    if (!workspace || !membership) throw new CommandConflict("command_not_found");
+    if (decideWorkspaceAction(membership.role, workspace.capabilities as Capability[], "reviews.manage").outcome !== "allow") {
+      await tx.insert(auditEvents).values({ workspaceId: input.workspaceId, actorId: input.reviewerUserId, action: "command.review_rejected", targetType: "command", targetId: input.commandId, requestId: input.requestId, outcome: "denied", metadata: { code: "command_forbidden" } });
+      return { code: "command_forbidden" };
+    }
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${input.analysisSessionId}`}))`);
+    const [command] = await tx.select().from(commandRequests).where(and(eq(commandRequests.workspaceId, input.workspaceId), eq(commandRequests.analysisSessionId, input.analysisSessionId), eq(commandRequests.id, input.commandId))).for("update");
+    if (!command) throw new CommandConflict("command_not_found");
+    const { session, attempt } = await lockSession(tx, input.workspaceId, input.analysisSessionId, command.attemptId);
+    const [decision] = await tx.select().from(commandPolicyDecisions).where(eq(commandPolicyDecisions.commandId, command.id)).for("update");
+    const [priorReview] = await tx.select().from(commandReviews).where(eq(commandReviews.commandId, command.id)).for("update");
+    const clock = await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`);
+    const now = new Date(clock.rows[0]!.now);
+    let code: string | undefined;
+    if (session.requestedByUserId === input.reviewerUserId) code = "command_self_review";
+    else if (priorReview) code = "command_already_reviewed";
+    else if (session.cancellationRequestedAt) code = "command_cancelled";
+    else if (session.staleAt) code = "command_stale";
+    else if (!decision || decision.outcome !== "approval_required") code = "command_state_changed";
+    else if (!decision.expiresAt || now >= decision.expiresAt) code = "command_review_expired";
+    else if (command.status !== "waiting_for_approval" || session.status !== "waiting_for_approval" || attempt.status !== "waiting_for_approval" || attempt.attemptNumber !== session.attemptCount) code = "command_state_changed";
+    else {
+      const parsed = commandRequestSchema.safeParse(command.request);
+      const policy = parsed.success ? decideCommand(parsed.data) : null;
+      if (!parsed.success || await digestCommandRequest(parsed.data) !== command.digest || decision.commandDigest !== command.digest || parsed.data.generation !== command.generation || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || policy?.outcome !== decision.outcome || policy.ruleId !== decision.ruleId || policy.policyVersion !== decision.policyVersion || policy.reason !== decision.reason || !commandLimitsSchema.safeParse(decision.limits).success) code = "command_digest_mismatch";
+    }
+    if (code) {
+      await tx.insert(auditEvents).values({ workspaceId: input.workspaceId, actorId: input.reviewerUserId, action: "command.review_rejected", targetType: "command", targetId: command.id, requestId: input.requestId, outcome: "denied", metadata: { code, commandDigest: command.digest } });
+      return { code };
+    }
+    const operationId = input.outcome === "approved" ? crypto.randomUUID() : null;
+    const [review] = await tx.insert(commandReviews).values({ commandId: command.id, policyDecisionId: decision!.id, commandDigest: command.digest, reviewerUserId: input.reviewerUserId, outcome: input.outcome, note: input.note, decidedAt: now, consumingOperationId: operationId, consumedAt: operationId ? now : null }).returning();
+    await tx.update(commandRequests).set({ status: input.outcome === "approved" ? "execution_queued" : "review_denied", completedAt: input.outcome === "denied" ? now : null, updatedAt: now }).where(eq(commandRequests.id, command.id));
+    await recordTransition(tx, command, input.outcome === "approved" ? "review_approved" : "review_denied", input.reviewerUserId, input.requestId, { reviewId: review!.id, policyDecisionId: decision!.id, operationId });
+    await queueCommandOutcome(tx, command, now, decision!, review!);
+    return { review: review! };
+  });
+  if (result.code) throw new CommandConflict(result.code);
+  return result.review!;
+}
+
+export async function expireCommandReview(db: Database, job: { workspaceId: string; analysisSessionId: string; attemptId: string; commandId: string; policyDecisionId: string }) {
+  return db.transaction(async (tx) => {
+    const { session, attempt } = await lockSession(tx, job.workspaceId, job.analysisSessionId, job.attemptId);
+    const [command] = await tx.select().from(commandRequests).where(and(eq(commandRequests.workspaceId, job.workspaceId), eq(commandRequests.analysisSessionId, job.analysisSessionId), eq(commandRequests.attemptId, job.attemptId), eq(commandRequests.id, job.commandId))).for("update");
+    if (!command || command.status !== "waiting_for_approval" || session.status !== "waiting_for_approval" || attempt.status !== "waiting_for_approval" || session.cancellationRequestedAt || session.staleAt || attempt.attemptNumber !== session.attemptCount) return false;
+    const [decision] = await tx.select().from(commandPolicyDecisions).where(and(eq(commandPolicyDecisions.id, job.policyDecisionId), eq(commandPolicyDecisions.commandId, command.id))).for("update");
+    const [review] = await tx.select().from(commandReviews).where(eq(commandReviews.commandId, command.id)).for("update");
+    const clock = await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`);
+    const now = new Date(clock.rows[0]!.now);
+    if (review || decision?.outcome !== "approval_required" || !decision.expiresAt || now < decision.expiresAt || decision.commandDigest !== command.digest) return false;
+    await tx.update(commandRequests).set({ status: "review_expired", completedAt: now, updatedAt: now }).where(eq(commandRequests.id, command.id));
+    await recordTransition(tx, command, "review_expired", command.requestedByUserId, decision.id);
+    await queueCommandOutcome(tx, command, now, decision);
+    return true;
+  });
+}
+
+// Called inside the existing session cancellation transaction, under its lock.
+// Running executions require the signed cancellation protocol, not this path.
+export async function cancelPendingCommands(tx: Transaction, workspaceId: string, sessionId: string, actorId: string, requestId: string, now: Date) {
+  const commands = await tx.update(commandRequests).set({ status: "cancelled", completedAt: now, updatedAt: now }).where(and(eq(commandRequests.workspaceId, workspaceId), eq(commandRequests.analysisSessionId, sessionId), inArray(commandRequests.status, ["waiting_for_approval", "execution_queued"]))).returning();
+  for (const command of commands) {
+    await tx.update(commandExecutions).set({ state: "cancelled", completedAt: now }).where(and(eq(commandExecutions.commandId, command.id), eq(commandExecutions.state, "queued")));
+    await recordTransition(tx, command, "cancelled", actorId, requestId);
+  }
+}

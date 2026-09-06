@@ -29,6 +29,9 @@ importers:
       '@concord/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@concord/commands':
+        specifier: workspace:*
+        version: link:../../packages/commands
       '@concord/context':
         specifier: workspace:*
         version: link:../../packages/context
@@ -75,6 +78,9 @@ importers:
 
   apps/runner:
     dependencies:
+      '@concord/commands':
+        specifier: workspace:*
+        version: link:../../packages/commands
       '@concord/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -182,6 +188,9 @@ importers:
       '@concord/auth':
         specifier: workspace:*
         version: link:../../packages/auth
+      '@concord/commands':
+        specifier: workspace:*
+        version: link:../../packages/commands
       '@concord/context':
         specifier: workspace:*
         version: link:../../packages/context
@@ -267,6 +276,31 @@ importers:
       tsx:
         specifier: ^4.20.5
         version: 4.23.13
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/debug@4.1.13)(@types/node@24.13.3)(jiti@2.7.0)(lightningcss@1.32.0)(tsx@4.23.13)(yaml@2.9.0)
+
+  packages/commands:
+    dependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.0.0
+        version: 3.1127.0
+      '@concord/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@concord/database':
+        specifier: workspace:*
+        version: link:../database
+      '@concord/policy':
+        specifier: workspace:*
+        version: link:../policy
+      drizzle-orm:
+        specifier: ^0.44.5
+        version: 0.44.7(@types/pg@8.23.1)(pg@8.23.0)
+    devDependencies:
       typescript:
         specifier: ^5.9.2
         version: 5.9.3

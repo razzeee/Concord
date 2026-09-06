@@ -80,7 +80,7 @@ describe("analysis session contracts", () => {
       provider: "concord",
     };
 
-    expect(analysisSessionLifecycleSchema.options).toEqual(["queued", "running", "completed", "failed", "cancelled"]);
+    expect(analysisSessionLifecycleSchema.options).toEqual(["queued", "running", "completed", "failed", "cancelled", "waiting_for_approval"]);
 
     const request = {
       origin: { kind: "artifact", artifactId: "checkout" },

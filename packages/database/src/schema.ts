@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { PenpotObject } from "@concord/contracts";
+import type { CommandPolicyDecision, CommandResult, NormalizedCommandRequest, PenpotObject } from "@concord/contracts";
 import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AnalysisExecutionProvenance, AnalysisSessionEventPayload, AnalysisSessionEvidenceCoverage, AnalysisSessionEvidenceReference, AnalysisSessionFindingRelationship, AnalysisSessionOrigin, ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
@@ -16,7 +16,7 @@ export const workspaceProvisioningStatus = pgEnum("workspace_provisioning_status
 export const themePreference = pgEnum("theme_preference", ["system", "light", "dark"]);
 export const contextIndexRunStatus = pgEnum("context_index_run_status", ["pending", "completed", "failed"]);
 export const applicationIndexRunStatus = pgEnum("application_index_run_status", ["pending", "completed", "failed"]);
-export const analysisSessionLifecycle = pgEnum("analysis_session_lifecycle", ["queued", "running", "completed", "failed", "cancelled"]);
+export const analysisSessionLifecycle = pgEnum("analysis_session_lifecycle", ["queued", "running", "completed", "failed", "cancelled", "waiting_for_approval"]);
 export const analysisSessionSourceKind = pgEnum("analysis_session_source_kind", ["context", "code"]);
 export const analysisSessionSourceAvailability = pgEnum("analysis_session_source_availability", ["available", "unavailable"]);
 export const analysisSessionUncertainty = pgEnum("analysis_session_uncertainty", ["low", "medium", "high"]);
@@ -94,6 +94,7 @@ export const jobOutbox = pgTable("job_outbox", {
   queue: text("queue").notNull(),
   payload: jsonb("payload").$type<Record<string, unknown>>().notNull(),
   dispatchedAt: timestamp("dispatched_at", { withTimezone: true }),
+  availableAt: timestamp("available_at", { withTimezone: true }).notNull().defaultNow(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [index("job_outbox_pending_idx").on(table.dispatchedAt, table.createdAt)]);
 
@@ -576,7 +577,7 @@ export const analysisSessions = pgTable("analysis_sessions", {
   `),
   check("analysis_session_terminal_completed_at", sql`
     (${table.status} in ('completed', 'failed', 'cancelled') and ${table.completedAt} is not null)
-    or (${table.status} in ('queued', 'running') and ${table.completedAt} is null)
+    or (${table.status}::text in ('queued', 'running', 'waiting_for_approval') and ${table.completedAt} is null)
   `),
   check("analysis_session_cancelled_has_request", sql`${table.status} <> 'cancelled' or ${table.cancellationRequestedAt} is not null`),
 ]);
@@ -644,7 +645,7 @@ export const analysisSessionAttempts = pgTable("analysis_session_attempts", {
   `),
   check("analysis_session_attempt_terminal_completed_at", sql`
     (${table.status} in ('completed', 'failed', 'cancelled') and ${table.completedAt} is not null)
-    or (${table.status} in ('queued', 'running') and ${table.completedAt} is null)
+    or (${table.status}::text in ('queued', 'running', 'waiting_for_approval') and ${table.completedAt} is null)
   `),
   check("analysis_session_attempt_failed_has_error", sql`${table.status} <> 'failed' or ${table.errorCode} is not null`),
 ]);
@@ -668,6 +669,100 @@ export const analysisSessionEvents = pgTable("analysis_session_events", {
   check("analysis_session_event_sequence_positive", sql`${table.sequence} > 0`),
   check("analysis_session_event_type_valid", sql`${table.type} in ('lifecycle', 'progress', 'conversation', 'finding', 'failure')`),
   check("analysis_session_event_payload_type_matches", sql`${table.payload} ->> 'type' = ${table.type}`),
+]);
+
+export const commandRequests = pgTable("command_requests", {
+  id: uuid("id").primaryKey(),
+  workspaceId: uuid("workspace_id").notNull(),
+  analysisSessionId: uuid("analysis_session_id").notNull(),
+  attemptId: uuid("attempt_id").notNull(),
+  requestedByUserId: uuid("requested_by_user_id").notNull().references(() => users.id),
+  generation: integer("generation").notNull(),
+  agentEventIdentity: text("agent_event_identity").notNull(),
+  request: jsonb("request").$type<NormalizedCommandRequest>().notNull(),
+  digest: text("digest").notNull(),
+  pinnedInputDigest: text("pinned_input_digest").notNull(),
+  status: text("status").$type<"policy_denied" | "waiting_for_approval" | "review_denied" | "review_expired" | "stale" | "execution_queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled">().notNull(),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("command_request_identity_unique").on(table.workspaceId, table.analysisSessionId, table.attemptId, table.id),
+  unique("command_request_digest_unique").on(table.id, table.digest),
+  unique("command_request_attempt_generation_unique").on(table.attemptId, table.generation),
+  unique("command_request_agent_event_unique").on(table.attemptId, table.agentEventIdentity),
+  uniqueIndex("command_request_one_active_per_attempt").on(table.attemptId).where(sql`${table.status} in ('waiting_for_approval', 'execution_queued', 'running')`),
+  foreignKey({ columns: [table.workspaceId, table.analysisSessionId], foreignColumns: [analysisSessions.workspaceId, analysisSessions.id], name: "command_request_session_fk" }).onDelete("cascade"),
+  foreignKey({ columns: [table.analysisSessionId, table.attemptId], foreignColumns: [analysisSessionAttempts.analysisSessionId, analysisSessionAttempts.id], name: "command_request_attempt_fk" }),
+  check("command_request_generation_positive", sql`${table.generation} > 0`),
+  check("command_request_digest_valid", sql`${table.digest} ~ '^[0-9a-f]{64}$' and ${table.pinnedInputDigest} ~ '^[0-9a-f]{64}$'`),
+  check("command_request_terminal_state", sql`(${table.status} in ('waiting_for_approval', 'execution_queued', 'running') and ${table.completedAt} is null) or (${table.status} in ('policy_denied', 'review_denied', 'review_expired', 'stale', 'completed', 'failed', 'timed_out', 'cancelled') and ${table.completedAt} is not null)`),
+]);
+
+export const commandPolicyDecisions = pgTable("command_policy_decisions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  commandId: uuid("command_id").notNull().unique(),
+  commandDigest: text("command_digest").notNull(),
+  policyVersion: text("policy_version").notNull(),
+  ruleId: text("rule_id").notNull(),
+  outcome: text("outcome").$type<CommandPolicyDecision["outcome"]>().notNull(),
+  reason: text("reason").notNull(),
+  limits: jsonb("limits").$type<CommandPolicyDecision["limits"]>().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("command_decision_identity_unique").on(table.commandId, table.commandDigest, table.id),
+  unique("command_decision_execution_authority_unique").on(table.id, table.outcome),
+  foreignKey({ columns: [table.commandId, table.commandDigest], foreignColumns: [commandRequests.id, commandRequests.digest], name: "command_decision_request_fk" }).onDelete("cascade"),
+  check("command_decision_expiry_valid", sql`(${table.outcome} = 'approval_required' and ${table.expiresAt} is not null and ${table.expiresAt} = ${table.createdAt} + interval '15 minutes') or (${table.outcome} in ('allow', 'deny') and ${table.expiresAt} is null)`),
+]);
+
+export const commandReviews = pgTable("command_reviews", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  commandId: uuid("command_id").notNull().unique(),
+  policyDecisionId: uuid("policy_decision_id").notNull(),
+  commandDigest: text("command_digest").notNull(),
+  reviewerUserId: uuid("reviewer_user_id").notNull().references(() => users.id),
+  outcome: text("outcome").$type<"approved" | "denied">().notNull(),
+  note: text("note"),
+  decidedAt: timestamp("decided_at", { withTimezone: true }).notNull().defaultNow(),
+  consumingOperationId: uuid("consuming_operation_id").unique(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+}, (table) => [
+  unique("command_review_identity_unique").on(table.commandId, table.commandDigest, table.policyDecisionId, table.id, table.consumingOperationId),
+  foreignKey({ columns: [table.commandId, table.commandDigest, table.policyDecisionId], foreignColumns: [commandPolicyDecisions.commandId, commandPolicyDecisions.commandDigest, commandPolicyDecisions.id], name: "command_review_decision_fk" }),
+  check("command_review_outcome_valid", sql`${table.outcome} in ('approved', 'denied')`),
+  check("command_review_note_bounded", sql`${table.note} is null or length(${table.note}) <= 1000`),
+  check("command_review_consumption_complete", sql`(${table.consumingOperationId} is null and ${table.consumedAt} is null) or (${table.outcome} = 'approved' and ${table.consumingOperationId} is not null and ${table.consumedAt} is not null)`),
+]);
+
+export const commandExecutions = pgTable("command_executions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull(),
+  analysisSessionId: uuid("analysis_session_id").notNull(),
+  attemptId: uuid("attempt_id").notNull(),
+  commandId: uuid("command_id").notNull().unique(),
+  policyDecisionId: uuid("policy_decision_id").notNull(),
+  policyOutcome: text("policy_outcome").$type<"allow" | "approval_required">().notNull(),
+  reviewId: uuid("review_id"),
+  operationId: uuid("operation_id").notNull().unique(),
+  commandDigest: text("command_digest").notNull(),
+  signedBodyDigest: text("signed_body_digest"),
+  cancellationOperationId: uuid("cancellation_operation_id").unique(),
+  stale: boolean("stale").notNull().default(false),
+  result: jsonb("result").$type<CommandResult>(),
+  state: text("state").$type<"queued" | "running" | "completed" | "failed" | "timed_out" | "cancelled">().notNull().default("queued"),
+  appliedLimits: jsonb("applied_limits").$type<CommandPolicyDecision["limits"]>().notNull(),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  completedAt: timestamp("completed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  foreignKey({ columns: [table.workspaceId, table.analysisSessionId, table.attemptId, table.commandId], foreignColumns: [commandRequests.workspaceId, commandRequests.analysisSessionId, commandRequests.attemptId, commandRequests.id], name: "command_execution_request_fk" }),
+  foreignKey({ columns: [table.commandId, table.commandDigest, table.policyDecisionId], foreignColumns: [commandPolicyDecisions.commandId, commandPolicyDecisions.commandDigest, commandPolicyDecisions.id], name: "command_execution_decision_fk" }),
+  foreignKey({ columns: [table.policyDecisionId, table.policyOutcome], foreignColumns: [commandPolicyDecisions.id, commandPolicyDecisions.outcome], name: "command_execution_authority_fk" }),
+  foreignKey({ columns: [table.commandId, table.commandDigest, table.policyDecisionId, table.reviewId, table.operationId], foreignColumns: [commandReviews.commandId, commandReviews.commandDigest, commandReviews.policyDecisionId, commandReviews.id, commandReviews.consumingOperationId], name: "command_execution_consumed_review_fk" }),
+  check("command_execution_terminal_state", sql`(${table.state} in ('queued', 'running') and ${table.completedAt} is null) or (${table.state} in ('completed', 'failed', 'timed_out', 'cancelled') and ${table.completedAt} is not null)`),
+  check("command_execution_review_required", sql`(${table.policyOutcome} = 'allow' and ${table.reviewId} is null) or (${table.policyOutcome} = 'approval_required' and ${table.reviewId} is not null)`),
 ]);
 
 export const analysisSessionFindings = pgTable("analysis_session_findings", {

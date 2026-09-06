@@ -1,0 +1,9 @@
+{
+  "name": "@concord/commands",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }, "./protocol": { "types": "./dist/protocol.d.ts", "default": "./dist/protocol.js" }, "./execution": { "types": "./dist/execution.d.ts", "default": "./dist/execution.js" }, "./receipts": { "types": "./dist/receipts.d.ts", "default": "./dist/receipts.js" }, "./artifact-store": { "types": "./dist/artifact-store.d.ts", "default": "./dist/artifact-store.js" } },
+  "scripts": { "build": "tsc -p tsconfig.json", "check": "tsc -p tsconfig.json --noEmit", "test": "vitest run --no-file-parallelism" },
+  "dependencies": { "@aws-sdk/client-s3": "^3.0.0", "@concord/contracts": "workspace:*", "@concord/database": "workspace:*", "@concord/policy": "workspace:*", "drizzle-orm": "^0.44.5" },
+  "devDependencies": { "typescript": "^5.9.2", "vitest": "^3.2.4" }
+}

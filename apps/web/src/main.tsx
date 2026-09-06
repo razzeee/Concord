@@ -6,6 +6,8 @@ import { applicationRepositoryPathSchema, applicationSymbolKindSchema, codeSearc
 import type { AddWorkspaceMember, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { PenpotArea } from "@/penpot";
+import { CommandReceiptCard } from "@/command-receipts";
+import type { CommandReceipt } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -326,7 +328,7 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
   return <main className="grid min-h-[calc(100dvh-68px)] min-w-0 grid-cols-1 sm:grid-cols-[240px_minmax(0,1fr)]"><aside className="min-w-0 border-b bg-card/50 p-5 sm:border-r sm:border-b-0 sm:p-8"><Link to="/" className="text-xs">← All workspaces</Link><nav className="mt-6 flex min-w-0 gap-1 overflow-x-auto pb-2 sm:mt-16 sm:flex-col sm:overflow-visible">
     <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Activity</Link>
     <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Sources</Link>
-    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a>{workspace?.actions.includes("engineering.use") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Sessions</Link> : null}
+    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a>{workspace?.actions.some((action) => action === "engineering.use" || action === "reviews.manage") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Sessions</Link> : null}
     <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
     {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} className={navLink("product")}>Product</Link> : null}
     {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>Design</Link> : null}
@@ -335,10 +337,10 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
   </nav></aside>{children}</main>;
 }
 
-type AnalysisSessionDetail = { session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[] };
+type AnalysisSessionDetail = { session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[]; commands: CommandReceipt[] };
 
 const analysisStatusVariant = (status: AnalysisSession["status"]) => status === "failed" ? "destructive" as const : status === "completed" ? "default" as const : "outline" as const;
-const analysisStatusLabel = (status: AnalysisSession["status"]) => status[0]!.toUpperCase() + status.slice(1);
+const analysisStatusLabel = (status: AnalysisSession["status"]) => status[0]!.toUpperCase() + status.slice(1).replaceAll("_", " ");
 
 function SessionsPage() {
   const { workspaceId } = sessionsRoute.useParams();
@@ -379,6 +381,7 @@ function AnalysisSessionPage() {
   const { workspaceId, sessionId } = analysisSessionRoute.useParams();
   const { data: workspace } = useQuery(workspaceFor(workspaceId));
   const client = useQueryClient();
+  const account = useQuery(sessionQuery());
   const detailKey = ["workspaces", workspaceId, "analysis-sessions", sessionId] as const;
   const detail = useQuery({ queryKey: detailKey, queryFn: () => api<AnalysisSessionDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`) });
   const [events, setEvents] = useState<AnalysisSessionEvent[]>([]);
@@ -405,12 +408,17 @@ function AnalysisSessionPage() {
     onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: detailKey }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true })]); },
   });
   const current = detail.data?.session;
+  const review = useMutation({
+    mutationFn: ({ commandId, action, note }: { commandId: string; action: "approve" | "deny"; note: string }) => api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify({ note }) }),
+    onSettled: async () => { await client.invalidateQueries({ queryKey: detailKey }); },
+  });
   const origin = current?.origin.kind === "task" ? current.origin.taskId : current?.origin.artifactId;
   return <WorkspaceShell workspace={workspace} active="sessions"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
     <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All sessions</Link>
     {detail.isError ? <RequestErrorAlert error={detail.error} /> : null}
     {current ? <><div className="flex flex-wrap items-end justify-between gap-6"><div className="min-w-0"><p className={`${eyebrow} mb-3`}>{current.origin.kind} analysis · attempt {current.attemptCount}</p><h1 className={`${pageTitle} overflow-wrap-anywhere pb-8`}>{origin}</h1></div><div className="mb-8 flex flex-wrap items-center gap-2" role="status" aria-label="Analysis status"><Badge variant={analysisStatusVariant(current.status)} className="rounded-sm font-mono text-[.7rem] uppercase">{analysisStatusLabel(current.status)}</Badge>{current.stale ? <Badge variant="outline" className="rounded-sm font-mono text-[.7rem] uppercase">Stale inputs</Badge> : null}</div></div><Separator className="bg-foreground" />
-      <div className="mt-8 flex flex-wrap items-start justify-between gap-5"><p className="max-w-3xl text-lg leading-8">{current.instruction}</p><div className="flex gap-3">{(current.status === "queued" || current.status === "running") && !current.cancellation ? <Button variant="outline" disabled={transition.isPending} onClick={() => transition.mutate("cancel")}>Cancel analysis</Button> : null}{current.status === "failed" && current.error?.retryable ? <Button disabled={transition.isPending} onClick={() => transition.mutate("retry")}>Retry analysis</Button> : null}</div></div>
+      <div className="mt-8 flex flex-wrap items-start justify-between gap-5"><p className="max-w-3xl text-lg leading-8">{current.instruction}</p><div className="flex gap-3">{workspace?.actions.includes("engineering.use") && ["queued", "running", "waiting_for_approval"].includes(current.status) && !current.cancellation ? <Button variant="outline" disabled={transition.isPending} onClick={() => transition.mutate("cancel")}>Cancel analysis</Button> : null}{workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.retryable ? <Button disabled={transition.isPending} onClick={() => transition.mutate("retry")}>Retry analysis</Button> : null}</div></div>
+      {detail.data?.commands.length ? <section className="mt-10 flex min-w-0 flex-col gap-5" aria-label="Command receipts">{detail.data.commands.map((receipt) => <CommandReceiptCard key={receipt.id} receipt={receipt} userId={account.data?.user.id ?? ""} canReview={Boolean(account.data && workspace?.actions.includes("reviews.manage"))} stale={current.stale} cancelled={Boolean(current.cancellation)} onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note })} />)}</section> : null}
       {transition.isError ? <div className="mt-5"><RequestErrorAlert error={transition.error} /></div> : null}
       {current.stale ? <Alert className="mt-6 rounded-sm" role="status"><AlertTitle>Pinned inputs are stale</AlertTitle><AlertDescription>Current workspace sources have moved. This receipt and its findings still refer to the immutable revisions below.</AlertDescription></Alert> : null}
       {current.cancellation ? <Alert className="mt-6 rounded-sm"><AlertTitle>Cancellation recorded</AlertTitle><AlertDescription>{current.cancellation.reason ?? "No reason was provided."} Requested {new Date(current.cancellation.requestedAt).toLocaleString()}.</AlertDescription></Alert> : null}

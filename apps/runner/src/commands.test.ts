@@ -1,0 +1,271 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, test, vi } from "vitest";
+import { commandExecutionRequestSchema, commandLimits, commandRequestSchema, digestCommandRequest, type CommandResult } from "@concord/contracts";
+import { commandBodyDigest, signCommandRequest } from "@concord/commands/protocol";
+import { createRunnerApp } from "./app.js";
+
+test("runner is unavailable without provisioning and rejects unsigned execution without calling runtime", async () => {
+  const root = await mkdtemp(join(tmpdir(), "command-runner-"));
+  const app = await createRunnerApp({ checkoutRoot: root, token: "a".repeat(32), logger: false });
+  try {
+    expect((await app.inject({ url: "/capabilities", headers: { authorization: `Bearer ${"a".repeat(32)}` } })).json()).toMatchObject({ execution: false, reason: "runtime_not_provisioned" });
+    expect((await app.inject({ method: "POST", url: "/commands/executions", headers: { authorization: `Bearer ${"a".repeat(32)}` }, payload: {} })).statusCode).not.toBe(404);
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+async function signedExecutionFixture() {
+  const id = crypto.randomUUID(), key = Buffer.alloc(32, 7).toString("base64"), token = "a".repeat(32);
+  const command = commandRequestSchema.parse({ version: "command-request-v1", workspaceId: id, analysisSessionId: id, attemptId: id, commandRequestId: id, generation: 1, command: { executable: "git", arguments: ["status", "--short"], workingDirectory: "." }, sources: ["context", "code"].map((kind) => ({ kind, availability: "unavailable", connectionId: null, sourceGeneration: null, snapshotId: null, revision: null })), limits: commandLimits, network: "none", secrets: [], resultContractVersion: "command-result-v1" });
+  const input = commandExecutionRequestSchema.parse({ version: "command-execution-v1", requestOperationId: id, executionOperationId: id, executionId: id, command, commandDigest: await digestCommandRequest(command), policyDecisionId: id, policy: { outcome: "allow", policyVersion: "command-policy-v1", ruleId: "command.git-read-only", reason: "read_only_git", limits: commandLimits }, reviewId: null, objectPrefix: `workspaces/${id}/sessions/${id}/commands/${id}/executions/${id}` });
+  const body = JSON.stringify(input);
+  return { input, body, token, key, post: () => ({ method: "POST" as const, url: "/commands/executions", payload: body, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...signCommandRequest({ ...input, body, method: "POST", route: "/commands/executions" }, { keyId: "v1", key }) } }) };
+}
+
+test("permanent verification denial fences a never-started execution across restart while transient failure remains retryable", async () => {
+  const fixture = await signedExecutionFixture();
+  const root = await mkdtemp(join(tmpdir(), "command-denied-"));
+  const runtime = { available: vi.fn(async () => true), recover: async () => null, fenceStart: async () => ({ state: "unknown" as const }), execute: vi.fn(async (): Promise<CommandResult> => { throw new Error("must not execute"); }), cancel: async () => ({ state: "not_started" as const }) };
+  const verifyDecision = vi.fn(async (): Promise<unknown> => ({ verified: false }));
+  verifyDecision.mockRejectedValueOnce(new Error("temporary API outage"));
+  const options = { checkoutRoot: root, token: fixture.token, logger: false, commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision } };
+  let app = await createRunnerApp(options);
+  try {
+    expect((await app.inject(fixture.post())).statusCode).toBe(503);
+    runtime.available.mockResolvedValue(false);
+    const rejected = await app.inject(fixture.post());
+    expect(rejected.statusCode, rejected.body).toBe(200);
+    expect(rejected.json()).toEqual({ version: "command-not-started-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, signedBodyDigest: commandBodyDigest(fixture.body), reason: "verification_denied" });
+    await app.close(); app = await createRunnerApp(options);
+    verifyDecision.mockResolvedValue({ verified: true, verificationDigest: "b".repeat(64) });
+    expect((await app.inject(fixture.post())).json()).toEqual(rejected.json());
+    expect(verifyDecision).toHaveBeenCalledTimes(2);
+    expect(runtime.execute).not.toHaveBeenCalled();
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("a permanent denial wins against a concurrent late verification grant on another runner instance", async () => {
+  const fixture = await signedExecutionFixture();
+  const root = await mkdtemp(join(tmpdir(), "command-verification-race-"));
+  let release = () => {}, entered = () => {};
+  const barrier = new Promise<void>((resolve) => { release = resolve; });
+  const ready = new Promise<void>((resolve) => { entered = resolve; });
+  const runtime = { available: async () => true, recover: async () => null, fenceStart: async () => ({ state: "unknown" as const }), execute: vi.fn(async (): Promise<CommandResult> => { throw new Error("must not start after denial"); }), cancel: async () => ({ state: "not_started" as const }) };
+  const options = { checkoutRoot: root, token: fixture.token, logger: false };
+  const first = await createRunnerApp({ ...options, commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision: async () => { entered(); await barrier; return { verified: true, verificationDigest: "b".repeat(64) }; } } });
+  const second = await createRunnerApp({ ...options, commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision: async () => ({ verified: false }) } });
+  try {
+    const pending = first.inject(fixture.post());
+    await ready;
+    const denied = await second.inject(fixture.post());
+    expect(denied.json()).toMatchObject({ version: "command-not-started-v1", reason: "verification_denied" });
+    release();
+    expect((await pending).json()).toEqual(denied.json());
+    expect(runtime.execute).not.toHaveBeenCalled();
+  } finally { release(); await first.close(); await second.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("cancellation after the grant-before-launch crash gap requires authoritative runtime proof, not recover null", async () => {
+  const fixture = await signedExecutionFixture();
+  const root = await mkdtemp(join(tmpdir(), "command-cancel-gap-"));
+  let cancellationState: "unknown" | "not_started" = "unknown";
+  const runtime = { available: vi.fn(async () => true), recover: vi.fn(async () => null), fenceStart: async () => ({ state: "unknown" as const }), execute: vi.fn(async (): Promise<CommandResult> => { throw new Error("crash before sandbox allocation"); }), cancel: vi.fn(async () => ({ state: cancellationState })) };
+  const verifyDecision = vi.fn(async (): Promise<unknown> => ({ verified: true, verificationDigest: "b".repeat(64) }));
+  const options = { checkoutRoot: root, token: fixture.token, logger: false, commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision } };
+  let app = await createRunnerApp(options);
+  const cancellation = { version: "command-cancellation-v1", requestOperationId: crypto.randomUUID(), executionOperationId: fixture.input.executionOperationId, policyDecisionId: fixture.input.policyDecisionId, commandDigest: fixture.input.commandDigest };
+  const body = JSON.stringify(cancellation), route = `/commands/executions/${cancellation.executionOperationId}/cancel`;
+  const cancel = () => app.inject({ method: "POST", url: route, payload: body, headers: { authorization: `Bearer ${fixture.token}`, "content-type": "application/json", ...signCommandRequest({ ...cancellation, body, method: "POST", route }, { keyId: "v1", key: fixture.key }) } });
+  try {
+    expect((await app.inject(fixture.post())).statusCode).toBe(503);
+    await app.close(); app = await createRunnerApp(options);
+    runtime.available.mockResolvedValue(false);
+    verifyDecision.mockResolvedValue({ verified: false });
+    expect((await cancel()).statusCode).toBe(503);
+    expect((await app.inject(fixture.post())).statusCode).toBe(503);
+    expect(runtime.execute).toHaveBeenCalledTimes(1);
+    cancellationState = "not_started";
+    expect((await cancel()).json()).toEqual({ accepted: true, started: false });
+    await app.close(); app = await createRunnerApp(options);
+    const stopped = await app.inject(fixture.post());
+    expect(stopped.statusCode).toBe(200);
+    expect(stopped.json()).toMatchObject({ version: "command-not-started-v1", reason: "cancelled" });
+    expect(runtime.execute).toHaveBeenCalledTimes(1);
+    expect(verifyDecision).toHaveBeenCalledTimes(2);
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test.each([false, true])("revocation after grant-before-launch crash terminalizes without user cancellation, immediate proof=%s", async (immediate) => {
+  const fixture = await signedExecutionFixture();
+  const root = await mkdtemp(join(tmpdir(), "command-revoked-gap-"));
+  let runtimeState: "unknown" | "not_started" = immediate ? "not_started" : "unknown";
+  const runtime = {
+    available: vi.fn(async () => true), recover: vi.fn(async () => null),
+    execute: vi.fn(async (): Promise<CommandResult> => { throw new Error("crash before sandbox allocation"); }),
+    fenceStart: vi.fn(async () => ({ state: runtimeState })),
+    cancel: vi.fn(async () => ({ state: "unknown" as const })),
+  };
+  const verifyDecision = vi.fn(async (): Promise<unknown> => ({ verified: true, verificationDigest: "b".repeat(64) }));
+  const options = { checkoutRoot: root, token: fixture.token, logger: false, commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision } };
+  let app = await createRunnerApp(options);
+  try {
+    expect((await app.inject(fixture.post())).statusCode).toBe(503);
+    await app.close(); app = await createRunnerApp(options);
+    runtime.available.mockResolvedValue(false);
+    verifyDecision.mockResolvedValue({ verified: false });
+    const denied = await app.inject(fixture.post());
+    expect(denied.statusCode, denied.body).toBe(immediate ? 200 : 503);
+    if (immediate) expect(denied.json()).toMatchObject({ version: "command-not-started-v1", reason: "verification_denied" });
+    expect(runtime.fenceStart).toHaveBeenCalledWith(fixture.input);
+    expect(runtime.execute).toHaveBeenCalledTimes(1);
+    expect(runtime.cancel).not.toHaveBeenCalled();
+    await app.close(); app = await createRunnerApp(options);
+    // Restoring access cannot resurrect the operation while its durable
+    // revocation fence is awaiting authoritative runtime reconciliation.
+    verifyDecision.mockResolvedValue({ verified: true, verificationDigest: "b".repeat(64) });
+    runtimeState = "not_started";
+    const stopped = await app.inject(fixture.post());
+    expect(stopped.statusCode, stopped.body).toBe(200);
+    expect(stopped.json()).toEqual({ version: "command-not-started-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, signedBodyDigest: commandBodyDigest(fixture.body), reason: "verification_denied" });
+    await app.close(); app = await createRunnerApp(options);
+    expect((await app.inject(fixture.post())).json()).toEqual(stopped.json());
+    expect(runtime.execute).toHaveBeenCalledTimes(1);
+    expect(runtime.fenceStart).toHaveBeenCalledTimes(immediate ? 1 : 2);
+    expect(runtime.cancel).not.toHaveBeenCalled();
+    expect(verifyDecision).toHaveBeenCalledTimes(2);
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test.each([false, true])("denied re-verification preserves an existing sandbox receipt, immediately collectable=%s", async (immediate) => {
+  const fixture = await signedExecutionFixture();
+  const root = await mkdtemp(join(tmpdir(), "command-revoked-existing-"));
+  const artifact = (name: string) => ({ bucket: "concord-results", key: `${fixture.input.objectPrefix}/${name}`, bytes: 0, mediaType: "application/octet-stream" as const, checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" });
+  const receipt: CommandResult = { version: "command-result-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, verificationDigest: "b".repeat(64), state: "completed", reason: "process_exited", exitCode: 17, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" };
+  let collected: CommandResult | null = null;
+  const runtime = {
+    available: vi.fn(async () => true), recover: vi.fn(async () => collected),
+    execute: vi.fn(async (): Promise<CommandResult> => { throw new Error("lost connection after sandbox creation"); }),
+    fenceStart: vi.fn(async () => { if (immediate) collected = receipt; return { state: "started" as const }; }),
+    cancel: vi.fn(async () => ({ state: "unknown" as const })),
+  };
+  const verifyDecision = vi.fn(async (): Promise<unknown> => ({ verified: true, verificationDigest: "b".repeat(64) }));
+  const options = { checkoutRoot: root, token: fixture.token, logger: false, commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision } };
+  let app = await createRunnerApp(options);
+  try {
+    expect((await app.inject(fixture.post())).statusCode).toBe(503);
+    await app.close(); app = await createRunnerApp(options);
+    runtime.available.mockResolvedValue(false);
+    verifyDecision.mockResolvedValue({ verified: false });
+    const denied = await app.inject(fixture.post());
+    expect(runtime.fenceStart).toHaveBeenCalledWith(fixture.input);
+    if (immediate) {
+      expect(denied.statusCode, denied.body).toBe(200);
+      expect(denied.json()).toEqual(receipt);
+    } else {
+      expect(denied.statusCode).toBe(503);
+      expect(denied.json()).not.toHaveProperty("version", "command-not-started-v1");
+      verifyDecision.mockResolvedValue({ verified: true, verificationDigest: "b".repeat(64) });
+      expect((await app.inject(fixture.post())).statusCode).toBe(503);
+      collected = receipt;
+    }
+    await app.close(); app = await createRunnerApp(options);
+    expect((await app.inject(fixture.post())).json()).toEqual(receipt);
+    expect(runtime.execute).toHaveBeenCalledTimes(1);
+    expect(runtime.cancel).not.toHaveBeenCalled();
+    expect(verifyDecision).toHaveBeenCalledTimes(2);
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test.each(["verification", "launch"])("cancellation fences an in-flight %s before a sandbox exists", async (phase) => {
+  const fixture = await signedExecutionFixture();
+  const root = await mkdtemp(join(tmpdir(), "command-cancel-race-"));
+  let release = () => {}, entered = () => {}, fenced = false, sandboxStarts = 0;
+  const barrier = new Promise<void>((resolve) => { release = resolve; });
+  const ready = new Promise<void>((resolve) => { entered = resolve; });
+  const runtime = {
+    available: async () => true, recover: async () => null,
+    fenceStart: async () => ({ state: "unknown" as const }),
+    execute: vi.fn(async (): Promise<CommandResult> => {
+      entered(); await barrier;
+      if (fenced) throw new Error("runtime launch was durably fenced");
+      sandboxStarts += 1;
+      throw new Error("unexpected sandbox creation");
+    }),
+    cancel: async () => { fenced = true; return { state: "not_started" as const }; },
+  };
+  const app = await createRunnerApp({ checkoutRoot: root, token: fixture.token, logger: false, commands: { signingKeys: { v1: fixture.key }, runtime, verifyDecision: async () => { if (phase === "verification") { entered(); await barrier; } return { verified: true, verificationDigest: "b".repeat(64) }; } } });
+  try {
+    const execution = app.inject(fixture.post());
+    await ready;
+    const cancellation = { version: "command-cancellation-v1", requestOperationId: crypto.randomUUID(), executionOperationId: fixture.input.executionOperationId, policyDecisionId: fixture.input.policyDecisionId, commandDigest: fixture.input.commandDigest };
+    const body = JSON.stringify(cancellation), route = `/commands/executions/${cancellation.executionOperationId}/cancel`;
+    const cancelled = await app.inject({ method: "POST", url: route, payload: body, headers: { authorization: `Bearer ${fixture.token}`, "content-type": "application/json", ...signCommandRequest({ ...cancellation, body, method: "POST", route }, { keyId: "v1", key: fixture.key }) } });
+    expect(cancelled.json()).toEqual({ accepted: true, started: false });
+    release();
+    expect((await execution).json()).toMatchObject({ version: "command-not-started-v1", reason: "cancelled" });
+    expect(sandboxStarts).toBe(0);
+    expect(runtime.execute).toHaveBeenCalledTimes(phase === "launch" ? 1 : 0);
+  } finally { release(); await app.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("signed retries retain nonce and operation history across restart and never bypass recorded verification", async () => {
+  const root = await mkdtemp(join(tmpdir(), "command-replay-"));
+  const id = crypto.randomUUID(), key = Buffer.alloc(32, 7).toString("base64"), token = "a".repeat(32);
+  const command = commandRequestSchema.parse({ version: "command-request-v1", workspaceId: id, analysisSessionId: id, attemptId: id, commandRequestId: id, generation: 1, command: { executable: "node", arguments: ["-e", "1"], workingDirectory: "." }, sources: ["context", "code"].map((kind) => ({ kind, availability: "unavailable", connectionId: null, sourceGeneration: null, snapshotId: null, revision: null })), limits: commandLimits, network: "none", secrets: [], resultContractVersion: "command-result-v1" });
+  const objectPrefix = `workspaces/${id}/sessions/${id}/commands/${id}/executions/${id}`;
+  const input = commandExecutionRequestSchema.parse({ version: "command-execution-v1", requestOperationId: id, executionOperationId: id, executionId: id, command, commandDigest: await digestCommandRequest(command), policyDecisionId: id, policy: { outcome: "approval_required", policyVersion: "command-policy-v1", ruleId: "command.local-tool-review", reason: "local_tool_requires_review", limits: commandLimits }, reviewId: id, objectPrefix });
+  const artifact = (name: string) => ({ bucket: "concord-results", key: `${objectPrefix}/${name}`, bytes: 0, mediaType: "application/octet-stream" as const, checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" });
+  const result: CommandResult = { version: "command-result-v1", executionOperationId: id, commandDigest: input.commandDigest, verificationDigest: "b".repeat(64), state: "completed", reason: "process_exited", exitCode: 17, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" };
+  const runtime = { available: async () => true, recover: vi.fn(async (): Promise<CommandResult | null> => null), fenceStart: async () => ({ state: "unknown" as const }), execute: vi.fn(async () => result), cancel: vi.fn(async () => ({ state: "started" as const })) };
+  const verifyDecision = vi.fn(async () => ({ verified: true, verificationDigest: "b".repeat(64) }));
+  const options = { checkoutRoot: root, token, logger: false, commands: { signingKeys: { v1: key }, runtime, verifyDecision } };
+  let app = await createRunnerApp(options);
+  const body = JSON.stringify(input);
+  const headers = { authorization: `Bearer ${token}`, "content-type": "application/json", ...signCommandRequest({ ...input, body, method: "POST", route: "/commands/executions" }, { keyId: "v1", key }) };
+  try {
+    const first = await app.inject({ method: "POST", url: "/commands/executions", headers, payload: body });
+    expect(first.statusCode, first.body).toBe(200);
+    expect(first.json()).toMatchObject({ exitCode: 17, state: "completed" });
+    expect(runtime.execute).toHaveBeenCalledTimes(1);
+    expect(verifyDecision).toHaveBeenCalledTimes(1);
+    await app.close();
+    app = await createRunnerApp(options);
+    expect((await app.inject({ method: "POST", url: "/commands/executions", headers, payload: body })).statusCode).toBe(409);
+    const fresh = { ...headers, ...signCommandRequest({ ...input, body, method: "POST", route: "/commands/executions" }, { keyId: "v1", key }) };
+    expect((await app.inject({ method: "POST", url: "/commands/executions", headers: fresh, payload: body })).statusCode).toBe(200);
+    expect(runtime.execute).toHaveBeenCalledTimes(1);
+    const altered = JSON.stringify({ ...input, reviewId: crypto.randomUUID() });
+    const changed = { ...headers, ...signCommandRequest({ ...input, body: altered, method: "POST", route: "/commands/executions" }, { keyId: "v1", key }) };
+    expect((await app.inject({ method: "POST", url: "/commands/executions", headers: changed, payload: altered })).statusCode).toBe(409);
+    const cancellation = { version: "command-cancellation-v1", requestOperationId: crypto.randomUUID(), executionOperationId: id, policyDecisionId: crypto.randomUUID(), commandDigest: input.commandDigest };
+    const cancelBody = JSON.stringify(cancellation), cancelRoute = `/commands/executions/${id}/cancel`;
+    const cancelHeaders = { ...headers, ...signCommandRequest({ ...cancellation, body: cancelBody, method: "POST", route: cancelRoute }, { keyId: "v1", key }) };
+    expect((await app.inject({ method: "POST", url: cancelRoute, headers: cancelHeaders, payload: cancelBody })).statusCode).toBe(409);
+    expect(runtime.cancel).not.toHaveBeenCalled();
+    const recoveryId = crypto.randomUUID();
+    const recovery = { ...input, requestOperationId: recoveryId, executionOperationId: recoveryId };
+    const recoveryBody = JSON.stringify(recovery);
+    const retryHeaders = () => ({ ...headers, ...signCommandRequest({ ...recovery, body: recoveryBody, method: "POST", route: "/commands/executions" }, { keyId: "v1", key }) });
+    runtime.execute.mockRejectedValueOnce(new Error("secret-runtime-error"));
+    const failed = await app.inject({ method: "POST", url: "/commands/executions", headers: retryHeaders(), payload: recoveryBody });
+    expect(failed.statusCode).toBe(503);
+    expect(failed.body).not.toContain("secret-runtime-error");
+    await app.close(); app = await createRunnerApp(options);
+    runtime.recover.mockResolvedValueOnce({ ...result, executionOperationId: recoveryId });
+    verifyDecision.mockRejectedValueOnce(new Error("authorization now revoked"));
+    const recovered = await app.inject({ method: "POST", url: "/commands/executions", headers: retryHeaders(), payload: recoveryBody });
+    expect(recovered.statusCode, recovered.body).toBe(200);
+    expect(runtime.execute).toHaveBeenCalledTimes(2);
+    const neverStartedId = crypto.randomUUID();
+    const stop = { version: "command-cancellation-v1", requestOperationId: crypto.randomUUID(), executionOperationId: neverStartedId, policyDecisionId: input.policyDecisionId, commandDigest: input.commandDigest };
+    const stopBody = JSON.stringify(stop), stopRoute = `/commands/executions/${neverStartedId}/cancel`;
+    const stopped = await app.inject({ method: "POST", url: stopRoute, payload: stopBody, headers: { ...headers, ...signCommandRequest({ ...stop, body: stopBody, method: "POST", route: stopRoute }, { keyId: "v1", key }) } });
+    expect(stopped.json()).toEqual({ accepted: true, started: false });
+    await app.close(); app = await createRunnerApp(options);
+    verifyDecision.mockReset().mockResolvedValue({ verified: true, verificationDigest: "b".repeat(64) });
+    const late = { ...input, requestOperationId: neverStartedId, executionOperationId: neverStartedId }, lateBody = JSON.stringify(late);
+    expect((await app.inject({ method: "POST", url: "/commands/executions", payload: lateBody, headers: { ...headers, ...signCommandRequest({ ...late, body: lateBody, method: "POST", route: "/commands/executions" }, { keyId: "v1", key }) } })).json()).toMatchObject({ version: "command-not-started-v1", reason: "cancelled" });
+    expect(runtime.execute).toHaveBeenCalledTimes(2);
+  } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
+});

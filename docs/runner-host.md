@@ -4,7 +4,7 @@ Concord's isolated-command design uses a systemd-managed rootless Docker user se
 
 ## Current status
 
-The setup wizard and read-only prerequisite diagnostic exist. Command execution, workspace-pool provisioning, Compose mounts for the rootless service, and real enforcement tests are still pending. Do not expose a Docker socket to the existing runner in anticipation of those changes.
+The setup wizard and read-only prerequisite diagnostic exist. Command approval, signed runner requests, durable continuation, receipts, and reviewer controls are implemented, but the production runner still reports execution unavailable. The concrete rootless runtime, pin-to-checkout source materialization, workspace-pool provisioning, Compose mounts for the rootless service, and real enforcement tests remain pending. Do not expose a Docker socket to the existing runner in anticipation of those changes.
 
 The intended deployment has a one-time host provisioning step followed by normal Compose startup. The current wizard is administrator-guided, not an unattended installer. It neither chooses storage nor resolves package conflicts automatically.
 
@@ -61,6 +61,28 @@ The workspace pool will use separate XFS project IDs with a hard 1 GiB allocated
 The daemon listens only on its private Unix socket. Future Compose integration must expose it only to the runner, preserve daemon-side absolute paths for source staging and workspace mounts, and verify UID mapping and SELinux access without disabling SELinux. Command containers must never receive daemon sockets or pool-parent directories.
 
 Once implemented and verified, persistent host services will survive application container replacement. Host provisioning and storage must remain outside `docker compose down --volumes` and application acceptance cleanup. Unattended cloud-init or image-based provisioning can reuse the same requirements, but is not provided yet.
+
+## Command service configuration
+
+The worker's deterministic command adapter requests one fixed local Node write. A second workspace member with `reviews.manage` must review it. Approval can leave an execution queued while `/capabilities` reports `runtime_not_provisioned`; neither approval nor configuring keys enables a sandbox. Denial and expiry resume analysis without executing anything.
+
+`RUNNER_SIGNING_KEY` is an independent base64-encoded key of at least 32 bytes, shared only by worker and runner. `RUNNER_SIGNING_KEY_ID` identifies the current key. The runner can accept previous keys during rotation through `RUNNER_SIGNING_KEYS_JSON`, a JSON object mapping key IDs to base64 keys. Do not reuse `RUNNER_TOKEN`. Nonces and exact operation-body digests persist in the runner's private SQLite cache across restart. Reusing a nonce is rejected even for a completed operation; retries need fresh signatures and nonces while preserving the operation and body.
+
+`RUNNER_VERIFICATION_TOKEN` is a separate bearer credential of at least 32 bytes shared only by runner and API. `INTERNAL_API_URL` tells the runner where to call the narrow policy verification endpoint. Browser sessions and requests with cookies or an Origin header cannot use that endpoint. It reconstructs the execution body from PostgreSQL and compares the complete digest before returning verification, without exposing repository access information.
+
+`S3_COMMAND_BUCKET` names the private result bucket. Create it before enabling an actual runtime. The artifact adapter verifies upload checksums and bounds retained objects; authenticated downloads check object size and SHA-256 before returning bytes as attachments. Object-store credentials must never enter an execution container. They are not sufficient to enable execution.
+
+### Runtime integration decision
+
+The `CommandRuntime` interface separates `available`, `execute`, `recover`, `fenceStart`, and `cancel`. `recover` must never create a new sandbox, and a null recovery result is ambiguous rather than proof that execution never started. Both `fenceStart` and `cancel` return `{ state: "not_started" | "started" | "unknown" }`. `not_started` must authoritatively establish that no sandbox was ever created, no launch is in flight, and a durable fence prevents any later same-operation launch. `started` refers to runtime history, not merely a saved verification digest; `unknown` remains retryable. `fenceStart` reconciles under the runtime's launch lock and bars future creation without cancelling an existing sandbox that still needs collection. It is idempotent by execution operation identity. No production implementation is wired; injected test implementations prove protocol/orchestration behavior only.
+
+An explicit API verification denial before any runner grant produces a cached `command-not-started-v1` response bound to the operation, command digest and exact signed-body digest. The worker records a terminal failed or cancelled outcome without claiming process output or cleanup occurred. Transient verification errors remain retryable. Once a grant exists, neither a denial nor a null recovery result is enough to claim that no sandbox existed; authoritative runtime reconciliation is required. Readiness gates new allocations, not retrieval of cached terminal responses, recovery, or cancellation fencing. The runner atomically excludes late grants after a permanent rejection or cancellation fence.
+
+Denied re-verification after a saved grant now persists a private revocation marker and invokes `fenceStart` without requiring user cancellation. Authoritative `not_started` proof records a terminal verification-denied response even though the grant digest was already saved. A `started` outcome takes only the existing receipt-collection path; it never invokes `execute` again. `unknown` or pending collection stays retryable behind the durable revocation marker. Restart or restored requester access cannot reopen that operation for allocation, and an existing execution's receipt retains its original verification attestation.
+
+Source preparation needs a concrete contract before wiring that implementation. Signed execution bodies currently carry source pin IDs, while existing runner mirrors are keyed by URL and application isolation key. The approved policy verification endpoint deliberately returns only a verification digest. There is no existing authenticated pin-to-checkout resolver to connect those boundaries.
+
+Two possible extensions need review: a signed source-preparation operation bound to the execution operation and command digest, or runner-only repository access descriptors bound to the persisted execution body. The latter also needs an encrypted snapshot strategy so credential/source changes cannot alter a retried body after authoritative start. Neither extension has been added, and repository credentials are not passed through an unverified side channel. The administrator-owned quota pool and real rootless acceptance remain separate prerequisites.
 
 ## References
 

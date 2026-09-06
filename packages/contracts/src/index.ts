@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./commands.js";
+export * from "./command-execution.js";
 export * from "./penpot.js";
 
 export const idSchema = z.string().uuid();
@@ -531,7 +532,7 @@ export const runnerDraftPublicationResponseSchema = z.object({
   content: z.string(),
 }).strict();
 
-export const analysisSessionLifecycleSchema = z.enum(["queued", "running", "completed", "failed", "cancelled"]);
+export const analysisSessionLifecycleSchema = z.enum(["queued", "running", "completed", "failed", "cancelled", "waiting_for_approval"]);
 export const analysisSessionSourceKindSchema = z.enum(["context", "code"]);
 export const analysisSessionUncertaintySchema = z.enum(["low", "medium", "high"]);
 export const analysisSessionRelationshipProvenanceSchema = z.enum(["human_confirmed", "agent_discovered"]);

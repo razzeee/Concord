@@ -1,4 +1,12 @@
 import Fastify from "fastify";
+import { expireCommandReview, recordCommandRequest } from "@concord/commands";
+import { commandJobSchema, commandLimits, commandRequestSchema, commandResultSchema, commandSchema, commandTerminalStatusSchema, type CommandJob } from "@concord/contracts";
+import { commandExecutions } from "@concord/database";
+import { processCommandExecution, processCommandCancellation, type CommandRunnerClient } from "./commands.js";
+import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
+import { reconcileStaleCommands } from "@concord/commands/execution";
+import { commandReviewExpiryJobSchema } from "@concord/contracts";
+import { commandRequests } from "@concord/database";
 import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
 import { PgBoss } from "pg-boss";
 import { createHash, randomBytes } from "node:crypto";
@@ -164,8 +172,9 @@ async function loadAnalysisInput(tx: Transaction, session: typeof analysisSessio
   };
 }
 
-export async function processAnalysisSession(db: Database, input: AnalysisSessionJob, jobId: string, adapter: AnalysisSessionAdapter = createDeterministicFakeAnalysisAdapter()) {
+export async function processAnalysisSession(db: Database, input: AnalysisSessionJob, jobId: string, adapter: AnalysisSessionAdapter = createDeterministicFakeAnalysisAdapter(), continuation?: CommandJob) {
   const data = analysisSessionJobSchema.parse(input);
+  const adapterOperationId = continuation?.operationId ?? data.operationId;
   const provenanceResult = analysisExecutionProvenanceSchema.safeParse(adapter.executionProvenance);
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${data.analysisSessionId}`}))`);
@@ -174,6 +183,23 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
     const resumable = attempt?.status === "running" && session?.status === "running";
     const queued = attempt?.status === "queued" && session?.status === "queued";
     if (!session || !attempt || attempt.operationId !== data.operationId || attempt.attemptNumber !== data.attemptNumber || session.attemptCount !== data.attemptNumber || (!queued && !resumable)) return null;
+    const [command] = await tx.select().from(commandRequests).where(eq(commandRequests.attemptId, attempt.id)).limit(1);
+    // Once phase one records a command, only its separate durable continuation
+    // may resume the agent. An old analysis-session job cannot bypass it.
+    if (command && !continuation) return null;
+    if (continuation) {
+      const [outbox] = await tx.select().from(jobOutbox).where(and(eq(jobOutbox.id, continuation.operationId), eq(jobOutbox.queue, "analysis-command-resume")));
+      if (!command || command.id !== continuation.commandId || !["policy_denied", "review_denied", "review_expired", "completed", "failed", "timed_out"].includes(command.status) || !outbox || JSON.stringify(commandJobSchema.parse(outbox.payload)) !== JSON.stringify(continuation)) return null;
+      if (session.staleAt) {
+        const now = new Date();
+        const failure = { status: "failed" as const, errorCode: "analysis_sources_stale", errorMessage: "Analysis sources changed", errorRetryable: false, completedAt: now, updatedAt: now };
+        await tx.update(analysisSessions).set(failure).where(eq(analysisSessions.id, session.id));
+        await tx.update(analysisSessionAttempts).set(failure).where(eq(analysisSessionAttempts.id, attempt.id));
+        await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence: await nextAnalysisSequence(tx, session.id), type: "failure", idempotencyKey: `${adapterOperationId}:stale`, payload: { type: "failure", code: failure.errorCode, message: failure.errorMessage, retryable: false } });
+        await recordAudit(tx, { workspaceId: session.workspaceId, actorId: session.requestedByUserId, action: "command.continuation_stale", targetType: "command", targetId: command.id, requestId: jobId, outcome: "denied", metadata: { operationId: adapterOperationId } });
+        return null;
+      }
+    }
     const now = new Date();
     let sequence = await nextAnalysisSequence(tx, session.id);
     if (session.cancellationRequestedAt) {
@@ -194,10 +220,14 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
       return null;
     }
     const agentInput = await loadAnalysisInput(tx, session);
+    if (continuation && command) {
+      const [execution] = await tx.select().from(commandExecutions).where(eq(commandExecutions.commandId, command.id));
+      agentInput.commandOutcome = { status: commandTerminalStatusSchema.parse(command.status), result: execution?.result ? commandResultSchema.parse(execution.result) : null };
+    }
     const executionProvenance = resumable ? session.executionProvenance : provenanceResult.success ? provenanceResult.data : session.executionProvenance;
     await tx.update(analysisSessionAttempts).set({ status: "running", jobId, startedAt: attempt.startedAt ?? now, updatedAt: now }).where(eq(analysisSessionAttempts.id, attempt.id));
     await tx.update(analysisSessions).set({ status: "running", executionProvenance, errorCode: null, errorMessage: null, errorRetryable: null, completedAt: null, startedAt: session.startedAt ?? now, updatedAt: now }).where(eq(analysisSessions.id, session.id));
-    if (queued) await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${attempt.operationId}:running`, payload: { type: "lifecycle", status: "running", message: "Analysis started" } });
+    if (queued) await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${adapterOperationId}:running`, payload: { type: "lifecycle", status: "running", message: continuation ? "Analysis resumed from command outcome" : "Analysis started" } });
     return { agentInput, executionProvenance, invalidProvenance: queued && !provenanceResult.success };
   });
   if (!prepared) return;
@@ -208,6 +238,15 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
     const [session] = await tx.select().from(analysisSessions).where(and(eq(analysisSessions.id, data.analysisSessionId), eq(analysisSessions.workspaceId, data.workspaceId))).limit(1).for("update");
     const [attempt] = await tx.select().from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.id, data.attemptId), eq(analysisSessionAttempts.analysisSessionId, data.analysisSessionId), eq(analysisSessionAttempts.workspaceId, data.workspaceId))).limit(1).for("update");
     if (!session || !attempt || attempt.operationId !== data.operationId || attempt.attemptNumber !== data.attemptNumber || attempt.status !== "running" || session.attemptCount !== data.attemptNumber || session.status !== "running") return undefined;
+    if (continuation && session.staleAt && !session.cancellationRequestedAt) {
+      const now = new Date();
+      const failure = { status: "failed" as const, errorCode: "analysis_sources_stale", errorMessage: "Analysis sources changed", errorRetryable: false, completedAt: now, updatedAt: now };
+      await tx.update(analysisSessions).set(failure).where(eq(analysisSessions.id, session.id));
+      await tx.update(analysisSessionAttempts).set(failure).where(eq(analysisSessionAttempts.id, attempt.id));
+      await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence: await nextAnalysisSequence(tx, session.id), type: "failure", idempotencyKey: `${adapterOperationId}:stale`, payload: { type: "failure", code: failure.errorCode, message: failure.errorMessage, retryable: false } });
+      await recordAudit(tx, { workspaceId: session.workspaceId, actorId: session.requestedByUserId, action: "command.continuation_stale", targetType: "command", targetId: continuation.commandId, requestId: jobId, outcome: "denied", metadata: { operationId: adapterOperationId } });
+      return undefined;
+    }
     return callback(tx, session, attempt);
   });
 
@@ -237,7 +276,7 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
   let yielded = 0;
   const persistTerminalFailure = async (code: "analysis_failed" | "analysis_invalid_output") => {
     failure = { code, message: "Analysis failed", retryable: false };
-    return persistEvent({ sequence: 1, payload: { type: "failure", ...failure } }, `${data.operationId}:adapter:terminal`);
+    return persistEvent({ sequence: 1, payload: { type: "failure", ...failure } }, `${adapterOperationId}:adapter:terminal`);
   };
 
   if (await checkCancellation() !== "active") return;
@@ -307,9 +346,18 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
         }
         const next = result.next;
         if (next.done) break;
-        yielded += 1;
         let event: NormalizedAnalysisEvent;
         try {
+          if (!next.value || typeof next.value !== "object") throw new Error("analysis_invalid_output");
+          if (next.value.type === "command") {
+            if (continuation || !Number.isInteger(next.value.sequence) || next.value.sequence <= lastSequence) throw new Error("analysis_invalid_output");
+            const requested = commandSchema.parse(next.value.command);
+            const sources = await db.select().from(analysisSessionSources).where(and(eq(analysisSessionSources.workspaceId, data.workspaceId), eq(analysisSessionSources.analysisSessionId, data.analysisSessionId)));
+            await recordCommandRequest(db, commandRequestSchema.parse({ version: "command-request-v1", workspaceId: data.workspaceId, analysisSessionId: data.analysisSessionId, attemptId: data.attemptId, commandRequestId: deterministicUuid(data.attemptId, `command:${next.value.sequence}`), generation: 1, command: requested, sources: sources.map((source) => ({ kind: source.kind, availability: source.availability, connectionId: source.connectionId, sourceGeneration: source.sourceGeneration, snapshotId: source.contextIndexRunId ?? source.applicationIndexRunId, revision: source.revision })), network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1" }), `${data.operationId}:adapter:${next.value.sequence}`);
+            closeIterator();
+            return;
+          }
+          yielded += 1;
           event = normalizeAnalysisEvent(next.value, prepared.agentInput, prepared.executionProvenance);
           if (event.sequence <= lastSequence) throw new Error("analysis_invalid_output");
           lastSequence = event.sequence;
@@ -319,7 +367,7 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
           break;
         }
         if (event.payload.type === "failure") failure = event.payload;
-        if (await persistEvent(event, `${data.operationId}:adapter:${event.sequence}`) !== "active") {
+        if (await persistEvent(event, `${adapterOperationId}:adapter:${event.sequence}`) !== "active") {
           closeIterator();
           return;
         }
@@ -1476,8 +1524,17 @@ export async function processApplicationIndex(db: Database, input: ApplicationRe
   }
 }
 
-export async function dispatchOutbox(db: Database, sender: JobSender) {
-  const pending = await db.select().from(jobOutbox).where(isNull(jobOutbox.dispatchedAt)).orderBy(asc(jobOutbox.createdAt)).limit(20);
+export async function processCommandContinuation(db: Database, input: unknown, jobId: string, adapter: AnalysisSessionAdapter) {
+  const job = commandJobSchema.parse(input);
+  const [attempt] = await db.select().from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.id, job.attemptId), eq(analysisSessionAttempts.workspaceId, job.workspaceId), eq(analysisSessionAttempts.analysisSessionId, job.analysisSessionId)));
+  const [session] = await db.select().from(analysisSessions).where(and(eq(analysisSessions.id, job.analysisSessionId), eq(analysisSessions.workspaceId, job.workspaceId)));
+  if (!attempt || !session) return;
+  await processAnalysisSession(db, { workspaceId: job.workspaceId, analysisSessionId: job.analysisSessionId, attemptId: attempt.id, attemptNumber: attempt.attemptNumber, operationId: attempt.operationId, requestedByUserId: session.requestedByUserId, action: "engineering.use" }, jobId, adapter, job);
+}
+
+export async function dispatchOutbox(db: Database, sender: JobSender, commandExecutionAvailable = false) {
+  await reconcileStaleCommands(db);
+  const pending = await db.select().from(jobOutbox).where(and(isNull(jobOutbox.dispatchedAt), sql`${jobOutbox.availableAt} <= now()`, commandExecutionAvailable ? undefined : ne(jobOutbox.queue, "command-execute"))).orderBy(asc(jobOutbox.createdAt)).limit(20);
   for (const item of pending) {
     const generation = ["context-reindex", "application-reindex"].includes(item.queue) && typeof item.payload.generation === "number" ? item.payload.generation : null;
     await sender.send(item.queue, item.payload, { singletonKey: generation === null ? item.id : `${item.id}:${generation}` });
@@ -1503,7 +1560,7 @@ async function createHealthServer(port: number, checkReady: () => Promise<void>)
   return app;
 }
 
-export async function startWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; applicationSnapshotReader?: ApplicationRepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; forgejoProviderFactory?: ForgejoProviderFactory; encryptionKey: string; provisioning?: Omit<WorkspaceProvisioningOptions, "encryptionKey" | "providerFactory">; analysisAdapter?: AnalysisSessionAdapter; penpot?: PenpotWorkerOptions }) {
+export async function startWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; applicationSnapshotReader?: ApplicationRepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; forgejoProviderFactory?: ForgejoProviderFactory; encryptionKey: string; provisioning?: Omit<WorkspaceProvisioningOptions, "encryptionKey" | "providerFactory">; analysisAdapter?: AnalysisSessionAdapter; commandRunner?: CommandRunnerClient; penpot?: PenpotWorkerOptions }) {
   const boss = new PgBoss(databaseUrl);
   const { db, pool } = createDatabase(databaseUrl);
   await boss.start();
@@ -1515,6 +1572,24 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
   await boss.createQueue("application-reindex", { retryLimit: contextIndexRetryLimit, retryDelay: contextIndexRetryDelaySeconds, heartbeatSeconds: contextIndexHeartbeatSeconds });
   await boss.createQueue("forgejo-webhook", { retryLimit: forgejoWebhookRetryLimit });
   await boss.createQueue("analysis-session");
+  await boss.createQueue("command-review-expire");
+  await boss.createQueue("analysis-command-resume");
+  await boss.createQueue("command-execute", { retryLimit: 1000, retryDelay: 10 });
+  await boss.createQueue("command-cancel", { retryLimit: 1000, retryDelay: 10 });
+  await boss.work("analysis-command-resume", async (jobs) => {
+    for (const job of jobs) await processCommandContinuation(db, job.data, job.id, repositoryOptions?.analysisAdapter ?? createDeterministicCommandAnalysisAdapter());
+  });
+  await boss.work("command-execute", async (jobs) => {
+    if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
+    for (const job of jobs) await processCommandExecution(db, job.data, repositoryOptions.commandRunner);
+  });
+  await boss.work("command-cancel", async (jobs) => {
+    if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
+    for (const job of jobs) await processCommandCancellation(db, job.data, repositoryOptions.commandRunner);
+  });
+  await boss.work("command-review-expire", async (jobs) => {
+    for (const job of jobs) await expireCommandReview(db, commandReviewExpiryJobSchema.parse(job.data));
+  });
   await registerPenpotWorkers(boss, db, repositoryOptions?.penpot);
   await boss.work<WorkspaceJob>("workspace-created", async (jobs) => {
     const job = jobs[0];
@@ -1570,7 +1645,7 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
     const job = jobs[0];
     if (job) await processAnalysisSession(db, job.data, job.id, repositoryOptions?.analysisAdapter);
   });
-  await dispatchOutbox(db, boss);
+  await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false);
   let dispatchError: unknown;
   const healthServer = await createHealthServer(port, async () => {
     if (dispatchError) throw dispatchError;
@@ -1580,7 +1655,7 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
   const outboxInterval = setInterval(() => {
     if (dispatching) return;
     dispatching = true;
-    void dispatchOutbox(db, boss)
+    void (async () => dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false))()
       .then(() => { dispatchError = undefined; })
       .catch((error) => { dispatchError = error; console.error(error); })
       .finally(() => { dispatching = false; });

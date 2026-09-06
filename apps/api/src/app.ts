@@ -13,6 +13,12 @@ import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError,
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
 import { registerPenpotRoutes, type PenpotApiOptions } from "./penpot.js";
+import { cancelPendingCommands, CommandConflict, reviewCommand } from "@concord/commands";
+import { commandReviewRequestSchema } from "@concord/contracts";
+import { registerCommandVerification } from "./command-verification.js";
+import { requestCommandCancellation } from "@concord/commands/execution";
+import { readCommandReceipts } from "@concord/commands/receipts";
+import type { CommandArtifactStore } from "@concord/commands/artifact-store";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -22,6 +28,8 @@ declare module "fastify" {
 
 export type AppOptions = {
   databaseUrl: string;
+  runnerVerificationToken?: string;
+  commandArtifacts?: CommandArtifactStore;
   webOrigin: string;
   publicApiUrl?: string;
   provisioningEnabled?: boolean;
@@ -83,6 +91,7 @@ export async function createApp(options: AppOptions) {
   await app.register(cookie);
   await app.register(cors, { origin: options.webOrigin, credentials: true });
   registerPenpotRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, publicApiUrl, providerFactory: options.penpotProviderFactory });
+  registerCommandVerification(app, db, options.runnerVerificationToken);
 
   app.addHook("onRequest", async (request, reply) => {
     const origin = request.headers.origin;
@@ -426,9 +435,16 @@ export async function createApp(options: AppOptions) {
     return draft;
   }
 
-  async function loadAnalysisSession(userId: string, workspaceId: string, sessionId: string, executor: SqlExecutor = db, lock = false) {
+  async function authorizeAnalysisRead(userId: string, workspaceId: string, executor: SqlExecutor = db) {
+    const access = await loadWorkspaceAccess(executor, userId, workspaceId);
+    const action = access && decideWorkspaceAction(access.role, access.capabilities, "reviews.manage").outcome === "allow" ? "reviews.manage" : "engineering.use";
+    await authorizeWorkspace(executor, userId, workspaceId, action);
+  }
+
+  async function loadAnalysisSession(userId: string, workspaceId: string, sessionId: string, executor: SqlExecutor = db, lock = false, readOnly = false) {
     if (!idSchema.safeParse(sessionId).success) throw new HttpError(400, "invalid_analysis_session_id", "Analysis session ID is invalid");
-    await authorizeWorkspace(executor, userId, workspaceId, "engineering.use");
+    if (readOnly) await authorizeAnalysisRead(userId, workspaceId, executor);
+    else await authorizeWorkspace(executor, userId, workspaceId, "engineering.use");
     const baseQuery = executor.select().from(analysisSessions).where(and(eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.id, sessionId))).limit(1);
     const query = lock ? baseQuery.for("update") : baseQuery;
     const [session] = await query;
@@ -1643,7 +1659,7 @@ export async function createApp(options: AppOptions) {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId } = request.params as { workspaceId: string };
-    await authorizeWorkspace(db, user.id, workspaceId, "engineering.use");
+    await authorizeAnalysisRead(user.id, workspaceId);
     const rows = await db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId)).orderBy(desc(analysisSessions.createdAt), desc(analysisSessions.id));
     return { sessions: await Promise.all(rows.map(publicAnalysisSession)) };
   });
@@ -1731,9 +1747,45 @@ export async function createApp(options: AppOptions) {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    const session = await loadAnalysisSession(user.id, workspaceId, sessionId);
+    const session = await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
     const [findings, events] = await Promise.all([publicAnalysisFindings(workspaceId, sessionId), publicAnalysisEvents(workspaceId, sessionId)]);
-    return { session: await publicAnalysisSession(session), findings, events };
+    return { session: await publicAnalysisSession(session), findings, events, commands: await readCommandReceipts(db, workspaceId, sessionId) };
+  });
+
+  for (const action of ["approve", "deny"] as const) {
+    app.post(`/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/${action}`, async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      if (request.headers.origin !== options.webOrigin) throw new HttpError(403, "invalid_origin", "Request origin is required");
+      const params = request.params as { workspaceId: string; sessionId: string; commandId: string };
+      const workspaceId = idSchema.parse(params.workspaceId);
+      const analysisSessionId = idSchema.parse(params.sessionId);
+      const commandId = idSchema.parse(params.commandId);
+      const input = commandReviewRequestSchema.parse(request.body ?? {});
+      try {
+        const review = await reviewCommand(db, { workspaceId, analysisSessionId, commandId, reviewerUserId: user.id, outcome: action === "approve" ? "approved" : "denied", ...input, requestId: request.id });
+        return { review: { id: review.id, commandId: review.commandId, policyDecisionId: review.policyDecisionId, commandDigest: review.commandDigest, reviewerUserId: review.reviewerUserId, outcome: review.outcome, note: review.note, decidedAt: review.decidedAt.toISOString() } };
+      } catch (error) {
+        if (error instanceof CommandConflict) throw new HttpError(error.code === "command_not_found" ? 404 : error.code === "command_forbidden" ? 403 : 409, error.code, "Command review could not be recorded");
+        throw error;
+      }
+    });
+  }
+
+  app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/artifacts/:name", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, sessionId, commandId, name } = request.params as { workspaceId: string; sessionId: string; commandId: string; name: string };
+    await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
+    const command = (await readCommandReceipts(db, workspaceId, sessionId)).find((receipt) => receipt.id === commandId);
+    const result = command?.execution?.result;
+    const artifact = name === "stdout" ? result?.stdout.artifact : name === "stderr" ? result?.stderr.artifact : name === "diff" ? result?.diff : undefined;
+    if (!artifact) throw new HttpError(404, "command_artifact_not_found", "Command artifact was not found");
+    try {
+      if (!options.commandArtifacts) throw new Error("unavailable");
+      const bytes = await options.commandArtifacts.get(artifact);
+      return reply.header("Content-Disposition", `attachment; filename="${name}.bin"`).header("X-Content-Type-Options", "nosniff").header("Cache-Control", "private, no-store").type("application/octet-stream").send(bytes);
+    } catch { throw new HttpError(503, "command_artifact_unavailable", "Command artifact could not be verified"); }
   });
 
   app.post("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/cancel", async (request, reply) => {
@@ -1744,22 +1796,25 @@ export async function createApp(options: AppOptions) {
     const session = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`);
       const current = await loadAnalysisSession(user.id, workspaceId, sessionId, tx, true);
-      if ((current.status !== "queued" && current.status !== "running") || current.cancellationRequestedAt) throw new HttpError(409, "analysis_session_not_cancellable", "Analysis session is not cancellable");
+      if (!["queued", "running", "waiting_for_approval"].includes(current.status) || current.cancellationRequestedAt) throw new HttpError(409, "analysis_session_not_cancellable", "Analysis session is not cancellable");
       const now = new Date();
-      const [updated] = await tx.update(analysisSessions).set(current.status === "queued"
+      const pending = current.status !== "running";
+      const [updated] = await tx.update(analysisSessions).set(pending
         ? { status: "cancelled", cancellationRequestedAt: now, cancellationRequestedByUserId: user.id, cancellationReason: input.reason ?? null, completedAt: now, updatedAt: now }
         : { cancellationRequestedAt: now, cancellationRequestedByUserId: user.id, cancellationReason: input.reason ?? null, updatedAt: now })
         .where(and(eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.id, sessionId), eq(analysisSessions.status, current.status), isNull(analysisSessions.cancellationRequestedAt))).returning();
       if (!updated) throw new HttpError(409, "analysis_session_state_changed", "Analysis session state changed");
-      const [attempt] = current.status === "queued"
-        ? await tx.update(analysisSessionAttempts).set({ status: "cancelled", completedAt: now, updatedAt: now }).where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId), eq(analysisSessionAttempts.attemptNumber, current.attemptCount), eq(analysisSessionAttempts.status, "queued"))).returning({ id: analysisSessionAttempts.id, operationId: analysisSessionAttempts.operationId })
+      const [attempt] = pending
+        ? await tx.update(analysisSessionAttempts).set({ status: "cancelled", completedAt: now, updatedAt: now }).where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId), eq(analysisSessionAttempts.attemptNumber, current.attemptCount), eq(analysisSessionAttempts.status, current.status))).returning({ id: analysisSessionAttempts.id, operationId: analysisSessionAttempts.operationId })
         : await tx.select({ id: analysisSessionAttempts.id, operationId: analysisSessionAttempts.operationId }).from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId), eq(analysisSessionAttempts.attemptNumber, current.attemptCount), eq(analysisSessionAttempts.status, "running"))).limit(1);
       if (!attempt) throw new HttpError(409, "analysis_session_state_changed", "Analysis session attempt state changed");
+      if (pending) await cancelPendingCommands(tx, workspaceId, sessionId, user.id, request.id, now);
+      else await requestCommandCancellation(tx, workspaceId, sessionId);
       const sequence = await nextAnalysisEventSequence(tx, workspaceId, sessionId);
-      await tx.insert(analysisSessionEvents).values(current.status === "queued"
+      await tx.insert(analysisSessionEvents).values(pending
         ? { workspaceId, analysisSessionId: sessionId, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${attempt.operationId}:cancelled`, payload: { type: "lifecycle", status: "cancelled", message: "Analysis cancelled" } }
         : { workspaceId, analysisSessionId: sessionId, attemptId: attempt.id, sequence, type: "progress", idempotencyKey: `${attempt.operationId}:cancellation-requested`, payload: { type: "progress", message: "Cancellation requested" } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: current.status === "queued" ? "analysis_session.cancelled" : "analysis_session.cancellation_requested", targetType: "analysis_session", targetId: sessionId, requestId: request.id, outcome: "succeeded", metadata: { reason: input.reason ?? null } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: pending ? "analysis_session.cancelled" : "analysis_session.cancellation_requested", targetType: "analysis_session", targetId: sessionId, requestId: request.id, outcome: "succeeded", metadata: { reason: input.reason ?? null } });
       return updated;
     });
     return { session: await publicAnalysisSession(session) };
@@ -1794,7 +1849,7 @@ export async function createApp(options: AppOptions) {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    await loadAnalysisSession(user.id, workspaceId, sessionId);
+    await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
     const lastEventId = Number(request.headers["last-event-id"] ?? 0);
     if (!Number.isSafeInteger(lastEventId) || lastEventId < 0) throw new HttpError(400, "invalid_event_id", "Last-Event-ID must be a non-negative integer");
     reply.hijack();
@@ -1811,7 +1866,7 @@ export async function createApp(options: AppOptions) {
       return db.transaction(async (tx) => {
         await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${workspaceId}))`);
         const access = await loadWorkspaceAccess(tx, user.id, workspaceId);
-        if (!access || decideWorkspaceAction(access.role, access.capabilities, "engineering.use").outcome !== "allow") return false;
+        if (!access || (decideWorkspaceAction(access.role, access.capabilities, "engineering.use").outcome !== "allow" && decideWorkspaceAction(access.role, access.capabilities, "reviews.manage").outcome !== "allow")) return false;
         const [session] = await tx.select({ id: analysisSessions.id }).from(analysisSessions).where(and(eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.id, sessionId))).limit(1);
         if (!session) return false;
         const events = await publicAnalysisEvents(workspaceId, sessionId, cursor, tx);

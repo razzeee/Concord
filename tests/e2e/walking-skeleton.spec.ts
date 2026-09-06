@@ -279,7 +279,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
-test("engineer starts and replays an evidence-backed task analysis", async ({ page }, testInfo) => {
+test("engineer starts and replays evidence-backed analysis after reviewer denial", async ({ page, baseURL }, testInfo) => {
   test.setTimeout(90_000);
   const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
   const password = process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password";
@@ -327,18 +327,30 @@ test("engineer starts and replays an evidence-backed task analysis", async ({ pa
   await page.getByRole("button", { name: "Start analysis" }).click();
 
   await expect(page).toHaveURL(/\/sessions\/[0-9a-f-]+$/);
-  await expect(page.getByRole("status")).toContainText(/queued|running|completed/i);
-  await expect(page.getByRole("status")).toContainText("Completed", { timeout: 20_000 });
+  await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Waiting for approval", { timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Approve command" })).toHaveCount(0);
+  const detailUrl = page.url();
+  const workspaceId = new URL(detailUrl).pathname.split("/")[2]!;
+  const reviewer = process.env.COMMAND_REVIEWER_EMAIL ?? process.env.MEMBER_EMAIL ?? "member@example.com";
+  expect((await page.request.post(`/api/workspaces/${workspaceId}/members`, { headers: { origin: baseURL! }, data: { email: reviewer, role: "reviewer" } })).ok()).toBe(true);
+  expect((await page.request.post("/api/auth/login", { headers: { origin: baseURL! }, data: { email: reviewer, password } })).ok()).toBe(true);
+  await page.reload();
+  // Denial exercises durable continuation without substituting a mock sandbox
+  // for the separately required rootless isolation acceptance.
+  await page.getByRole("button", { name: "Deny command" }).click();
+  await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Completed", { timeout: 20_000 });
+  expect((await page.request.post("/api/auth/login", { headers: { origin: baseURL! }, data: { email, password } })).ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByText("Command outcome: review_denied.", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Analysis of task-13" })).toBeVisible();
   await expect(page.getByText("Analyzing task: Review the pinned sources")).toBeVisible();
   await expect(page.getByRole("link", { name: /context\/product\// }).first()).toBeVisible();
   await expect(page.getByText("Coverage complete", { exact: true })).toBeVisible();
   await expect(page.getByText("Uncertainty low", { exact: true })).toBeVisible();
 
-  const detailUrl = page.url();
   await page.reload();
   await expect(page).toHaveURL(detailUrl);
-  await expect(page.getByRole("status")).toContainText("Completed");
+  await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Completed");
   await expect(page.getByText("Analyzing task: Review the pinned sources")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Analysis of task-13" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);

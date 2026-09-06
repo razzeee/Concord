@@ -148,6 +148,20 @@
       "when": 1788657269301,
       "tag": "0020_wild_sentinels",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1788698014896,
+      "tag": "0021_amused_guardian",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1788698815747,
+      "tag": "0022_glamorous_carmella_unuscione",
+      "breakpoints": true
     }
   ]
 }
