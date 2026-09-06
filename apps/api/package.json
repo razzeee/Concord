@@ -8,7 +8,7 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
-    "test": "vitest run"
+    "test": "vitest run --no-file-parallelism"
   },
   "dependencies": {
     "@concord/audit": "workspace:*",
@@ -19,6 +19,7 @@
     "@concord/git": "workspace:*",
     "@concord/index": "workspace:*",
     "@concord/policy": "workspace:*",
+    "@concord/penpot": "workspace:*",
     "@fastify/cookie": "^11.0.2",
     "@fastify/cors": "^11.1.0",
     "drizzle-orm": "^0.44.5",

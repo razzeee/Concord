@@ -1,0 +1,107 @@
+name: concord-penpot-acceptance
+
+x-penpot: &penpot
+  PENPOT_PUBLIC_URI: http://penpot-frontend:8080
+  PENPOT_SECRET_KEY: disposable-concord-acceptance-not-for-production
+  PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-email-verification disable-secure-session-cookies disable-telemetry
+
+services:
+  penpot-postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: penpot
+      POSTGRES_USER: penpot
+      POSTGRES_PASSWORD: disposable
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U penpot]
+      interval: 2s
+      retries: 60
+    volumes:
+      - penpot-db:/var/lib/postgresql/data
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 2s
+      retries: 30
+  penpot-backend:
+    image: penpotapp/backend:2.17.2
+    environment:
+      <<: *penpot
+      PENPOT_DATABASE_URI: postgresql://penpot-postgres/penpot
+      PENPOT_DATABASE_USERNAME: penpot
+      PENPOT_DATABASE_PASSWORD: disposable
+      PENPOT_REDIS_URI: redis://redis/0
+      PENPOT_OBJECTS_STORAGE_BACKEND: fs
+      PENPOT_OBJECTS_STORAGE_FS_DIRECTORY: /opt/data/assets
+      PENPOT_SSRF_ALLOWED_HOSTS: receiver
+    depends_on:
+      penpot-postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - penpot-assets:/opt/data/assets
+  penpot-exporter:
+    image: penpotapp/exporter:2.17.2
+    environment:
+      <<: *penpot
+      PENPOT_INTERNAL_URI: http://penpot-frontend:8080
+      PENPOT_REDIS_URI: redis://redis/0
+    depends_on:
+      redis:
+        condition: service_healthy
+  penpot-frontend:
+    image: penpotapp/frontend:2.17.2
+    environment:
+      <<: *penpot
+    depends_on:
+      - penpot-backend
+      - penpot-exporter
+    volumes:
+      - penpot-assets:/opt/data/assets
+  concord-postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: concord_acceptance
+      POSTGRES_USER: concord
+      POSTGRES_PASSWORD: disposable
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U concord -d concord_acceptance]
+      interval: 2s
+      retries: 60
+    volumes:
+      - concord-db:/var/lib/postgresql/data
+  minio:
+    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+    command: server /data
+    environment:
+      MINIO_ROOT_USER: concord-acceptance
+      MINIO_ROOT_PASSWORD: disposable-acceptance-secret
+    volumes:
+      - objects:/data
+  receiver:
+    image: node:24-bookworm
+    working_dir: /workspace
+    command: sleep infinity
+    volumes:
+      - runner-workspace:/workspace
+    environment:
+      DATABASE_URL: postgres://concord:disposable@concord-postgres:5432/concord_acceptance
+      PENPOT_TEST_URL: http://penpot-frontend:8080
+      S3_ENDPOINT: http://minio:9000
+      S3_BUCKET: penpot-acceptance
+      S3_ACCESS_KEY_ID: concord-acceptance
+      S3_SECRET_ACCESS_KEY: disposable-acceptance-secret
+    depends_on:
+      concord-postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+
+volumes:
+  runner-workspace:
+  penpot-db:
+  penpot-assets:
+  concord-db:
+  objects:

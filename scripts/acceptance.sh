@@ -38,6 +38,18 @@ for service in postgres minio forgejo api worker runner web; do
   esac
 done
 
+docker compose exec -T api node --input-type=module -e '
+  for (const path of ["/api/webhooks/penpot", "/%61pi/webhooks/penpot"]) {
+    const response = await fetch(`http://web:8080${path}/00000000-0000-0000-0000-000000000000/acceptance-callback-redaction-probe`, { method: "HEAD" });
+    if (response.status !== 401) throw new Error("Expected unauthorized Penpot callback");
+  }
+'
+callback_logs="$(docker compose logs --no-color web api)"
+if [[ "$callback_logs" == *acceptance-callback-redaction-probe* ]]; then
+  printf 'Penpot callback credential appeared in proxy or API logs\n' >&2
+  exit 1
+fi
+
 docker compose exec -T runner cp -R /app/tests/fixtures/context-repository /tmp/concord-context-fixture
 docker compose exec -T runner git init --initial-branch=main /tmp/concord-context-fixture
 docker compose exec -T runner git -C /tmp/concord-context-fixture config user.email fixture@example.com

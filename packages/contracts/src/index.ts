@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./commands.js";
+export * from "./penpot.js";
 
 export const idSchema = z.string().uuid();
 

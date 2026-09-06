@@ -1,7 +1,8 @@
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import { createHash, randomBytes } from "node:crypto";
-import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
+import { apiLogger } from "./logging.js";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
@@ -11,6 +12,7 @@ import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
+import { registerPenpotRoutes, type PenpotApiOptions } from "./penpot.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -28,7 +30,8 @@ export type AppOptions = {
   repositorySnapshotReader?: RepositorySnapshotReader;
   repositoryDraftPreviewer?: RepositoryDraftPreviewer;
   forgejoProviderFactory: (baseUrl: string, token: string) => ForgejoProvider;
-  logger?: boolean;
+  logger?: FastifyServerOptions["logger"];
+  penpotProviderFactory?: PenpotApiOptions["providerFactory"];
 };
 
 class HttpError extends Error {
@@ -63,7 +66,7 @@ async function authorizeWorkspace(executor: SqlExecutor, userId: string, workspa
 export async function createApp(options: AppOptions) {
   const { db, pool } = createDatabase(options.databaseUrl);
   const publicApiUrl = (options.publicApiUrl ?? options.webOrigin).replace(/\/+$/, "");
-  const app = Fastify({ logger: options.logger ?? true, genReqId: () => crypto.randomUUID() });
+  const app = Fastify({ logger: apiLogger(options.logger), genReqId: () => crypto.randomUUID() });
 
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (request, body, done) => {
@@ -73,12 +76,13 @@ export async function createApp(options: AppOptions) {
       done(null, JSON.parse(rawBody.toString("utf8")));
     } catch (error) {
       if (request.routeOptions.url === "/api/webhooks/forgejo/:webhookId") done(null, rawBody);
-      else done(error as Error);
+      else done(new HttpError(400, "invalid_json", "Request body must be valid JSON"));
     }
   });
 
   await app.register(cookie);
   await app.register(cors, { origin: options.webOrigin, credentials: true });
+  registerPenpotRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, publicApiUrl, providerFactory: options.penpotProviderFactory });
 
   app.addHook("onRequest", async (request, reply) => {
     const origin = request.headers.origin;
@@ -88,7 +92,8 @@ export async function createApp(options: AppOptions) {
   });
 
   app.setErrorHandler((error, request, reply) => {
-    request.log.error(error);
+    if (request.routeOptions.url === "/api/webhooks/penpot/:webhookId/:secret") request.log.error({ err: { name: "PenpotCallbackError", message: "Penpot callback request failed" } });
+    else request.log.error(error);
     const knownError = error instanceof Error ? error : new Error("Unknown request error");
     const cause = "cause" in knownError && typeof knownError.cause === "object" && knownError.cause ? knownError.cause : null;
     const databaseCode = "code" in knownError ? knownError.code : cause && "code" in cause ? cause.code : undefined;

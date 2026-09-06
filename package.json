@@ -11,6 +11,7 @@
     "test:integration": "pnpm --filter @concord/api test && pnpm --filter @concord/worker test",
     "test:e2e": "playwright test",
     "test:acceptance": "bash scripts/acceptance.sh",
+    "test:penpot": "bash scripts/penpot-acceptance.sh",
     "db:generate": "pnpm --filter @concord/database generate",
     "db:migrate": "pnpm --filter @concord/database migrate",
     "db:bootstrap": "pnpm --filter @concord/auth bootstrap"

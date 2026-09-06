@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import type { PenpotObject } from "@concord/contracts";
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AnalysisExecutionProvenance, AnalysisSessionEventPayload, AnalysisSessionEvidenceCoverage, AnalysisSessionEvidenceReference, AnalysisSessionFindingRelationship, AnalysisSessionOrigin, ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
@@ -116,6 +117,87 @@ export const forgejoConnections = pgTable("forgejo_connections", {
   check("forgejo_connection_account_id_positive", sql`${table.accountId} > 0`),
   check("forgejo_connection_generation_positive", sql`${table.generation} > 0`),
 ]);
+
+export const penpotConnections = pgTable("penpot_connections", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().unique().references(() => workspaces.id, { onDelete: "cascade" }),
+  baseUrl: text("base_url").notNull(),
+  apiTokenEncrypted: text("api_token_encrypted").notNull(),
+  accountId: uuid("account_id").notNull(),
+  accountName: text("account_name").notNull(),
+  sourceGeneration: integer("source_generation").notNull().default(1),
+  status: text("status").$type<"current" | "unavailable">().notNull().default("current"),
+  errorCode: text("error_code"),
+  generation: integer("generation").notNull().default(1),
+  webhookId: uuid("webhook_id").notNull().unique().defaultRandom(),
+  webhookSecretHash: text("webhook_secret_hash"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check("penpot_connection_generation_positive", sql`${table.generation} > 0`),
+  check("penpot_connection_source_generation_positive", sql`${table.sourceGeneration} > 0`),
+  check("penpot_connection_status_valid", sql`${table.status} in ('current', 'unavailable')`),
+  check("penpot_connection_webhook_hash_valid", sql`${table.webhookSecretHash} is null or ${table.webhookSecretHash} ~ '^[0-9a-f]{64}$'`),
+]);
+
+export const penpotSources = pgTable("penpot_sources", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  connectionId: uuid("connection_id").notNull().references(() => penpotConnections.id, { onDelete: "cascade" }),
+  fileId: uuid("file_id").notNull(),
+  name: text("name").notNull(),
+  status: text("status").$type<"current" | "stale" | "unavailable" | "failed">().notNull().default("stale"),
+  errorCode: text("error_code"),
+  sourceUrl: text("source_url"),
+  currentSnapshotId: uuid("current_snapshot_id"),
+  generation: integer("generation").notNull().default(1),
+  synchronizedGeneration: integer("synchronized_generation"),
+  leaseId: uuid("lease_id"),
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true }),
+  attempts: integer("attempts").notNull().default(0),
+  synchronizedAt: timestamp("synchronized_at", { withTimezone: true }),
+  nextPollAt: timestamp("next_poll_at", { withTimezone: true }).notNull().default(sql`now() + interval '5 minutes'`),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("penpot_source_file_unique").on(table.connectionId, table.fileId),
+  index("penpot_source_poll_idx").on(table.nextPollAt),
+  check("penpot_source_generation_positive", sql`${table.generation} > 0`),
+  check("penpot_source_attempts_nonnegative", sql`${table.attempts} >= 0`),
+  check("penpot_source_status_valid", sql`${table.status} in ('current', 'stale', 'unavailable', 'failed')`),
+  foreignKey({ name: "penpot_source_current_snapshot_fk", columns: [table.id, table.currentSnapshotId], foreignColumns: [penpotSnapshots.sourceId, penpotSnapshots.id] }),
+]);
+
+export const penpotSnapshots = pgTable("penpot_snapshots", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  sourceId: uuid("source_id").notNull().references((): AnyPgColumn => penpotSources.id, { onDelete: "cascade" }),
+  sourceGeneration: integer("source_generation").notNull(),
+  sourceRevision: text("source_revision").notNull(),
+  externalSnapshotId: uuid("external_snapshot_id"),
+  checksum: text("checksum").notNull(),
+  sourceUrl: text("source_url").notNull(),
+  sourceModifiedAt: timestamp("source_modified_at", { withTimezone: true }).notNull(),
+  objects: jsonb("objects").$type<PenpotObject[]>().notNull(),
+  documentKey: text("document_key").notNull(),
+  documentChecksum: text("document_checksum").notNull(),
+  documentBytes: integer("document_bytes").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("penpot_snapshot_revision_unique").on(table.sourceId, table.sourceGeneration, table.sourceRevision),
+  unique("penpot_snapshot_external_id_unique").on(table.sourceId, table.sourceGeneration, table.externalSnapshotId),
+  unique("penpot_snapshot_source_id_unique").on(table.sourceId, table.id),
+  check("penpot_snapshot_checksum_valid", sql`${table.checksum} ~ '^[0-9a-f]{64}$' and ${table.documentChecksum} ~ '^[0-9a-f]{64}$'`),
+  check("penpot_snapshot_document_bytes_positive", sql`${table.documentBytes} > 0`),
+  check("penpot_snapshot_generation_positive", sql`${table.sourceGeneration} > 0`),
+]);
+
+export const penpotWebhookDeliveries = pgTable("penpot_webhook_deliveries", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  connectionId: uuid("connection_id").notNull().references(() => penpotConnections.id, { onDelete: "cascade" }),
+  connectionGeneration: integer("connection_generation").notNull(),
+  checksum: text("checksum").notNull(),
+  rawBody: text("raw_body").notNull(),
+  processedAt: timestamp("processed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [unique("penpot_webhook_checksum_unique").on(table.connectionId, table.connectionGeneration, table.checksum), check("penpot_webhook_checksum_valid", sql`${table.checksum} ~ '^[0-9a-f]{64}$'`)]);
 
 export const repositoryConnections = pgTable("repository_connections", {
   id: uuid("id").primaryKey().defaultRandom(),

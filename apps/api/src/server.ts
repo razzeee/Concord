@@ -1,4 +1,5 @@
 import { createApp } from "./app.js";
+import { createPenpotProvider } from "@concord/penpot";
 import { createForgejoProvider, createRunnerRepositoryDraftPreviewer, createRunnerRepositorySnapshotReader } from "@concord/git";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -13,7 +14,7 @@ const runnerToken = process.env.RUNNER_TOKEN;
 if (!runnerToken) throw new Error("RUNNER_TOKEN is required");
 const repositorySnapshotReader = createRunnerRepositorySnapshotReader(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
 const repositoryDraftPreviewer = createRunnerRepositoryDraftPreviewer(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
-const app = await createApp({ databaseUrl, webOrigin, publicApiUrl, provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL), cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer, forgejoProviderFactory: createForgejoProvider });
+const app = await createApp({ databaseUrl, webOrigin, publicApiUrl, provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL), cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer, forgejoProviderFactory: createForgejoProvider, penpotProviderFactory: createPenpotProvider });
 
 await app.listen({ host: "0.0.0.0", port: Number(process.env.API_PORT ?? 4100) });
 

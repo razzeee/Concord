@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
 import { PgBoss } from "pg-boss";
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
@@ -1502,7 +1503,7 @@ async function createHealthServer(port: number, checkReady: () => Promise<void>)
   return app;
 }
 
-export async function startWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; applicationSnapshotReader?: ApplicationRepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; forgejoProviderFactory?: ForgejoProviderFactory; encryptionKey: string; provisioning?: Omit<WorkspaceProvisioningOptions, "encryptionKey" | "providerFactory">; analysisAdapter?: AnalysisSessionAdapter }) {
+export async function startWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; applicationSnapshotReader?: ApplicationRepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; forgejoProviderFactory?: ForgejoProviderFactory; encryptionKey: string; provisioning?: Omit<WorkspaceProvisioningOptions, "encryptionKey" | "providerFactory">; analysisAdapter?: AnalysisSessionAdapter; penpot?: PenpotWorkerOptions }) {
   const boss = new PgBoss(databaseUrl);
   const { db, pool } = createDatabase(databaseUrl);
   await boss.start();
@@ -1514,6 +1515,7 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
   await boss.createQueue("application-reindex", { retryLimit: contextIndexRetryLimit, retryDelay: contextIndexRetryDelaySeconds, heartbeatSeconds: contextIndexHeartbeatSeconds });
   await boss.createQueue("forgejo-webhook", { retryLimit: forgejoWebhookRetryLimit });
   await boss.createQueue("analysis-session");
+  await registerPenpotWorkers(boss, db, repositoryOptions?.penpot);
   await boss.work<WorkspaceJob>("workspace-created", async (jobs) => {
     const job = jobs[0];
     if (job) await processWorkspaceCreated(db, job.data, job.id, repositoryOptions?.provisioning && repositoryOptions.forgejoProviderFactory ? {

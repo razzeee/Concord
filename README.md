@@ -47,6 +47,22 @@ Each workspace can retain one platform-managed Forgejo connection and configure 
 
 Provisioning serializes external effects per workspace using a PostgreSQL session advisory lock, without a transaction spanning Forgejo requests. Competing setup jobs retry before making external requests. Authorization-denied provisioning records a failed state and exposes administrator retry; the worker rechecks the retrying administrator's current authority.
 
+## Penpot
+
+Enable the workspace's design capability, then open **Design**. An owner can test and save a Penpot instance URL and personal access token, add file UUIDs, and request synchronization. Workspace members can inspect source health, imported object IDs, and retained snapshot metadata. Imported designs never publish product context into Git.
+
+Concord supports structured file, board, flow, and local-component imports from Penpot 2.17.2, including retained saved versions. It does not render PNG/SVG previews or resolve linked-library definitions automatically. Snapshot documents live in S3/MinIO; PostgreSQL retains revisions, provenance, checksums, and object references.
+
+Penpot imports require `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, and `S3_SECRET_ACCESS_KEY`. `S3_REGION` defaults to `us-east-1`. The normal Compose stack wires these to bundled MinIO and creates the bucket on first import if missing. Storage checks happen inside bounded import attempts, so unavailable Penpot storage does not prevent unrelated worker queues from starting. Use non-placeholder credentials outside disposable deployments. Existing MinIO volumes must use their configured credentials.
+
+Generate a callback URL explicitly in Design, then configure it as an active JSON webhook in the Penpot team's settings. The URL is a bearer secret shown only after generation; rotating it or saving the connection invalidates the previous URL. Set `PUBLIC_API_URL` to a URL Penpot can reach. Allow that exact callback host in Penpot's SSRF configuration when using a private network.
+
+Native Penpot does not sign callbacks or supply delivery IDs. Concord authenticates the secret URL, durably records callbacks, and deduplicates their exact payload checksums. Only hints for selected files trigger imports. Polling reconciles sources every five minutes, including missed callbacks. Sources become stale if no successful synchronization occurs for five minutes, even if the worker is offline. Failed synchronization retains earlier evidence and exposes owner retry.
+
+Concord's API and bundled Nginx redact callback paths from access logs. Nginx suppresses callback-location error logs because their request URLs cannot be redacted; the API retains sanitized diagnostics. Configure any additional proxies or observability tools to avoid recording callback secrets, request bodies, or generated callback responses. Use HTTPS outside an isolated local network.
+
+Run `pnpm test:penpot` after building to qualify a fresh disposable Penpot deployment. See [live acceptance](docs/penpot.md) for scope, cleanup, and protocol evidence.
+
 ## Runner host setup
 
 Isolated command execution will use a dedicated systemd-managed rootless Docker daemon on a Linux host, separate from the Docker daemon running Compose. The workspace filesystem will enforce disk quotas independently of container memory limits.
@@ -64,7 +80,7 @@ This tooling currently checks prerequisites only. Workspace-pool provisioning, a
 ## State ownership
 
 - PostgreSQL owns users, sessions, workspaces, memberships, audit events, durable jobs, and ordered session events.
-- MinIO owns large outputs and snapshots. Milestone 1 starts the service but does not write objects yet.
+- MinIO owns large outputs and immutable Penpot snapshot documents.
 - Git will own published context artifacts beginning in milestone 2.
 
 ## Checks
