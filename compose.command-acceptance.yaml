@@ -1,0 +1,23 @@
+# Selected only by scripts/acceptance.sh. Production adapters are unchanged.
+services:
+  command-transport:
+    build:
+      context: .
+      target: runner
+    command: ["node", "tests/fixtures/command-runner-proxy.mjs"]
+    environment:
+      TARGET_RUNNER_URL: http://runner:4102
+      ACCEPTANCE_PROXY_TOKEN: ${ACCEPTANCE_PROXY_TOKEN:?Set test transport token}
+    ports:
+      - "127.0.0.1:${COMMAND_PROXY_PORT:-4103}:4103"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4103/_health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  worker:
+    environment:
+      RUNNER_URL: http://command-transport:4103
+    depends_on:
+      command-transport:
+        condition: service_healthy

@@ -67,7 +67,7 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
     state.prepare("UPDATE operations SET result = ? WHERE id = ? AND result IS NULL").run(JSON.stringify(result), executionOperationId);
   }
   const available = async () => Boolean(options?.verifyDecision && options.runtime && Object.keys(options.signingKeys).length && await options.runtime.available().catch(() => false));
-  app.get("/capabilities", async () => { const execution = await available(); return { execution, reason: execution ? "ready" : "runtime_not_provisioned" }; });
+  app.get("/capabilities", async () => { const execution = await available(); return { execution, reason: execution ? "ready" : options?.runtime ? "runtime_unavailable" : "runtime_not_provisioned" }; });
   await app.register(async (commands) => {
     commands.removeContentTypeParser("application/json");
     commands.addContentTypeParser("application/json", { parseAs: "string" }, (_request, body, done) => done(null, body));

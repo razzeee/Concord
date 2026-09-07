@@ -12,7 +12,7 @@ FROM node:24-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
 RUN corepack enable
-COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml ./
+COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml /app/tsconfig.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/apps ./apps
 COPY --from=build /app/packages ./packages
@@ -26,7 +26,7 @@ FROM runtime AS worker
 CMD ["node", "apps/worker/dist/worker.js"]
 
 FROM runtime AS runner
-RUN apk add --no-cache git util-linux && mkdir -p /var/lib/concord-runner && chown node:node /var/lib/concord-runner
+RUN apk add --no-cache git util-linux docker-cli && mkdir -p /var/lib/concord-runner && chown node:node /var/lib/concord-runner
 USER node
 EXPOSE 4102
 CMD ["node", "apps/runner/dist/server.js"]

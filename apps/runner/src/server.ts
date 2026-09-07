@@ -1,15 +1,25 @@
 import { createRunnerApp } from "./app.js";
 import { commandSigningKeys } from "@concord/commands/protocol";
 import { commandVerificationOutcomeSchema } from "@concord/contracts";
+import { join } from "node:path";
+import { createCommandSources } from "./command-sources.js";
+import { createHostCommandRuntime, unavailableCommandRuntime } from "./command-host-runtime.js";
 
 const token = process.env.RUNNER_TOKEN;
 if (!token) throw new Error("RUNNER_TOKEN is required");
+const checkoutRoot = process.env.RUNNER_CHECKOUT_ROOT ?? "/tmp/concord-runner";
+const trustedHttpOrigins = process.env.RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS?.split(",").filter(Boolean);
+const sources = await createCommandSources(join(checkoutRoot, "command-sources"), { trustedHttpOrigins });
+const hostRuntime = await createHostCommandRuntime({ root: checkoutRoot, sources }).catch(() => {
+  console.warn("command_runtime_configuration_unavailable");
+  return { ...unavailableCommandRuntime, close: async () => {} };
+});
 const app = await createRunnerApp({
   token,
-  checkoutRoot: process.env.RUNNER_CHECKOUT_ROOT ?? "/tmp/concord-runner",
+  checkoutRoot,
   allowLocalRepositories: process.env.RUNNER_ALLOW_LOCAL_REPOSITORIES === "true",
   commands: {
-    trustedHttpOrigins: process.env.RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS?.split(",").filter(Boolean),
+    trustedHttpOrigins, sources, runtime: hostRuntime,
     signingKeys: commandSigningKeys(process.env.RUNNER_SIGNING_KEY ? { keyId: process.env.RUNNER_SIGNING_KEY_ID ?? "v1", key: process.env.RUNNER_SIGNING_KEY } : undefined, process.env.RUNNER_SIGNING_KEYS_JSON),
     ...(process.env.RUNNER_VERIFICATION_TOKEN && process.env.INTERNAL_API_URL ? {
       verifyPreparation: async (decisionId, request, signal) => {
@@ -30,5 +40,6 @@ const app = await createRunnerApp({
     } : {}),
   },
 });
+app.addHook("onClose", async () => { await hostRuntime?.close(); sources.close(); });
 
 await app.listen({ host: process.env.RUNNER_HOST ?? "127.0.0.1", port: Number(process.env.RUNNER_PORT ?? 4102) });

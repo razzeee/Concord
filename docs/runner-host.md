@@ -4,7 +4,9 @@ Concord's isolated-command design uses a systemd-managed rootless Docker user se
 
 ## Current status
 
-The setup wizard and read-only prerequisite diagnostic exist. Command approval, signed runner requests, durable continuation, receipts, reviewer controls, and signed pin-to-checkout source preparation are implemented. The production runner still reports execution unavailable. The concrete rootless runtime, workspace-pool provisioning, supervisor, Compose mounts for the rootless service, and real enforcement tests remain pending. Do not expose a Docker socket to the existing runner in anticipation of those changes.
+Command approval, signed requests, durable continuation, receipts, reviewer controls and signed source preparation are implemented. The remaining runtime software now includes an injected Docker CLI provider, durable quota-pool leases, a native supervisor/image build, protected collection, recovery/fencing, real readiness probes and an opt-in Compose override. These changes await parent review. They have not passed real rootless/XFS acceptance, and configuring keys alone still cannot enable execution.
+
+The development host has no verified dedicated rootless service or XFS pool. No command sandbox or enforcement probe was run during implementation. Do not substitute the rootful daemon. The full repository suite and commit are reserved for the parent; issue 14 remains incomplete until real isolation and fresh-volume acceptance pass.
 
 The intended deployment has a one-time host provisioning step followed by normal Compose startup. The current wizard is administrator-guided, not an unattended installer. It neither chooses storage nor resolves package conflicts automatically.
 
@@ -56,11 +58,74 @@ pnpm test:runner-host
 
 Use a dedicated Linux server or VM where an administrator controls systemd, cgroups, and storage. Container-only hosting does not provide the required setup. macOS and Windows developers need a suitable Linux VM.
 
-The workspace pool will use separate XFS project IDs with a hard 1 GiB allocated-block quota per slot. A plain named volume, a directory on an arbitrary filesystem, or a 1 GiB tmpfs is not equivalent. A mounted filesystem reporting project quotas enabled is only the starting point; the pool must assign, enforce, verify, and retain those limits for each lease.
+The workspace pool uses separate XFS project IDs with a hard 1 GiB allocated-block quota per slot. A named volume, arbitrary directory, or 1 GiB tmpfs is not equivalent. The administrator assigns quotas; the runner never sets them. A slot is unavailable until the native probe proves actual enforcement, then is leased durably to one operation. Unknown or failed cleanup keeps it quarantined.
 
-The daemon listens only on its private Unix socket. Future Compose integration must expose it only to the runner, preserve daemon-side absolute paths for source staging and workspace mounts, and verify UID mapping and SELinux access without disabling SELinux. Command containers must never receive daemon sockets or pool-parent directories.
+The daemon listens only on its private Unix socket. `compose.runner-rootless.yaml` exposes it only to the runner and preserves daemon-side absolute paths for private runtime storage, source staging and workspace mounts. It requires Compose 2.24.4 or newer, explicit UID/GID configuration and pre-existing bind paths. The administrator must verify UID mapping and SELinux access without disabling SELinux. Command containers never receive daemon sockets or parent directories.
 
-Once implemented and verified, persistent host services will survive application container replacement. Host provisioning and storage must remain outside `docker compose down --volumes` and application acceptance cleanup. Unattended cloud-init or image-based provisioning can reuse the same requirements, but is not provided yet.
+Persistent host services and bind-mounted runtime state survive application container replacement. They remain outside `docker compose down --volumes` and acceptance cleanup. Never delete the runtime journal, its identity file, or the stopped `concord-pool-<pool UUID>` daemon identity container to clear a pending operation. The identity container has no mounts and never runs a process; it prevents an empty replacement journal from claiming historical absence. Restore matching state and reconcile uncertain history instead of retrying under a new operation ID.
+
+## Concrete runtime setup
+
+Provisioning remains an administrator task. The wizard does not create the quota pool or install a command image. The reference account is `concord-runner`, the pool is `/srv/concord-workspaces`, and private runner storage is `/srv/concord-runner`. No code creates or formats these host locations automatically. Use local Linux storage with reliable SQLite WAL and `flock` semantics, not NFS. The CPU enforcement probe needs at least two runnable CPUs to demonstrate throttling at the one-CPU limit.
+
+Create `/etc/concord/runner-pool.json` and its parent directories as root-owned, not group/world writable. The pool root must also be root-owned and not group/world writable. Use distinct inherited XFS project IDs and hard block quotas of exactly 1073741824 bytes. Slots are owned by the host mapping of container `1000:1000`, not by an assumed Compose `node` UID. With subordinate ranges starting at 100000, that mapping is `100999:100999`. The control client additionally uses container `1001:1001`; it needs no sudo rule, capability or writable control directory.
+
+The reference preflight requires one contiguous subordinate UID range and one contiguous subordinate GID range, each at least 65536 IDs, starting at the inventory's declared values. It verifies service-user access to the inventory, writable private/source storage and search access to the pool parent. This avoids accepting root-readable paths that the dedicated service cannot use. `xfs_io` must be installed on the inspection host for read-only project/inheritance queries.
+
+This one-slot example is illustrative. Replace its daemon ID, filesystem UUID and service/range identities with inspected values. The reference deployment normally provisions four slots, `slot-01` through `slot-04`, with projects 10001 through 10004. Inventories may explicitly contain 1-32 slots.
+
+```json
+{
+  "version": "command-pool-v1",
+  "poolId": "11111111-1111-4111-8111-111111111111",
+  "daemonId": "REPLACE_WITH_ROOTLESS_DAEMON_ID",
+  "serviceUid": 1234,
+  "serviceGid": 1234,
+  "subordinateUidStart": 100000,
+  "subordinateGidStart": 100000,
+  "socket": "/run/user/1234/docker.sock",
+  "workspaceRoot": "/srv/concord-workspaces",
+  "filesystemUuid": "22222222-2222-4222-8222-222222222222",
+  "sourceRoot": "/srv/concord-runner/command-sources",
+  "slots": [{
+    "id": "slot-01",
+    "path": "/srv/concord-workspaces/slot-01",
+    "projectId": 10001,
+    "uid": 100999,
+    "gid": 100999,
+    "bytes": 1073741824
+  }]
+}
+```
+
+Private runner storage and `command-sources` must be owned by the service identity and inaccessible to unrelated users. Keep the same physical private storage and inventory for every runner instance using this pool. Source staging retains the existing layout and atomic-publication rules. Unknown nonempty unleased slots are refused, not treated as disposable host data.
+
+Build and publish `apps/runner/supervisor/Dockerfile` through trusted CI or the dedicated rootless builder. Its Node and Rust bases are digest-pinned and Cargo dependencies are locked. Install the published `repository@sha256:<manifest digest>` reference in the dedicated daemon before enabling execution. A locally built image's config ID is not a substitute for its repository manifest digest. The provider uses `--pull never`; command launch cannot install tools or fetch images.
+
+Configure the runner override with these values plus the existing independent signing/verification and S3 credentials:
+
+```dotenv
+RUNNER_SERVICE_UID=1234
+RUNNER_SERVICE_GID=1234
+RUNNER_ROOTLESS_SOCKET=/run/user/1234/docker.sock
+RUNNER_POOL_CONFIG=/etc/concord/runner-pool.json
+RUNNER_CHECKOUT_ROOT=/srv/concord-runner
+RUNNER_SOURCE_ROOT=/srv/concord-runner/command-sources
+RUNNER_WORKSPACE_ROOT=/srv/concord-workspaces
+RUNNER_COMMAND_IMAGE=registry.example/concord-command@sha256:REPLACE_WITH_PUBLISHED_MANIFEST_DIGEST
+```
+
+Use `docker compose -f compose.yaml -f compose.runner-rootless.yaml ...` only after provisioning. The normal Compose stack can still serve repository operations without the override. Missing configuration reports `runtime_not_provisioned`; configured but probing, unhealthy, exhausted or quarantined capacity reports `runtime_unavailable`. `/health` remains independent.
+
+Readiness verifies the daemon, image, inventory, paths, S3 write/readback and real resource enforcement. The native supervisor checks XFS filesystem UUID and inherited project identity through directory-fd ioctls before accessing workspace contents. No block device is exposed for UUID lookup. Probes exercise CPU throttling, memory OOM, PID denial, namespace restrictions and synchronized multi-file quota exhaustion beyond 512 MiB with bounded memory. Initial probing has a ten-minute budget; checks refresh every 30 seconds and expire after 60 seconds. Cleanup uses a 30-second scrub and a separate enforcement reprobe bounded to 180 seconds. Slot verification holds a slot lock, not the global pool lock for its duration.
+
+### Recursive read-only fixture
+
+Before enabling runtime or acceptance, an administrator must provide `RUNNER_SOURCE_ROOT/readiness-probe` with `top` and `nested/child` regular files containing exactly `concord-readonly-probe-v1` followed by a newline. Both files must have mode `0666`; both containing directories need public read/search permission such as `0755`. Keep the source-root parent private to the service identity. `nested` must be a real, originally writable mount, such as a dedicated bind mount with its own canary. A plain subdirectory is insufficient. Mount provisioning is an administrator action; Concord never creates this mount.
+
+The runner mounts that fixture at both `/inputs/code` and `/inputs/context` using the exact recursive read-only policy used for commands. The native probe requires read-only nested mount records and `EROFS` from opening each canary for writing, without truncating or modifying it. This distinguishes actual enforcement from directory permissions or requested Docker flags. Missing fixtures, wrong permissions or absent nested mounts fail readiness.
+
+The host must also permit unprivileged tracing of a process's own trusted Git children. The supervisor uses Linux `PTRACE_GET_SYSCALL_INFO` to obtain disk-error errno directly, including errors during clone, init and hashing. It does not grant `CAP_SYS_PTRACE`, trace workload commands, or classify text printed by Git as quota evidence. The startup Git smoke check fails if this observer is unavailable. Existing PID-1 dumpability and separate control UID protect the supervisor/client from workload tracing.
 
 ## Command service configuration
 
@@ -76,7 +141,19 @@ The worker's deterministic command adapter requests one fixed local Node write. 
 
 The `CommandRuntime` interface separates `available`, `reconcile`, `execute`, `recover`, `fenceStart`, and `cancel`. Non-launching `reconcile(request)` returns `existing`, `safe_to_create`, or `unknown` under the same durable operation lock used by allocation. `safe_to_create` neither installs a permanent fence nor grants future launch authority. `recover` never creates a sandbox; a null result proves neither historical absence nor mount release. Both `fenceStart` and `cancel` return `{ state: "not_started" | "started" | "unknown" }`. Only authoritative `not_started` proves historical absence, no in-flight launch, and a permanent same-operation launch fence. `fenceStart` may receive a credential-free source-failure identity when the original execution delivery never reached the runner. It leaves existing execution history available for collection rather than inventing user cancellation.
 
-Fresh `execute` receives the credential-free execution request, verification digest, private prepared-source handle and a `launch(create)` guard. A runtime provider must run its own durable history recheck and allocation inside that guard, not result collection. The guard serializes against publication/failure/cancellation fences, validates the bases again and re-verifies PostgreSQL authority. Providers must share the injected source store and release mounted sources only after the sandbox is gone. Collection may update independent `sourceCleanup` after a workspace-cleanup failure without changing the original command outcome. No production runtime provider is wired; injected providers prove protocol and orchestration behavior only.
+Fresh `execute` receives the credential-free execution request, verification digest, private prepared-source handle and a `launch(create)` guard. The concrete provider rechecks durable history and allocates inside that guard; collection runs outside it. The guard still serializes against publication/failure/cancellation fences, validates the bases and re-verifies PostgreSQL authority. Server wiring shares one source store between routes and runtime. Sources are released only after the sandbox is confirmed gone, independently of workspace cleanup. An allocation intent with an uncertain Docker outcome remains pending rather than authorizing another container. Same-operation cancellation requires an explicit supervisor acknowledgement; revocation fencing never cancels existing work.
+
+Pool ownership and creation intent commit together in `command-runtime/runtime.sqlite`. The runtime retains original verification, image, command/body/descriptor bindings, configuration digest, artifact metadata and cleanup retry state. A private identity file and a stopped daemon identity container detect lost or replacement journals. SQLite and `flock` protect multiple processes, while the sweep resumes due collection after restart. Quarantine is retained after five cleanup failures, with five-minute reclamation retries that cannot turn the sealed failure into success or rerun the command.
+
+Definitive pre-allocation Docker rejection is recorded separately from transport uncertainty and reclaimed as a setup failure. Timeout, signal, EOF or an unrecognized failure cannot establish absence. Every attempted recovery advances its durable poll time, so uncertain creates cannot starve other operations. Artifact attempts are reserved separately before I/O, three per artifact with ten-second spacing; failed polling cannot consume those attempts or authorize acknowledgement/removal of an unread running sandbox.
+
+After a crash before configuration delivery, `fence-unconfigured` atomically prevents a late delivery from launching the workload. It never initializes or runs the command. A configured sandbox instead follows ordinary cancellation or collection. This path preserves the distinction between an existing sandbox and an operation proven never to have allocated one.
+
+Once cleanup is authorized, retries do not send ordinary cancellation again. This includes an unconfigured sandbox whose first removal failed and a runner restarted between authorization and removal. The cleanup budget and original receipt remain durable. A visible replacement socket is adopted only after its persistent daemon and journal identities are verified; readiness is invalidated and reprobed. Incorrect daemon/journal replacements remain unavailable. The reference Compose deployment binds the socket file, so an operator must follow the recreation procedure below to make a replaced inode visible.
+
+Workload `waitpid` stop/continue notifications cannot become terminal receipts. Self-requested ptrace stops are detached/resumed and the actual process exit/signal is retained. This is separate from trusted Git tracing. Oversized file/diff metadata does not overwrite an earlier cancellation, timeout, output-limit or resource-failure reason; ordinary exits with failed collection still report `collection_failed`.
+
+The supervisor recomputes the configuration digest, retains bounded output in protected memory, and serves immutable 64 KiB binary chunks with lengths and SHA-256 checksums. Control input is capped at 256 KiB so JSON escaping does not reject the legal 32 KiB argv budget. The control client has a separate unprivileged UID, verified with Unix peer credentials, and carries its operation token only on stdin. The runner verifies complete objects through MinIO readback before acknowledgement/removal. The native image disables checkout filters, copies exact tracked bytes and modes, preserves symlinks/gitlinks, and compares against the immutable base through a fresh index. Binary diffs, changed files and collection time remain bounded. None of the injected tests is evidence of physical isolation.
 
 An explicit API denial can cache a verification-denied `command-not-started-v1` response after authoritative `safe_to_create` history and the journal's atomic no-grant check. Unknown history stays pending. After a saved grant, runtime `fenceStart` must establish no-start or identify existing history for collection. Readiness gates new allocations, not cached terminal responses, historical recovery, or failure reconciliation. Source failures have separate reason and source-cleanup fields and never manufacture runtime provenance, process output, or exit status.
 
@@ -100,7 +177,56 @@ The fixed defaults are a persisted 15-minute deadline and three shared attempts;
 
 One `CommandSourceDeadline` begins at preparation HTTP handling and is passed through verifier calls, locks, both recovery checks, Git work and publication. Verification receives its abort signal, and each lock wait uses only the remaining budget. Expiration leaves unfinished staging for durable cleanup rather than starting a new cleanup budget in the expired pass. Cleanup flushes both surviving parent directories before recording `completed`, including retries where deletion already happened. Capacity admission reclaims stale reservations only while holding each corresponding slot lock; surviving Git subprocesses retain their reservation through inherited locks.
 
-See the [approved addendum](superpowers/specs/2026-09-07-command-source-preparation-design.md) and [implementation plan](superpowers/plans/2026-09-07-command-source-preparation.md). Local tests use real temporary SHA-1/SHA-256 Git repositories, HTTP/HTTPS fixtures, PostgreSQL and MinIO, plus injected runtime history. The Git transport tests require Git, util-linux `flock`, and OpenSSL. These tests do not prove real read-only mounts, UID isolation, quotas, resource enforcement or Docker recovery. The administrator-owned quota pool, concrete rootless runtime and real isolation acceptance remain separate prerequisites.
+See the [approved addendum](superpowers/specs/2026-09-07-command-source-preparation-design.md), [source plan](superpowers/plans/2026-09-07-command-source-preparation.md) and [runtime plan](superpowers/plans/2026-09-07-isolated-command-runtime.md). Local tests use real temporary Git repositories, HTTP/HTTPS fixtures, PostgreSQL and MinIO, plus injected runtime history. They require Git, util-linux `flock` and OpenSSL; native supervisor tests additionally require Cargo and a C linker. They do not prove real read-only mounts, UID isolation, quotas, resource enforcement or Docker recovery. The administrator-provisioned host and real isolation acceptance remain outstanding.
+
+## Daemon socket replacement
+
+Daemon restart recovery is not fully automatic with the reference socket-file bind. If the rootless daemon replaces its Unix socket, the existing runner container retains the old socket inode. A process restart or `docker compose restart runner` does not replace that bind. Do not mount the whole `/run/user/<uid>` directory as a workaround; it may expose D-Bus, agents and unrelated user services.
+
+After the administrator has restored the same dedicated rootless daemon and its socket, recreate only the **application runner container**. Run the following from the Concord checkout using the application stack's Docker context, not the command daemon's rootless socket. Set `APP_DOCKER_CONTEXT` to the existing application context, `DEPLOY_ENV_FILE` to the original deployment environment file, and `COMPOSE_PROJECT_NAME` to the existing project name. These operator variables select the existing deployment; they must not select a new project or new storage.
+
+Reuse the original exported environment as well. In particular, keep `RUNNER_ROOTLESS_SOCKET`, `RUNNER_SERVICE_UID`, `RUNNER_SERVICE_GID`, `RUNNER_CHECKOUT_ROOT`, `RUNNER_SOURCE_ROOT`, `RUNNER_WORKSPACE_ROOT`, `RUNNER_POOL_CONFIG`, the image digest and all service credentials unchanged. If the original deployment used only exported variables, use `/dev/null` for `DEPLOY_ENV_FILE` and retain those exports. Do not regenerate credentials during recovery.
+
+For the normal rootless-enabled application deployment:
+
+```sh
+docker --context "$APP_DOCKER_CONTEXT" compose \
+  --env-file "$DEPLOY_ENV_FILE" \
+  --project-name "$COMPOSE_PROJECT_NAME" \
+  -f compose.yaml -f compose.runner-rootless.yaml \
+  up -d --no-deps --no-build --pull never --force-recreate runner
+```
+
+For an existing acceptance deployment, include its transport override and retain the environment exported by `scripts/acceptance.sh`, including `ACCEPTANCE_PROXY_TOKEN`, signing/verification credentials and any port overrides. The default acceptance project is `concord-acceptance`; use its actual existing name, not the normal application's project:
+
+```sh
+docker --context "$APP_DOCKER_CONTEXT" compose \
+  --env-file "$DEPLOY_ENV_FILE" \
+  --project-name "$COMPOSE_PROJECT_NAME" \
+  -f compose.yaml -f compose.runner-rootless.yaml \
+  -f compose.command-acceptance.yaml \
+  up -d --no-deps --no-build --pull never --force-recreate runner
+```
+
+These commands recreate only `runner`, reuse its existing application image, and rebind the current socket. They do not restart dependencies or the rootless daemon. Do not run acceptance from the beginning as a recovery shortcut: that resets application volumes. Do not use `down --volumes`, renew volumes, delete runtime state, erase source staging or clear pool slots manually.
+
+Keep the bind-mounted command journal, identity file, sanitized sources and quota leases, plus the daemon's stopped pool-identity container and all operation-owned containers. On startup the runner validates the same daemon/journal identity, reconciles existing operations and reprobes readiness. `/health` alone is not execution readiness; wait for authenticated `/capabilities` to report `ready` and check outstanding receipts and cleanup state. Lost supervisor buffers or ambiguous history remain visible failures/pending reconciliation, never permission to rerun a command under a new identity.
+
+This is an operator-run recovery prerequisite, not an automatic remount feature. The commands have not been executed or physically validated on the unprovisioned development host.
+
+## Runtime verification
+
+Run `pnpm test:command-supervisor` for local native tests, and the runner package tests for Docker/pool/runtime injection. `pnpm exec tsc -p tests/isolation/tsconfig.json` checks the real-test driver without executing it. These gates do not need privileged operations.
+
+`pnpm test:isolation` is a separate fail-closed gate, not part of ordinary unit-test selection. It requires all runtime/S3 settings and `RUNNER_ISOLATION_POOL_ID` equal to the UUID of an administrator-designated test pool. It fails during setup when prerequisites are missing; there is no skip switch or fake runtime fallback. It creates only operation-owned fixtures and reclaims leases through runtime cleanup. Do not point it at a production pool.
+
+`pnpm test:acceptance` first runs the read-only `scripts/check-command-runtime-config.mjs` preflight, requiring built runner modules and administrator inspection access. It calls the existing host diagnostic and checks the actual daemon/image, subordinate ranges, per-slot hard quotas/inheritance, private-path ownership and recursive fixture. It never invokes sudo or changes services/quotas. A failed check exits before registering application-volume cleanup. On a provisioned host it selects the rootless override, creates the private result bucket, and runs isolation inside the runner service under the dedicated UID. Then `playwright.command-runtime.config.ts` runs mandatory desktop/narrow approval through managed Forgejo sources and the production signed runner path, before the other browser cases. The separate `COMMAND_UI_TEST` unavailable-runtime regressions retain their original expectations. Rootless daemon state, its identity marker, the XFS pool and private bind-mounted runtime storage are never teardown targets.
+
+The current implementation was checked with injected runtime tests, real local supervisor processes and targeted PostgreSQL/MinIO/API/worker regressions. Independent review exposed lifecycle, readiness and acceptance gaps, with subsequent regressions recorded in issue 14 and the runtime plan. The supervisor cross-builds for musl. Its OCI image has not been built or launched in a rootless daemon here. Physical security/resource cases and the new real browser flow are implemented but remain unverified until administrator provisioning is available. No full-suite or commit is claimed by this delegated task; both remain with the parent.
+
+The acceptance script also selects `compose.command-acceptance.yaml`. Its transport-only fixture holds one selected signed execution delivery after PostgreSQL start, forwards real cancellation unchanged, and releases the original bytes after cancellation has won. It creates no fake runner result and changes no production adapter. `ACCEPTANCE_PROXY_TOKEN` is generated by the acceptance script, and the control port binds only to `127.0.0.1` at `COMMAND_PROXY_PORT`, default 4103. The browser test verifies the signed cancellation response and native SSE `Last-Event-ID` replay of missed durable events on desktop and narrow layouts. These no-sandbox cancellation semantics complement the separate physical running-process cancellation tests. The unavailable-runtime browser suite keeps its existing selection and assertions.
+
+The physical retained-supervisor attack test uses an explicit workload barrier rather than a short-lived process. It closes the collector before releasing the workload, then attacks the retained terminal supervisor. A local Node fixture test exercises the same barrier without Docker. `pnpm test:runner-host` includes both transport and barrier fixture tests.
 
 ## References
 
