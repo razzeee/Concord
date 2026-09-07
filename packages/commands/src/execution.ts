@@ -1,8 +1,11 @@
 import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { commandSourceTargets, commandSourceDeliveries } from "@concord/database";
+import { commandPreparationVerificationSchema, commandSourceDescriptorSchema, digestCommandSourceDescriptor, type CommandPreparationVerification } from "@concord/contracts";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, type createDatabase, jobOutbox, repositoryConnections, workspaceMemberships, workspaces } from "@concord/database";
 import { commandExecutionRequestSchema, commandJobSchema, commandNotStartedSchema, commandObjectPrefix, commandPolicyDecisionSchema, commandRequestSchema, commandResultSchema, digestCommandRequest, type Capability, type CommandJob, type CommandNotStarted, type CommandResult } from "@concord/contracts";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
 import { commandBodyDigest } from "./protocol.js";
+import { freezeCommandSources, commandPreparationVerificationDigest } from "./source-preparation.js";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -17,10 +20,10 @@ async function load(tx: Transaction, operationId: string, lock: boolean) {
 }
 type Loaded = NonNullable<Awaited<ReturnType<typeof load>>>;
 
-async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockAccess = false) {
+async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockAccess = false, checkAttempt = true) {
   const { command, decision, execution, session, attempt } = row;
   const parsed = commandRequestSchema.safeParse(command.request);
-  if (!parsed.success || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || parsed.data.generation !== command.generation || command.requestedByUserId !== session.requestedByUserId || await digestCommandRequest(parsed.data) !== command.digest || execution.commandDigest !== command.digest || decision.commandDigest !== command.digest || attempt.attemptNumber !== session.attemptCount) return null;
+  if (!parsed.success || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || parsed.data.generation !== command.generation || command.requestedByUserId !== session.requestedByUserId || await digestCommandRequest(parsed.data) !== command.digest || execution.commandDigest !== command.digest || decision.commandDigest !== command.digest || (checkAttempt && attempt.attemptNumber !== session.attemptCount)) return null;
   const policy = commandPolicyDecisionSchema.safeParse({ outcome: decision.outcome, policyVersion: decision.policyVersion, ruleId: decision.ruleId, reason: decision.reason, limits: decision.limits });
   if (!policy.success || JSON.stringify(policy.data) !== JSON.stringify(decideCommand(parsed.data))) return null;
   const workspaceQuery = tx.select().from(workspaces).where(eq(workspaces.id, session.workspaceId));
@@ -66,7 +69,19 @@ export async function prepareCommandExecution(db: Database, input: CommandJob) {
     const digest = commandBodyDigest(JSON.stringify(body));
     if (row.execution.state === "running") return row.execution.signedBodyDigest === digest ? body : null;
     if (row.session.status !== "queued" || row.attempt.status !== "queued" || row.command.status !== "execution_queued") return null;
-    const now = new Date();
+    const clock = await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`);
+    const now = new Date(clock.rows[0]!.now);
+    try { await freezeCommandSources(tx, body, now); }
+    catch (error) {
+      if (!(error instanceof Error) || (error.message !== "source_provenance_invalid" && error.name !== "ZodError")) throw error;
+      await tx.update(commandExecutions).set({ state: "failed", completedAt: now }).where(eq(commandExecutions.id, row.execution.id));
+      await tx.update(commandRequests).set({ status: "failed", completedAt: now, updatedAt: now }).where(eq(commandRequests.id, row.command.id));
+      const failure = { status: "failed" as const, completedAt: now, updatedAt: now, errorCode: "source_provenance_invalid", errorMessage: "Recorded command source provenance is unavailable or inconsistent", errorRetryable: false };
+      await tx.update(analysisSessions).set(failure).where(eq(analysisSessions.id, row.session.id));
+      await tx.update(analysisSessionAttempts).set(failure).where(eq(analysisSessionAttempts.id, row.attempt.id));
+      await transition(tx, row, "source_provenance_invalid", { reason: "source_provenance_invalid" });
+      return null;
+    }
     await tx.update(commandExecutions).set({ state: "running", signedBodyDigest: digest, startedAt: now }).where(eq(commandExecutions.id, row.execution.id));
     await tx.update(commandRequests).set({ status: "running", updatedAt: now }).where(eq(commandRequests.id, row.command.id));
     await tx.update(analysisSessions).set({ status: "running", updatedAt: now }).where(eq(analysisSessions.id, row.session.id));
@@ -83,7 +98,40 @@ export async function verifyExecutionAuthority(db: Database, decisionId: string,
     if (!row || row.decision.id !== decisionId || row.execution.state !== "running" || row.command.status !== "running" || row.session.status !== "running" || row.session.cancellationRequestedAt || row.execution.signedBodyDigest !== signedBodyDigest) return null;
     const body = await authority(tx, row);
     if (!body || commandBodyDigest(JSON.stringify(body)) !== signedBodyDigest) return null;
+    const [target] = await tx.select().from(commandSourceTargets).where(eq(commandSourceTargets.executionOperationId, operationId));
+    if (target?.state === "failed") return null;
     return { verified: true as const, verificationDigest: commandBodyDigest(`command-verification-v1\n${decisionId}\n${operationId}\n${signedBodyDigest}`) };
+  });
+}
+
+export async function readCommandExecutionForRecovery(db: Database, job: CommandJob) {
+  return db.transaction(async (tx) => {
+    const row = await load(tx, job.operationId, false);
+    if (!row || row.execution.workspaceId !== job.workspaceId || row.execution.commandId !== job.commandId || row.execution.analysisSessionId !== job.analysisSessionId || row.execution.attemptId !== job.attemptId || row.execution.policyDecisionId !== job.policyDecisionId) return null;
+    const body = await authority(tx, row, false, false, false);
+    return body && commandBodyDigest(JSON.stringify(body)) === row.execution.signedBodyDigest ? body : null;
+  });
+}
+
+export async function verifyCommandPreparationAuthority(db: Database, decisionId: string, input: CommandPreparationVerification) {
+  const parsed = commandPreparationVerificationSchema.safeParse(input);
+  if (!parsed.success) return null;
+  const request = parsed.data;
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`set transaction isolation level repeatable read, read only`);
+    const row = await load(tx, request.executionOperationId, false);
+    if (!row || row.decision.id !== decisionId || request.policyDecisionId !== decisionId || row.execution.state !== "running" || row.command.status !== "running" || row.session.status !== "running" || row.session.cancellationRequestedAt || row.execution.signedBodyDigest !== request.executionBodyDigest || row.command.digest !== request.commandDigest) return null;
+    const body = await authority(tx, row);
+    if (!body || commandBodyDigest(JSON.stringify(body)) !== request.executionBodyDigest) return null;
+    const [target] = await tx.select().from(commandSourceTargets).where(eq(commandSourceTargets.executionOperationId, request.executionOperationId));
+    const [delivery] = await tx.select().from(commandSourceDeliveries).where(eq(commandSourceDeliveries.requestOperationId, request.requestOperationId));
+    if (!target || target.state === "failed" || target.descriptorDigest !== request.descriptorDigest || target.workspaceId !== row.command.workspaceId || !delivery || delivery.action !== "prepare" || delivery.workspaceId !== target.workspaceId || delivery.executionOperationId !== target.executionOperationId || delivery.descriptorDigest !== target.descriptorDigest || delivery.bodyDigest !== request.preparationBodyDigest) return null;
+    const descriptor = commandSourceDescriptorSchema.safeParse(target.descriptor);
+    if (!descriptor.success || await digestCommandSourceDescriptor(descriptor.data) !== target.descriptorDigest || descriptor.data.executionId !== body.executionId || descriptor.data.executionOperationId !== body.executionOperationId || descriptor.data.workspaceId !== body.command.workspaceId || descriptor.data.analysisSessionId !== body.command.analysisSessionId || descriptor.data.attemptId !== body.command.attemptId || descriptor.data.commandRequestId !== body.command.commandRequestId || descriptor.data.sources.some(({ url: _url, ...pin }) => JSON.stringify(pin) !== JSON.stringify(body.command.sources.find((source) => source.kind === pin.kind)))) return null;
+    const clock = await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`);
+    const now = new Date(clock.rows[0]!.now);
+    if (target.state !== "prepared" && (now! >= target.deadlineAt || target.attempts === 0)) return null;
+    return { verified: true as const, verificationDigest: commandPreparationVerificationDigest(request) };
   });
 }
 
@@ -100,6 +148,7 @@ export async function finishCommandExecution(db: Database, job: CommandJob, inpu
     const now = new Date(), stale = Boolean(row.session.staleAt), cancelled = Boolean(row.session.cancellationRequestedAt);
     const terminal = cancelled && result.cleanup === "completed" ? { ...result, state: "cancelled" as const, reason: "cancelled" as const } : result;
     await tx.update(commandExecutions).set({ state: terminal.state, result: terminal, stale, completedAt: now }).where(eq(commandExecutions.id, row.execution.id));
+    await tx.update(commandSourceTargets).set({ runtimeState: "existing", sourceCleanup: terminal.sourceCleanup ?? "pending", reconciliation: terminal.sourceCleanup === "completed" ? "completed" : "pending" }).where(eq(commandSourceTargets.executionOperationId, job.operationId));
     await tx.update(commandRequests).set({ status: terminal.state, completedAt: now, updatedAt: now }).where(eq(commandRequests.id, row.command.id));
     const lifecycle = { status: cancelled ? "cancelled" as const : stale ? "failed" as const : "queued" as const, completedAt: cancelled || stale ? now : null, updatedAt: now, ...(stale && !cancelled ? { errorCode: "analysis_sources_stale", errorMessage: "Analysis sources changed", errorRetryable: false } : {}) };
     await tx.update(analysisSessions).set(lifecycle).where(eq(analysisSessions.id, row.session.id));
@@ -142,6 +191,23 @@ export async function finishUnstartedCommandExecution(db: Database, job: Command
     const row = await load(tx, job.operationId, true);
     if (!row || row.command.workspaceId !== job.workspaceId || row.command.analysisSessionId !== job.analysisSessionId || row.command.id !== job.commandId || row.command.attemptId !== job.attemptId || row.decision.id !== job.policyDecisionId || row.execution.state !== "running") return;
     if (rejected.executionOperationId !== job.operationId || rejected.commandDigest !== row.command.digest || rejected.signedBodyDigest !== row.execution.signedBodyDigest) throw new Error("command_not_started_identity_invalid");
+    if (rejected.reason.startsWith("source_")) {
+      const [target] = await tx.select().from(commandSourceTargets).where(eq(commandSourceTargets.executionOperationId, job.operationId)).for("update");
+      if (!target || target.state !== "failed" || target.descriptorDigest !== rejected.descriptorDigest || target.reason !== rejected.reason) throw new Error("command_not_started_identity_invalid");
+      const now = new Date(), cancelled = Boolean(row.session.cancellationRequestedAt), stale = Boolean(row.session.staleAt);
+      await tx.update(commandSourceTargets).set({ sourceCleanup: rejected.sourceCleanup!, runtimeState: "not_started", reconciliation: rejected.sourceCleanup === "completed" ? "completed" : "pending" }).where(eq(commandSourceTargets.executionOperationId, job.operationId));
+      await tx.update(commandExecutions).set({ state: cancelled ? "cancelled" : "failed", completedAt: now, stale }).where(eq(commandExecutions.id, row.execution.id));
+      await tx.update(commandRequests).set({ status: cancelled ? "cancelled" : "failed", completedAt: now, updatedAt: now }).where(eq(commandRequests.id, row.command.id));
+      const lifecycle = { status: cancelled ? "cancelled" as const : stale ? "failed" as const : "queued" as const, completedAt: cancelled || stale ? now : null, updatedAt: now, ...(stale && !cancelled ? { errorCode: "analysis_sources_stale", errorMessage: "Analysis sources changed", errorRetryable: false } : {}) };
+      await tx.update(analysisSessions).set(lifecycle).where(eq(analysisSessions.id, row.session.id));
+      await tx.update(analysisSessionAttempts).set(lifecycle).where(eq(analysisSessionAttempts.id, row.attempt.id));
+      await transition(tx, row, "source_preparation_failed", { reason: rejected.reason, sourceCleanup: rejected.sourceCleanup, stale });
+      if (!cancelled && !stale) {
+        const operationId = crypto.randomUUID();
+        await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-command-resume", payload: { ...job, operationId } });
+      }
+      return;
+    }
     const now = new Date(), cancelled = Boolean(row.session.cancellationRequestedAt);
     const status = cancelled ? "cancelled" as const : "failed" as const;
     const code = rejected.reason === "verification_denied" ? "command_verification_denied" : "command_execution_not_started";

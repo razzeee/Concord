@@ -4,7 +4,18 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { commandExecutionRequestSchema, commandLimits, commandRequestSchema, digestCommandRequest, type CommandResult } from "@concord/contracts";
 import { commandBodyDigest, signCommandRequest } from "@concord/commands/protocol";
-import { createRunnerApp } from "./app.js";
+import { createRunnerApp as createActualRunnerApp, type RunnerAppOptions } from "./app.js";
+import type { CommandRunnerOptions, CommandRuntime } from "./commands.js";
+
+// These existing tests isolate execution authority from source materialization.
+// The source-preparation suites exercise the real store and missing-base path.
+function createRunnerApp(options: Omit<RunnerAppOptions, "commands"> & { commands?: Omit<CommandRunnerOptions, "runtime"> & { runtime?: Omit<CommandRuntime, "reconcile"> } }) {
+  return createActualRunnerApp({ ...options, commands: options.commands ? { ...options.commands, runtime: options.commands.runtime ? { reconcile: async () => ({ state: "safe_to_create" }), ...options.commands.runtime } : undefined, sources: {
+    prepare: async () => { throw new Error("unexpected preparation"); },
+    recoverExecution: async (request) => ({ version: "command-source-manifest-v1", executionOperationId: request.executionOperationId, descriptorDigest: "a".repeat(64), sources: [{ kind: "code", revision: "a".repeat(40), path: "/injected/code" }] }),
+    fence: async () => {}, cleanup: async () => "completed", lock: async (_id, work) => work(undefined as never),
+  } } : undefined });
+}
 
 test("runner is unavailable without provisioning and rejects unsigned execution without calling runtime", async () => {
   const root = await mkdtemp(join(tmpdir(), "command-runner-"));
@@ -17,7 +28,7 @@ test("runner is unavailable without provisioning and rejects unsigned execution 
 
 async function signedExecutionFixture() {
   const id = crypto.randomUUID(), key = Buffer.alloc(32, 7).toString("base64"), token = "a".repeat(32);
-  const command = commandRequestSchema.parse({ version: "command-request-v1", workspaceId: id, analysisSessionId: id, attemptId: id, commandRequestId: id, generation: 1, command: { executable: "git", arguments: ["status", "--short"], workingDirectory: "." }, sources: ["context", "code"].map((kind) => ({ kind, availability: "unavailable", connectionId: null, sourceGeneration: null, snapshotId: null, revision: null })), limits: commandLimits, network: "none", secrets: [], resultContractVersion: "command-result-v1" });
+  const command = commandRequestSchema.parse({ version: "command-request-v1", workspaceId: id, analysisSessionId: id, attemptId: id, commandRequestId: id, generation: 1, command: { executable: "git", arguments: ["status", "--short"], workingDirectory: "." }, sources: [{ kind: "context", availability: "unavailable", connectionId: null, sourceGeneration: null, snapshotId: null, revision: null }, { kind: "code", availability: "available", connectionId: id, sourceGeneration: 1, snapshotId: id, revision: "a".repeat(40) }], limits: commandLimits, network: "none", secrets: [], resultContractVersion: "command-result-v1" });
   const input = commandExecutionRequestSchema.parse({ version: "command-execution-v1", requestOperationId: id, executionOperationId: id, executionId: id, command, commandDigest: await digestCommandRequest(command), policyDecisionId: id, policy: { outcome: "allow", policyVersion: "command-policy-v1", ruleId: "command.git-read-only", reason: "read_only_git", limits: commandLimits }, reviewId: null, objectPrefix: `workspaces/${id}/sessions/${id}/commands/${id}/executions/${id}` });
   const body = JSON.stringify(input);
   return { input, body, token, key, post: () => ({ method: "POST" as const, url: "/commands/executions", payload: body, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...signCommandRequest({ ...input, body, method: "POST", route: "/commands/executions" }, { keyId: "v1", key }) } }) };
@@ -36,10 +47,10 @@ test("permanent verification denial fences a never-started execution across rest
     runtime.available.mockResolvedValue(false);
     const rejected = await app.inject(fixture.post());
     expect(rejected.statusCode, rejected.body).toBe(200);
-    expect(rejected.json()).toEqual({ version: "command-not-started-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, signedBodyDigest: commandBodyDigest(fixture.body), reason: "verification_denied" });
+    expect(rejected.json()).toEqual({ version: "command-not-started-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, signedBodyDigest: commandBodyDigest(fixture.body), reason: "verification_denied", sourceCleanup: "pending" });
     await app.close(); app = await createRunnerApp(options);
     verifyDecision.mockResolvedValue({ verified: true, verificationDigest: "b".repeat(64) });
-    expect((await app.inject(fixture.post())).json()).toEqual(rejected.json());
+    expect((await app.inject(fixture.post())).json()).toEqual({ ...rejected.json(), sourceCleanup: "completed" });
     expect(verifyDecision).toHaveBeenCalledTimes(2);
     expect(runtime.execute).not.toHaveBeenCalled();
   } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
@@ -127,9 +138,9 @@ test.each([false, true])("revocation after grant-before-launch crash terminalize
     runtimeState = "not_started";
     const stopped = await app.inject(fixture.post());
     expect(stopped.statusCode, stopped.body).toBe(200);
-    expect(stopped.json()).toEqual({ version: "command-not-started-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, signedBodyDigest: commandBodyDigest(fixture.body), reason: "verification_denied" });
+    expect(stopped.json()).toEqual({ version: "command-not-started-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, signedBodyDigest: commandBodyDigest(fixture.body), reason: "verification_denied", sourceCleanup: immediate ? "completed" : "pending" });
     await app.close(); app = await createRunnerApp(options);
-    expect((await app.inject(fixture.post())).json()).toEqual(stopped.json());
+    expect((await app.inject(fixture.post())).json()).toEqual({ ...stopped.json(), sourceCleanup: "completed" });
     expect(runtime.execute).toHaveBeenCalledTimes(1);
     expect(runtime.fenceStart).toHaveBeenCalledTimes(immediate ? 1 : 2);
     expect(runtime.cancel).not.toHaveBeenCalled();
@@ -142,6 +153,7 @@ test.each([false, true])("denied re-verification preserves an existing sandbox r
   const root = await mkdtemp(join(tmpdir(), "command-revoked-existing-"));
   const artifact = (name: string) => ({ bucket: "concord-results", key: `${fixture.input.objectPrefix}/${name}`, bytes: 0, mediaType: "application/octet-stream" as const, checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" });
   const receipt: CommandResult = { version: "command-result-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, verificationDigest: "b".repeat(64), state: "completed", reason: "process_exited", exitCode: 17, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" };
+  receipt.sourceCleanup = "completed";
   let collected: CommandResult | null = null;
   const runtime = {
     available: vi.fn(async () => true), recover: vi.fn(async () => collected),
@@ -217,6 +229,7 @@ test("signed retries retain nonce and operation history across restart and never
   const input = commandExecutionRequestSchema.parse({ version: "command-execution-v1", requestOperationId: id, executionOperationId: id, executionId: id, command, commandDigest: await digestCommandRequest(command), policyDecisionId: id, policy: { outcome: "approval_required", policyVersion: "command-policy-v1", ruleId: "command.local-tool-review", reason: "local_tool_requires_review", limits: commandLimits }, reviewId: id, objectPrefix });
   const artifact = (name: string) => ({ bucket: "concord-results", key: `${objectPrefix}/${name}`, bytes: 0, mediaType: "application/octet-stream" as const, checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" });
   const result: CommandResult = { version: "command-result-v1", executionOperationId: id, commandDigest: input.commandDigest, verificationDigest: "b".repeat(64), state: "completed", reason: "process_exited", exitCode: 17, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" };
+  result.sourceCleanup = "completed";
   const runtime = { available: async () => true, recover: vi.fn(async (): Promise<CommandResult | null> => null), fenceStart: async () => ({ state: "unknown" as const }), execute: vi.fn(async () => result), cancel: vi.fn(async () => ({ state: "started" as const })) };
   const verifyDecision = vi.fn(async () => ({ verified: true, verificationDigest: "b".repeat(64) }));
   const options = { checkoutRoot: root, token, logger: false, commands: { signingKeys: { v1: key }, runtime, verifyDecision } };

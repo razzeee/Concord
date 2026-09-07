@@ -20,6 +20,7 @@ export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelle
   const expired = receipt.decision.expiresAt !== null && now >= Date.parse(receipt.decision.expiresAt);
   const reviewable = canReview && userId !== receipt.requestedByUserId && receipt.status === "waiting_for_approval" && !receipt.review && !expired && !stale && !cancelled;
   const result = receipt.execution?.result;
+  const preparation = receipt.execution?.preparation;
   async function decide(action: "approve" | "deny") {
     setPending(true); setError(null);
     try { await onReview(receipt.id, action, note); }
@@ -36,6 +37,15 @@ export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelle
       {receipt.review ? <p className="overflow-wrap-anywhere text-sm">{receipt.review.outcome} by {receipt.review.reviewerUserId} at {new Date(receipt.review.decidedAt).toLocaleString()}{receipt.review.note ? `. ${receipt.review.note}` : ""}</p> : null}
       {expired && receipt.status === "waiting_for_approval" ? <p role="status">Review deadline passed. Waiting for the durable expiry receipt.</p> : null}
       {receipt.status === "execution_queued" ? <p role="status">Execution is queued. It cannot start until the runner reports verified isolation capabilities.</p> : null}
+      {preparation ? <Alert variant={preparation.state === "failed" || preparation.sourceCleanup === "failed" ? "destructive" : "default"}>
+        <AlertTitle>Source preparation: {result && ["pending", "preparing"].includes(preparation.state) ? "receipt unavailable" : preparation.state}</AlertTitle>
+        <AlertDescription>
+          {result && ["pending", "preparing"].includes(preparation.state) ? <p>The execution result was recovered without its preparation response.</p> : null}
+          {preparation.reason ? <p className="overflow-wrap-anywhere">Reason: {preparation.reason.replaceAll("_", " ")}</p> : null}
+          {preparation.state === "failed" && preparation.reconciliation === "pending" ? <p>{receipt.execution?.state === "running" ? "New preparation and launch are fenced. Execution history is still being reconciled; no never-started outcome is claimed yet." : "Execution is resolved. Source cleanup still needs reconciliation."}</p> : null}
+          <p>Source cleanup: {preparation.sourceCleanup}. {preparation.sourceCleanup === "failed" ? "Affected sources remain quarantined while cleanup retries." : preparation.sourceCleanup === "pending" ? "Sources remain retained until execution history and mount release are confirmed." : "Source cleanup is complete."}</p>
+        </AlertDescription>
+      </Alert> : null}
       {result ? <><p role="status">Exit code: {result.exitCode ?? "none"}; signal: {result.signal ?? "none"}; reason: {result.reason}; cleanup: {result.cleanup}.</p>{(["stdout", "stderr"] as const).map((name) => <section key={name} className="min-w-0"><h3 className="font-medium">{name}</h3><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{result[name].head}{result[name].omittedBytes ? `\n[${result[name].omittedBytes} bytes omitted from preview]\n` : ""}{result[name].tail}</pre><p className="mt-2 overflow-wrap-anywhere font-mono text-xs">SHA-256: {result[name].artifact?.checksum ?? "No retained object"}</p></section>)}<details><summary className="cursor-pointer">Changed files ({result.changedFiles.files.length}){result.changedFiles.complete ? "" : " - incomplete"}</summary><ul className="mt-3 flex flex-col gap-2 font-mono text-xs">{result.changedFiles.files.map((file, index) => <li className="overflow-wrap-anywhere" key={index}>{file.change}: {file.previousPath ? `${file.previousPath} -> ` : ""}{file.path}</li>)}</ul></details><p className="overflow-wrap-anywhere font-mono text-xs">Diff SHA-256: {result.diff?.checksum ?? "No complete diff retained"}</p></> : null}
       <details><summary className="cursor-pointer">Audit trail ({receipt.audit.length})</summary><ol className="mt-3 flex flex-col gap-3 text-xs">{receipt.audit.map((event) => <li key={event.id} className="overflow-wrap-anywhere"><time>{new Date(event.createdAt).toLocaleString()}</time> {event.action}: {event.outcome}{event.actorId ? ` (${event.actorId})` : ""}<pre className="mt-1 whitespace-pre-wrap font-mono">{JSON.stringify(event.metadata, null, 2)}</pre></li>)}</ol></details>
       {result ? <div className="flex flex-wrap gap-4">{(["stdout", "stderr", "diff"] as const).map((name) => (name === "diff" ? result.diff : result[name].artifact) ? <a key={name} href={`/api/workspaces/${receipt.request.workspaceId}/analysis-sessions/${receipt.request.analysisSessionId}/commands/${receipt.id}/artifacts/${name}`} download className="text-sm underline">Download complete {name}</a> : null)}</div> : null}

@@ -6,6 +6,7 @@ import { bootstrapAdministrator } from "@concord/auth";
 import { commandLimits, commandRequestSchema, type DraftArtifactInput } from "@concord/contracts";
 import { recordCommandRequest } from "@concord/commands";
 import { prepareCommandExecution } from "@concord/commands/execution";
+import { recordCommandSourceDelivery } from "@concord/commands/source-preparation";
 import { commandBodyDigest } from "@concord/commands/protocol";
 import { commandJobSchema } from "@concord/contracts";
 import {
@@ -392,6 +393,12 @@ integration("walking-skeleton API", () => {
       const headers = { authorization: "Bearer verification-test-token-123456789012345" };
       expect((await app.inject({ method: "POST", url: verificationUrl, headers, payload })).json()).toMatchObject({ verified: true, verificationDigest: expect.any(String) });
       expect((await app.inject({ method: "POST", url: verificationUrl, headers, payload: { ...payload, signedBodyDigest: "a".repeat(64) } })).json()).toEqual({ verified: false });
+      const delivery = await recordCommandSourceDelivery(database.db, job, []);
+      const preparation = { requestOperationId: delivery!.requestOperationId, executionOperationId: job.operationId, policyDecisionId: job.policyDecisionId, commandDigest: delivery!.commandDigest, executionBodyDigest: delivery!.executionBodyDigest, descriptorDigest: delivery!.descriptorDigest, preparationBodyDigest: commandBodyDigest(JSON.stringify(delivery)) };
+      const prepareUrl = verificationUrl.replace(/verify$/, "verify-preparation");
+      expect((await app.inject({ method: "POST", url: prepareUrl, headers, payload: preparation })).json()).toMatchObject({ verified: true });
+      for (const rejectedHeaders of [{ cookie, origin }, { ...headers, cookie }, { ...headers, origin }]) expect((await app.inject({ method: "POST", url: prepareUrl, headers: rejectedHeaders, payload: preparation })).json()).toEqual({ verified: false });
+      expect((await app.inject({ method: "POST", url: prepareUrl, headers, payload: { ...preparation, descriptorDigest: "a".repeat(64) } })).json()).toEqual({ verified: false });
     }
   });
 

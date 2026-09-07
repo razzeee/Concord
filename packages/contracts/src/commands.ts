@@ -46,7 +46,7 @@ const availableCommandSourceSchema = z.object({
   revision: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\s\S])/),
 }).strict();
 
-const commandSourceSchema = z.discriminatedUnion("availability", [
+export const commandSourceSchema = z.discriminatedUnion("availability", [
   availableCommandSourceSchema,
   availableCommandSourceSchema.extend({
     availability: z.literal("unavailable"),

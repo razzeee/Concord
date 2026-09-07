@@ -1,8 +1,9 @@
 import Fastify from "fastify";
 import { expireCommandReview, recordCommandRequest } from "@concord/commands";
 import { commandJobSchema, commandLimits, commandRequestSchema, commandResultSchema, commandSchema, commandTerminalStatusSchema, type CommandJob } from "@concord/contracts";
-import { commandExecutions } from "@concord/database";
-import { processCommandExecution, processCommandCancellation, type CommandRunnerClient } from "./commands.js";
+import { commandExecutions, commandSourceTargets } from "@concord/database";
+import { processCommandExecution, processCommandCancellation, processCommandSourceReconciliation, type CommandRunnerClient } from "./commands.js";
+import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
 import { reconcileStaleCommands } from "@concord/commands/execution";
 import { commandReviewExpiryJobSchema } from "@concord/contracts";
@@ -222,7 +223,8 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
     const agentInput = await loadAnalysisInput(tx, session);
     if (continuation && command) {
       const [execution] = await tx.select().from(commandExecutions).where(eq(commandExecutions.commandId, command.id));
-      agentInput.commandOutcome = { status: commandTerminalStatusSchema.parse(command.status), result: execution?.result ? commandResultSchema.parse(execution.result) : null };
+      const [preparation] = execution ? await tx.select().from(commandSourceTargets).where(eq(commandSourceTargets.executionOperationId, execution.operationId)) : [];
+      agentInput.commandOutcome = { status: commandTerminalStatusSchema.parse(command.status), result: execution?.result ? commandResultSchema.parse(execution.result) : null, ...(preparation?.reason ? { preparationReason: preparation.reason } : {}) };
     }
     const executionProvenance = resumable ? session.executionProvenance : provenanceResult.success ? provenanceResult.data : session.executionProvenance;
     await tx.update(analysisSessionAttempts).set({ status: "running", jobId, startedAt: attempt.startedAt ?? now, updatedAt: now }).where(eq(analysisSessionAttempts.id, attempt.id));
@@ -1534,7 +1536,7 @@ export async function processCommandContinuation(db: Database, input: unknown, j
 
 export async function dispatchOutbox(db: Database, sender: JobSender, commandExecutionAvailable = false) {
   await reconcileStaleCommands(db);
-  const pending = await db.select().from(jobOutbox).where(and(isNull(jobOutbox.dispatchedAt), sql`${jobOutbox.availableAt} <= now()`, commandExecutionAvailable ? undefined : ne(jobOutbox.queue, "command-execute"))).orderBy(asc(jobOutbox.createdAt)).limit(20);
+  const pending = await db.select().from(jobOutbox).where(and(isNull(jobOutbox.dispatchedAt), sql`${jobOutbox.availableAt} <= now()`, commandExecutionAvailable ? undefined : sql`(${jobOutbox.queue} <> 'command-execute' or exists (select 1 from ${commandExecutions} where ${commandExecutions.operationId}::text = ${jobOutbox.payload}->>'operationId' and ${commandExecutions.state} <> 'queued'))`)).orderBy(asc(jobOutbox.createdAt)).limit(20);
   for (const item of pending) {
     const generation = ["context-reindex", "application-reindex"].includes(item.queue) && typeof item.payload.generation === "number" ? item.payload.generation : null;
     await sender.send(item.queue, item.payload, { singletonKey: generation === null ? item.id : `${item.id}:${generation}` });
@@ -1576,12 +1578,17 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
   await boss.createQueue("analysis-command-resume");
   await boss.createQueue("command-execute", { retryLimit: 1000, retryDelay: 10 });
   await boss.createQueue("command-cancel", { retryLimit: 1000, retryDelay: 10 });
+  await boss.createQueue("command-source-reconcile", { retryLimit: 2, retryDelay: 10 });
+  await boss.work("command-source-reconcile", async (jobs) => {
+    if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
+    for (const job of jobs) await processCommandSourceReconciliation(db, job.data, repositoryOptions.commandRunner);
+  });
   await boss.work("analysis-command-resume", async (jobs) => {
     for (const job of jobs) await processCommandContinuation(db, job.data, job.id, repositoryOptions?.analysisAdapter ?? createDeterministicCommandAnalysisAdapter());
   });
   await boss.work("command-execute", async (jobs) => {
     if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
-    for (const job of jobs) await processCommandExecution(db, job.data, repositoryOptions.commandRunner);
+    for (const job of jobs) await processCommandExecution(db, job.data, repositoryOptions.commandRunner, repositoryOptions.encryptionKey);
   });
   await boss.work("command-cancel", async (jobs) => {
     if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
@@ -1645,7 +1652,9 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
     const job = jobs[0];
     if (job) await processAnalysisSession(db, job.data, job.id, repositoryOptions?.analysisAdapter);
   });
+  await sweepCommandSourceReconciliation(db);
   await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false);
+  let nextSourceSweep = Date.now() + 10_000;
   let dispatchError: unknown;
   const healthServer = await createHealthServer(port, async () => {
     if (dispatchError) throw dispatchError;
@@ -1655,7 +1664,10 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
   const outboxInterval = setInterval(() => {
     if (dispatching) return;
     dispatching = true;
-    void (async () => dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false))()
+    void (async () => {
+      if (Date.now() >= nextSourceSweep) { await sweepCommandSourceReconciliation(db); nextSourceSweep = Date.now() + 10_000; }
+      await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false);
+    })()
       .then(() => { dispatchError = undefined; })
       .catch((error) => { dispatchError = error; console.error(error); })
       .finally(() => { dispatching = false; });

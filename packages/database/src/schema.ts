@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { CommandPolicyDecision, CommandResult, NormalizedCommandRequest, PenpotObject } from "@concord/contracts";
+import type { CommandPolicyDecision, CommandResult, CommandSourceDescriptor, CommandPreparationFailureReason, CommandSourcePreparationResult, NormalizedCommandRequest, PenpotObject } from "@concord/contracts";
 import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AnalysisExecutionProvenance, AnalysisSessionEventPayload, AnalysisSessionEvidenceCoverage, AnalysisSessionEvidenceReference, AnalysisSessionFindingRelationship, AnalysisSessionOrigin, ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
@@ -757,12 +757,63 @@ export const commandExecutions = pgTable("command_executions", {
   completedAt: timestamp("completed_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
+  unique("command_execution_workspace_operation_unique").on(table.workspaceId, table.operationId),
   foreignKey({ columns: [table.workspaceId, table.analysisSessionId, table.attemptId, table.commandId], foreignColumns: [commandRequests.workspaceId, commandRequests.analysisSessionId, commandRequests.attemptId, commandRequests.id], name: "command_execution_request_fk" }),
   foreignKey({ columns: [table.commandId, table.commandDigest, table.policyDecisionId], foreignColumns: [commandPolicyDecisions.commandId, commandPolicyDecisions.commandDigest, commandPolicyDecisions.id], name: "command_execution_decision_fk" }),
   foreignKey({ columns: [table.policyDecisionId, table.policyOutcome], foreignColumns: [commandPolicyDecisions.id, commandPolicyDecisions.outcome], name: "command_execution_authority_fk" }),
   foreignKey({ columns: [table.commandId, table.commandDigest, table.policyDecisionId, table.reviewId, table.operationId], foreignColumns: [commandReviews.commandId, commandReviews.commandDigest, commandReviews.policyDecisionId, commandReviews.id, commandReviews.consumingOperationId], name: "command_execution_consumed_review_fk" }),
   check("command_execution_terminal_state", sql`(${table.state} in ('queued', 'running') and ${table.completedAt} is null) or (${table.state} in ('completed', 'failed', 'timed_out', 'cancelled') and ${table.completedAt} is not null)`),
   check("command_execution_review_required", sql`(${table.policyOutcome} = 'allow' and ${table.reviewId} is null) or (${table.policyOutcome} = 'approval_required' and ${table.reviewId} is not null)`),
+]);
+
+export const commandSourceTargets = pgTable("command_source_targets", {
+  executionOperationId: uuid("execution_operation_id").primaryKey(),
+  workspaceId: uuid("workspace_id").notNull(),
+  descriptor: jsonb("descriptor").$type<CommandSourceDescriptor>().notNull(),
+  descriptorDigest: text("descriptor_digest").notNull(),
+  state: text("state").$type<"pending" | "preparing" | "prepared" | "failed">().notNull().default("pending"),
+  reason: text("reason").$type<CommandPreparationFailureReason>(),
+  attempts: integer("attempts").notNull().default(0),
+  attemptLimit: integer("attempt_limit").notNull().default(3),
+  deadlineAt: timestamp("deadline_at", { withTimezone: true }).notNull(),
+  nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }).notNull().defaultNow(),
+  activeDeliveryId: uuid("active_delivery_id"),
+  failureOperationId: uuid("failure_operation_id").unique(),
+  receipt: jsonb("receipt").$type<CommandSourcePreparationResult>(),
+  reconciliation: text("reconciliation").$type<"pending" | "completed">().notNull().default("pending"),
+  runtimeState: text("runtime_state").$type<"unknown" | "existing" | "not_started">().notNull().default("unknown"),
+  sourceCleanup: text("source_cleanup").$type<"pending" | "completed" | "failed">().notNull().default("pending"),
+  reconcileAt: timestamp("reconcile_at", { withTimezone: true }).notNull().defaultNow(),
+  reconcileLeaseUntil: timestamp("reconcile_lease_until", { withTimezone: true }),
+  reconcileGeneration: integer("reconcile_generation").notNull().default(0),
+  reconciliationAttempts: integer("reconciliation_attempts").notNull().default(0),
+  cleanupAttempts: integer("cleanup_attempts").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  unique("command_source_target_ownership_unique").on(table.workspaceId, table.executionOperationId, table.descriptorDigest),
+  foreignKey({ columns: [table.workspaceId, table.executionOperationId], foreignColumns: [commandExecutions.workspaceId, commandExecutions.operationId], name: "command_source_target_execution_fk" }).onDelete("cascade"),
+  check("command_source_target_digest_valid", sql`${table.descriptorDigest} ~ '^[0-9a-f]{64}$'`),
+  check("command_source_target_budget_valid", sql`${table.attempts} >= 0 and ${table.attempts} <= ${table.attemptLimit} and ${table.attemptLimit} = 3 and ${table.deadlineAt} = ${table.createdAt} + interval '15 minutes'`),
+  check("command_source_target_state_valid", sql`${table.state} in ('pending', 'preparing', 'prepared', 'failed') and ((${table.state} = 'failed') = (${table.reason} is not null and ${table.failureOperationId} is not null)) and ((${table.state} = 'prepared') = (${table.receipt} is not null))`),
+  check("command_source_target_cleanup_valid", sql`${table.sourceCleanup} in ('pending', 'completed', 'failed') and ${table.reconciliation} in ('pending', 'completed') and ${table.runtimeState} in ('unknown', 'existing', 'not_started') and ${table.cleanupAttempts} >= 0 and ${table.reconciliationAttempts} >= 0 and ${table.reconcileGeneration} >= 0`),
+  index("command_source_target_reconcile_due").on(table.reconcileAt),
+]);
+
+export const commandSourceDeliveries = pgTable("command_source_deliveries", {
+  requestOperationId: uuid("request_operation_id").primaryKey(),
+  workspaceId: uuid("workspace_id").notNull(),
+  executionOperationId: uuid("execution_operation_id").notNull(),
+  descriptorDigest: text("descriptor_digest").notNull(),
+  bodyDigest: text("body_digest").notNull(),
+  action: text("action").$type<"prepare" | "fail">().notNull(),
+  state: text("state").$type<"in_flight" | "prepared" | "retryable_failure" | "rejected">().notNull().default("in_flight"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  foreignKey({ columns: [table.workspaceId, table.executionOperationId, table.descriptorDigest], foreignColumns: [commandSourceTargets.workspaceId, commandSourceTargets.executionOperationId, commandSourceTargets.descriptorDigest], name: "command_source_delivery_target_fk" }).onDelete("cascade"),
+  check("command_source_delivery_digest_valid", sql`${table.bodyDigest} ~ '^[0-9a-f]{64}$'`),
+  check("command_source_delivery_action_valid", sql`${table.action} in ('prepare', 'fail') and ${table.state} in ('in_flight', 'prepared', 'retryable_failure', 'rejected') and ${table.requestOperationId} <> ${table.executionOperationId}`),
 ]);
 
 export const analysisSessionFindings = pgTable("analysis_session_findings", {

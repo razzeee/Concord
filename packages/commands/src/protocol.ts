@@ -42,7 +42,8 @@ export function verifyCommandSignature(input: SignedInput, headers: Record<strin
   const version = headers["x-concord-signature-version"], keyId = headers["x-concord-key-id"], timestamp = headers["x-concord-timestamp"], nonce = headers["x-concord-nonce"], hash = headers["x-concord-body-sha256"], signature = headers["x-concord-signature"];
   const deny = () => { throw new Error("command_authentication_failed"); };
   if (version !== "1" || typeof keyId !== "string" || !Object.hasOwn(keys, keyId) || typeof timestamp !== "string" || !/^[0-9]{1,12}$/.test(timestamp) || Math.abs(now - Number(timestamp)) > 60 || typeof nonce !== "string" || !/^[0-9a-f-]{36}$/.test(nonce) || typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash) || typeof signature !== "string" || !/^[0-9a-f]{64}$/.test(signature)) return deny();
-  if (input.method !== "POST" || (input.route !== "/commands/executions" && input.route !== `/commands/executions/${input.executionOperationId}/cancel`) || commandBodyDigest(input.body) !== hash || Buffer.from(keys[keyId]!, "base64").length < 32) return deny();
+  const routes = ["/commands/executions", ...["cancel", "prepare", "prepare/fail"].map((action) => `/commands/executions/${input.executionOperationId}/${action}`)];
+  if (input.method !== "POST" || !routes.includes(input.route) || commandBodyDigest(input.body) !== hash || Buffer.from(keys[keyId]!, "base64").length < 32) return deny();
   const expected = createHmac("sha256", Buffer.from(keys[keyId]!, "base64")).update(signatureDocument(input, version, keyId, timestamp, nonce, hash)).digest();
   if (!timingSafeEqual(expected, Buffer.from(signature, "hex"))) return deny();
   return { nonce, bodyDigest: hash };

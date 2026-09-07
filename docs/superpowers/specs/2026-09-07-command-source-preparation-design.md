@@ -2,13 +2,13 @@
 
 **Date:** 2026-09-07
 **Issue:** `.scratch/product-context-platform/issues/14-approve-execute-isolated-command.md`
-**Status:** Architecture, source rules, recovery rules, and test seams approved in conversation. Written design awaiting final review.
+**Status:** Approved and implemented on 2026-09-07. Source-preparation tests and independent review passed. Concrete rootless runtime and real isolation acceptance remain outside this addendum's implementation.
 
 ## Purpose and scope
 
 This addendum to the [isolated-command design](2026-09-05-isolated-command-approval-design.md) connects recorded command source pins to runner-owned, exact Git bases. The worker delivers repository access through a separate signed preparation operation. Execution requests remain credential-free, and preparation never grants sandbox-launch authority.
 
-The existing implementation has signed execution and cancellation, durable reviews and continuation, and injected runtime interfaces. It has no authenticated pin-to-checkout resolver or concrete rootless runtime. This document specifies the missing source-preparation boundary, not a claim that execution works.
+At design time, the implementation had signed execution and cancellation, durable reviews and continuation, and injected runtime interfaces, but no authenticated pin-to-checkout resolver or concrete rootless runtime. This document specifies the source-preparation boundary, not a claim that sandbox execution works.
 
 Included work is descriptor persistence and independent verification, signed credential delivery, sanitized source materialization, publication and cleanup, and worker recovery integration. Rootless Docker implementation, quota leases, the supervisor image, host provisioning, network or secret grants to commands, and real isolation acceptance remain separate work under the parent design.
 
@@ -149,4 +149,4 @@ Run typechecking and individual test files during implementation. Run the full s
 - `apps/runner/src/app.ts`: existing Git helpers; extraction must not weaken repository operations.
 - `packages/database/src/schema.ts`: descriptor/delivery persistence and provenance constraints.
 
-The conversation approved the architecture and test boundaries. Review this written addendum before implementation planning. The plan must spell out bounded preparation defaults and failure/reconciliation scheduling, then implementation can proceed at the approved seams. Nothing in this document authorizes host storage formatting, rootful Docker substitution, or bypassing unavailable execution capabilities.
+The user approved this written addendum for implementation on 2026-09-07 and requested the [implementation plan](../plans/2026-09-07-command-source-preparation.md) before parent delegation. That plan defines bounded preparation defaults, failure/reconciliation scheduling, interface transitions, publication races, and file ownership. Implementation can proceed at the approved seams after the parent assigns the work. Nothing in this document authorizes host storage formatting, rootful Docker substitution, or bypassing unavailable execution capabilities.

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { commandLimits, commandLimitsSchema, commandPolicyDecisionSchema, commandRequestSchema } from "./commands.js";
+import { commandPreparationRequiredSchema, commandPreparationFailureReasonSchema, commandSourceCleanupSchema, commandPreparationVisibilitySchema } from "./command-source-preparation.js";
 
 export const commandDigestSchema = z.string().regex(/^[0-9a-f]{64}(?![\s\S])/);
 export const commandStatusSchema = z.enum(["policy_denied", "waiting_for_approval", "review_denied", "review_expired", "stale", "execution_queued", "running", "completed", "failed", "timed_out", "cancelled"]);
@@ -39,7 +40,7 @@ export const commandResultSchema = z.object({
   stdout: commandOutputSchema, stderr: commandOutputSchema, diff: commandArtifactSchema.nullable(),
   diffBytesLowerBound: z.number().int().nonnegative().optional(),
   changedFiles: z.object({ complete: z.boolean(), files: z.array(z.object({ path, previousPath: path.optional(), change: z.enum(["added", "modified", "deleted", "renamed", "mode_changed"]) }).strict()).max(commandLimits.changedFiles) }).strict(),
-  cleanup: z.enum(["completed", "failed"]), startedAt: z.string().datetime(), completedAt: z.string().datetime(),
+  cleanup: z.enum(["completed", "failed"]), sourceCleanup: commandSourceCleanupSchema.optional(), startedAt: z.string().datetime(), completedAt: z.string().datetime(),
 }).strict().superRefine((result, context) => {
   const invalid = (message: string) => context.addIssue({ code: "custom", message });
   if (Date.parse(result.completedAt) < Date.parse(result.startedAt)) invalid("Terminal time precedes execution start");
@@ -56,10 +57,11 @@ export const commandResultSchema = z.object({
 export type CommandResult = z.infer<typeof commandResultSchema>;
 export const commandNotStartedSchema = z.object({
   version: z.literal("command-not-started-v1"), executionOperationId: z.string().uuid(), commandDigest: commandDigestSchema, signedBodyDigest: commandDigestSchema,
-  reason: z.enum(["verification_denied", "cancelled"]),
-}).strict();
+  reason: z.union([z.enum(["verification_denied", "cancelled"]), commandPreparationFailureReasonSchema]),
+  descriptorDigest: commandDigestSchema.optional(), sourceCleanup: commandSourceCleanupSchema.optional(),
+}).strict().refine((value) => !value.reason.startsWith("source_") || (value.descriptorDigest !== undefined && value.sourceCleanup !== undefined), "Source failure requires descriptor binding and independent cleanup state");
 export type CommandNotStarted = z.infer<typeof commandNotStartedSchema>;
-export const commandExecutionResponseSchema = z.union([commandResultSchema, commandNotStartedSchema]);
+export const commandExecutionResponseSchema = z.union([commandResultSchema, commandNotStartedSchema, commandPreparationRequiredSchema]);
 export type CommandExecutionResponse = z.infer<typeof commandExecutionResponseSchema>;
 export const commandVerificationRequestSchema = z.object({ operationId: z.string().uuid(), signedBodyDigest: commandDigestSchema }).strict();
 export const commandVerificationResponseSchema = z.object({ verified: z.literal(true), verificationDigest: commandDigestSchema }).strict();
@@ -73,6 +75,7 @@ export const commandAuditMetadataSchema = z.object({
   code: z.string().max(128).optional(), ruleId: z.string().max(128).optional(), policyVersion: z.string().max(128).optional(), reason: z.string().max(128).optional(), state: z.string().max(32).optional(),
   exitCode: z.number().int().nullable().optional(), cleanup: z.enum(["pending", "completed", "failed"]).optional(), stale: z.boolean().optional(), limits: commandLimitsSchema.optional(), generation: z.number().int().positive().optional(),
   checksums: z.array(commandDigestSchema.nullable()).optional(),
+  sourceCleanup: commandSourceCleanupSchema.optional(),
 });
 
 export const commandReceiptSchema = z.object({
@@ -80,7 +83,7 @@ export const commandReceiptSchema = z.object({
   createdAt: z.string().datetime(), completedAt: z.string().datetime().nullable(),
   decision: z.object({ id: z.string().uuid(), policy: commandPolicyDecisionSchema, expiresAt: z.string().datetime().nullable() }).strict(),
   review: z.object({ id: z.string().uuid(), reviewerUserId: z.string().uuid(), outcome: z.enum(["approved", "denied"]), note: z.string().nullable(), decidedAt: z.string().datetime() }).strict().nullable(),
-  execution: z.object({ id: z.string().uuid(), state: z.enum(["queued", "running", "completed", "failed", "timed_out", "cancelled"]), stale: z.boolean(), result: commandResultSchema.nullable() }).strict().nullable(),
+  execution: z.object({ id: z.string().uuid(), state: z.enum(["queued", "running", "completed", "failed", "timed_out", "cancelled"]), stale: z.boolean(), result: commandResultSchema.nullable(), preparation: commandPreparationVisibilitySchema.nullable().optional() }).strict().nullable(),
   audit: z.array(z.object({ id: z.number().int(), action: z.string(), actorId: z.string().uuid().nullable(), outcome: z.string(), createdAt: z.string().datetime(), metadata: commandAuditMetadataSchema }).strict()),
 }).strict();
 export type CommandReceipt = z.infer<typeof commandReceiptSchema>;

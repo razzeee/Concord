@@ -162,6 +162,13 @@
       "when": 1788698815747,
       "tag": "0022_glamorous_carmella_unuscione",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1788772248616,
+      "tag": "0023_hard_katie_power",
+      "breakpoints": true
     }
   ]
 }

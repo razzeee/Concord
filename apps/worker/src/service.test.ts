@@ -5,19 +5,29 @@ import { createForgejoProvider, decryptRepositoryCredential, encryptRepositoryCr
 import { createDeterministicFakeAnalysisAdapter, type AgentSessionEvent } from "@concord/agents";
 import { recordCommandRequest, reviewCommand } from "@concord/commands";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
-import { commandLimits, commandRequestSchema } from "@concord/contracts";
+import { commandLimits, commandRequestSchema, commandSourcePreparationResultSchema, commandResultSchema } from "@concord/contracts";
 import { commandPolicyDecisions, commandRequests } from "@concord/database";
 import { processCommandContinuation } from "./service.js";
-import { processCommandExecution, processCommandCancellation } from "./commands.js";
+import { processCommandExecution, processCommandCancellation, processCommandSourceReconciliation } from "./commands.js";
+import { commandSourceTargets, commandSourceDeliveries, commandExecutions } from "@concord/database";
+import { verifyCommandPreparationAuthority } from "@concord/commands/execution";
+import type { CommandExecutionRequest, CommandSourcePreparation } from "@concord/contracts";
+import { failCommandSources, retryCommandSourceDelivery, sweepCommandSourceReconciliation, selectCommandSourceCredentials, recordCommandSourceDelivery, finishCommandSourceDelivery } from "@concord/commands/source-preparation";
+import { readCommandReceipts } from "@concord/commands/receipts";
 import { prepareCommandExecution, requestCommandCancellation, reconcileStaleCommands, verifyExecutionAuthority } from "@concord/commands/execution";
 import { commandJobSchema } from "@concord/contracts";
 import { commandBodyDigest } from "@concord/commands/protocol";
-import { commandExecutions } from "@concord/database";
 import { dispatchOutbox, processAnalysisSession, processApplicationIndex, processContextDraftPublication, processContextIndex, processContextReviewOpening, processForgejoWebhookDelivery, processRepositorySynchronization, processWorkspaceCreated, startWorker, type AnalysisSessionAdapter } from "./service.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
 const defaultAnalysisProvenance = { agent: "concord-analysis-agent", adapter: "deterministic-fake", model: "deterministic-v1", provider: "concord" };
+const unexpectedPreparation = { prepare: async () => { throw new Error("unexpected preparation"); }, failPreparation: async () => { throw new Error("unexpected preparation failure"); } };
+
+function completedCommandResult(body: CommandExecutionRequest) {
+  const artifact = (name: string) => ({ bucket: "concord-results", key: `${body.objectPrefix}/${name}`, bytes: 0, mediaType: "application/octet-stream", checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" });
+  return commandResultSchema.parse({ version: "command-result-v1", executionOperationId: body.executionOperationId, commandDigest: body.commandDigest, verificationDigest: commandBodyDigest(`command-verification-v1\n${body.policyDecisionId}\n${body.executionOperationId}\n${commandBodyDigest(JSON.stringify(body))}`), state: "completed", reason: "process_exited", exitCode: 0, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", sourceCleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" });
+}
 
 async function collect<T>(events: AsyncIterable<T>): Promise<T[]> {
   const result: T[] = [];
@@ -34,7 +44,7 @@ integration("workspace worker durability", () => {
   beforeAll(() => migrateDatabase(databaseUrl!));
   beforeEach(async () => {
     try {
-      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'application-reindex', 'forgejo-webhook', 'analysis-session', 'command-review-expire', 'analysis-command-resume', 'command-execute', 'command-cancel')`);
+      await database.db.execute(sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'application-reindex', 'forgejo-webhook', 'analysis-session', 'command-review-expire', 'analysis-command-resume', 'command-execute', 'command-cancel', 'command-source-reconcile')`);
     } catch (error) {
       if (!(error instanceof Error && "cause" in error && (error.cause as { code?: string } | undefined)?.code === "42P01")) throw error;
     }
@@ -53,6 +63,7 @@ integration("workspace worker durability", () => {
     const [contextConnection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: contextRevision }).returning();
     const [codeConnection] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", url: "https://git.example/app.git", ref: "main", status: "current", currentRevision: codeRevision }).returning();
     const [contextRun] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: contextConnection!.id, revision: contextRevision, jobId: "context-index", status: "completed", attempts: 1, completedAt: new Date() }).returning();
+    await database.db.insert(repositoryRevisions).values({ connectionId: contextConnection!.id, operationId: crypto.randomUUID(), sourceGeneration: 1, revision: contextRevision, url: contextConnection!.url!, ref: "main", sourceTimestamp: new Date() });
     const [codeRun] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: codeConnection!.id, revision: codeRevision, sourceUrl: codeConnection!.url!, sourceRef: codeConnection!.ref!, jobId: "code-index", status: "completed", attempts: 1, coverage: { totalFileCount: 1, indexedFileCount: 1, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } }, completedAt: new Date() }).returning();
     await database.db.insert(indexedApplicationFiles).values({ runId: codeRun!.id, path: "src/worker.ts", language: "TypeScript", content: "export const worker = true;", byteCount: 27, checksum: "f".repeat(64), searchDocument: "worker" });
     const [session] = await database.db.insert(analysisSessions).values({ workspaceId, requestedByUserId: userId, operationId: crypto.randomUUID(), origin: { kind: "task", taskId: "issue-13" }, instruction: "Process the analysis", capabilities: ["core"], attemptCount: 1, executionProvenance: defaultAnalysisProvenance }).returning();
@@ -66,6 +77,17 @@ integration("workspace worker durability", () => {
     const [attempt] = await database.db.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: session!.id, attemptNumber: 1, operationId }).returning();
     const job = { workspaceId, analysisSessionId: session!.id, attemptId: attempt!.id, attemptNumber: 1, operationId, requestedByUserId: userId, action: "engineering.use" as const };
     return { session: session!, attempt: attempt!, job, contextRevision, codeRevision, contextRun: contextRun! };
+  }
+
+  async function createApprovedSourceCommand() {
+    const fixture = await createQueuedAnalysis();
+    await processAnalysisSession(database.db, fixture.job, "source-command", createDeterministicCommandAnalysisAdapter());
+    const [command] = await database.db.select().from(commandRequests);
+    const [reviewer] = await database.db.insert(users).values({ name: "Reviewer", email: "preparation-review@example.test", passwordHash: "unused" }).returning();
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: reviewer!.id, role: "reviewer" });
+    await reviewCommand(database.db, { workspaceId, analysisSessionId: fixture.session.id, commandId: command!.id, reviewerUserId: reviewer!.id, outcome: "approved", requestId: "approve" });
+    const [outbox] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "command-execute"));
+    return { ...fixture, commandJob: commandJobSchema.parse(outbox!.payload) };
   }
 
   test("analysis completes from exact pinned evidence with ordered provenance", async () => {
@@ -514,6 +536,230 @@ integration("workspace worker durability", () => {
     expect((await database.db.select().from(analysisSessionEvents)).filter((event) => event.payload.type === "conversation" && event.payload.message.includes("review_denied"))).toHaveLength(1);
   });
 
+  test("prepares only after recovery asks for sources, then retries identical credential-free execution", async () => {
+    const fixture = await createQueuedAnalysis();
+    await processAnalysisSession(database.db, fixture.job, "source-command", createDeterministicCommandAnalysisAdapter());
+    const [command] = await database.db.select().from(commandRequests);
+    const [reviewer] = await database.db.insert(users).values({ name: "Reviewer", email: "preparation-review@example.test", passwordHash: "unused" }).returning();
+    await database.db.insert(workspaceMemberships).values({ workspaceId, userId: reviewer!.id, role: "reviewer" });
+    await reviewCommand(database.db, { workspaceId, analysisSessionId: fixture.session.id, commandId: command!.id, reviewerUserId: reviewer!.id, outcome: "approved", requestId: "approve" });
+    const [outbox] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "command-execute"));
+    let prepared = false;
+    const bodies: string[] = [];
+    const runner = {
+      available: async () => true, cancel: async () => ({ started: false }),
+      failPreparation: async () => { throw new Error("unexpected failure"); },
+      execute: async (body: CommandExecutionRequest) => {
+        bodies.push(JSON.stringify(body));
+        return prepared ? completedCommandResult(body) : { version: "command-preparation-required-v1" as const, executionOperationId: body.executionOperationId, commandDigest: body.commandDigest, signedBodyDigest: commandBodyDigest(JSON.stringify(body)) };
+      },
+      prepare: vi.fn(async (body: CommandSourcePreparation) => {
+        expect(bodies).toHaveLength(1);
+        const binding = { requestOperationId: body.requestOperationId, executionOperationId: body.executionOperationId, policyDecisionId: body.policyDecisionId, commandDigest: body.commandDigest, executionBodyDigest: body.executionBodyDigest, descriptorDigest: body.descriptorDigest, preparationBodyDigest: commandBodyDigest(JSON.stringify(body)) };
+        const verification = await verifyCommandPreparationAuthority(database.db, body.policyDecisionId, binding);
+        expect(verification).not.toBeNull(); prepared = true;
+        return commandSourcePreparationResultSchema.parse({ ...binding, version: "command-source-preparation-result-v1", state: "prepared", verificationDigest: verification!.verificationDigest, sources: body.descriptor.sources.map(({ url: _url, ...pin }) => pin) });
+      }),
+    };
+    await processCommandExecution(database.db, outbox!.payload, runner, encryptionKey);
+    expect(bodies).toHaveLength(2); expect(bodies[0]).toBe(bodies[1]);
+    expect(runner.prepare).toHaveBeenCalledTimes(1);
+    expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ state: "prepared", attempts: 1 });
+  });
+
+  test.each([true, false])("replaces a failed delivery without changing execution and ignores obsolete failures, rotated=%s", async (rotated) => {
+    const fixture = await createApprovedSourceCommand();
+    const oldCredential = { token: "OLD-SOURCE-CANARY" }, newCredential = { token: rotated ? "NEW-SOURCE-CANARY" : "OLD-SOURCE-CANARY" };
+    await database.db.update(repositoryConnections).set({ credentialEncrypted: encryptRepositoryCredential(oldCredential, encryptionKey) }).where(eq(repositoryConnections.kind, "primary_application"));
+    const deliveries: CommandSourcePreparation[] = [], executions: string[] = [];
+    let prepared = false;
+    const runner = {
+      ...unexpectedPreparation, available: async () => true, cancel: async () => ({ started: false }),
+      execute: async (body: CommandExecutionRequest) => {
+        executions.push(JSON.stringify(body));
+        return prepared ? completedCommandResult(body) : { version: "command-preparation-required-v1" as const, executionOperationId: body.executionOperationId, commandDigest: body.commandDigest, signedBodyDigest: commandBodyDigest(JSON.stringify(body)) };
+      },
+      prepare: async (body: CommandSourcePreparation) => {
+        deliveries.push(body);
+        const binding = { requestOperationId: body.requestOperationId, executionOperationId: body.executionOperationId, policyDecisionId: body.policyDecisionId, commandDigest: body.commandDigest, executionBodyDigest: body.executionBodyDigest, descriptorDigest: body.descriptorDigest, preparationBodyDigest: commandBodyDigest(JSON.stringify(body)) };
+        if (deliveries.length === 1) return { ...binding, version: "command-source-delivery-failure-v1" as const, reason: "source_credentials_rejected" as const, retryable: true };
+        const verification = await verifyCommandPreparationAuthority(database.db, body.policyDecisionId, binding);
+        prepared = true;
+        return commandSourcePreparationResultSchema.parse({ ...binding, version: "command-source-preparation-result-v1", state: "prepared", verificationDigest: verification!.verificationDigest, sources: body.descriptor.sources.map(({ url: _url, ...pin }) => pin) });
+      },
+    };
+    await processCommandExecution(database.db, fixture.commandJob, runner, encryptionKey);
+    await database.db.update(repositoryConnections).set({ credentialEncrypted: encryptRepositoryCredential(newCredential, encryptionKey), pendingCredentialEncrypted: encryptRepositoryCredential({ token: "PENDING-DO-NOT-USE" }, encryptionKey) }).where(eq(repositoryConnections.kind, "primary_application"));
+    await database.db.update(commandSourceTargets).set({ nextAttemptAt: new Date(0) });
+    await processCommandExecution(database.db, fixture.commandJob, runner, encryptionKey);
+    expect(deliveries.map((body) => body.credentials[0]!.credential.token)).toEqual([oldCredential.token, newCredential.token]);
+    expect(deliveries[0]!.requestOperationId).not.toBe(deliveries[1]!.requestOperationId);
+    expect(deliveries[0]!.descriptorDigest).toBe(deliveries[1]!.descriptorDigest);
+    expect(new Set(executions).size).toBe(1);
+    await retryCommandSourceDelivery(database.db, fixture.commandJob, deliveries[0]!.requestOperationId);
+    expect(await failCommandSources(database.db, fixture.commandJob, "source_attempts_exhausted", deliveries[0]!.requestOperationId)).toBeNull();
+    expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ state: "prepared", attempts: 2 });
+    const persisted = JSON.stringify([await database.db.select().from(commandSourceTargets), await database.db.select().from(commandSourceDeliveries), await database.db.select().from(jobOutbox), await database.db.select().from(auditEvents), await database.db.select().from(analysisSessionEvents)]);
+    expect(persisted).not.toMatch(/OLD-SOURCE-CANARY|NEW-SOURCE-CANARY|PENDING-DO-NOT-USE/);
+  });
+
+  test("credential-free failure survives unreachable runner and remains pending until authoritative no-start and cleanup", async () => {
+    const fixture = await createApprovedSourceCommand();
+    await database.db.update(repositoryConnections).set({ credentialEncrypted: "not-an-encrypted-credential" }).where(eq(repositoryConnections.kind, "primary_application"));
+    let outcome: "unreachable" | "pending" | "not_started" = "unreachable", cleanup: "failed" | "completed" = "failed";
+    const execute = vi.fn(async (body: CommandExecutionRequest) => ({ version: "command-preparation-required-v1" as const, executionOperationId: body.executionOperationId, commandDigest: body.commandDigest, signedBodyDigest: commandBodyDigest(JSON.stringify(body)) }));
+    const runner = { ...unexpectedPreparation, available: async () => true, execute, cancel: async () => ({ started: false }), failPreparation: async (body: import("@concord/contracts").CommandSourceFailure) => {
+      if (outcome === "unreachable") throw new Error("runner unreachable");
+      return { ...body, version: "command-source-failure-result-v1" as const, state: outcome, failureBodyDigest: commandBodyDigest(JSON.stringify(body)), sourceCleanup: outcome === "pending" ? "pending" as const : cleanup };
+    } };
+    await expect(processCommandExecution(database.db, fixture.commandJob, runner, encryptionKey)).rejects.toThrow("runner unreachable");
+    expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ state: "failed", reason: "source_credentials_unavailable", reconciliation: "pending" });
+    expect((await database.db.select().from(commandExecutions))[0]!.state).toBe("running");
+    expect((await readCommandReceipts(database.db, workspaceId, fixture.session.id))[0]!.execution?.preparation).toMatchObject({ state: "failed", reconciliation: "pending", sourceCleanup: "pending" });
+    outcome = "pending";
+    await processCommandSourceReconciliation(database.db, fixture.commandJob, runner);
+    expect((await database.db.select().from(commandExecutions))[0]!.state).toBe("running");
+    outcome = "not_started";
+    await processCommandSourceReconciliation(database.db, fixture.commandJob, runner);
+    expect((await database.db.select().from(commandExecutions))[0]).toMatchObject({ state: "failed", result: null });
+    expect((await database.db.select().from(analysisSessions))[0]!.status).toBe("queued");
+    expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ sourceCleanup: "failed", reconciliation: "pending" });
+    cleanup = "completed";
+    await processCommandSourceReconciliation(database.db, fixture.commandJob, runner);
+    expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ sourceCleanup: "completed", reconciliation: "completed" });
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"))).toHaveLength(1);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  test("a lost publication response recovers the existing execution before attempting to decrypt credentials", async () => {
+    const fixture = await createApprovedSourceCommand();
+    let published = false;
+    const prepare = vi.fn(async () => { published = true; throw new Error("publication response lost"); });
+    const runner = { ...unexpectedPreparation, available: async () => !published, prepare, cancel: async () => ({ started: false }), execute: vi.fn(async (body: CommandExecutionRequest) => published ? completedCommandResult(body) : { version: "command-preparation-required-v1" as const, executionOperationId: body.executionOperationId, commandDigest: body.commandDigest, signedBodyDigest: commandBodyDigest(JSON.stringify(body)) }) };
+    await expect(processCommandExecution(database.db, fixture.commandJob, runner, encryptionKey)).rejects.toThrow("command_source_delivery_unavailable");
+    await database.db.update(repositoryConnections).set({ credentialEncrypted: "credentials-cannot-be-decrypted" });
+    await processCommandExecution(database.db, fixture.commandJob, runner);
+    expect(prepare).toHaveBeenCalledTimes(1);
+    expect((await database.db.select().from(commandExecutions))[0]).toMatchObject({ state: "completed", result: { exitCode: 0 } });
+    expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ reconciliation: "completed", sourceCleanup: "completed" });
+    expect(await failCommandSources(database.db, fixture.commandJob, "source_credentials_unavailable")).toBeNull();
+  });
+
+  test("a committed target failure wins over a prepared receipt whose publication response arrived late", async () => {
+    const fixture = await createApprovedSourceCommand();
+    await prepareCommandExecution(database.db, fixture.commandJob);
+    const selected = await selectCommandSourceCredentials(database.db, fixture.commandJob);
+    const body = (await recordCommandSourceDelivery(database.db, fixture.commandJob, [], selected!))!;
+    const binding = { requestOperationId: body.requestOperationId, executionOperationId: body.executionOperationId, policyDecisionId: body.policyDecisionId, commandDigest: body.commandDigest, executionBodyDigest: body.executionBodyDigest, descriptorDigest: body.descriptorDigest, preparationBodyDigest: commandBodyDigest(JSON.stringify(body)) };
+    const verification = await verifyCommandPreparationAuthority(database.db, body.policyDecisionId, binding);
+    const receipt = commandSourcePreparationResultSchema.parse({ ...binding, version: "command-source-preparation-result-v1", state: "prepared", verificationDigest: verification!.verificationDigest, sources: body.descriptor.sources.map(({ url: _url, ...pin }) => pin) });
+    await failCommandSources(database.db, fixture.commandJob, "source_credentials_unavailable");
+    expect(await finishCommandSourceDelivery(database.db, fixture.commandJob, body, receipt)).toBe(false);
+    expect(await verifyExecutionAuthority(database.db, body.policyDecisionId, body.executionOperationId, body.executionBodyDigest)).toBeNull();
+    expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ state: "failed", receipt: null, reconciliation: "pending" });
+  });
+
+  test("pg-boss reconciles source failure and continues analysis while fresh execution is unavailable", async () => {
+    const fixture = await createApprovedSourceCommand();
+    await prepareCommandExecution(database.db, fixture.commandJob);
+    await failCommandSources(database.db, fixture.commandJob, "source_credentials_unavailable");
+    const execute = vi.fn(async () => { throw new Error("must not execute"); });
+    const runner = { ...unexpectedPreparation, available: async () => false, execute, cancel: async () => ({ started: false }), failPreparation: async (body: import("@concord/contracts").CommandSourceFailure) => ({ ...body, version: "command-source-failure-result-v1" as const, state: "not_started" as const, failureBodyDigest: commandBodyDigest(JSON.stringify(body)), sourceCleanup: "completed" as const }) };
+    const stop = await startWorker(databaseUrl!, 0, { resolver: vi.fn(), encryptionKey, commandRunner: runner, analysisAdapter: createDeterministicCommandAnalysisAdapter() });
+    try {
+      await expect.poll(async () => (await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, fixture.session.id)))[0]?.status, { timeout: 15_000 }).toBe("completed");
+      expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ state: "failed", reconciliation: "completed", sourceCleanup: "completed" });
+      expect(execute).not.toHaveBeenCalled();
+      expect((await database.db.select().from(analysisSessionEvents)).some((event) => event.payload.type === "conversation" && event.payload.message.includes("source_credentials_unavailable"))).toBe(true);
+    } finally { await stop(); }
+  }, 20_000);
+
+  test("durable sweep replaces an expired reconciliation lease after the preparation job is gone", async () => {
+    const fixture = await createApprovedSourceCommand();
+    await prepareCommandExecution(database.db, fixture.commandJob);
+    expect(await sweepCommandSourceReconciliation(database.db)).toBe(1);
+    expect(await sweepCommandSourceReconciliation(database.db)).toBe(0);
+    await database.db.update(commandSourceTargets).set({ reconcileLeaseUntil: new Date(0), attempts: 3 });
+    expect(await sweepCommandSourceReconciliation(database.db)).toBe(1);
+    const runner = { ...unexpectedPreparation, available: async () => false, cancel: async () => ({ started: false }), execute: async () => { throw new Error("runner unreachable"); } };
+    await processCommandSourceReconciliation(database.db, fixture.commandJob, runner);
+    expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ state: "failed", reason: "source_attempts_exhausted", reconciliation: "pending", reconcileGeneration: 2 });
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "command-source-reconcile"))).toHaveLength(3);
+  });
+
+  test.each(["duplicate", "sweep-required", "sweep-unreachable", "expired"])("the third preparation reservation is not exhaustion while active: %s", async (scenario) => {
+    const fixture = await createApprovedSourceCommand();
+    await prepareCommandExecution(database.db, fixture.commandJob);
+    await database.db.update(commandSourceTargets).set({ attempts: 2 });
+    const selected = await selectCommandSourceCredentials(database.db, fixture.commandJob);
+    const body = (await recordCommandSourceDelivery(database.db, fixture.commandJob, [], selected!))!;
+    const failPreparation = vi.fn(async (failure: import("@concord/contracts").CommandSourceFailure) => ({ ...failure, version: "command-source-failure-result-v1" as const, state: "pending" as const, failureBodyDigest: commandBodyDigest(JSON.stringify(failure)), sourceCleanup: "pending" as const }));
+    const prepare = vi.fn(async () => { throw new Error("must not deliver another active attempt"); });
+    const runner = { ...unexpectedPreparation, prepare, failPreparation, available: async () => false, cancel: async () => ({ started: false }), execute: async (execution: CommandExecutionRequest) => {
+      if (scenario === "sweep-unreachable" || scenario === "expired") throw new Error("runner unreachable");
+      return { version: "command-preparation-required-v1" as const, executionOperationId: execution.executionOperationId, commandDigest: execution.commandDigest, signedBodyDigest: commandBodyDigest(JSON.stringify(execution)) };
+    } };
+    if (scenario === "expired") await database.db.update(commandSourceTargets).set({ nextAttemptAt: new Date(0) });
+    if (scenario === "duplicate") await processCommandExecution(database.db, fixture.commandJob, runner, encryptionKey);
+    else await processCommandSourceReconciliation(database.db, fixture.commandJob, runner);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(failPreparation).not.toHaveBeenCalled();
+    const [target] = await database.db.select().from(commandSourceTargets);
+    expect(target).toMatchObject({ state: scenario === "expired" ? "failed" : "preparing", attempts: 3 });
+    if (scenario !== "expired") {
+      expect(await failCommandSources(database.db, fixture.commandJob, "source_attempts_exhausted")).toBeNull();
+      const binding = { requestOperationId: body.requestOperationId, executionOperationId: body.executionOperationId, policyDecisionId: body.policyDecisionId, commandDigest: body.commandDigest, executionBodyDigest: body.executionBodyDigest, descriptorDigest: body.descriptorDigest, preparationBodyDigest: commandBodyDigest(JSON.stringify(body)) };
+      const verification = await verifyCommandPreparationAuthority(database.db, body.policyDecisionId, binding);
+      expect(verification).not.toBeNull();
+      expect(await finishCommandSourceDelivery(database.db, fixture.commandJob, body, commandSourcePreparationResultSchema.parse({ ...binding, version: "command-source-preparation-result-v1", state: "prepared", verificationDigest: verification!.verificationDigest, sources: body.descriptor.sources.map(({ url: _url, ...pin }) => pin) }))).toBe(true);
+    }
+  });
+
+  test.each(["rotation", "database"])("credential selection %s remains retryable without a target failure or spent attempt", async (scenario) => {
+    const fixture = await createApprovedSourceCommand();
+    await database.db.update(repositoryConnections).set({ credentialEncrypted: encryptRepositoryCredential({ token: "selected-old-token" }, encryptionKey) }).where(eq(repositoryConnections.kind, "primary_application"));
+    let interrupted = false, prepared = false;
+    const racingDb = new Proxy(database.db, { get(target, property) {
+      if (property === "transaction") return async (...args: Parameters<typeof database.db.transaction>) => {
+        const result = await database.db.transaction(...args);
+        if (!interrupted && Array.isArray(result) && result.some((row) => row && "credentialEncrypted" in row)) {
+          interrupted = true;
+          if (scenario === "database") throw new Error("transient database failure");
+          await database.db.update(repositoryConnections).set({ credentialEncrypted: encryptRepositoryCredential({ token: "selected-new-token" }, encryptionKey) }).where(eq(repositoryConnections.kind, "primary_application"));
+        }
+        return result;
+      };
+      const value = Reflect.get(target, property);
+      return typeof value === "function" ? value.bind(target) : value;
+    } });
+    const failPreparation = vi.fn(async () => { throw new Error("must not fence selection races"); });
+    const prepare = vi.fn(async (body: CommandSourcePreparation) => {
+      expect(body.credentials[0]!.credential.token).toBe("selected-new-token");
+      const binding = { requestOperationId: body.requestOperationId, executionOperationId: body.executionOperationId, policyDecisionId: body.policyDecisionId, commandDigest: body.commandDigest, executionBodyDigest: body.executionBodyDigest, descriptorDigest: body.descriptorDigest, preparationBodyDigest: commandBodyDigest(JSON.stringify(body)) };
+      const verification = await verifyCommandPreparationAuthority(database.db, body.policyDecisionId, binding);
+      prepared = true;
+      return commandSourcePreparationResultSchema.parse({ ...binding, version: "command-source-preparation-result-v1", state: "prepared", verificationDigest: verification!.verificationDigest, sources: body.descriptor.sources.map(({ url: _url, ...pin }) => pin) });
+    });
+    const runner = { ...unexpectedPreparation, prepare, failPreparation, available: async () => true, cancel: async () => ({ started: false }), execute: async (body: CommandExecutionRequest) => prepared ? completedCommandResult(body) : { version: "command-preparation-required-v1" as const, executionOperationId: body.executionOperationId, commandDigest: body.commandDigest, signedBodyDigest: commandBodyDigest(JSON.stringify(body)) } };
+    if (scenario === "database") await expect(processCommandExecution(racingDb, fixture.commandJob, runner, encryptionKey)).rejects.toThrow("command_source_selection_unavailable");
+    else await processCommandExecution(racingDb, fixture.commandJob, runner, encryptionKey);
+    expect(interrupted).toBe(true);
+    expect(failPreparation).not.toHaveBeenCalled();
+    expect((await database.db.select().from(commandSourceTargets))[0]).toMatchObject({ state: scenario === "rotation" ? "prepared" : "pending", reason: null, failureOperationId: null, attempts: scenario === "rotation" ? 1 : 0 });
+    expect(prepare).toHaveBeenCalledTimes(scenario === "rotation" ? 1 : 0);
+  });
+
+  test("missing historical context provenance fails before start instead of retrying a queued command forever", async () => {
+    const fixture = await createApprovedSourceCommand();
+    await database.db.delete(repositoryRevisions);
+    const runner = { ...unexpectedPreparation, available: async () => true, cancel: async () => ({ started: false }), execute: vi.fn(async () => { throw new Error("must not execute"); }) };
+    await processCommandExecution(database.db, fixture.commandJob, runner, encryptionKey);
+    expect(runner.execute).not.toHaveBeenCalled();
+    expect((await database.db.select().from(commandExecutions))[0]).toMatchObject({ state: "failed", signedBodyDigest: null, startedAt: null });
+    expect(await database.db.select().from(commandSourceTargets)).toEqual([]);
+    expect((await database.db.select().from(analysisSessions))[0]).toMatchObject({ status: "failed", errorCode: "source_provenance_invalid" });
+  });
+
   test.each(["completed", "stale", "cancelled", "cancelled-before-sandbox", "stale-before-start", "verification-denied"])("approved execution preserves its receipt and respects the %s terminal winner", async (winner) => {
     const fixture = await createQueuedAnalysis();
     const adapter = createDeterministicCommandAnalysisAdapter();
@@ -532,7 +778,7 @@ integration("workspace worker durability", () => {
         await requestCommandCancellation(tx, workspaceId, fixture.session.id);
       });
       const cancel = vi.fn(async () => ({ started: false }));
-      await processCommandCancellation(database.db, job, { available: async () => true, execute: async () => { throw new Error("must not execute"); }, cancel });
+      await processCommandCancellation(database.db, job, { ...unexpectedPreparation, available: async () => true, execute: async () => { throw new Error("must not execute"); }, cancel });
       expect(cancel).toHaveBeenCalledTimes(1);
       expect((await database.db.select().from(commandExecutions))[0]).toMatchObject({ state: "cancelled", result: null, cancellationOperationId: expect.any(String) });
       expect((await database.db.select().from(analysisSessions))[0]!.status).toBe("cancelled");
@@ -555,7 +801,7 @@ integration("workspace worker durability", () => {
         if (loseResponse) { loseResponse = false; throw new Error("response lost after permanent denial"); }
         return { version: "command-not-started-v1" as const, executionOperationId: body.executionOperationId, commandDigest: body.commandDigest, signedBodyDigest, reason: "verification_denied" as const };
       });
-      const runner = { available: async () => execute.mock.calls.length === 0, execute, cancel: async () => ({ started: false }) };
+      const runner = { ...unexpectedPreparation, available: async () => execute.mock.calls.length === 0, execute, cancel: async () => ({ started: false }) };
       await expect(processCommandExecution(database.db, outbox!.payload, runner)).rejects.toThrow("response lost after permanent denial");
       expect((await database.db.select().from(commandExecutions))[0]!.state).toBe("running");
       await processCommandExecution(database.db, outbox!.payload, runner);
@@ -570,7 +816,7 @@ integration("workspace worker durability", () => {
       expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"))).toEqual([]);
       return;
     }
-    const runner = { available: async () => true, cancel: async () => ({ started: false }), execute: vi.fn(async (body: import("@concord/contracts").CommandExecutionRequest): Promise<import("@concord/contracts").CommandResult> => {
+    const runner = { ...unexpectedPreparation, available: async () => true, cancel: async () => ({ started: false }), execute: vi.fn(async (body: import("@concord/contracts").CommandExecutionRequest): Promise<import("@concord/contracts").CommandResult> => {
       expect((await database.db.select().from(commandExecutions))[0]!.state).toBe("running");
       if (winner === "stale") await database.db.update(analysisSessions).set({ staleAt: new Date() }).where(eq(analysisSessions.id, fixture.session.id));
       if (winner === "cancelled") await database.db.update(analysisSessions).set({ cancellationRequestedAt: new Date(), cancellationRequestedByUserId: userId }).where(eq(analysisSessions.id, fixture.session.id));

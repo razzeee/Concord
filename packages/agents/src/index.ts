@@ -10,6 +10,7 @@ import type {
   Command,
   CommandResult,
   CommandTerminalStatus,
+  CommandPreparationFailureReason,
 } from "@concord/contracts";
 
 export type RelationshipProvenance = AnalysisSessionRelationshipProvenance;
@@ -46,7 +47,7 @@ export type EvidenceCoverage = AnalysisSessionEvidenceCoverage;
 export type AgentFinding = AnalysisSessionFinding;
 
 export interface AgentSessionInput {
-  commandOutcome?: { status: CommandTerminalStatus; result: CommandResult | null };
+  commandOutcome?: { status: CommandTerminalStatus; result: CommandResult | null; preparationReason?: CommandPreparationFailureReason };
   sessionId: string;
   requestedByUserId: string;
   task: { id: string; instruction: string };
@@ -175,7 +176,7 @@ export function createDeterministicCommandAnalysisAdapter(): AgentAnalysisAdapte
         return;
       }
       const outcome = input.commandOutcome;
-      yield { sequence: 1, type: "conversation", role: "assistant", message: `Command outcome: ${outcome.status}${outcome.result ? `; exit code ${outcome.result.exitCode ?? "none"}; reason ${outcome.result.reason}; cleanup ${outcome.result.cleanup}` : ""}.` };
+      yield { sequence: 1, type: "conversation", role: "assistant", message: `Command outcome: ${outcome.status}${outcome.result ? `; exit code ${outcome.result.exitCode ?? "none"}; reason ${outcome.result.reason}; cleanup ${outcome.result.cleanup}` : outcome.preparationReason ? `; source preparation failed: ${outcome.preparationReason}` : ""}.` };
       for await (const event of adapter.analyze(input, signal)) yield { ...event, sequence: event.sequence + 1 };
     },
   };

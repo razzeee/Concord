@@ -13,4 +13,7 @@ test("command analysis pauses on one fixed local write and resumes only from a d
   expect(resumed.some((event) => event.type === "command")).toBe(false);
   expect(resumed[0]).toMatchObject({ type: "conversation", message: expect.stringContaining("review_denied") });
   expect(resumed.at(-1)).toMatchObject({ type: "progress", state: "completed" });
+  const failed = [];
+  for await (const event of adapter.analyze({ ...input, commandOutcome: { status: "failed", result: null, preparationReason: "source_unavailable" } }, new AbortController().signal)) failed.push(event);
+  expect(failed[0]).toMatchObject({ type: "conversation", message: expect.stringContaining("source_unavailable") });
 });

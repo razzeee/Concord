@@ -3,6 +3,12 @@ import { commandSigningKeys, signCommandRequest, verifyCommandSignature } from "
 
 const key = Buffer.alloc(32, 7).toString("base64");
 const identity = { requestOperationId: "11111111-1111-4111-8111-111111111111", executionOperationId: "11111111-1111-4111-8111-111111111111", policyDecisionId: "22222222-2222-4222-8222-222222222222" };
+test.each(["prepare", "prepare/fail"])("signs only the exact source action %s and its complete bytes", (action) => {
+  const input = { ...identity, requestOperationId: "33333333-3333-4333-8333-333333333333", body: '{"credential":"canary"}', method: "POST", route: `/commands/executions/${identity.executionOperationId}/${action}` };
+  const headers = signCommandRequest(input, { keyId: "v1", key });
+  expect(verifyCommandSignature(input, headers, { v1: key })).toHaveProperty("bodyDigest");
+  for (const changed of [{ body: '{"credential":"rotated"}' }, { route: input.route + "/" }, { requestOperationId: identity.requestOperationId }]) expect(() => verifyCommandSignature({ ...input, ...changed }, headers, { v1: key })).toThrow();
+});
 test("rotation accepts distinct current and previous keys without accepting ambiguous key IDs", () => {
   expect(commandSigningKeys({ keyId: "v2", key }, JSON.stringify({ v1: Buffer.alloc(32, 8).toString("base64") }))).toHaveProperty("v1");
   expect(() => commandSigningKeys({ keyId: "v1", key }, JSON.stringify({ v1: Buffer.alloc(32, 8).toString("base64") }))).toThrow();

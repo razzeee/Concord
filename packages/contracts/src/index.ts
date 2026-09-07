@@ -1,7 +1,10 @@
 import { z } from "zod";
+import { repositoryCredentialSchema } from "./repository-credential.js";
 
 export * from "./commands.js";
 export * from "./command-execution.js";
+export * from "./command-source-preparation.js";
+export { repositoryCredentialSchema } from "./repository-credential.js";
 export * from "./penpot.js";
 
 export const idSchema = z.string().uuid();
@@ -139,10 +142,6 @@ export function forgejoWebhookDeliveryDedupeKey(value: z.input<typeof forgejoWeb
   const delivery = forgejoWebhookDeliveryKeySchema.parse(value);
   return `${delivery.connectionId}:${delivery.deliveryId}`;
 }
-export const repositoryCredentialSchema = z.object({
-  username: z.string().trim().min(1).max(200).optional(),
-  token: z.string().min(1).max(4096),
-}).strict();
 export const saveRepositoryConnectionSchema = z.object({
   url: z.string().trim().min(1).max(2048).refine((value) => !/^[a-z][a-z\d+.-]*:\/\/[^/]*@/i.test(value), "Repository URL must not contain credentials"),
   ref: z.string().trim().min(1).max(255).default("HEAD"),
