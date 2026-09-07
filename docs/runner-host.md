@@ -82,7 +82,7 @@ Denied re-verification after a saved grant now persists a private revocation mar
 
 Source preparation needs a concrete contract before wiring that implementation. Signed execution bodies currently carry source pin IDs, while existing runner mirrors are keyed by URL and application isolation key. The approved policy verification endpoint deliberately returns only a verification digest. There is no existing authenticated pin-to-checkout resolver to connect those boundaries.
 
-Two possible extensions need review: a signed source-preparation operation bound to the execution operation and command digest, or runner-only repository access descriptors bound to the persisted execution body. The latter also needs an encrypted snapshot strategy so credential/source changes cannot alter a retried body after authoritative start. Neither extension has been added, and repository credentials are not passed through an unverified side channel. The administrator-owned quota pool and real rootless acceptance remain separate prerequisites.
+The conversation selected a separate signed source-preparation operation with independently verified, credential-free descriptors and transient credential delivery. Credential rotation uses a new delivery identity for the same immutable execution target. The [source-preparation addendum](superpowers/specs/2026-09-07-command-source-preparation-design.md) records the approved boundaries and test seams; its written design awaits final review. This extension has not been implemented, and repository credentials are not passed through an unverified side channel. The administrator-owned quota pool and real rootless acceptance remain separate prerequisites.
 
 ## References
 
