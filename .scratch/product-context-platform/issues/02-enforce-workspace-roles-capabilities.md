@@ -4,7 +4,7 @@
 
 **Blocked by:** 01: Complete the walking-skeleton acceptance gate.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] An owner can add a member, change the member's role, and remove the member, with every change audited.
 - [x] Administrators, owners, product contributors, designers, engineers, reviewers, and viewers receive the documented permissions.

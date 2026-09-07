@@ -1,0 +1,58 @@
+import { useEffect, useState } from "react";
+import type { CommandReceipt } from "@concord/contracts";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Textarea } from "@/components/ui/textarea";
+
+export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelled, onReview }: { receipt: CommandReceipt; userId: string; canReview: boolean; stale: boolean; cancelled: boolean; onReview: (commandId: string, action: "approve" | "deny", note: string) => Promise<unknown> }) {
+  const [now, setNow] = useState(Date.now());
+  const [note, setNote] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    if (receipt.status !== "waiting_for_approval") return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [receipt.status]);
+  const expired = receipt.decision.expiresAt !== null && now >= Date.parse(receipt.decision.expiresAt);
+  const reviewable = canReview && userId !== receipt.requestedByUserId && receipt.status === "waiting_for_approval" && !receipt.review && !expired && !stale && !cancelled;
+  const result = receipt.execution?.result;
+  const preparation = receipt.execution?.preparation;
+  async function decide(action: "approve" | "deny") {
+    setPending(true); setError(null);
+    try { await onReview(receipt.id, action, note); }
+    catch (failure) { setError(failure instanceof Error ? failure.message : "Review could not be recorded. Refresh the receipt before trying again."); }
+    finally { setPending(false); }
+  }
+  return <Card className="min-w-0" aria-label="Command receipt">
+    <CardHeader><CardTitle>Isolated command</CardTitle><CardDescription>Exact argv and immutable approval authority. Reviewing a command grants no network or secrets.</CardDescription></CardHeader>
+    <CardContent className="flex min-w-0 flex-col gap-5">
+      <div className="flex flex-wrap gap-2"><Badge variant="outline">{receipt.status.replaceAll("_", " ")}</Badge><Badge variant="secondary">{receipt.decision.policy.outcome.replaceAll("_", " ")}</Badge>{receipt.execution?.stale ? <Badge variant="destructive">Stale receipt</Badge> : null}</div>
+      <pre className="max-w-full overflow-wrap-anywhere whitespace-pre-wrap font-mono text-sm">{JSON.stringify([receipt.request.command.executable, ...receipt.request.command.arguments], null, 2)}</pre>
+      <dl className="grid min-w-0 grid-cols-1 gap-2 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]"><dt>Directory</dt><dd className="overflow-wrap-anywhere font-mono">{receipt.request.command.workingDirectory}</dd><dt>Digest</dt><dd className="overflow-wrap-anywhere font-mono">{receipt.digest}</dd><dt>Policy</dt><dd className="overflow-wrap-anywhere">{receipt.decision.policy.ruleId}: {receipt.decision.policy.reason}</dd><dt>Review deadline</dt><dd>{receipt.decision.expiresAt ? new Date(receipt.decision.expiresAt).toLocaleString() : "No review required"}</dd></dl>
+      <details><summary className="cursor-pointer">Pins and enforced limits</summary><pre className="mt-3 overflow-wrap-anywhere whitespace-pre-wrap font-mono text-xs">{JSON.stringify({ sources: receipt.request.sources, network: receipt.request.network, secrets: receipt.request.secrets, limits: receipt.request.limits }, null, 2)}</pre></details>
+      {receipt.review ? <p className="overflow-wrap-anywhere text-sm">{receipt.review.outcome} by {receipt.review.reviewerUserId} at {new Date(receipt.review.decidedAt).toLocaleString()}{receipt.review.note ? `. ${receipt.review.note}` : ""}</p> : null}
+      {expired && receipt.status === "waiting_for_approval" ? <p role="status">Review deadline passed. Waiting for the durable expiry receipt.</p> : null}
+      {receipt.status === "execution_queued" ? <p role="status">Execution is queued. It cannot start until the runner reports verified isolation capabilities.</p> : null}
+      {preparation ? <Alert variant={preparation.state === "failed" || preparation.sourceCleanup === "failed" ? "destructive" : "default"}>
+        <AlertTitle>Source preparation: {result && ["pending", "preparing"].includes(preparation.state) ? "receipt unavailable" : preparation.state}</AlertTitle>
+        <AlertDescription>
+          {result && ["pending", "preparing"].includes(preparation.state) ? <p>The execution result was recovered without its preparation response.</p> : null}
+          {preparation.reason ? <p className="overflow-wrap-anywhere">Reason: {preparation.reason.replaceAll("_", " ")}</p> : null}
+          {preparation.state === "failed" && preparation.reconciliation === "pending" ? <p>{receipt.execution?.state === "running" ? "New preparation and launch are fenced. Execution history is still being reconciled; no never-started outcome is claimed yet." : "Execution is resolved. Source cleanup still needs reconciliation."}</p> : null}
+          <p>Source cleanup: {preparation.sourceCleanup}. {preparation.sourceCleanup === "failed" ? "Affected sources remain quarantined while cleanup retries." : preparation.sourceCleanup === "pending" ? "Sources remain retained until execution history and mount release are confirmed." : "Source cleanup is complete."}</p>
+        </AlertDescription>
+      </Alert> : null}
+      {result ? <><p role="status">Exit code: {result.exitCode ?? "none"}; signal: {result.signal ?? "none"}; reason: {result.reason}; cleanup: {result.cleanup}.</p>{(["stdout", "stderr"] as const).map((name) => <section key={name} className="min-w-0"><h3 className="font-medium">{name}</h3><pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{result[name].head}{result[name].omittedBytes ? `\n[${result[name].omittedBytes} bytes omitted from preview]\n` : ""}{result[name].tail}</pre><p className="mt-2 overflow-wrap-anywhere font-mono text-xs">SHA-256: {result[name].artifact?.checksum ?? "No retained object"}</p></section>)}<details><summary className="cursor-pointer">Changed files ({result.changedFiles.files.length}){result.changedFiles.complete ? "" : " - incomplete"}</summary><ul className="mt-3 flex flex-col gap-2 font-mono text-xs">{result.changedFiles.files.map((file, index) => <li className="overflow-wrap-anywhere" key={index}>{file.change}: {file.previousPath ? `${file.previousPath} -> ` : ""}{file.path}</li>)}</ul></details><p className="overflow-wrap-anywhere font-mono text-xs">Diff SHA-256: {result.diff?.checksum ?? "No complete diff retained"}</p></> : null}
+      <details><summary className="cursor-pointer">Audit trail ({receipt.audit.length})</summary><ol className="mt-3 flex flex-col gap-3 text-xs">{receipt.audit.map((event) => <li key={event.id} className="overflow-wrap-anywhere"><time>{new Date(event.createdAt).toLocaleString()}</time> {event.action}: {event.outcome}{event.actorId ? ` (${event.actorId})` : ""}<pre className="mt-1 whitespace-pre-wrap font-mono">{JSON.stringify(event.metadata, null, 2)}</pre></li>)}</ol></details>
+      {result ? <div className="flex flex-wrap gap-4">{(["stdout", "stderr", "diff"] as const).map((name) => (name === "diff" ? result.diff : result[name].artifact) ? <a key={name} href={`/api/workspaces/${receipt.request.workspaceId}/analysis-sessions/${receipt.request.analysisSessionId}/commands/${receipt.id}/artifacts/${name}`} download className="text-sm underline">Download complete {name}</a> : null)}</div> : null}
+      {result?.diffBytesLowerBound !== undefined ? <p className="text-sm">Diff size was at least {result.diffBytesLowerBound} bytes. No partial diff is presented as complete.</p> : null}
+      {error ? <Alert variant="destructive"><AlertTitle>Review not recorded</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
+      {reviewable ? <FieldGroup><Field><FieldLabel htmlFor={`review-note-${receipt.id}`}>Review note (optional)</FieldLabel><Textarea id={`review-note-${receipt.id}`} maxLength={1000} value={note} disabled={pending} onChange={(event) => setNote(event.target.value)} /></Field></FieldGroup> : null}
+    </CardContent>
+    {reviewable ? <CardFooter className="flex flex-wrap gap-3"><Button disabled={pending} onClick={() => void decide("approve")}>Approve command</Button><Button variant="outline" disabled={pending} onClick={() => void decide("deny")}>Deny command</Button></CardFooter> : null}
+  </Card>;
+}

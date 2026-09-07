@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { expectContrast } from "./contrast";
 
 test("account theme persists, follows the system, and resets on sign-out", async ({ page }) => {
   const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
@@ -116,6 +117,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
 
   await page.getByRole("link", { name: "Sources" }).click();
+  await expect(page.getByText("Automatically provisioned repositories are platform-owned.", { exact: false })).toBeVisible();
   const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
   const applicationSource = page.locator(".repository-card").filter({ hasText: "Primary application" });
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible();
@@ -171,6 +173,13 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByText("Primary application", { exact: true }).first()).toBeVisible();
   await expect(page.getByText(fixtureApplicationRevision!, { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Source code")).toContainText('return `Receipt ${receiptId}`;');
+  for (const theme of ["light", "dark"]) {
+    const choice = page.getByRole("button", { name: `Use ${theme} theme` });
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await expectContrast(page.getByLabel("Source code"));
+    await page.screenshot({ path: testInfo.outputPath(`source-${theme}.png`), fullPage: true });
+  }
   await expect(page.getByRole("heading", { name: "formatReceipt" })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
@@ -207,6 +216,15 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(outgoing.getByText("missing-evidence", { exact: true })).toBeVisible();
   await expect(outgoing.getByText("Unresolved", { exact: true })).toBeVisible();
   await expect(page.getByText("Unresolved: ../requirements/deleted.md", { exact: true })).toBeVisible();
+  for (const theme of ["light", "dark"]) {
+    const choice = page.getByRole("button", { name: `Use ${theme} theme` });
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await expectContrast(page.locator(".markdown-body p").first());
+    await expectContrast(page.getByRole("link", { name: "the checkout requirement" }).first());
+    await expectContrast(outgoing.getByText("Unresolved", { exact: true }));
+    await page.screenshot({ path: testInfo.outputPath(`artifact-${theme}.png`), fullPage: true });
+  }
   await expect(page.getByRole("link", { name: "Deleted requirement" })).toHaveCount(0);
   await expect(outgoing.getByText(/^revision [0-9a-f]{40,64}$/).first()).toBeVisible();
   await expect(page.getByRole("heading", { name: "Related context" })).toBeVisible();
@@ -261,6 +279,86 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
+test("engineer starts and replays evidence-backed analysis after reviewer denial", async ({ page, baseURL }, testInfo) => {
+  test.setTimeout(90_000);
+  const email = process.env.BOOTSTRAP_EMAIL ?? "admin@example.com";
+  const password = process.env.BOOTSTRAP_PASSWORD ?? "acceptance-password";
+  const suffix = `${testInfo.project.name}-${Date.now()}`;
+  const name = `Sessions ${suffix}`;
+
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "New workspace" }).click();
+  await page.getByLabel("Name").fill(name);
+  await page.getByLabel("Slug").fill(`sessions-${suffix}`);
+  await page.getByRole("checkbox", { name: "Product" }).click();
+  await page.getByRole("button", { name: "Create workspace" }).click();
+  await page.getByRole("link", { name: new RegExp(name) }).click();
+  await expect(page.getByRole("heading", { name: "Workspace is ready" })).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole("link", { name: "Sources" }).click();
+  const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
+  const contextRevision = contextSource.locator("dt").filter({ hasText: "Pinned revision" }).locator("..").locator("dd");
+  const managedContextRevision = await contextRevision.textContent();
+  await contextSource.getByLabel("Repository URL").fill("/tmp/concord-context-fixture");
+  await contextSource.getByLabel("Reference").fill("main");
+  await contextSource.getByRole("button", { name: "Update connection" }).click();
+  await expect(contextRevision).not.toHaveText(managedContextRevision!);
+  await page.getByRole("link", { name: "Artifacts" }).click();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Reliable payments" })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+
+  await page.getByRole("link", { name: "Code" }).click();
+  await expect(async () => {
+    await page.reload();
+    await expect(page.getByText("Index current", { exact: true })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+
+  await page.getByRole("link", { name: "Sessions" }).click();
+  await expect(page.getByRole("heading", { name: "Analysis sessions" })).toBeVisible();
+  await page.getByLabel("Task reference").fill("task-13");
+  await page.getByLabel("Instruction").fill("Review the pinned sources");
+  await expect(page.getByRole("checkbox", { name: "Core" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Product" })).toBeChecked();
+  await page.getByRole("button", { name: "Start analysis" }).click();
+
+  await expect(page).toHaveURL(/\/sessions\/[0-9a-f-]+$/);
+  await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Waiting for approval", { timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Approve command" })).toHaveCount(0);
+  const detailUrl = page.url();
+  const workspaceId = new URL(detailUrl).pathname.split("/")[2]!;
+  const reviewer = process.env.COMMAND_REVIEWER_EMAIL ?? process.env.MEMBER_EMAIL ?? "member@example.com";
+  expect((await page.request.post(`/api/workspaces/${workspaceId}/members`, { headers: { origin: baseURL! }, data: { email: reviewer, role: "reviewer" } })).ok()).toBe(true);
+  expect((await page.request.post("/api/auth/login", { headers: { origin: baseURL! }, data: { email: reviewer, password } })).ok()).toBe(true);
+  await page.reload();
+  // Denial exercises durable continuation without substituting a mock sandbox
+  // for the separately required rootless isolation acceptance.
+  await page.getByRole("button", { name: "Deny command" }).click();
+  await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Completed", { timeout: 20_000 });
+  expect((await page.request.post("/api/auth/login", { headers: { origin: baseURL! }, data: { email, password } })).ok()).toBe(true);
+  await page.reload();
+  await expect(page.getByText("Command outcome: review_denied.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Analysis of task-13" })).toBeVisible();
+  await expect(page.getByText("Analyzing task: Review the pinned sources")).toBeVisible();
+  await expect(page.getByRole("link", { name: /context\/product\// }).first()).toBeVisible();
+  await expect(page.getByText("Coverage complete", { exact: true })).toBeVisible();
+  await expect(page.getByText("Uncertainty low", { exact: true })).toBeVisible();
+
+  await page.reload();
+  await expect(page).toHaveURL(detailUrl);
+  await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Completed");
+  await expect(page.getByText("Analyzing task: Review the pinned sources")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Analysis of task-13" })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+
+  await page.getByRole("link", { name: "All sessions" }).click();
+  await expect(page.getByRole("link", { name: /task-13/ })).toBeVisible();
+});
+
 test("owner publishes a context draft through Forgejo review", async ({ page, request }, testInfo) => {
   test.setTimeout(90_000);
   const forgejoUrl = process.env.FORGEJO_TEST_URL;
@@ -288,6 +386,12 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
   await page.getByRole("link", { name: "Sources" }).click();
   await expect(page.getByText("Direct publication", { exact: true })).toBeVisible();
   await expect(page.getByLabel("How drafts are published").locator('option[value="forgejo_review"]')).toBeDisabled();
+  const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
+  const applicationSource = page.locator(".repository-card").filter({ hasText: "Primary application" });
+  await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(applicationSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 20_000 });
+  const managedContextRevision = await contextSource.getByText(/^[0-9a-f]{40,64}$/).textContent();
+  const managedApplicationRevision = await applicationSource.getByText(/^[0-9a-f]{40,64}$/).textContent();
 
   await page.getByLabel("Forgejo base URL").fill(forgejoInternalUrl!);
   await page.getByLabel("Access token", { exact: true }).fill(token!);
@@ -296,13 +400,17 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
   await page.getByRole("button", { name: "Save connection" }).click();
   await expect(page.getByText("Configured", { exact: true })).toBeVisible();
   await expect(page.getByLabel("New access token")).toHaveValue("");
+  await expect(applicationSource.getByText(/^[0-9a-f]{40,64}$/)).toHaveText(managedApplicationRevision!);
+  await expect(page.getByLabel("How drafts are published").locator('option[value="forgejo_review"]')).toBeDisabled();
 
   await page.getByRole("button", { name: "Load accessible repositories" }).click();
   await expect(page.getByText(/accessible repositories loaded/)).toBeVisible();
-  const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
   await contextSource.getByLabel("Forgejo repository").selectOption({ label: `${repository} · main` });
   await contextSource.getByRole("button", { name: "Connect Forgejo repository" }).click();
+  await expect(contextSource.getByText(/^[0-9a-f]{40,64}$/)).not.toHaveText(managedContextRevision!, { timeout: 20_000 });
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 20_000 });
+  await expect(applicationSource.getByText("Current", { exact: true })).toBeVisible();
+  await expect(applicationSource.getByText(/^[0-9a-f]{40,64}$/)).toHaveText(managedApplicationRevision!);
   const revision = contextSource.getByText(/^[0-9a-f]{40,64}$/);
   const firstRevision = await revision.textContent();
   expect(firstRevision).toBeTruthy();
@@ -333,6 +441,15 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
   await page.getByRole("button", { name: "Save and preview" }).click();
   await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
   await expect(page.getByText("Reviewed through Forgejo.", { exact: false }).last()).toBeVisible();
+  for (const theme of ["dark", "light"]) {
+    const choice = page.getByRole("button", { name: `Use ${theme} theme` });
+    await choice.click();
+    await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await expectContrast(page.locator("pre").first());
+    await expectContrast(page.locator("pre").last());
+    await expectContrast(page.getByText("Snapshot valid", { exact: true }));
+    await page.screenshot({ path: testInfo.outputPath(`diff-${theme}.png`), fullPage: true });
+  }
   await page.getByRole("button", { name: "Send for Forgejo review" }).click();
 
   await expect(page.getByText("Review open", { exact: true })).toBeVisible({ timeout: 30_000 });

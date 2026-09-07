@@ -1,0 +1,184 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { commandLimits, commandRequestSchema } from "@concord/contracts";
+import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, createDatabase, jobOutbox, migrateDatabase, users, workspaceMemberships, workspaces } from "@concord/database";
+import { cancelPendingCommands, expireCommandReview, recordCommandRequest, reviewCommand } from "./index.js";
+
+const databaseUrl = process.env.TEST_DATABASE_URL;
+const integration = databaseUrl ? describe : describe.skip;
+
+integration("durable command approval", () => {
+  const database = createDatabase(databaseUrl ?? "postgres://unused:unused@127.0.0.1:1/unused");
+  let workspaceId: string;
+  let requesterId: string;
+  let reviewerId: string;
+  let sessionId: string;
+  let attemptId: string;
+  beforeAll(() => migrateDatabase(databaseUrl!));
+  afterAll(() => database.pool.end());
+  beforeEach(async () => {
+    await database.db.execute(sql`truncate users, workspaces, job_outbox, audit_events restart identity cascade`);
+    const [requester, reviewer] = await database.db.insert(users).values([
+      { email: "requester@example.com", name: "Requester", passwordHash: "unused" },
+      { email: "reviewer@example.com", name: "Reviewer", passwordHash: "unused" },
+    ]).returning();
+    requesterId = requester!.id;
+    reviewerId = reviewer!.id;
+    const [workspace] = await database.db.insert(workspaces).values({ name: "Commands", slug: "commands" }).returning();
+    workspaceId = workspace!.id;
+    await database.db.insert(workspaceMemberships).values([
+      { workspaceId, userId: requesterId, role: "owner" },
+      { workspaceId, userId: reviewerId, role: "reviewer" },
+    ]);
+    const [session] = await database.db.insert(analysisSessions).values({ workspaceId, requestedByUserId: requesterId, operationId: crypto.randomUUID(), origin: { kind: "task", taskId: "issue-14" }, instruction: "Analyze", capabilities: ["core"], status: "running", attemptCount: 1, executionProvenance: { agent: "concord-analysis-agent", adapter: "deterministic-fake", model: "deterministic-v1", provider: "concord" } }).returning();
+    sessionId = session!.id;
+    const [attempt] = await database.db.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: sessionId, attemptNumber: 1, operationId: crypto.randomUUID(), status: "running" }).returning();
+    attemptId = attempt!.id;
+    await database.db.insert(analysisSessionSources).values(["context", "code"].map((kind) => ({ workspaceId, analysisSessionId: sessionId, kind: kind as "context" | "code", availability: "unavailable" as const, unavailableReason: "not configured" })));
+  });
+
+  function request(executable = "node", args = ["-e", "console.log('reviewed')"]) {
+    return commandRequestSchema.parse({ version: "command-request-v1", workspaceId, analysisSessionId: sessionId, attemptId, commandRequestId: crypto.randomUUID(), generation: 1, command: { executable, arguments: args, workingDirectory: "." }, sources: ["context", "code"].map((kind) => ({ kind, availability: "unavailable", connectionId: null, sourceGeneration: null, snapshotId: null, revision: null })), network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1" });
+  }
+
+  test("policy and waiting state persist atomically before any execution authority exists", async () => {
+    const input = request();
+    await recordCommandRequest(database.db, input, "agent-event-1");
+    expect(await database.db.select().from(commandRequests)).toMatchObject([{ id: input.commandRequestId, status: "waiting_for_approval", requestedByUserId: requesterId }]);
+    const [decision] = await database.db.select().from(commandPolicyDecisions);
+    expect(decision).toMatchObject({ outcome: "approval_required", ruleId: "command.local-tool-review" });
+    expect(decision!.expiresAt!.getTime() - decision!.createdAt.getTime()).toBe(900_000);
+    expect(await database.db.select().from(commandExecutions)).toEqual([]);
+    expect(await database.db.select().from(commandReviews)).toEqual([]);
+    expect(await database.db.select().from(jobOutbox)).toMatchObject([{ queue: "command-review-expire", availableAt: decision!.expiresAt }]);
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "waiting_for_approval" }]);
+    expect(await database.db.select().from(analysisSessionAttempts)).toMatchObject([{ status: "waiting_for_approval" }]);
+    expect((await database.db.select().from(auditEvents)).map((event) => event.action)).toEqual(["command.requested", "command.policy_decided"]);
+    await recordCommandRequest(database.db, input, "agent-event-1");
+    expect(await database.db.select().from(commandRequests)).toHaveLength(1);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(1);
+  });
+
+  test("concurrent approval and denial consume one decision and create only the winning outbox effect", async () => {
+    const command = await recordCommandRequest(database.db, request(), "agent-event-1");
+    const input = { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: reviewerId, requestId: "review-race" };
+    const results = await Promise.allSettled([
+      reviewCommand(database.db, { ...input, outcome: "approved" }),
+      reviewCommand(database.db, { ...input, outcome: "denied" }),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toMatchObject([{ reason: { code: "command_already_reviewed" } }]);
+    const [review] = await database.db.select().from(commandReviews);
+    const executions = await database.db.select().from(commandExecutions);
+    if (review!.outcome === "approved") {
+      expect(executions).toMatchObject([{ reviewId: review!.id, operationId: review!.consumingOperationId, commandDigest: command.digest, state: "queued" }]);
+      expect(review!.consumedAt).toBeInstanceOf(Date);
+      expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "command-execute"))).toMatchObject([{ id: review!.consumingOperationId }]);
+    } else {
+      expect(executions).toEqual([]);
+      expect(review!.consumingOperationId).toBeNull();
+      expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"))).toHaveLength(1);
+    }
+    expect(await database.db.select().from(commandReviews)).toHaveLength(1);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(2);
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "queued" }]);
+  });
+
+  test.each([
+    ["git", ["status", "--short"], "allow", "execution_queued", "command-execute"],
+    ["curl", ["https://example.com"], "deny", "policy_denied", "analysis-command-resume"],
+  ] as const)("%s policy creates only its permitted durable effect", async (executable, args, outcome, status, queue) => {
+    const command = await recordCommandRequest(database.db, request(executable, [...args]), "agent-event-1");
+    expect(command.status).toBe(status);
+    expect(await database.db.select().from(commandPolicyDecisions)).toMatchObject([{ outcome }]);
+    expect(await database.db.select().from(commandExecutions)).toHaveLength(outcome === "allow" ? 1 : 0);
+    expect(await database.db.select().from(jobOutbox)).toMatchObject([{ queue }]);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(1);
+    expect(await database.db.select().from(analysisSessions)).toMatchObject([{ status: "queued" }]);
+  });
+
+  test("expiry is durable and idempotent, rejects late approval, and queues only continuation", async () => {
+    const command = await recordCommandRequest(database.db, request(), "agent-event-1");
+    const [decision] = await database.db.select().from(commandPolicyDecisions);
+    const job = { workspaceId, analysisSessionId: sessionId, attemptId, commandId: command.id, policyDecisionId: decision!.id };
+    expect(await expireCommandReview(database.db, job)).toBe(false);
+    await database.db.update(commandPolicyDecisions).set({ createdAt: new Date("2026-01-01T00:00:00Z"), expiresAt: new Date("2026-01-01T00:15:00Z") }).where(eq(commandPolicyDecisions.id, decision!.id));
+    await expect(reviewCommand(database.db, { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: reviewerId, outcome: "approved", requestId: "late-review" })).rejects.toMatchObject({ code: "command_review_expired" });
+    expect(await expireCommandReview(database.db, job)).toBe(true);
+    expect(await expireCommandReview(database.db, job)).toBe(false);
+    expect(await database.db.select().from(commandRequests)).toMatchObject([{ status: "review_expired", completedAt: expect.any(Date) }]);
+    expect(await database.db.select().from(commandExecutions)).toEqual([]);
+    expect(await database.db.select().from(commandReviews)).toEqual([]);
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"))).toHaveLength(1);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "command.review_expired"))).toHaveLength(1);
+  });
+
+  test.each([
+    ["requester", "command_self_review"],
+    ["lost-role", "command_forbidden"],
+    ["nonmember", "command_not_found"],
+    ["stale", "command_stale"],
+    ["cancelled", "command_cancelled"],
+    ["generation", "command_state_changed"],
+    ["changed-digest", "command_digest_mismatch"],
+  ])("%s cannot grant execution authority", async (scenario, code) => {
+    const command = await recordCommandRequest(database.db, request(), "agent-event-1");
+    if (scenario === "lost-role") await database.db.update(workspaceMemberships).set({ role: "viewer" }).where(eq(workspaceMemberships.userId, reviewerId));
+    if (scenario === "nonmember") await database.db.delete(workspaceMemberships).where(eq(workspaceMemberships.userId, reviewerId));
+    if (scenario === "stale") await database.db.update(analysisSessions).set({ staleAt: new Date() }).where(eq(analysisSessions.id, sessionId));
+    if (scenario === "cancelled") await database.db.update(analysisSessions).set({ cancellationRequestedAt: new Date(), cancellationRequestedByUserId: requesterId }).where(eq(analysisSessions.id, sessionId));
+    if (scenario === "generation") await database.db.update(analysisSessions).set({ attemptCount: 2 }).where(eq(analysisSessions.id, sessionId));
+    if (scenario === "changed-digest") await database.db.update(commandRequests).set({ request: commandRequestSchema.parse({ ...command.request, command: { ...command.request.command, arguments: ["-e", "different()"] } }) }).where(eq(commandRequests.id, command.id));
+    await expect(reviewCommand(database.db, { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: scenario === "requester" ? requesterId : reviewerId, outcome: "approved", requestId: scenario })).rejects.toMatchObject({ code });
+    expect(await database.db.select().from(commandReviews)).toEqual([]);
+    expect(await database.db.select().from(commandExecutions)).toEqual([]);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(1);
+  });
+
+  test("database rejects an execution without the consumed approval required by its decision", async () => {
+    const command = await recordCommandRequest(database.db, request(), "agent-event-1");
+    const [decision] = await database.db.select().from(commandPolicyDecisions);
+    await expect(database.db.insert(commandExecutions).values({ workspaceId, analysisSessionId: sessionId, attemptId, commandId: command.id, policyDecisionId: decision!.id, policyOutcome: "approval_required", operationId: crypto.randomUUID(), commandDigest: command.digest, appliedLimits: commandLimits })).rejects.toMatchObject({ cause: { code: "23514" } });
+  });
+
+  test.each([false, true])("cancelling a pending command preserves its receipt and queues no continuation, approved=%s", async (approved) => {
+    const command = await recordCommandRequest(database.db, request(), "agent-event-1");
+    if (approved) await reviewCommand(database.db, { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: reviewerId, outcome: "approved", requestId: "approve" });
+    await database.db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`);
+      await cancelPendingCommands(tx, workspaceId, sessionId, requesterId, "cancel", new Date());
+    });
+    expect(await database.db.select().from(commandRequests)).toMatchObject([{ status: "cancelled", completedAt: expect.any(Date) }]);
+    if (approved) expect(await database.db.select().from(commandExecutions)).toMatchObject([{ state: "cancelled", completedAt: expect.any(Date) }]);
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"))).toEqual([]);
+    expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "command.cancelled"))).toHaveLength(1);
+  });
+
+  test("a late audit failure rolls approval, consumption, execution, events and outbox back together", async () => {
+    const command = await recordCommandRequest(database.db, request(), "agent-event-1");
+    await database.db.execute(sql`alter table audit_events add constraint reject_command_queue_test check (action <> 'command.execution_queued') not valid`);
+    try {
+      await expect(reviewCommand(database.db, { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: reviewerId, outcome: "approved", requestId: "rollback" })).rejects.toThrow();
+    } finally {
+      await database.db.execute(sql`alter table audit_events drop constraint reject_command_queue_test`);
+    }
+    expect(await database.db.select().from(commandReviews)).toEqual([]);
+    expect(await database.db.select().from(commandExecutions)).toEqual([]);
+    expect(await database.db.select().from(commandRequests)).toMatchObject([{ status: "waiting_for_approval" }]);
+    expect(await database.db.select().from(analysisSessionEvents)).toHaveLength(2);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(1);
+  });
+
+  test("database rejects cross-workspace commands, cross-attempt execution, duplicate authority and incomplete terminals", async () => {
+    const command = await recordCommandRequest(database.db, request(), "agent-event-1");
+    const [otherWorkspace] = await database.db.insert(workspaces).values({ name: "Other", slug: "other" }).returning();
+    await expect(database.db.update(commandRequests).set({ workspaceId: otherWorkspace!.id }).where(eq(commandRequests.id, command.id))).rejects.toMatchObject({ cause: { code: "23503" } });
+    await expect(database.db.update(commandRequests).set({ status: "failed" }).where(eq(commandRequests.id, command.id))).rejects.toMatchObject({ cause: { code: "23514" } });
+    await reviewCommand(database.db, { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: reviewerId, outcome: "approved", requestId: "approve" });
+    const [execution] = await database.db.select().from(commandExecutions);
+    await expect(database.db.update(commandExecutions).set({ attemptId: crypto.randomUUID() }).where(eq(commandExecutions.id, execution!.id))).rejects.toMatchObject({ cause: { code: "23503" } });
+    await expect(database.db.update(commandExecutions).set({ operationId: crypto.randomUUID() }).where(eq(commandExecutions.id, execution!.id))).rejects.toMatchObject({ cause: { code: "23503" } });
+    await expect(database.db.insert(commandExecutions).values({ ...execution!, id: crypto.randomUUID() })).rejects.toMatchObject({ cause: { code: "23505" } });
+    await expect(database.db.update(commandReviews).set({ consumedAt: null }).where(eq(commandReviews.id, execution!.reviewId!))).rejects.toMatchObject({ cause: { code: "23514" } });
+  });
+});

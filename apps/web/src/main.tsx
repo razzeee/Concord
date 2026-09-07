@@ -1,10 +1,13 @@
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
 import { applicationRepositoryPathSchema, applicationSymbolKindSchema, codeSearchScopeSchema, idSchema } from "@concord/contracts";
-import type { AddWorkspaceMember, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import type { AddWorkspaceMember, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { ArtifactMarkdown } from "@/artifact-markdown";
+import { PenpotArea } from "@/penpot";
+import { CommandReceiptCard } from "@/command-receipts";
+import type { CommandReceipt } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -69,8 +72,7 @@ const appRoute = createRoute({
   id: "app",
   beforeLoad: async () => {
     try {
-      const session = await queryClient.ensureQueryData(sessionQuery());
-      themeController.apply(session.user.themePreference);
+      await queryClient.ensureQueryData(sessionQuery());
     }
     catch {
       themeController.apply("system");
@@ -124,8 +126,19 @@ const artifactRoute = createRoute({
 });
 const newDraftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/new", component: NewDraftPage });
 const draftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/$draftId", component: DraftPage });
+const sessionsRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/sessions", component: SessionsPage });
+const analysisSessionRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/sessions/$sessionId", component: AnalysisSessionPage });
+const analysisEvidenceRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workspaces/$workspaceId/sessions/$sessionId/evidence",
+  validateSearch: (search: Record<string, unknown>) => ({
+    source: search.source === "context" || search.source === "code" ? search.source : "context",
+    reference: typeof search.reference === "string" ? search.reference : "",
+  }),
+  component: AnalysisEvidencePage,
+});
 const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/modules/$module", component: ModulePage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, newDraftRoute, draftRoute, moduleRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, newDraftRoute, draftRoute, sessionsRoute, analysisSessionRoute, analysisEvidenceRoute, moduleRoute])]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
@@ -173,28 +186,33 @@ function LoginPage() {
 
 function AppLayout() {
   const { data } = useQuery(sessionQuery());
+  const [themeError, setThemeError] = useState("");
   return <div className="min-h-dvh overflow-x-hidden">
     <header className="flex h-[68px] items-center gap-4 border-b bg-card/60 px-[clamp(1.2rem,4vw,4rem)] sm:gap-8">
       <Link to="/" className="font-mono text-base font-medium tracking-[.08em] uppercase no-underline">Concord</Link>
       <span className="mr-auto hidden font-mono text-xs text-muted-foreground sm:inline"><i className="mr-2 inline-block size-[7px] rounded-full bg-success" /> Local system</span>
-      <div className="flex items-center gap-3 text-xs"><span className="hidden sm:inline">{data?.user.name}</span>{data ? <ThemeControl preference={data.user.themePreference} /> : null}<Button variant="link" className="h-auto px-0" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</Button></div>
+      <div className="flex items-center gap-3 text-xs"><span className="hidden sm:inline">{data?.user.name}</span>{data ? <ThemeControl preference={data.user.themePreference} onError={setThemeError} /> : null}<Button variant="link" className="h-auto px-0" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</Button></div>
     </header>
+    {themeError ? <Alert variant="destructive"><AlertTitle>Could not save theme</AlertTitle><AlertDescription>{themeError} Your saved preference has been restored. Try again.</AlertDescription></Alert> : null}
     <Outlet />
   </div>;
 }
 
-function ThemeControl({ preference }: { preference: ThemePreference }) {
+function ThemeControl({ preference, onError }: { preference: ThemePreference; onError: (message: string) => void }) {
   const client = useQueryClient();
   const update = useMutation({
-    mutationFn: async (next: ThemePreference) => {
-      themeController.apply(next);
-      try { return await api<{ themePreference: ThemePreference }>("/api/account/theme", { method: "PATCH", body: JSON.stringify({ themePreference: next }) }); }
-      catch (error) { themeController.apply(preference); throw error; }
+    mutationFn: (next: ThemePreference) => api<{ themePreference: ThemePreference }>("/api/account/theme", { method: "PATCH", body: JSON.stringify({ themePreference: next }) }),
+    onMutate: () => onError(""),
+    onSuccess: async ({ themePreference }) => {
+      await client.cancelQueries({ queryKey: ["session"] });
+      client.setQueryData<Session>(["session"], (session) => session ? { user: { ...session.user, themePreference } } : session);
     },
-    onSuccess: ({ themePreference }) => client.setQueryData<Session>(["session"], (session) => session ? { user: { ...session.user, themePreference } } : session),
+    onError: (error) => onError(error.message),
   });
-  return <ToggleGroup aria-label="Color theme" value={[preference]} onValueChange={(value) => { const next = value[0] as ThemePreference | undefined; if (next) update.mutate(next); }} variant="outline" size="sm" spacing={0} disabled={update.isPending}>
-    {(["system", "light", "dark"] as const).map((theme) => <ToggleGroupItem key={theme} value={theme} aria-label={`Use ${theme} theme`} className="capitalize"><span className="hidden md:inline">{theme}</span><span aria-hidden className="md:hidden">{theme.slice(0, 1).toUpperCase()}</span></ToggleGroupItem>)}
+  const selected = update.isPending ? update.variables : preference;
+  useLayoutEffect(() => themeController.apply(selected), [selected]);
+  return <ToggleGroup aria-label="Color theme" value={[selected]} onValueChange={(value) => { const next = value[0] as ThemePreference | undefined; if (next) update.mutate(next); }} variant="outline" size="sm" spacing={0} disabled={update.isPending}>
+    {(["system", "light", "dark"] as const).map((theme) => <ToggleGroupItem key={theme} value={theme} aria-label={`Use ${theme} theme`} className="capitalize aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary aria-pressed:hover:text-primary-foreground aria-pressed:focus-visible:border-primary-foreground"><span className="hidden md:inline">{theme}</span><span aria-hidden className="md:hidden">{theme.slice(0, 1).toUpperCase()}</span></ToggleGroupItem>)}
   </ToggleGroup>;
 }
 
@@ -278,7 +296,7 @@ function WorkspacePage() {
     "workspace.ready": { title: "Workspace is ready", description: "Both managed sources and their authenticated webhooks are ready." },
     "workspace.setup_denied": { title: "Workspace setup denied", description: "The requesting user no longer has permission to complete setup." },
   };
-  const latestFailure = events.findLast((event) => event.type === "workspace.provisioning_failed");
+  const latestFailure = events.findLast((event) => event.type === "workspace.provisioning_failed" || (event.type === "workspace.setup_denied" && event.payload.retryable === true));
   const latestRecovery = events.findLast((event) => event.type === "workspace.ready" || event.type === "workspace.provisioning_retry_requested");
   const canRetry = session?.user.isAdministrator && latestFailure && (!latestRecovery || latestFailure.id > latestRecovery.id);
   return <WorkspaceShell workspace={workspace} active="activity"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><p className={`${eyebrow} mb-3`}>Pinned context</p><PageHeading>{workspace?.name ?? "Workspace"}</PageHeading><div className="mt-12 max-w-[840px]">
@@ -310,13 +328,149 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
   return <main className="grid min-h-[calc(100dvh-68px)] min-w-0 grid-cols-1 sm:grid-cols-[240px_minmax(0,1fr)]"><aside className="min-w-0 border-b bg-card/50 p-5 sm:border-r sm:border-b-0 sm:p-8"><Link to="/" className="text-xs">← All workspaces</Link><nav className="mt-6 flex min-w-0 gap-1 overflow-x-auto pb-2 sm:mt-16 sm:flex-col sm:overflow-visible">
     <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Activity</Link>
     <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Sources</Link>
-    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a><a className={navLink("")}>Sessions</a>
+    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a>{workspace?.actions.some((action) => action === "engineering.use" || action === "reviews.manage") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Sessions</Link> : null}
     <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
     {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} className={navLink("product")}>Product</Link> : null}
     {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>Design</Link> : null}
     {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
     {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={navLink("members")}>Members</Link> : null}
   </nav></aside>{children}</main>;
+}
+
+type AnalysisSessionDetail = { session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[]; commands: CommandReceipt[] };
+
+const analysisStatusVariant = (status: AnalysisSession["status"]) => status === "failed" ? "destructive" as const : status === "completed" ? "default" as const : "outline" as const;
+const analysisStatusLabel = (status: AnalysisSession["status"]) => status[0]!.toUpperCase() + status.slice(1).replaceAll("_", " ");
+
+function SessionsPage() {
+  const { workspaceId } = sessionsRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const client = useQueryClient();
+  const [selectedCapabilities, setSelectedCapabilities] = useState<Capability[]>([]);
+  const [originKind, setOriginKind] = useState<"task" | "artifact">("task");
+  const optionalCapabilities = workspace?.capabilities.filter((capability) => capability !== "core") ?? [];
+  useEffect(() => setSelectedCapabilities(optionalCapabilities), [workspaceId, workspace?.capabilities]);
+  const sessionsKey = ["workspaces", workspaceId, "analysis-sessions"] as const;
+  const sessions = useQuery({ queryKey: sessionsKey, queryFn: () => api<{ sessions: AnalysisSession[] }>(`/api/workspaces/${workspaceId}/analysis-sessions`) });
+  const start = useMutation({
+    mutationFn: (input: CreateAnalysisSessionRequest) => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions`, { method: "POST", body: JSON.stringify(input) }),
+    onSuccess: async ({ session }) => {
+      await client.invalidateQueries({ queryKey: sessionsKey });
+      await router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } });
+    },
+  });
+  const canStart = workspace?.actions.includes("engineering.use") ?? false;
+  return <WorkspaceShell workspace={workspace} active="sessions"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <p className={`${eyebrow} mb-3`}>Durable agent work</p><PageHeading>Analysis sessions</PageHeading>
+    {canStart ? <Card className="mt-8 rounded-sm border-0 border-t-4 border-t-primary bg-card"><CardHeader><CardTitle className="font-heading text-3xl">Start task analysis</CardTitle><CardDescription>Run the deterministic analyst against immutable snapshots of every available source.</CardDescription></CardHeader><CardContent><form onSubmit={(event) => {
+      event.preventDefault();
+      const data = new FormData(event.currentTarget);
+      const reference = String(data.get("originReference"));
+      const origin = originKind === "task" ? { kind: "task" as const, taskId: reference } : { kind: "artifact" as const, artifactId: reference };
+      start.mutate({ origin, instruction: String(data.get("instruction")), capabilities: ["core", ...selectedCapabilities] });
+    }}><FieldGroup><FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-[180px_minmax(0,1fr)]"><Field><FieldLabel htmlFor="analysis-origin-kind">Origin type</FieldLabel><NativeSelect id="analysis-origin-kind" value={originKind} onChange={(event) => setOriginKind(event.target.value as "task" | "artifact")}><NativeSelectOption value="task">Task</NativeSelectOption><NativeSelectOption value="artifact">Artifact</NativeSelectOption></NativeSelect></Field><Field><FieldLabel htmlFor="analysis-origin-reference">{originKind === "task" ? "Task reference" : "Artifact reference"}</FieldLabel><Input id="analysis-origin-reference" name="originReference" placeholder={originKind === "task" ? "task-13" : "feature-checkout"} required maxLength={255} /></Field></FieldGroup><Field><FieldLabel htmlFor="analysis-instruction">Instruction</FieldLabel><Input id="analysis-instruction" name="instruction" placeholder="Review the pinned sources" required maxLength={20_000} /></Field><FieldSet className="border p-4"><FieldLegend>Enabled capabilities</FieldLegend><FieldGroup className="grid grid-cols-2 gap-3 sm:grid-cols-4"><Field orientation="horizontal" data-disabled><Checkbox id="analysis-capability-core" checked disabled /><FieldLabel htmlFor="analysis-capability-core">Core</FieldLabel></Field>{optionalCapabilities.map((capability) => <Field orientation="horizontal" key={capability}><Checkbox id={`analysis-capability-${capability}`} checked={selectedCapabilities.includes(capability)} onCheckedChange={(checked) => setSelectedCapabilities((current) => checked ? [...current, capability] : current.filter((item) => item !== capability))} /><FieldLabel className="capitalize" htmlFor={`analysis-capability-${capability}`}>{capability}</FieldLabel></Field>)}</FieldGroup></FieldSet>{start.isError ? <RequestErrorAlert error={start.error} /> : null}<Button className="w-fit" type="submit" disabled={start.isPending}>{start.isPending ? "Starting..." : "Start analysis"}</Button></FieldGroup></form></CardContent></Card> : null}
+    {sessions.isError ? <div className="mt-6"><RequestErrorAlert error={sessions.error} /></div> : null}
+    <section className="mt-12" aria-labelledby="session-ledger-heading"><div className="flex items-baseline justify-between gap-4 border-b border-foreground pb-3"><h2 id="session-ledger-heading" className={sectionTitle}>Session ledger</h2><span className="font-mono text-xs text-muted-foreground">{sessions.data?.sessions.length ?? 0} recorded</span></div>
+      {sessions.data?.sessions.map((session) => <Link key={session.id} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: session.id }} className="grid min-w-0 grid-cols-1 gap-4 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="font-mono text-[.67rem] text-primary uppercase">{session.origin.kind}</p><h3 className="overflow-wrap-anywhere font-heading text-2xl">{session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId}</h3><p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{session.instruction}</p></div><div className="flex flex-wrap items-center gap-2 sm:justify-end"><Badge variant={analysisStatusVariant(session.status)} className="rounded-sm font-mono text-[.62rem] uppercase">{analysisStatusLabel(session.status)}</Badge>{session.stale ? <Badge variant="outline" className="rounded-sm font-mono text-[.62rem] uppercase">Stale inputs</Badge> : null}<time className="w-full font-mono text-[.67rem] text-muted-foreground sm:text-right">{new Date(session.createdAt).toLocaleString()}</time></div></Link>)}
+      {sessions.data?.sessions.length === 0 ? <Empty className="rounded-none border-0 py-12"><EmptyHeader><EmptyTitle className={sectionTitle}>No analysis sessions</EmptyTitle><EmptyDescription>Start a task analysis to establish the first immutable receipt.</EmptyDescription></EmptyHeader></Empty> : null}
+    </section>
+  </section></WorkspaceShell>;
+}
+
+function AnalysisSessionPage() {
+  const { workspaceId, sessionId } = analysisSessionRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const client = useQueryClient();
+  const account = useQuery(sessionQuery());
+  const detailKey = ["workspaces", workspaceId, "analysis-sessions", sessionId] as const;
+  const detail = useQuery({ queryKey: detailKey, queryFn: () => api<AnalysisSessionDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`) });
+  const [events, setEvents] = useState<AnalysisSessionEvent[]>([]);
+  useEffect(() => setEvents([]), [sessionId]);
+  useEffect(() => {
+    if (!detail.data) return;
+    setEvents((current) => mergeAnalysisEvents(current, detail.data.events));
+  }, [detail.data]);
+  useEffect(() => {
+    if (!detail.isSuccess) return;
+    const source = new EventSource(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/events`, { withCredentials: true });
+    const receive = (message: MessageEvent<string>) => {
+      const event = JSON.parse(message.data) as AnalysisSessionEvent;
+      setEvents((current) => mergeAnalysisEvents(current, [event]));
+      void client.invalidateQueries({ queryKey: detailKey });
+      void client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true });
+    };
+    for (const type of ["lifecycle", "progress", "conversation", "finding", "failure"]) source.addEventListener(type, receive as EventListener);
+    source.onerror = () => { void api<Session>("/api/session").catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
+    return () => source.close();
+  }, [client, detail.isSuccess, sessionId, workspaceId]);
+  const transition = useMutation({
+    mutationFn: (action: "cancel" | "retry") => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/${action}`, { method: "POST", body: "{}" }),
+    onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: detailKey }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true })]); },
+  });
+  const current = detail.data?.session;
+  const review = useMutation({
+    mutationFn: ({ commandId, action, note }: { commandId: string; action: "approve" | "deny"; note: string }) => api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify({ note }) }),
+    onSettled: async () => { await client.invalidateQueries({ queryKey: detailKey }); },
+  });
+  const origin = current?.origin.kind === "task" ? current.origin.taskId : current?.origin.artifactId;
+  return <WorkspaceShell workspace={workspace} active="sessions"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All sessions</Link>
+    {detail.isError ? <RequestErrorAlert error={detail.error} /> : null}
+    {current ? <><div className="flex flex-wrap items-end justify-between gap-6"><div className="min-w-0"><p className={`${eyebrow} mb-3`}>{current.origin.kind} analysis · attempt {current.attemptCount}</p><h1 className={`${pageTitle} overflow-wrap-anywhere pb-8`}>{origin}</h1></div><div className="mb-8 flex flex-wrap items-center gap-2" role="status" aria-label="Analysis status"><Badge variant={analysisStatusVariant(current.status)} className="rounded-sm font-mono text-[.7rem] uppercase">{analysisStatusLabel(current.status)}</Badge>{current.stale ? <Badge variant="outline" className="rounded-sm font-mono text-[.7rem] uppercase">Stale inputs</Badge> : null}</div></div><Separator className="bg-foreground" />
+      <div className="mt-8 flex flex-wrap items-start justify-between gap-5"><p className="max-w-3xl text-lg leading-8">{current.instruction}</p><div className="flex gap-3">{workspace?.actions.includes("engineering.use") && ["queued", "running", "waiting_for_approval"].includes(current.status) && !current.cancellation ? <Button variant="outline" disabled={transition.isPending} onClick={() => transition.mutate("cancel")}>Cancel analysis</Button> : null}{workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.retryable ? <Button disabled={transition.isPending} onClick={() => transition.mutate("retry")}>Retry analysis</Button> : null}</div></div>
+      {detail.data?.commands.length ? <section className="mt-10 flex min-w-0 flex-col gap-5" aria-label="Command receipts">{detail.data.commands.map((receipt) => <CommandReceiptCard key={receipt.id} receipt={receipt} userId={account.data?.user.id ?? ""} canReview={Boolean(account.data && workspace?.actions.includes("reviews.manage"))} stale={current.stale} cancelled={Boolean(current.cancellation)} onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note })} />)}</section> : null}
+      {transition.isError ? <div className="mt-5"><RequestErrorAlert error={transition.error} /></div> : null}
+      {current.stale ? <Alert className="mt-6 rounded-sm" role="status"><AlertTitle>Pinned inputs are stale</AlertTitle><AlertDescription>Current workspace sources have moved. This receipt and its findings still refer to the immutable revisions below.</AlertDescription></Alert> : null}
+      {current.cancellation ? <Alert className="mt-6 rounded-sm"><AlertTitle>Cancellation recorded</AlertTitle><AlertDescription>{current.cancellation.reason ?? "No reason was provided."} Requested {new Date(current.cancellation.requestedAt).toLocaleString()}.</AlertDescription></Alert> : null}
+      {current.error ? <Alert variant="destructive" className="mt-6 rounded-sm"><AlertTitle>{current.error.code}</AlertTitle><AlertDescription>{current.error.message}{current.error.retryable ? " This failure can be retried." : " This failure is not retryable."}</AlertDescription></Alert> : null}
+      <section className="mt-12" aria-labelledby="pinned-inputs-heading"><p className={`${eyebrow} mb-2`}>Immutable receipt</p><h2 id="pinned-inputs-heading" className={sectionTitle}>Pinned inputs</h2><p className="mt-2 font-mono text-xs text-muted-foreground">{current.executionProvenance.agent} · {current.executionProvenance.adapter} · {current.executionProvenance.provider}/{current.executionProvenance.model}</p><div className="mt-5 grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2">{current.sources.map((source) => <Card key={source.kind} className="min-w-0 rounded-sm border-t-4 border-t-primary"><CardHeader><CardTitle className="font-heading text-2xl capitalize">{source.kind}</CardTitle><CardAction><Badge variant={source.availability === "available" ? "default" : "outline"} className="rounded-sm font-mono text-[.62rem] uppercase">{source.availability}</Badge></CardAction></CardHeader><CardContent>{source.availability === "available" ? <dl className="text-xs"><ReceiptRow term="Pinned revision" value={source.revision} accent /><ReceiptRow term="Snapshot" value={source.snapshotId} /><ReceiptRow term="Connection" value={source.connectionId} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <><p className="text-sm leading-6 text-muted-foreground">{source.reason}</p>{source.revision ? <dl className="mt-4 text-xs"><ReceiptRow term="Last known revision" value={source.revision} /><ReceiptRow term="Connection" value={source.connectionId!} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <p className="mt-4 font-mono text-xs text-muted-foreground">No source provenance was available.</p>}</>}</CardContent></Card>)}</div></section>
+      <section className="mt-14" aria-labelledby="replay-heading"><p className={`${eyebrow} mb-2`}>Ordered durable log</p><h2 id="replay-heading" className={sectionTitle}>Replay</h2><div className="mt-6 max-w-4xl">{events.map((event) => <AnalysisEventRevision event={event} key={event.id} />)}{events.length === 0 ? <Revision time="Now" title="Loading replay" description="Reading the durable event log before following live events." /> : null}</div></section>
+      <section className="mt-14" aria-labelledby="findings-heading"><div className="flex items-baseline justify-between gap-4 border-b border-foreground pb-3"><h2 id="findings-heading" className={sectionTitle}>Findings</h2><span className="font-mono text-xs text-muted-foreground">{detail.data?.findings.length ?? 0} recorded</span></div><div className="mt-6 grid min-w-0 grid-cols-1 gap-6">{detail.data?.findings.map((finding) => <AnalysisFindingCard key={finding.id} workspaceId={workspaceId} session={current} finding={finding} />)}{detail.data?.findings.length === 0 ? <p className="text-sm text-muted-foreground">No findings have been recorded.</p> : null}</div></section>
+    </> : <p role="status" className="text-sm text-muted-foreground">Loading analysis receipt...</p>}
+  </section></WorkspaceShell>;
+}
+
+function mergeAnalysisEvents(current: AnalysisSessionEvent[], incoming: AnalysisSessionEvent[]) {
+  const byId = new Map(current.map((event) => [event.id, event]));
+  for (const event of incoming) byId.set(event.id, event);
+  return [...byId.values()].toSorted((left, right) => left.sequence - right.sequence || left.id - right.id);
+}
+
+function ReceiptRow({ term, value, accent = false }: { term: string; value: string; accent?: boolean }) {
+  return <div className="border-b py-3 last:border-b-0"><dt className="text-muted-foreground">{term}</dt><dd className={`overflow-wrap-anywhere font-mono ${accent ? "text-primary" : ""}`}>{value}</dd></div>;
+}
+
+function AnalysisEventRevision({ event }: { event: AnalysisSessionEvent }) {
+  const title = event.type === "lifecycle" ? event.status : event.type === "conversation" ? `${event.role} message` : event.type === "finding" ? "Finding recorded" : event.type;
+  const description = event.type === "finding" ? event.finding.title : event.message;
+  return <Revision time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} title={title[0]!.toUpperCase() + title.slice(1)} description={description} code={`event ${event.id} · sequence ${event.sequence}${event.attemptNumber ? ` · attempt ${event.attemptNumber}` : ""}`} />;
+}
+
+function AnalysisFindingCard({ workspaceId, session, finding }: { workspaceId: string; session: AnalysisSession; finding: AnalysisSessionFinding }) {
+  return <Card className="min-w-0 rounded-sm border-0 border-t-4 border-t-primary bg-card"><CardHeader className="border-b"><p className={eyebrow}>Evidence-backed finding</p><CardTitle><h3 className="font-heading text-3xl">{finding.title}</h3></CardTitle><CardDescription className="text-base leading-7">{finding.summary}</CardDescription><CardAction className="flex flex-wrap gap-2"><Badge variant="outline" className="rounded-sm">Coverage {finding.evidenceCoverage.level}</Badge><Badge variant="outline" className="rounded-sm">Uncertainty {finding.uncertainty}</Badge></CardAction></CardHeader><CardContent className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-2"><section aria-label="Evidence references"><h4 className="font-heading text-xl">Evidence</h4><p className="mt-1 text-xs text-muted-foreground">{finding.evidenceCoverage.evidenceCount} references across {finding.evidenceCoverage.availableSources.length} available sources.</p><ul className="mt-4 flex min-w-0 flex-col gap-3">{finding.evidenceReferences.map((evidence, index) => <li key={`${evidence.source}-${evidence.reference}-${index}`} className="min-w-0 border-l-2 border-primary pl-4"><p className="overflow-wrap-anywhere font-mono text-[.62rem] text-muted-foreground uppercase">{evidence.source} · revision {evidence.revision}</p><EvidenceLink workspaceId={workspaceId} session={session} evidence={evidence} /></li>)}</ul>{finding.evidenceCoverage.unavailableSources.map((source) => <p key={source.source} className="mt-4 text-xs text-muted-foreground"><strong className="capitalize">{source.source} unavailable:</strong> {source.reason}</p>)}</section><section aria-label="Finding relationships"><h4 className="font-heading text-xl">Relationships</h4>{finding.relationships.length ? <ul className="mt-4 flex min-w-0 flex-col gap-4">{finding.relationships.map((relationship, index) => <li key={`${relationship.source}-${relationship.target}-${index}`} className="min-w-0 border-b pb-4"><div className="flex flex-wrap gap-2"><Badge variant="outline" className="rounded-sm font-mono text-[.62rem]">{relationship.type}</Badge><Badge variant={relationship.provenance === "human_confirmed" ? "default" : "outline"} className="rounded-sm font-mono text-[.62rem]">{relationship.provenance === "human_confirmed" ? "Human-confirmed" : "Agent-discovered"}</Badge></div><p className="mt-2 overflow-wrap-anywhere text-sm"><code>{relationship.source}</code> → <code>{relationship.target}</code></p></li>)}</ul> : <p className="mt-4 text-sm text-muted-foreground">No relationships were identified.</p>}</section></CardContent></Card>;
+}
+
+function EvidenceLink({ workspaceId, session, evidence }: { workspaceId: string; session: AnalysisSession; evidence: AnalysisSessionFinding["evidenceReferences"][number] }) {
+  const source = session.sources.find((item) => item.kind === "code" && item.availability === "available");
+  if (evidence.source === "code" && (!source || source.availability !== "available")) return <span className="overflow-wrap-anywhere text-sm">{evidence.reference}</span>;
+  return <Link className="overflow-wrap-anywhere text-sm" to="/workspaces/$workspaceId/sessions/$sessionId/evidence" params={{ workspaceId, sessionId: session.id }} search={{ source: evidence.source, reference: evidence.reference }}>{evidence.reference}</Link>;
+}
+
+function AnalysisEvidencePage() {
+  const { workspaceId, sessionId } = analysisEvidenceRoute.useParams();
+  const search = analysisEvidenceRoute.useSearch();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const evidence = useQuery({
+    queryKey: ["workspaces", workspaceId, "analysis-sessions", sessionId, "evidence", search.source, search.reference],
+    queryFn: () => api<AnalysisSessionEvidenceDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/evidence?source=${search.source}&reference=${encodeURIComponent(search.reference)}`),
+    enabled: Boolean(search.reference),
+  });
+  const title = evidence.data?.source === "context" ? evidence.data.metadata.title ?? evidence.data.metadata.path : evidence.data?.metadata.path;
+  return <WorkspaceShell workspace={workspace} active="sessions"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+    <Link to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId }} className="mb-8 inline-block text-xs">← Analysis receipt</Link>
+    {!search.reference ? <ErrorAlert message="This evidence link is invalid because it has no reference." /> : evidence.isError ? <RequestErrorAlert error={evidence.error} /> : null}
+    {search.reference ? evidence.data ? <><p className={`${eyebrow} mb-3`}>Pinned {evidence.data.source} evidence</p><h1 className={`${pageTitle} overflow-wrap-anywhere pb-8`}>{title}</h1><Separator className="bg-foreground" /><dl className="my-8 grid min-w-0 grid-cols-1 gap-4 text-xs sm:grid-cols-2"><ReceiptRow term="Reference" value={evidence.data.reference} /><ReceiptRow term="Pinned revision" value={evidence.data.revision} accent /></dl><pre className="max-w-full overflow-x-auto bg-secondary p-5 text-xs"><code aria-label="Pinned evidence content" className="block w-max min-w-full whitespace-pre font-mono">{evidence.data.content}</code></pre></> : <p role="status" className="text-sm text-muted-foreground">Loading pinned evidence...</p> : null}
+  </section></WorkspaceShell>;
 }
 
 const repositoryKinds: { kind: RepositoryKind; title: string; description: string }[] = [
@@ -350,6 +504,7 @@ function RepositoriesPage() {
   return <WorkspaceShell workspace={workspace} active="repositories"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
     <p className={`${eyebrow} mb-3`}>Pinned Git inputs</p><PageHeading>Sources</PageHeading>
     <p className="mt-6 max-w-[650px] leading-7 text-muted-foreground">Each operation uses the recorded commit, even if its branch moves later.</p>
+    <p className="mt-3 max-w-[650px] text-sm leading-6 text-muted-foreground">Automatically provisioned repositories are platform-owned. Replacing or removing a source leaves the original repository and its contents with the platform, including service-account access. A replacement uses only the credentials you provide, never the platform service credential.</p>
     {error ? <div className="mt-6"><RequestErrorAlert error={error} /></div> : null}
     <ForgejoCard connection={forgejo.data} loadError={!forgejoMissing ? forgejo.error : null} canManage={canManage} loading={forgejo.isPending} test={testForgejo} save={saveForgejo} repositories={accessibleRepositories} onLoadRepositories={async () => { await accessibleRepositories.refetch(); await client.invalidateQueries({ queryKey: forgejoKey }); }} />
     <PublicationPolicyCard workspace={workspace} forgejo={forgejo.data} contextRepository={repositories.data?.find((item) => item.kind === "context")} save={savePublicationMode} />
@@ -358,7 +513,7 @@ function RepositoriesPage() {
       return <article className="repository-card min-w-0" key={kind}><Card className="h-full rounded-sm border-0 border-t-4 border-t-primary bg-card">
         <CardHeader className="border-b pb-5"><p className={eyebrow}>{kind === "context" ? "Authority" : "Implementation"}</p><CardTitle className="font-heading text-3xl">{title}</CardTitle><CardDescription>{description}</CardDescription><CardAction><Badge role="status" className="rounded-sm font-mono text-[.62rem] uppercase" variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
         <CardContent>{connection ? <dl className="my-1">{[["Repository", connection.url], ["Provider", connection.provider ? `Forgejo · ${connection.provider.fullName}` : "Generic Git"], ["Reference", connection.ref], ["Pinned revision", connection.revision ?? "Pending first synchronization"], ["Source time", connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"], ["Last checked", connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"], ["Error code", connection.errorCode]].filter(([, value]) => value !== null).map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[115px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`min-w-0 overflow-wrap-anywhere text-xs ${term === "Pinned revision" ? "font-mono text-primary" : term === "Error code" ? "font-mono text-destructive" : ""}`}>{value}</dd></div>)}</dl> : <p className="my-6 min-h-20 text-sm leading-6 text-muted-foreground">Register this source to verify access and record its first immutable revision.</p>}
-          {canManage && forgejo.data && !connection?.provider ? <ForgejoRepositoryForm kind={kind} repositories={accessibleRepositories.data} loading={accessibleRepositories.isFetching} connect={connectForgejo} /> : null}
+          {canManage && forgejo.data && connection?.provider?.connectionId !== forgejo.data.id ? <ForgejoRepositoryForm kind={kind} repositories={accessibleRepositories.data} loading={accessibleRepositories.isFetching} connect={connectForgejo} /> : null}
           {canManage ? <RepositoryForm kind={kind} connection={connection} save={save} separated={Boolean(forgejo.data)} /> : null}
         </CardContent>
         {canManage && connection ? <CardFooter className="gap-3 rounded-none bg-transparent"><Button variant="outline" disabled={synchronize.isPending} onClick={() => synchronize.mutate(kind)}>Synchronize</Button><Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(kind)}>Remove</Button></CardFooter> : null}
@@ -368,7 +523,7 @@ function RepositoriesPage() {
 }
 
 function PublicationPolicyCard({ workspace, forgejo, contextRepository, save }: { workspace: Workspace | undefined; forgejo: ForgejoConnection | undefined; contextRepository: RepositoryConnection | undefined; save: ReturnType<typeof useMutation<Workspace, Error, Workspace["contextPublicationMode"]>> }) {
-  const reviewAvailable = forgejo?.status === "current" && contextRepository?.status === "current" && Boolean(contextRepository.revision) && Boolean(contextRepository.provider);
+  const reviewAvailable = forgejo?.status === "current" && contextRepository?.status === "current" && Boolean(contextRepository.revision) && contextRepository.provider?.connectionId === forgejo.id;
   const currentMode = workspace?.contextPublicationMode ?? "direct";
   const canChange = workspace?.actions.includes("workspace.setup") ?? false;
   return <Card className="mt-5 rounded-sm border-0 border-t-4 border-t-primary bg-card">
@@ -775,8 +930,15 @@ function ModulePage() {
   const { workspaceId, module } = moduleRoute.useParams();
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
-  const availability = useQuery({ queryKey: ["workspaces", workspaceId, "modules", module], queryFn: () => api<{ module: string; status: "available" }>(`/api/workspaces/${workspaceId}/modules/${module}`) });
-  return <WorkspaceShell workspace={workspace} active={module}><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><p className={`${eyebrow} mb-3`}>Enabled capability</p><PageHeading>{module[0]?.toUpperCase()}{module.slice(1)}</PageHeading><div className="mt-6">{availability.isError ? <ErrorAlert message={availability.error.message} /> : <Alert><AlertTitle>Capability status</AlertTitle><AlertDescription>{availability.data ? "This workspace capability is available." : "Checking workspace access..."}</AlertDescription></Alert>}</div></section></WorkspaceShell>;
+  const availability = useQuery({ queryKey: ["workspaces", workspaceId, "modules", module], queryFn: () => api<{ module: string; status: "available" }>(`/api/workspaces/${workspaceId}/modules/${module}`), enabled: module !== "design" });
+  return <WorkspaceShell workspace={workspace} active={module}>
+    <section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
+      <p className={`${eyebrow} mb-3`}>Enabled capability</p><PageHeading>{module[0]?.toUpperCase()}{module.slice(1)}</PageHeading>
+      {module === "design" ? <>
+        {workspaces.isError ? <><ErrorAlert message={workspaces.error.message} /><Button onClick={() => void workspaces.refetch()}>Retry</Button></> : workspaces.isPending ? <p role="status" className="mt-6">Checking workspace access...</p> : workspace?.capabilities.includes("design") ? <PenpotArea key={`${workspaceId}-${workspace.role}`} workspace={workspace} request={api} /> : <Alert className="mt-6"><AlertTitle>Design unavailable</AlertTitle><AlertDescription>Design is not enabled or this workspace is not accessible.</AlertDescription></Alert>}
+      </> : <div className="mt-6">{availability.isError ? <ErrorAlert message={availability.error.message} /> : <Alert><AlertTitle>Capability status</AlertTitle><AlertDescription>{availability.data ? "This workspace capability is available." : "Checking workspace access..."}</AlertDescription></Alert>}</div>}
+    </section>
+  </WorkspaceShell>;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider></StrictMode>);

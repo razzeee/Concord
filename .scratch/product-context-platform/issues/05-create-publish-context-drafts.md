@@ -4,7 +4,7 @@
 
 **Blocked by:** 04: Browse canonical context artifacts.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] A contributor can start a new artifact draft or edit an existing artifact from a recorded base revision.
 - [x] The form supports canonical properties and relationships while preserving Markdown content the form does not own.

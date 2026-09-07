@@ -4,7 +4,7 @@
 
 **Blocked by:** 05: Create and publish context drafts.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] Publication compares the draft's base revision with the current permitted target revision and blocks mismatches.
 - [x] The UI explains which source changed and preserves the contributor's draft content.

@@ -1,4 +1,8 @@
 import { startWorker } from "./service.js";
+import { createCommandRunnerClient } from "./commands.js";
+import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
+import { createPenpotProvider } from "@concord/penpot";
+import { createPenpotDocumentStorage } from "./penpot-storage.js";
 import { createForgejoProvider, createRunnerApplicationSnapshotReader, createRunnerRepositoryDraftPublisher, createRunnerRepositoryResolver, createRunnerRepositorySnapshotReader } from "@concord/git";
 
 const databaseUrl = process.env.DATABASE_URL;
@@ -17,6 +21,9 @@ const stopWorker = await startWorker(databaseUrl, Number(process.env.WORKER_PORT
   draftPublisher: createRunnerRepositoryDraftPublisher(runnerUrl, runnerToken),
   forgejoProviderFactory: createForgejoProvider,
   encryptionKey: repositoryEncryptionKey,
+  analysisAdapter: createDeterministicCommandAnalysisAdapter(),
+  commandRunner: createCommandRunnerClient(runnerUrl, runnerToken, process.env.RUNNER_SIGNING_KEY ? { keyId: process.env.RUNNER_SIGNING_KEY_ID ?? "v1", key: process.env.RUNNER_SIGNING_KEY } : undefined),
+  penpot: { encryptionKey: repositoryEncryptionKey, providerFactory: createPenpotProvider, storage: await createPenpotDocumentStorage() },
   ...(provisioningUrl && provisioningToken ? { provisioning: {
     baseUrl: provisioningUrl,
     token: provisioningToken,

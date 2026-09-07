@@ -5,6 +5,7 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import Fastify from "fastify";
+import { registerCommandRoutes, type CommandRunnerOptions } from "./commands.js";
 import { applicationRepositorySnapshotRequestSchema, runnerCheckoutSchema, runnerDraftPreviewSchema, runnerDraftPublicationSchema, runnerRepositorySchema, runnerSnapshotSchema, type ApplicationIndexCoverage, type ApplicationRepositorySnapshotFile, type RepositoryCredential, type RunnerDraftPublication } from "@concord/contracts";
 
 const exec = promisify(execFile);
@@ -15,6 +16,7 @@ export type RunnerAppOptions = {
   checkoutRoot: string;
   allowLocalRepositories?: boolean;
   logger?: boolean;
+  commands?: CommandRunnerOptions;
 };
 
 class RepositoryError extends Error {
@@ -412,7 +414,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
   app.addHook("onRequest", async (request, reply) => {
     const authorization = request.headers.authorization;
     const supplied = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
-    const valid = supplied.length === options.token.length && timingSafeEqual(Buffer.from(supplied), Buffer.from(options.token));
+    const valid = Buffer.byteLength(supplied) === Buffer.byteLength(options.token) && timingSafeEqual(Buffer.from(supplied), Buffer.from(options.token));
     if (!valid) return reply.code(401).send({ error: { code: "unauthorized", message: "Runner authentication failed", requestId: request.id } });
   });
   app.setErrorHandler((error, request, reply) => {
@@ -422,7 +424,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
     reply.code(status).send({ error: { code, message: code === "revision_not_found" ? "The recorded revision is unavailable" : code === "repository_unavailable" ? "Repository access could not be verified" : "The request could not be completed", requestId: request.id } });
   });
   app.get("/health", async () => ({ status: "ok", service: "runner" }));
-  app.get("/capabilities", async () => ({ execution: false, repositories: true, isolation: "rootless-docker", reason: "Command execution begins in milestone 4" }));
+  await registerCommandRoutes(app, options.checkoutRoot, options.commands);
   app.post("/repositories/resolve", async (request) => {
     const input = runnerRepositorySchema.parse(request.body);
     validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);

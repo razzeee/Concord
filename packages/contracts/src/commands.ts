@@ -1,0 +1,119 @@
+import { z } from "zod";
+
+const encoder = new TextEncoder();
+const boundedString = (bytes: number) => z.string().refine(
+  (value) => !/[\u0000\uD800-\uDFFF]/u.test(value) && encoder.encode(value).byteLength <= bytes,
+  "String exceeds its UTF-8 byte limit, contains NUL, or has unpaired surrogates",
+);
+
+export const commandSchema = z.object({
+  executable: z.string().regex(/^[a-z][a-z0-9._+-]{0,63}(?![\s\S])/),
+  arguments: z.array(boundedString(4096)).max(128),
+  workingDirectory: boundedString(1024).refine((value) => value === "." || (
+    !value.includes("\\") && value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..")
+  ), "Working directory must be a traversal-safe relative path"),
+}).strict().refine((command) => encoder.encode(command.executable).byteLength
+  + command.arguments.reduce((bytes, argument) => bytes + encoder.encode(argument).byteLength, 0) <= 32768,
+"Executable and arguments exceed 32 KiB");
+
+export type Command = z.infer<typeof commandSchema>;
+
+export const commandLimits = Object.freeze({
+  profile: "isolated-command-v1", cpus: 1, memoryBytes: 536870912, processes: 128,
+  workspaceBytes: 1073741824, wallTimeMs: 300000, stdoutBytes: 10485760,
+  stderrBytes: 10485760, diffBytes: 20971520, changedFiles: 10000,
+} as const);
+
+export const commandLimitsSchema = z.object({
+  profile: z.literal(commandLimits.profile),
+  cpus: z.literal(commandLimits.cpus),
+  memoryBytes: z.literal(commandLimits.memoryBytes),
+  processes: z.literal(commandLimits.processes),
+  workspaceBytes: z.literal(commandLimits.workspaceBytes),
+  wallTimeMs: z.literal(commandLimits.wallTimeMs),
+  stdoutBytes: z.literal(commandLimits.stdoutBytes),
+  stderrBytes: z.literal(commandLimits.stderrBytes),
+  diffBytes: z.literal(commandLimits.diffBytes),
+  changedFiles: z.literal(commandLimits.changedFiles),
+}).strict();
+
+const availableCommandSourceSchema = z.object({
+  kind: z.enum(["context", "code"]),
+  availability: z.literal("available"),
+  connectionId: z.string().uuid(),
+  sourceGeneration: z.number().int().positive(),
+  snapshotId: z.string().uuid(),
+  revision: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\s\S])/),
+}).strict();
+
+export const commandSourceSchema = z.discriminatedUnion("availability", [
+  availableCommandSourceSchema,
+  availableCommandSourceSchema.extend({
+    availability: z.literal("unavailable"),
+    connectionId: availableCommandSourceSchema.shape.connectionId.nullable(),
+    sourceGeneration: availableCommandSourceSchema.shape.sourceGeneration.nullable(),
+    snapshotId: z.null(),
+    revision: availableCommandSourceSchema.shape.revision.nullable(),
+  }).refine((source) => {
+    const provenance = [source.connectionId, source.sourceGeneration, source.revision];
+    return provenance.every((value) => value === null) || provenance.every((value) => value !== null);
+  }, "Unavailable source provenance must be complete or absent"),
+]);
+
+// Schema key order is the v1 wire order, including every nested object.
+export const commandRequestSchema = z.object({
+  version: z.literal("command-request-v1"),
+  workspaceId: z.string().uuid(),
+  analysisSessionId: z.string().uuid(),
+  attemptId: z.string().uuid(),
+  commandRequestId: z.string().uuid(),
+  generation: z.number().int().positive(),
+  command: commandSchema,
+  sources: z.array(commandSourceSchema).length(2).refine((sources) => new Set(sources.map((source) => source.kind)).size === 2, "Both context and code pins are required"),
+  network: z.literal("none"),
+  secrets: z.array(z.never()).length(0),
+  limits: commandLimitsSchema,
+  resultContractVersion: z.literal("command-result-v1"),
+}).strict().brand<"NormalizedCommandRequest">();
+
+export type NormalizedCommandRequest = z.infer<typeof commandRequestSchema>;
+
+function commandDecisionSchema<O extends string, R extends string, S extends string>(outcome: O, ruleId: R, reason: S) {
+  return z.object({
+    outcome: z.literal(outcome),
+    policyVersion: z.literal("command-policy-v1"),
+    ruleId: z.literal(ruleId),
+    reason: z.literal(reason),
+    limits: commandLimitsSchema,
+  }).strict();
+}
+
+export const commandPolicyDecisionSchema = z.discriminatedUnion("ruleId", [
+  commandDecisionSchema("allow", "command.git-read-only", "read_only_git"),
+  commandDecisionSchema("approval_required", "command.local-tool-review", "local_tool_requires_review"),
+  commandDecisionSchema("approval_required", "command.git-local-review", "local_git_requires_review"),
+  commandDecisionSchema("deny", "command.invalid", "invalid_command_request"),
+  commandDecisionSchema("deny", "command.executable-denied", "executable_not_permitted"),
+  commandDecisionSchema("deny", "command.git-denied", "git_form_not_permitted"),
+]);
+
+export type CommandPolicyDecision = z.infer<typeof commandPolicyDecisionSchema>;
+
+export const commandReviewRequestSchema = z.object({ note: z.string().max(1000).optional() }).strict();
+
+export const commandReviewExpiryJobSchema = z.object({
+  workspaceId: z.string().uuid(),
+  analysisSessionId: z.string().uuid(),
+  attemptId: z.string().uuid(),
+  commandId: z.string().uuid(),
+  policyDecisionId: z.string().uuid(),
+}).strict();
+
+export function canonicalizeCommandRequest(request: NormalizedCommandRequest): string {
+  return JSON.stringify(commandRequestSchema.parse(request));
+}
+
+export async function digestCommandRequest(request: NormalizedCommandRequest): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(canonicalizeCommandRequest(request)));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}

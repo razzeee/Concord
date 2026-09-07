@@ -4,7 +4,7 @@
 
 **Blocked by:** 06: Resolve stale drafts and conflicts; 07: Connect a Forgejo repository.
 
-**Status:** ready-for-human
+**Status:** completed
 
 - [x] Workspace policy can require a Forgejo pull request instead of a direct context-repository commit.
 - [x] Publishing records the remote branch and pull-request identifiers before retryable processing continues.
