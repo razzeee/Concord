@@ -2,6 +2,8 @@
 
 Date: 2026-09-08. Scope: approved research spike, not approval to implement or provision.
 
+Follow-up: the [native recursive-read-only probe](2026-09-08-podman-recursive-readonly-probe.md) subsequently validated the `type=none` API candidate on this installed stack, with a real writable nested mount and a sensitive plain-`ro` control. It also found that inspect reports `RW: true` for the effective recursive-read-only mount. The original assessment below records the earlier evidence boundary; the follow-up resolves that narrow feasibility question, not production qualification or disk provisioning.
+
 ## Conclusion
 
 Rootless Podman is a credible replacement for the command engine, but replacing Docker does not solve the independent hard 1 GiB workspace requirement. Existing Fedora/Btrfs storage is not sufficient evidence of either runtime readiness or quota enforcement.
