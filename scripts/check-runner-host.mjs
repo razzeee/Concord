@@ -59,7 +59,7 @@ export function checkRunnerHost(options, {
     });
     check('Tools', () => {
       for (const name of ['id', 'getent', 'loginctl', 'systemctl', 'runuser', 'env',
-        'docker', 'findmnt', 'xfs_quota', 'newuidmap', 'newgidmap']) {
+        'podman', 'findmnt', 'xfs_quota', 'newuidmap', 'newgidmap']) {
         for (const dir of dirs) {
           const candidate = `${dir}/${name}`;
           try {
@@ -130,20 +130,17 @@ export function checkRunnerHost(options, {
       ...Object.entries(env).map(([key, value]) => `${key}=${value}`),
       `HOME=${account.home}`, `XDG_RUNTIME_DIR=${runtime}`,
       `DBUS_SESSION_BUS_ADDRESS=unix:path=${runtime}/bus`, tools[name], ...args]);
-    check('User Docker service', () => {
-      require(asUser('systemctl', ['--user', 'is-enabled', 'docker.service']) === 'enabled',
-        'The selected user must have a persistently enabled docker.service.');
-      require(asUser('systemctl', ['--user', 'is-active', 'docker.service']) === 'active',
-        'The selected user must have an active docker.service.');
+    check('User Podman socket', () => {
+      require(asUser('systemctl', ['--user', 'is-enabled', 'podman.socket']) === 'enabled',
+        'The selected user must have a persistently enabled podman.socket.');
+      require(asUser('systemctl', ['--user', 'is-active', 'podman.socket']) === 'active',
+        'The selected user must have an active podman.socket; an idle API service is normal.');
     });
-    check('Rootless Docker', () => {
-      const info = JSON.parse(asUser('docker', ['--host', `unix://${runtime}/docker.sock`,
-        'info', '--format', '{{json .}}']));
-      require(Array.isArray(info?.SecurityOptions)
-        && info.SecurityOptions.some((option) => typeof option === 'string'
-          && option.split(',')[0] === 'name=rootless'), 'Docker must report rootless security options.');
-      require(info.CgroupDriver === 'systemd' && info.CgroupVersion === '2',
-        'Docker must use the systemd cgroup driver and cgroup version 2.');
+    check('Rootless Podman', () => {
+      const info = JSON.parse(asUser('podman', ['--remote', '--url', `unix://${runtime}/podman/podman.sock`, 'info', '--format', 'json']));
+      require(info?.version?.Version === '5.8.4' && info?.host?.security?.rootless === true, 'Podman 5.8.4 must report rootless operation.');
+      require(info.host.cgroupManager === 'systemd' && info.host.cgroupVersion === 'v2' && info.host.ociRuntime?.name === 'crun' && /^crun version 1\.28(?:\n|$)/.test(info.host.ociRuntime.version),
+        'Podman must use systemd cgroup v2 and qualified crun 1.28.');
     });
     check('Workspace path', () => {
       const stat = fs.lstatSync(workspaceRoot);

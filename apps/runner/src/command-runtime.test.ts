@@ -5,10 +5,11 @@ import { expect, test, vi } from "vitest";
 import { commandExecutionRequestSchema, commandLimits, commandRequestSchema, digestCommandRequest } from "@concord/contracts";
 import { createCommandPool } from "./command-pool.js";
 import { createCommandRuntime } from "./command-runtime.js";
-import { inventory } from "./command-runtime-fixtures.js";
-import { DockerCommandError, type CommandDocker } from "./command-docker.js";
+import { inventory, runtimeBinding, attestationFixture, podmanContainerFixture as containerFixture } from "./command-runtime-fixtures.js";
+import { PodmanCommandError as DockerCommandError, type CommandPodman as CommandDocker } from "./command-podman.js";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { createRuntimeSocketCheck } from "./command-socket.js";
 
 async function fixture() {
   const id = crypto.randomUUID();
@@ -18,31 +19,32 @@ async function fixture() {
 const image = `example/command@sha256:${"b".repeat(64)}`;
 const sources = { fence: vi.fn(async () => {}), cleanup: vi.fn(async () => "completed" as const) };
 function dockerFixture() {
-  return { call: vi.fn(async () => Buffer.alloc(0)), identity: vi.fn(async () => ({ ID: "daemon", SecurityOptions: ["name=rootless"], CgroupDriver: "systemd", CgroupVersion: "2" })), image: vi.fn(async () => `sha256:${"b".repeat(64)}`), inspect: vi.fn<CommandDocker["inspect"]>(async () => null), create: vi.fn<CommandDocker["create"]>(async () => "c".repeat(64)), start: vi.fn(async () => {}), remove: vi.fn(async () => {}), control: vi.fn<CommandDocker["control"]>(async () => Buffer.from("{}")), claimPool: vi.fn(async () => {}) };
+  return { list: vi.fn(async () => []), identity: vi.fn(async () => ({ engineKind: "rootless-podman" as const, version: "5.8.4" as const, runtime: "crun-1.28" as const })), image: vi.fn(async () => `sha256:${"b".repeat(64)}`), inspect: vi.fn<CommandDocker["inspect"]>(async () => null), create: vi.fn<CommandDocker["create"]>(async () => "c".repeat(64)), start: vi.fn(async () => {}), remove: vi.fn(async () => {}), control: vi.fn<CommandDocker["control"]>(async () => Buffer.from("{}")) };
 }
 
-async function runtimeFixture(slots = 1) {
+async function runtimeFixture(slots = 1, socket?:()=>Promise<void>) {
   const root = await mkdtemp(join(tmpdir(), "runtime-review-"));
   const pool = await createCommandPool(join(root, "pool"), { ...inventory, slots: Array.from({ length: slots }, (_, i) => ({ ...inventory.slots[0]!, id: `slot-0${i+1}`, path: `${inventory.workspaceRoot}/slot-0${i+1}`, projectId: 10001+i })) }, async () => true);
   await pool.verify();
   const request = await fixture(), docker = dockerFixture();
-  let clock = Date.now(), configurationDigest = "", container: Record<string, any> | null = null;
+  let clock = Date.now(), configurationDigest = "", container: ReturnType<typeof containerFixture> | null = null;
   const objects = new Map<string, Buffer>();
   const store = { bucket: "command-results", put: vi.fn(async (key: string, bytes: Uint8Array) => { objects.set(key, Buffer.from(bytes)); }), get: async (artifact: { key: string }) => objects.get(artifact.key)!, close: () => {} };
-  docker.create.mockImplementation(async (spec) => { container = { Id: "c".repeat(64), Image: `sha256:${"b".repeat(64)}`, Config: { Image: spec.image, Labels: spec.labels }, State: { Running: true } }; return container.Id; });
+  docker.create.mockImplementation(async (spec) => { container = containerFixture(spec); return container.Id; });
   docker.inspect.mockImplementation(async () => container);
   docker.remove.mockImplementation(async () => { container = null; });
   const report = () => ({ version: "command-supervisor-v1", operation: request.executionOperationId, configurationDigest, state: "terminal", reason: "process_exited", exitCode: 0, signal: null, startedAt: "2026-09-07T00:00:00.000Z", completedAt: "2026-09-07T00:00:01.000Z", stdoutBytes: 1, stderrBytes: 1, diffBytes: 1, stdoutChecksum: createHash("sha256").update("x").digest("hex"), stderrChecksum: createHash("sha256").update("x").digest("hex"), diffChecksum: createHash("sha256").update("x").digest("hex"), changedFiles: { complete: true, files: [] } });
   const control: CommandDocker["control"] = async (_name, input) => {
+    if (input.action === "attest") return attestationFixture(input);
     if (input.action === "configure") configurationDigest = String(input.configurationDigest);
     if (input.action === "status") return Buffer.from(JSON.stringify(report()));
     if (input.action === "read-artifact") return Buffer.from("x");
     return Buffer.from('{"accepted":true}');
   };
   docker.control.mockImplementation(control);
-  const options = { root, docker, pool, image, sources, store, ready: async () => true, now: () => clock };
+  const options = { root, podman: docker, pool, image, sources, store, ready: async () => true, now: () => clock, ...await runtimeBinding(root, pool, docker.identity), ...(socket?{checkSocket:socket}:{}) };
   let runtime = await createCommandRuntime(options);
-  const prepared = { version: "command-source-manifest-v1" as const, executionOperationId: request.executionOperationId, descriptorDigest: "e".repeat(64), sources: [{ kind: "code" as const, revision: "a".repeat(40), path: "/base/code" }] };
+  const prepared = { version: "command-source-manifest-v1" as const, executionOperationId: request.executionOperationId, descriptorDigest: "e".repeat(64), sources: [{ kind: "code" as const, revision: "a".repeat(40), path: root }] };
   return { get runtime() { return runtime; }, options, request, prepared, docker, store, pool, control, report, advance: (ms = 300001) => { clock += ms; }, restart: async () => { await runtime.close(); runtime = await createCommandRuntime(options); }, start: () => runtime.execute(request, "d".repeat(64), prepared, async (create) => create()), recover: () => runtime.recover(request, "d".repeat(64)), close: async () => { await runtime.close(); pool.close(); await rm(root, { recursive: true, force: true }); } };
 }
 
@@ -59,9 +61,91 @@ test("repeated status transport failure never acknowledges unread output or remo
   } finally { await f.close(); }
 });
 
+test("runtime independently rejects ineligible identities before reconciliation, fencing or allocation", async () => {
+  const f = await runtimeFixture();
+  f.options.engineGuard.assert = async () => { throw new Error("Docker history"); };
+  try {
+    expect(await f.runtime.reconcile(f.request)).toEqual({ state: "unknown" });
+    await expect(f.start()).rejects.toThrow();
+    await expect(f.runtime.fenceStart(f.request)).rejects.toThrow();
+    await expect(f.recover()).rejects.toThrow();
+    expect(f.docker.inspect).not.toHaveBeenCalled();
+    expect(f.docker.create).not.toHaveBeenCalled();
+    expect(f.docker.remove).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+test("invalid preconfiguration evidence cannot reach configure", async () => {
+  const f = await runtimeFixture();
+  f.docker.control.mockImplementation(async (name, input, limit) => input.action === "attest" ? Buffer.from('{}') : f.control(name,input,limit));
+  try {
+    await expect(f.start()).rejects.toThrow();
+    expect(f.docker.control.mock.calls.some(([,input]) => input.action === "configure")).toBe(false);
+    expect(f.docker.create).toHaveBeenCalledTimes(1);
+  } finally { await f.close(); }
+});
+
+test('rejected socket prevents startup sweeps, recovery, absence proof, control and removal',async()=>{
+  let mode=0o600;
+  const socket=createRuntimeSocketCheck({socket:inventory.socket,uid:inventory.serviceUid,gid:inventory.serviceGid,inspect:async()=>({uid:inventory.serviceUid,gid:inventory.serviceGid,mode,dev:1,ino:1,ctimeMs:1,isSocket:()=>true}),identity:async()=>({}),verifyJournal:async()=>{},invalidate:()=>{}});
+  const f=await runtimeFixture(1,socket);
+  try {
+    f.docker.control.mockImplementation(async(name,input,max)=>{if(input.action==='status')throw Error('unread');return f.control(name,input,max);});
+    await expect(f.start()).rejects.toThrow();
+    f.docker.inspect.mockClear();f.docker.control.mockClear();f.docker.remove.mockClear();
+    mode=0o666;f.advance();
+    expect(await f.recover()).toBeNull();
+    expect(await f.runtime.reconcile(f.request)).toEqual({state:'existing'});
+    expect(await f.runtime.fenceStart(f.request)).toEqual({state:'unknown'});
+    await expect(createCommandRuntime(f.options)).rejects.toThrow('command_socket_untrusted');
+    expect(f.docker.inspect).not.toHaveBeenCalled();expect(f.docker.control).not.toHaveBeenCalled();expect(f.docker.remove).not.toHaveBeenCalled();
+  }finally{await f.close();}
+});
+
+test.each(['authority','image','lease'])('trusted replacement during async %s invalidates allocation before intent or lease',async(phase)=>{
+  let inode=1,ready=true,enter=()=>{},release=()=>{};
+  const entered=new Promise<void>(resolve=>{enter=resolve;}),barrier=new Promise<void>(resolve=>{release=resolve;});
+  const invalidate=vi.fn(()=>{ready=false;});
+  const socket=createRuntimeSocketCheck({socket:inventory.socket,uid:inventory.serviceUid,gid:inventory.serviceGid,inspect:async()=>({uid:inventory.serviceUid,gid:inventory.serviceGid,mode:0o600,dev:1,ino:inode,ctimeMs:inode,isSocket:()=>true}),identity:async()=>({}),verifyJournal:async()=>{},invalidate});
+  const f=await runtimeFixture(1,socket);f.options.ready=async()=>ready;
+  const journal=new DatabaseSync(f.pool.databasePath);
+  try {
+    if(phase==='image')f.docker.image.mockImplementationOnce(async()=>{enter();await barrier;return `sha256:${'b'.repeat(64)}`;});
+    if(phase==='lease'){const lease=f.pool.lease;vi.spyOn(f.pool,'lease').mockImplementationOnce(async(...args)=>{enter();await barrier;return lease(...args);});}
+    const pending=f.runtime.execute(f.request,'d'.repeat(64),f.prepared,async create=>{if(phase==='authority'){enter();await barrier;}return create();});
+    const rejected=expect(pending).rejects.toThrow('command_runtime_pending');
+    await entered;inode=2;release();await rejected;
+    expect(invalidate).toHaveBeenCalled();expect(f.docker.create).not.toHaveBeenCalled();
+    expect(journal.prepare('SELECT phase,body,slot FROM executions WHERE id=?').get(f.request.executionOperationId)).toMatchObject({phase:'absent',body:null,slot:null});
+    expect(journal.prepare('SELECT id FROM slots WHERE operation IS NOT NULL').all()).toEqual([]);
+    expect(await f.pool.available()).toBe(true);expect(await f.runtime.available()).toBe(false);
+    expect(await f.runtime.reconcile(f.request)).toEqual({state:'safe_to_create'});
+    ready=true;expect(await f.start()).toMatchObject({state:'completed'});expect(f.docker.create).toHaveBeenCalledTimes(1);
+  }finally{release();journal.close();await f.close();}
+});
+
+test('trusted replacement after intent blocks create but permits conservative recovery without readiness',async()=>{
+  let inode=1,ready=true;
+  const socket=createRuntimeSocketCheck({socket:inventory.socket,uid:inventory.serviceUid,gid:inventory.serviceGid,inspect:async()=>({uid:inventory.serviceUid,gid:inventory.serviceGid,mode:0o600,dev:1,ino:inode,ctimeMs:inode,isSocket:()=>true}),identity:async()=>({}),verifyJournal:async()=>{},invalidate:()=>{ready=false;}});
+  const f=await runtimeFixture(1,socket);f.options.ready=async()=>ready;
+  const capture=f.options.captureExpected;
+  f.options.captureExpected=async(...args)=>{const expected=await capture(...args);inode=2;return expected;};
+  const journal=new DatabaseSync(f.pool.databasePath);
+  try {
+    await expect(f.start()).rejects.toThrow('command_runtime_pending');
+    expect(f.docker.create).not.toHaveBeenCalled();expect(ready).toBe(false);
+    expect(journal.prepare('SELECT phase,slot FROM executions WHERE id=?').get(f.request.executionOperationId)).toMatchObject({phase:'create_rejected',slot:'slot-01'});
+    expect(await f.runtime.reconcile(f.request)).toEqual({state:'existing'});
+    expect(await f.recover()).toMatchObject({state:'failed',reason:'sandbox_setup_failed',cleanup:'completed'});
+    expect(ready).toBe(false);ready=true;
+    await expect(f.start()).rejects.toThrow();expect(f.docker.create).not.toHaveBeenCalled();
+  }finally{journal.close();await f.close();}
+});
+
 test("cancel reconciles the configuring-before-delivery crash without ever configuring the workload", async () => {
   const f = await runtimeFixture();
   f.docker.control.mockImplementation(async (_name, input) => {
+    if (input.action === "attest") return attestationFixture(input);
     if (input.action === "configure") throw new Error("crash before delivery");
     if (input.action === "fence-unconfigured") return Buffer.from('{"state":"not_configured"}');
     throw new Error("unconfigured supervisor rejects ordinary control");
@@ -152,7 +236,7 @@ test("runtime fences authoritative absence durably and treats daemon uncertainty
   const root = await mkdtemp(join(tmpdir(), "command-runtime-"));
   const pool = await createCommandPool(join(root, "pool"), inventory, async () => true);
   const docker = dockerFixture(), request = await fixture();
-  const options = { root, docker, pool, image, sources, ready: async () => true, store: { bucket: "command-results", put: async () => {}, get: async () => Buffer.alloc(0), close: () => {} } };
+  const options = { root, podman: docker, pool, image, sources, ready: async () => true, store: { bucket: "command-results", put: async () => {}, get: async () => Buffer.alloc(0), close: () => {} }, ...await runtimeBinding(root, pool, docker.identity) };
   let runtime = await createCommandRuntime(options);
   try {
     expect(await runtime.reconcile(request)).toEqual({ state: "safe_to_create" });
@@ -172,15 +256,16 @@ test.each([{ corrupt: false, upgrade: false, cleanupFailure: false }, { corrupt:
   await pool.verify();
   clean = !cleanupFailure;
   const docker = dockerFixture(), request = await fixture();
-  let container: Record<string, any> | null = null;
+  let container: ReturnType<typeof containerFixture> | null = null;
   let terminal = !upgrade;
   const order: string[] = [];
-  docker.create.mockImplementation(async (spec) => { container = { Id: "c".repeat(64), Image: `sha256:${"b".repeat(64)}`, Config: { Image: spec.image, Labels: spec.labels }, State: { Running: true } }; return "c".repeat(64); });
+  docker.create.mockImplementation(async (spec) => { container = containerFixture(spec); return "c".repeat(64); });
   docker.inspect.mockImplementation(async () => container);
   docker.remove.mockImplementation(async () => { order.push("remove"); container = null; });
   let configurationDigest = "";
   const emptyChecksum = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
   docker.control.mockImplementation(async (_name, input) => {
+    if (input.action === "attest") return attestationFixture(input);
     if (input.action === "configure") configurationDigest = String(input.configurationDigest);
     if (input.action === "status") {
       const identity = { version: "command-supervisor-v1", operation: request.executionOperationId, configurationDigest };
@@ -192,10 +277,10 @@ test.each([{ corrupt: false, upgrade: false, cleanupFailure: false }, { corrupt:
   const objects = new Map<string, Buffer>();
   const store = { bucket: "command-results", put: async (key: string, bytes: Uint8Array) => { objects.set(key, Buffer.from(bytes)); }, get: async (artifact: { key: string }) => { order.push("verified"); return corrupt ? Buffer.from("wrong") : objects.get(artifact.key)!; }, close: () => {} };
   let now = Date.now();
-  const options = { root, docker, pool, image, sources: { fence: async () => {}, cleanup: async () => { order.push("sources"); return "completed" as const; } }, store, ready: async () => true, now: () => now };
+  const options = { root, podman: docker, pool, image, sources: { fence: async () => {}, cleanup: async () => { order.push("sources"); return "completed" as const; } }, store, ready: async () => true, now: () => now, ...await runtimeBinding(root, pool, docker.identity) };
   let runtime = await createCommandRuntime(options);
   try {
-    let result = await runtime.execute(request, "d".repeat(64), { version: "command-source-manifest-v1", executionOperationId: request.executionOperationId, descriptorDigest: "e".repeat(64), sources: [{ kind: "code", revision: "a".repeat(40), path: "/base/code" }] }, async (create) => create()).catch(() => null);
+    let result = await runtime.execute(request, "d".repeat(64), { version: "command-source-manifest-v1", executionOperationId: request.executionOperationId, descriptorDigest: "e".repeat(64), sources: [{ kind: "code", revision: "a".repeat(40), path: root }] }, async (create) => create()).catch(() => null);
     if (corrupt) { expect(result).toBeNull(); now += 10001; expect(await runtime.recover(request, "d".repeat(64))).toBeNull(); now += 10001; result = await runtime.recover(request, "d".repeat(64)); }
     if (upgrade) { expect(result).toBeNull(); await runtime.close(); terminal = true; now += 10001; runtime = await createCommandRuntime({ ...options, image: `example/command@sha256:${"f".repeat(64)}`, ready: async () => false }); result = await runtime.recover(request, "d".repeat(64)); }
     if (cleanupFailure) { expect(result).toBeNull(); for (let attempt=0; attempt<4; attempt++) { now+=30001; result=await runtime.recover(request,"d".repeat(64)); } }
@@ -215,7 +300,7 @@ test("lost Docker create response never allocates a second sandbox or releases i
   await pool.verify();
   const docker = dockerFixture(), request = await fixture();
   docker.create.mockRejectedValue(new Error("response lost"));
-  const runtime = await createCommandRuntime({ root, docker, pool, image, sources, ready: async () => true, store: { bucket: "command-results", put: async () => {}, get: async () => Buffer.alloc(0), close: () => {} } });
+  const runtime = await createCommandRuntime({ root, podman: docker, pool, image, sources, ready: async () => true, store: { bucket: "command-results", put: async () => {}, get: async () => Buffer.alloc(0), close: () => {} }, ...await runtimeBinding(root, pool, docker.identity) });
   const prepared = { version: "command-source-manifest-v1" as const, executionOperationId: request.executionOperationId, descriptorDigest: "e".repeat(64), sources: [{ kind: "code" as const, revision: "a".repeat(40), path: "/base/code" }] };
   try {
     await expect(runtime.execute(request, "d".repeat(64), prepared, async (create) => create())).rejects.toThrow();
@@ -232,13 +317,13 @@ test("a lost configuration response leaves cancellation unknown until the superv
   const root = await mkdtemp(join(tmpdir(), "command-runtime-cancel-"));
   const pool = await createCommandPool(join(root, "pool"), inventory, async () => true); await pool.verify();
   const request = await fixture(), docker = dockerFixture();
-  let container: Record<string, any> | null = null;
-  docker.create.mockImplementation(async (spec) => { container = { Id: "c".repeat(64), Image: `sha256:${"b".repeat(64)}`, Config: { Image: spec.image, Labels: spec.labels }, State: { Running: true } }; return "c".repeat(64); });
+  let container: ReturnType<typeof containerFixture> | null = null;
+  docker.create.mockImplementation(async (spec) => { container = containerFixture(spec); return "c".repeat(64); });
   docker.inspect.mockImplementation(async () => container);
-  docker.control.mockImplementation(async (_name, input) => { if (input.action === "configure") throw new Error("configure response lost"); return Buffer.alloc(0); });
-  const runtime = await createCommandRuntime({ root, docker, pool, image, sources, store: { bucket: "command-results", put: async () => {}, get: async () => Buffer.alloc(0), close: () => {} }, ready: async () => true });
+  docker.control.mockImplementation(async (_name, input) => { if (input.action === "attest") return attestationFixture(input); if (input.action === "configure") throw new Error("configure response lost"); return Buffer.alloc(0); });
+  const runtime = await createCommandRuntime({ root, podman: docker, pool, image, sources, store: { bucket: "command-results", put: async () => {}, get: async () => Buffer.alloc(0), close: () => {} }, ready: async () => true, ...await runtimeBinding(root, pool, docker.identity) });
   try {
-    await expect(runtime.execute(request, "d".repeat(64), { version: "command-source-manifest-v1", executionOperationId: request.executionOperationId, descriptorDigest: "e".repeat(64), sources: [{ kind: "code", revision: "a".repeat(40), path: "/base/code" }] }, async (create) => create())).rejects.toThrow();
+    await expect(runtime.execute(request, "d".repeat(64), { version: "command-source-manifest-v1", executionOperationId: request.executionOperationId, descriptorDigest: "e".repeat(64), sources: [{ kind: "code", revision: "a".repeat(40), path: root }] }, async (create) => create())).rejects.toThrow();
     const cancel = { version: "command-cancellation-v1" as const, requestOperationId: crypto.randomUUID(), executionOperationId: request.executionOperationId, policyDecisionId: request.policyDecisionId, commandDigest: request.commandDigest };
     expect(await runtime.cancel(cancel)).toEqual({ state: "unknown" });
     docker.control.mockImplementation(async (_name, input) => Buffer.from(input.action === "fence-unconfigured" ? '{"state":"configured"}' : '{"accepted":true}'));

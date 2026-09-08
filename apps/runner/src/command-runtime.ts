@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { mkdir, open } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join } from "node:path";
@@ -9,11 +9,15 @@ import { commandBodyDigest } from "@concord/commands/protocol";
 import type { CommandRuntime } from "./commands.js";
 import type { CommandSources } from "./command-sources.js";
 import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
-import { DockerCommandError, imagePattern, supervisorResultSchema, type CommandDocker } from "./command-docker.js";
+import { PodmanCommandError, imagePattern, type CommandPodman } from "./command-podman.js";
+import { supervisorResultSchema } from "./command-supervisor.js";
+import { createEngineGuard, type EngineGuard } from "./command-engine-state.js";
+import { expectedAttestation, validateAttestation } from "./command-attestation.js";
 import { retainCommandOutput } from "./artifacts.js";
 import type { CommandPool } from "./command-pool.js";
+import { createRuntimeSocketCheck } from "./command-socket.js";
 
-type RuntimeOptions = { root: string; docker: CommandDocker; pool: CommandPool; image: string; sources: Pick<CommandSources, "fence" | "cleanup">; store: CommandArtifactStore; ready: () => Promise<boolean>; now?: () => number; proveJournal?: (identity: string) => Promise<void> };
+type RuntimeOptions = { root: string; podman: CommandPodman; pool: CommandPool; image: string; sources: Pick<CommandSources, "fence" | "cleanup">; store: CommandArtifactStore; ready: () => Promise<boolean>; now?: () => number; engineGuard?: EngineGuard; checkSocket?:()=>Promise<void>; captureExpected?:typeof expectedAttestation; proveJournal: (identity: string) => Promise<void> };
 type Row = { id: string; decision: string; digest: string; body: string | null; body_digest: string | null; verification: string | null; fenced: number; cancelled: number; phase: string; token: string | null; container: string | null; result: string | null; snapshot: string | null; attempts: number; due: number; started: string | null; report: string | null; image: string | null; image_id: string | null; slot: string | null; descriptor: string | null; configuration_digest: string | null };
 
 export async function createCommandRuntime(options: RuntimeOptions) {
@@ -21,18 +25,17 @@ export async function createCommandRuntime(options: RuntimeOptions) {
   const root = join(options.root, "command-runtime");
   await mkdir(root, { recursive: true, mode: 0o700 });
   const db = new DatabaseSync(options.pool.databasePath);
+  const guard = options.engineGuard ?? createEngineGuard(options.root);
+  const activation = await guard.activation().catch((error) => { db.close(); throw error; });
+  if (activation.journalId !== options.pool.inventory.journalId || activation.markerId !== options.pool.inventory.markerId || activation.poolId !== options.pool.inventory.poolId) { db.close(); throw new Error("command_engine_activation_conflict"); }
   db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS identity (id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS executions (id TEXT PRIMARY KEY, decision TEXT NOT NULL, digest TEXT NOT NULL, body TEXT, body_digest TEXT, verification TEXT, fenced INTEGER NOT NULL DEFAULT 0, cancelled INTEGER NOT NULL DEFAULT 0, phase TEXT NOT NULL DEFAULT 'absent', token TEXT, container TEXT, result TEXT, snapshot TEXT, attempts INTEGER NOT NULL DEFAULT 0, due INTEGER NOT NULL DEFAULT 0, started TEXT, report TEXT, image TEXT, image_id TEXT, slot TEXT, descriptor TEXT, configuration_digest TEXT)");
-  db.prepare("INSERT OR IGNORE INTO identity VALUES (1, ?)").run(randomUUID());
+  if (!(db.prepare("SELECT value FROM identity WHERE id=1").get() as { value: string } | undefined)?.value || (db.prepare("SELECT value FROM identity WHERE id=1").get() as { value: string }).value !== activation.journalId) { db.close(); throw new Error("command_runtime_journal_lost"); }
   db.exec("CREATE TABLE IF NOT EXISTS runtime_polls (id TEXT PRIMARY KEY, failures INTEGER NOT NULL DEFAULT 0)");
+  db.exec("CREATE TABLE IF NOT EXISTS runtime_attestations (id TEXT PRIMARY KEY, binding TEXT NOT NULL)");
   db.exec("CREATE TABLE IF NOT EXISTS runtime_artifacts (id TEXT NOT NULL, name TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_due INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL DEFAULT 'pending', PRIMARY KEY(id,name))");
   const identity = (db.prepare("SELECT value FROM identity").get() as { value: string }).value;
   await withCommandLock(root, "identity", async () => {
     const sentinel = join(root, "identity");
-    try {
-      const file = await open(sentinel, "wx", 0o600);
-      try { await file.writeFile(identity); await file.sync(); } finally { await file.close(); }
-      const directory = await open(root, "r"); try { await directory.sync(); } finally { await directory.close(); }
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
     const file = await open(sentinel, constants.O_RDONLY | constants.O_NOFOLLOW);
     try { if ((await file.stat()).size !== 36 || await file.readFile("utf8") !== identity) throw new Error("command_runtime_journal_lost"); } finally { await file.close(); }
   }).catch((error) => { db.close(); throw error; });
@@ -41,7 +44,9 @@ export async function createCommandRuntime(options: RuntimeOptions) {
   const now = options.now ?? Date.now;
   const row = (id: string) => db.prepare("SELECT * FROM executions WHERE id=?").get(id) as Row | undefined;
   const name = (id: string) => `concord-command-${id}`;
-  async function daemon() { if ((await options.docker.identity()).ID !== options.pool.inventory.daemonId) throw new Error("command_daemon_changed"); await options.proveJournal?.(identity); }
+  const checkSocket=options.checkSocket??createRuntimeSocketCheck({socket:options.pool.inventory.socket,uid:options.pool.inventory.serviceUid,gid:options.pool.inventory.serviceGid,identity:options.podman.identity,verifyJournal:()=>options.proveJournal(identity),invalidate:()=>{}});
+  async function daemon() { if (JSON.stringify(await guard.activation()) !== JSON.stringify(activation)) throw new Error("command_engine_activation_conflict"); await checkSocket(); }
+  const control: CommandPodman['control']=async(name,request,maxBytes)=>{await daemon();return options.podman.control(name,request,maxBytes);};
   function bind(request: { executionOperationId: string; policyDecisionId: string; commandDigest: string }) {
     db.prepare("INSERT OR IGNORE INTO executions(id,decision,digest) VALUES (?,?,?)").run(request.executionOperationId, request.policyDecisionId, request.commandDigest);
     const stored = row(request.executionOperationId)!;
@@ -50,11 +55,11 @@ export async function createCommandRuntime(options: RuntimeOptions) {
   }
   const lock = <T>(id: string, work: () => Promise<T>) => withCommandLock(root, `operation:${id}`, work);
   async function acknowledge(id: string, action: "cancel" | "configure" | "ack-collected", input: Record<string, unknown>) {
-    const response = JSON.parse((await options.docker.control(name(id), { ...input, version: "command-supervisor-v1", action, operation: id })).toString());
+    const response = JSON.parse((await control(name(id), { ...input, version: "command-supervisor-v1", action, operation: id })).toString());
     if (response?.accepted !== true || Object.keys(response).length !== 1) throw new Error("command_supervisor_acknowledgement_missing");
   }
   async function fenceUnconfigured(stored: Row) {
-    const reply = JSON.parse((await options.docker.control(name(stored.id), { version: "command-supervisor-v1", action: "fence-unconfigured", operation: stored.id, token: stored.token })).toString());
+    const reply = JSON.parse((await control(name(stored.id), { version: "command-supervisor-v1", action: "fence-unconfigured", operation: stored.id, token: stored.token })).toString());
     if (Object.keys(reply).length !== 1 || !["configured", "not_configured"].includes(reply.state)) throw new Error("command_supervisor_state_unknown");
     if (reply.state === "not_configured") {
       db.prepare("UPDATE executions SET phase='unconfigured' WHERE id=?").run(stored.id);
@@ -76,12 +81,13 @@ export async function createCommandRuntime(options: RuntimeOptions) {
         // Failed inspections must not monopolize the oldest due rows.
         db.prepare("UPDATE executions SET due=? WHERE id=?").run(now() + 10_000, stored.id);
         await daemon();
-        const container = await options.docker.inspect(name(stored.id));
+        await guard.assert(request);
+        const container = await options.podman.inspect(name(stored.id));
         return { stored, container };
       });
       if (stored.result && stored.phase === "complete") return commandResultSchema.parse(JSON.parse(stored.result));
       if (stored.phase === "absent" || stored.due > now()) return stored.result ? commandResultSchema.parse(JSON.parse(stored.result)) : null;
-      if (container && (container.Config?.Labels?.["concord.operation"] !== stored.id || container.Config?.Labels?.["concord.digest"] !== stored.digest || container.Config?.Labels?.["concord.body"] !== stored.body_digest || container.Image !== stored.image_id || container.Config?.Image !== stored.image || stored.container && container.Id !== stored.container)) throw new Error("command_runtime_identity_conflict");
+       if (container && (container.Config?.Labels?.["concord.operation"] !== stored.id || container.Config?.Labels?.["concord.digest"] !== stored.digest || container.Config?.Labels?.["concord.body"] !== stored.body_digest || container.Image !== stored.image_id || stored.container && container.Id !== stored.container)) throw new Error("command_runtime_identity_conflict");
       if (!container && stored.phase === "creating") return null;
       if (container?.State?.Running && ["creating", "create_rejected", "created", "configuring"].includes(stored.phase)) await fenceUnconfigured(stored);
        // Cleanup already has durable terminal/unconfigured proof. In particular,
@@ -91,11 +97,11 @@ export async function createCommandRuntime(options: RuntimeOptions) {
       if (stored.snapshot) snapshot = JSON.parse(stored.snapshot) as CommandResult;
       else {
         const empty = { head: "", tail: "", omittedBytes: 0, artifact: null };
-        snapshot = { version: "command-result-v1", executionOperationId: stored.id, commandDigest: stored.digest, verificationDigest: stored.verification!, state: "failed", reason: stored.phase === "created" ? "sandbox_setup_failed" : "collection_failed", exitCode: null, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: stored.image!.split("@")[1]! }, stdout: empty, stderr: empty, diff: null, changedFiles: { complete: false, files: [] }, cleanup: "completed", sourceCleanup: "pending", startedAt: stored.started!, completedAt: new Date().toISOString() };
+        snapshot = { version: "command-result-v1", executionOperationId: stored.id, commandDigest: stored.digest, verificationDigest: stored.verification!, state: "failed", reason: stored.phase === "created" ? "sandbox_setup_failed" : "collection_failed", exitCode: null, signal: null, limits: commandLimits, runtime: { kind: "rootless-podman", imageDigest: stored.image!.split("@")[1]! }, stdout: empty, stderr: empty, diff: null, changedFiles: { complete: false, files: [] }, cleanup: "completed", sourceCleanup: "pending", startedAt: stored.started!, completedAt: new Date().toISOString() };
         if (["creating", "create_rejected", "created", "unconfigured"].includes(stored.phase)) { snapshot.reason = stored.cancelled ? "cancelled" : "sandbox_setup_failed"; snapshot.state = stored.cancelled ? "cancelled" : "failed"; }
         if (container?.State?.Running && !["created", "unconfigured"].includes(stored.phase)) {
           try {
-          const status = JSON.parse((await options.docker.control(name(stored.id), { version: "command-supervisor-v1", action: "status", operation: stored.id, token: stored.token }, 48 * 1024 * 1024)).toString());
+          const status = JSON.parse((await control(name(stored.id), { version: "command-supervisor-v1", action: "status", operation: stored.id, token: stored.token }, 48 * 1024 * 1024)).toString());
            if (status.version !== "command-supervisor-v1" || status.operation !== stored.id || status.configurationDigest !== stored.configuration_digest) throw new Error("command_supervisor_identity_invalid");
           if (status.state === "running") { db.prepare("DELETE FROM runtime_polls WHERE id=?").run(stored.id); return null; }
           const report = supervisorResultSchema.parse(status);
@@ -109,7 +115,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
           db.prepare("DELETE FROM runtime_polls WHERE id=?").run(stored.id);
            } catch {
              // Unread status is not evidence that a running sandbox is finished.
-             // In particular, PID exhaustion can temporarily prevent docker exec.
+              // In particular, PID exhaustion can temporarily prevent native exec.
              db.prepare("INSERT INTO runtime_polls(id,failures) VALUES (?,1) ON CONFLICT(id) DO UPDATE SET failures=failures+1").run(stored.id);
              const failures = (db.prepare("SELECT failures FROM runtime_polls WHERE id=?").get(stored.id) as { failures: number }).failures;
              db.prepare("UPDATE executions SET due=? WHERE id=?").run(now() + (failures >= 5 ? 300_000 : 10_000), stored.id);
@@ -141,7 +147,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
               for (let offset = 0; offset < expected; offset += 65536) {
                 if (now() >= deadline) throw new Error("command_collection_timeout");
                 const size = Math.min(65536, expected - offset);
-                const chunk = await options.docker.control(name(stored.id), { version: "command-supervisor-v1", action: "read-artifact", operation: stored.id, token: stored.token, artifact, offset }, size);
+                const chunk = await control(name(stored.id), { version: "command-supervisor-v1", action: "read-artifact", operation: stored.id, token: stored.token, artifact, offset }, size);
                 if (chunk.length !== size) throw new Error("command_artifact_incomplete");
                 chunks.push(chunk);
               }
@@ -174,8 +180,11 @@ export async function createCommandRuntime(options: RuntimeOptions) {
         if (container?.State?.Running && report) await acknowledge(stored.id, "ack-collected", { token: stored.token }).catch(() => {});
       }
       try {
-        if (container) await options.docker.remove(name(stored.id));
-        if (await options.docker.inspect(name(stored.id))) throw new Error("command_container_removal_pending");
+        await guard.assert(request);
+        await daemon();
+        if (container) await options.podman.remove(name(stored.id));
+        await daemon();
+        if (await options.podman.inspect(name(stored.id))) throw new Error("command_container_removal_pending");
         await options.sources.fence(stored.id);
         snapshot.sourceCleanup = await options.sources.cleanup(stored.id, true);
         if (!await options.pool.release(stored.id)) throw new Error("command_workspace_cleanup_failed");
@@ -197,13 +206,14 @@ export async function createCommandRuntime(options: RuntimeOptions) {
   }
   async function fence(request: Parameters<CommandRuntime["fenceStart"]>[0] | Parameters<CommandRuntime["cancel"]>[0], cancel: boolean): Promise<{ state: "not_started" | "started" | "unknown" }> {
     return lock(request.executionOperationId, async () => {
+      await guard.assert(request);
       const stored = bind(request);
       db.prepare("UPDATE executions SET fenced=1 WHERE id=?").run(stored.id);
       if (cancel) db.prepare("UPDATE executions SET cancelled=1 WHERE id=?").run(stored.id);
       if (stored.result) return { state: "started" };
       try {
         await daemon();
-        const container = await options.docker.inspect(name(stored.id));
+        const container = await options.podman.inspect(name(stored.id));
         if (stored.phase === "absent") return { state: container ? "unknown" : "not_started" };
         if (!container) return { state: "unknown" };
         if (container.Config?.Labels?.["concord.operation"] !== stored.id || container.Config?.Labels?.["concord.digest"] !== stored.digest) return { state: "unknown" };
@@ -219,16 +229,18 @@ export async function createCommandRuntime(options: RuntimeOptions) {
     available: async () => !closed && await options.ready().catch(() => false) && await options.pool.available(),
     reconcile: (request) => lock(request.executionOperationId, async () => {
       try {
+        await guard.assert(request);
         const stored = bind(request);
         if (stored.phase !== "absent") return { state: "existing" };
         await daemon();
-        if (await options.docker.inspect(name(stored.id))) return { state: "unknown" };
+        if (await options.podman.inspect(name(stored.id))) return { state: "unknown" };
         return { state: stored.fenced ? "unknown" : "safe_to_create" };
       } catch { return { state: "unknown" }; }
     }),
     fenceStart: (request) => fence(request, false),
     cancel: (request) => fence(request, true),
     recover: async (request, verification) => {
+      await guard.assert(request);
       const stored = row(request.executionOperationId);
       if (!stored || stored.verification !== verification) return null;
       if (stored.body_digest !== commandBodyDigest(JSON.stringify(commandExecutionRequestSchema.parse(request)))) throw new Error("command_runtime_identity_conflict");
@@ -255,12 +267,13 @@ export async function createCommandRuntime(options: RuntimeOptions) {
     },
     execute: async (request, verification, sources, launch) => {
       await launch(() => lock(request.executionOperationId, async () => {
+        await guard.assert(request);
         const stored = bind(request);
         if (stored.fenced || stored.phase !== "absent" || !await runtime.available()) throw new Error("command_runtime_pending");
         await daemon();
-        if (await options.docker.inspect(name(stored.id))) throw new Error("command_runtime_history_unknown");
+        if (await options.podman.inspect(name(stored.id))) throw new Error("command_runtime_history_unknown");
         if (sources.executionOperationId !== stored.id || sources.sources.filter((s) => s.kind === "code").length !== 1 || sources.sources.some((s) => !request.command.sources.some((pin) => pin.kind === s.kind && pin.availability === "available" && pin.revision === s.revision))) throw new Error("command_runtime_sources_invalid");
-        const imageId = await options.docker.image(options.image);
+        const imageId = await options.podman.image(options.image);
         const token = randomBytes(32).toString("hex");
         const normalized = commandExecutionRequestSchema.parse(request);
         const body = JSON.stringify(normalized);
@@ -268,16 +281,38 @@ export async function createCommandRuntime(options: RuntimeOptions) {
         const configurationDigest = commandBodyDigest(JSON.stringify(configuration));
         const slot = await options.pool.lease(stored.id, (slot, transaction) => {
           transaction.prepare("UPDATE executions SET phase='creating',body=?,body_digest=?,verification=?,token=?,started=?,image=?,image_id=?,slot=?,descriptor=?,configuration_digest=? WHERE id=?").run(body, commandBodyDigest(body), verification, token, new Date().toISOString(), options.image, imageId, slot.id, sources.descriptorDigest, configurationDigest, stored.id);
+        }, async()=>{
+          // Revalidate after all async work and the pool-lock wait. Socket
+          // adoption can invalidate readiness without invalidating recovery.
+          await daemon();
+          if(closed||!await options.ready().catch(()=>false))throw new Error('command_runtime_pending');
         });
         if (!slot) throw new Error("command_pool_full");
-        const container = await options.docker.create({ name: name(stored.id), image: options.image, slot: slot.path, projectId: slot.projectId, filesystemUuid: options.pool.inventory.filesystemUuid, sources: sources.sources, labels: { "concord.pool": options.pool.inventory.poolId, "concord.slot": slot.id, "concord.operation": stored.id, "concord.digest": stored.digest, "concord.body": commandBodyDigest(body), "concord.descriptor": sources.descriptorDigest, "concord.protocol": "command-supervisor-v1" } }).catch((error) => {
-          if (error instanceof DockerCommandError && error.outcome !== "unknown") db.prepare("UPDATE executions SET phase='create_rejected' WHERE id=?").run(stored.id);
+        let expected:Awaited<ReturnType<typeof expectedAttestation>>;
+        try {
+          expected=await (options.captureExpected??expectedAttestation)(sources.descriptorDigest, slot.projectId, options.pool.inventory.filesystemUuid, sources.sources, slot.path,options.pool.inventory.socket);
+          if(Buffer.byteLength(JSON.stringify(expected))>250000)throw Error('command_attestation_invalid');
+          await daemon();
+          if(closed||!await options.ready().catch(()=>false))throw new Error('command_runtime_pending');
+        } catch(error) {
+          // No create request has been dispatched at this boundary.
+          db.prepare("UPDATE executions SET phase='create_rejected' WHERE id=?").run(stored.id);
+          throw error;
+        }
+        const container = await options.podman.create({ name: name(stored.id), image: options.image, slot: slot.path, projectId: slot.projectId, filesystemUuid: options.pool.inventory.filesystemUuid, sources: sources.sources, labels: { "concord.pool": options.pool.inventory.poolId, "concord.slot": slot.id, "concord.operation": stored.id, "concord.digest": stored.digest, "concord.body": commandBodyDigest(body), "concord.descriptor": sources.descriptorDigest, "concord.protocol": "command-supervisor-v1" } }).catch((error) => {
+          if (error instanceof PodmanCommandError && error.outcome !== "unknown") db.prepare("UPDATE executions SET phase='create_rejected' WHERE id=?").run(stored.id);
           throw error;
         });
         db.prepare("UPDATE executions SET phase='created',container=? WHERE id=?").run(container, stored.id);
-        await options.docker.start(name(stored.id));
+        await daemon();
+        await options.podman.start(name(stored.id));
+        expected.containerId=container;
+        const challenge = randomBytes(32).toString("hex");
+        const binding = { operation: stored.id, challenge, configurationDigest, expected };
+        db.prepare("INSERT OR REPLACE INTO runtime_attestations VALUES(?,?)").run(stored.id, JSON.stringify(binding));
+        validateAttestation(await control(name(stored.id), { version: "command-supervisor-v1", action: "attest", token, ...binding }, 262144), binding);
         db.prepare("UPDATE executions SET phase='configuring' WHERE id=?").run(stored.id);
-        await acknowledge(stored.id, "configure", { token, ...configuration, configurationDigest });
+        await acknowledge(stored.id, "configure", { token, ...configuration, configurationDigest, challenge });
         db.prepare("UPDATE executions SET phase='running' WHERE id=?").run(stored.id);
       }));
       const result = await runtime.recover(request, verification);
@@ -291,6 +326,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
     const due = db.prepare("SELECT id,body,verification FROM executions WHERE body IS NOT NULL AND phase NOT IN ('absent','complete') AND due<=? ORDER BY due,id LIMIT 100").all(now()) as { id: string; body: string; verification: string }[];
     await Promise.all(due.filter((item) => !active.has(item.id)).slice(0, 2 - active.size).map((item) => runtime.recover(commandExecutionRequestSchema.parse(JSON.parse(item.body)), item.verification).catch(() => null)));
   }
+  await daemon().catch((error)=>{db.close();throw error;});
   const sweep = setInterval(() => { void sweepDue().catch(() => {}); }, 10_000);
   sweep.unref();
   queueMicrotask(() => { void sweepDue().catch(() => {}); });

@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { commandExecutionRequestSchema, commandLimits, commandRequestSchema, digestCommandRequest, type CommandResult } from "@concord/contracts";
 import { commandBodyDigest, signCommandRequest } from "@concord/commands/protocol";
-import { createRunnerApp as createActualRunnerApp, type RunnerAppOptions } from "./app.js";
+import { createRunnerApp as createProductionRunnerApp, type RunnerAppOptions } from "./app.js";
+import { createCommandTestApp as createActualRunnerApp } from "./command-runtime-fixtures.js";
 import type { CommandRunnerOptions, CommandRuntime } from "./commands.js";
 
 // These existing tests isolate execution authority from source materialization.
@@ -24,6 +25,28 @@ test("runner is unavailable without provisioning and rejects unsigned execution 
     expect((await app.inject({ url: "/capabilities", headers: { authorization: `Bearer ${"a".repeat(32)}` } })).json()).toMatchObject({ execution: false, reason: "runtime_not_provisioned" });
     expect((await app.inject({ method: "POST", url: "/commands/executions", headers: { authorization: `Bearer ${"a".repeat(32)}` }, payload: {} })).statusCode).not.toBe(404);
   } finally { await app.close(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("fresh Podman state cannot replay old deliveries, cancel them or clean cached historical receipts", async () => {
+  const fixture = await signedExecutionFixture();
+  const root = await mkdtemp(join(tmpdir(), "command-cutover-route-"));
+  const effect = vi.fn(async () => { throw new Error("old engine effect"); });
+  const runtime = { available: async () => true, recover: effect, reconcile: effect, fenceStart: effect, execute: effect, cancel: effect };
+  const sources = { prepare: effect, recoverExecution: effect, fence: effect, cleanup: effect, lock: effect };
+  const options = { checkoutRoot: root, token: fixture.token, logger: false, commands: { signingKeys: { v1: fixture.key }, runtime, sources, verifyDecision: effect } };
+  const app = await createProductionRunnerApp(options);
+  try {
+    expect((await app.inject(fixture.post())).statusCode).toBe(409);
+    const cancel = { version: "command-cancellation-v1", requestOperationId: crypto.randomUUID(), executionOperationId: fixture.input.executionOperationId, policyDecisionId: fixture.input.policyDecisionId, commandDigest: fixture.input.commandDigest };
+    const body = JSON.stringify(cancel), route = `/commands/executions/${cancel.executionOperationId}/cancel`;
+    expect((await app.inject({ method: "POST", url: route, payload: body, headers: { authorization: `Bearer ${fixture.token}`, "content-type": "application/json", ...signCommandRequest({ ...cancel, body, method: "POST", route }, { keyId: "v1", key: fixture.key }) } })).statusCode).toBe(409);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(root,"command-state","operations.sqlite"));
+    const receipt = { version: "command-not-started-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, signedBodyDigest: commandBodyDigest(fixture.body), reason: "verification_denied", sourceCleanup: "pending" };
+    db.prepare("INSERT INTO operations(id,execution_id,action,digest,body,result) VALUES(?,?,'execute',?,?,?)").run(fixture.input.requestOperationId,fixture.input.executionOperationId,commandBodyDigest(fixture.body),fixture.body,JSON.stringify(receipt)); db.close();
+    expect((await app.inject(fixture.post())).json()).toEqual(receipt);
+    expect(effect).not.toHaveBeenCalled();
+  } finally { await app.close(); await rm(root,{recursive:true,force:true}); }
 });
 
 async function signedExecutionFixture() {
@@ -152,7 +175,7 @@ test.each([false, true])("denied re-verification preserves an existing sandbox r
   const fixture = await signedExecutionFixture();
   const root = await mkdtemp(join(tmpdir(), "command-revoked-existing-"));
   const artifact = (name: string) => ({ bucket: "concord-results", key: `${fixture.input.objectPrefix}/${name}`, bytes: 0, mediaType: "application/octet-stream" as const, checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" });
-  const receipt: CommandResult = { version: "command-result-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, verificationDigest: "b".repeat(64), state: "completed", reason: "process_exited", exitCode: 17, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" };
+  const receipt: CommandResult = { version: "command-result-v1", executionOperationId: fixture.input.executionOperationId, commandDigest: fixture.input.commandDigest, verificationDigest: "b".repeat(64), state: "completed", reason: "process_exited", exitCode: 17, signal: null, limits: commandLimits, runtime: { kind: "rootless-podman", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" };
   receipt.sourceCleanup = "completed";
   let collected: CommandResult | null = null;
   const runtime = {
@@ -228,9 +251,9 @@ test("signed retries retain nonce and operation history across restart and never
   const objectPrefix = `workspaces/${id}/sessions/${id}/commands/${id}/executions/${id}`;
   const input = commandExecutionRequestSchema.parse({ version: "command-execution-v1", requestOperationId: id, executionOperationId: id, executionId: id, command, commandDigest: await digestCommandRequest(command), policyDecisionId: id, policy: { outcome: "approval_required", policyVersion: "command-policy-v1", ruleId: "command.local-tool-review", reason: "local_tool_requires_review", limits: commandLimits }, reviewId: id, objectPrefix });
   const artifact = (name: string) => ({ bucket: "concord-results", key: `${objectPrefix}/${name}`, bytes: 0, mediaType: "application/octet-stream" as const, checksum: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" });
-  const result: CommandResult = { version: "command-result-v1", executionOperationId: id, commandDigest: input.commandDigest, verificationDigest: "b".repeat(64), state: "completed", reason: "process_exited", exitCode: 17, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" };
+  const result: CommandResult = { version: "command-result-v1", executionOperationId: id, commandDigest: input.commandDigest, verificationDigest: "b".repeat(64), state: "completed", reason: "process_exited", exitCode: 17, signal: null, limits: commandLimits, runtime: { kind: "rootless-podman", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stdout") }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: artifact("stderr") }, diff: artifact("diff"), changedFiles: { complete: true, files: [] }, cleanup: "completed", startedAt: "2026-09-06T00:00:00.000Z", completedAt: "2026-09-06T00:00:01.000Z" };
   result.sourceCleanup = "completed";
-  const runtime = { available: async () => true, recover: vi.fn(async (): Promise<CommandResult | null> => null), fenceStart: async () => ({ state: "unknown" as const }), execute: vi.fn(async () => result), cancel: vi.fn(async () => ({ state: "started" as const })) };
+  const runtime = { available: async () => true, recover: vi.fn(async (): Promise<CommandResult | null> => null), fenceStart: async () => ({ state: "unknown" as const }), execute: vi.fn(async () => result), cancel: vi.fn<CommandRuntime["cancel"]>(async () => ({ state: "started" })) };
   const verifyDecision = vi.fn(async () => ({ verified: true, verificationDigest: "b".repeat(64) }));
   const options = { checkoutRoot: root, token, logger: false, commands: { signingKeys: { v1: key }, runtime, verifyDecision } };
   let app = await createRunnerApp(options);
@@ -271,10 +294,12 @@ test("signed retries retain nonce and operation history across restart and never
     expect(recovered.statusCode, recovered.body).toBe(200);
     expect(runtime.execute).toHaveBeenCalledTimes(2);
     const neverStartedId = crypto.randomUUID();
+    runtime.cancel.mockResolvedValueOnce({ state: "not_started" });
     const stop = { version: "command-cancellation-v1", requestOperationId: crypto.randomUUID(), executionOperationId: neverStartedId, policyDecisionId: input.policyDecisionId, commandDigest: input.commandDigest };
     const stopBody = JSON.stringify(stop), stopRoute = `/commands/executions/${neverStartedId}/cancel`;
     const stopped = await app.inject({ method: "POST", url: stopRoute, payload: stopBody, headers: { ...headers, ...signCommandRequest({ ...stop, body: stopBody, method: "POST", route: stopRoute }, { keyId: "v1", key }) } });
     expect(stopped.json()).toEqual({ accepted: true, started: false });
+    expect(runtime.cancel).toHaveBeenCalledTimes(1);
     await app.close(); app = await createRunnerApp(options);
     verifyDecision.mockReset().mockResolvedValue({ verified: true, verificationDigest: "b".repeat(64) });
     const late = { ...input, requestOperationId: neverStartedId, executionOperationId: neverStartedId }, lateBody = JSON.stringify(late);

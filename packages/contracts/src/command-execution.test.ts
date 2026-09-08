@@ -3,6 +3,14 @@ import { commandLimits } from "./commands.js";
 import { commandExecutionRequestSchema, commandExecutionResponseSchema, commandResultSchema, commandTerminalStatusSchema } from "./command-execution.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
+test("historical Docker and new Podman receipts retain their finite provenance without rewriting history", () => {
+  const empty = { head: "", tail: "", omittedBytes: 0, artifact: null };
+  const historical = commandResultSchema.parse({ version: "command-result-v1", executionOperationId: id, commandDigest: "a".repeat(64), verificationDigest: "b".repeat(64), state: "failed", reason: "sandbox_setup_failed", exitCode: null, signal: null, limits: commandLimits, runtime: { kind: "rootless-docker", imageDigest: `sha256:${"c".repeat(64)}` }, stdout: empty, stderr: empty, diff: null, changedFiles: { complete: false, files: [] }, cleanup: "completed", sourceCleanup: "completed", startedAt: "2026-09-08T00:00:00.000Z", completedAt: "2026-09-08T00:00:01.000Z" });
+  const bytes = JSON.stringify(historical);
+  expect(JSON.stringify(commandResultSchema.parse(JSON.parse(bytes)))).toBe(bytes);
+  expect(commandResultSchema.parse({ ...historical, runtime: { ...historical.runtime, kind: "rootless-podman" } }).runtime.kind).toBe("rootless-podman");
+  expect(commandResultSchema.safeParse({ ...historical, runtime: { ...historical.runtime, kind: "docker-compat" } }).success).toBe(false);
+});
 test("a never-started receipt binds the operation and exact body without claiming sandbox output", () => {
   const receipt = { version: "command-not-started-v1", executionOperationId: id, commandDigest: "a".repeat(64), signedBodyDigest: "b".repeat(64), reason: "verification_denied" };
   expect(commandExecutionResponseSchema.parse(receipt)).toEqual(receipt);

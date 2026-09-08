@@ -1,13 +1,65 @@
 #!/usr/bin/env node
-import { lstat, realpath, statfs, readFile } from 'node:fs/promises';
+import { lstat, realpath, statfs, readFile, readdir, open, readlink, stat } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { readCommandPoolInventory } from '../apps/runner/dist/command-pool.js';
-import { imagePattern } from '../apps/runner/dist/command-docker.js';
+import { imagePattern, createCommandPodman } from '../apps/runner/dist/command-podman.js';
+import { readEngineCheckpoint } from '../apps/runner/dist/command-engine-state.js';
+import { verifyCommandPoolMarker } from '../apps/runner/dist/command-bootstrap.js';
 import { readOnlyProbeSources } from '../apps/runner/dist/command-host-runtime.js';
 import { checkRunnerHost } from './check-runner-host.mjs';
+
+async function readProcessFile(path) {
+  const file=await open(path,'r');
+  try {const bytes=Buffer.alloc(65537);let size=0;while(size<bytes.length){const {bytesRead}=await file.read(bytes,size,bytes.length-size,null);if(!bytesRead)break;size+=bytesRead;}if(size>65536)throw Error('service_process_unverified');return bytes.subarray(0,size);}finally{await file.close();}
+}
+export async function readPodmanProcessIdentity(pid,{readProc=readProcessFile,readExecutable=readlink,statExecutable=stat}={}) {
+  if(!/^[1-9][0-9]*$/.test(pid))throw Error('service_process_unverified');
+  const bytes=await readProc(`/proc/${pid}/stat`);
+  if(bytes.length>65536)throw Error('service_process_unverified');
+  const text=bytes.toString(),end=text.lastIndexOf(')');
+  const fields=text.slice(end+1).trim().split(/\s+/);
+  // stat's comm field may contain spaces and ')'; starttime is field 22.
+  if(!text.startsWith(`${pid} (`)||end<0||fields.length<20||['Z','X','x'].includes(fields[0])||! /^[0-9]+$/.test(fields[19]))throw Error('service_process_unverified');
+  const executable=await readExecutable(`/proc/${pid}/exe`);
+  const actual=await statExecutable(`/proc/${pid}/exe`,{bigint:true});
+  const installed=await statExecutable('/usr/bin/podman',{bigint:true});
+  if(actual.dev!==installed.dev||actual.ino!==installed.ino)throw Error('service_command_unverified');
+  return {startTime:fields[19],executable,device:actual.dev.toString(),inode:actual.ino.toString(),commandLine:await readProc(`/proc/${pid}/cmdline`)};
+}
+function qualifiedProcess(identity) {
+  if(identity.executable!=='/usr/bin/podman'||! /^[0-9]+$/.test(identity.startTime)||!Buffer.isBuffer(identity.commandLine)||identity.commandLine.length>65536||!identity.commandLine.equals(Buffer.from('/usr/bin/podman\0system\0service\0')))throw Error('service_command_unverified');
+}
+export async function checkPodmanServiceConfiguration(account, {fs,show,managerEnvironment,processIdentity=readPodmanProcessIdentity,processEnvironment=async(pid)=>(await readProcessFile(`/proc/${pid}/environ`)).toString().split('\0').filter(Boolean)}) {
+  const config='/etc/concord/podman-containers.conf', hooks='/etc/concord/podman-hooks', mounts=`${account.home}/.config/containers/mounts.conf`;
+  for(const path of [config,hooks,mounts]) for(let current=path;current;current=current.substring(0,current.lastIndexOf('/'))) {
+    const stat=await fs.lstat(current);
+    if(![0,account.uid].includes(stat.uid)||stat.mode&0o022||stat.isSymbolicLink())throw Error('service_configuration_untrusted');
+  }
+  if(await fs.readFile(config,'utf8')!==await readFile(new URL('./runner-podman-containers.conf',import.meta.url),'utf8')||(await fs.readFile(mounts,'utf8')).trim()||(await fs.readdir(hooks)).length)throw Error('service_defaults_unverified');
+  const required='CONTAINERS_CONF_OVERRIDE CONTAINERS_CONF_MODULES CONTAINERS_STORAGE_CONF CONTAINERS_REGISTRIES_CONF CONTAINERS_REGISTRIES_CONF_DIR CONTAINERS_POLICY CONTAINERS_MOUNTS_CONF CONTAINERS_HELPER_BINARY_DIR CONTAINER_HOST CONTAINER_CONNECTION STORAGE_DRIVER STORAGE_OPTS XDG_CONFIG_HOME XDG_CONFIG_DIRS'.split(' ');
+  const unset=show('UnsetEnvironment').split(/\s+/);
+  if(show('Environment')!==`CONTAINERS_CONF=${config}`||['EnvironmentFiles','PassEnvironment','PAMName'].some(key=>show(key))||required.some(key=>!unset.includes(key))||unset.some(key=>key.split('=')[0]==='CONTAINERS_CONF'))throw Error('service_environment_unverified');
+  const sensitive=key=>/^(CONTAINERS?_|STORAGE_|PODMAN_|XDG_CONFIG_)/.test(key);
+  for(const line of managerEnvironment().split('\n').filter(Boolean)) {
+    const key=line.split('=')[0];
+    if(sensitive(key)&&key!=='CONTAINERS_CONF'&&!unset.includes(key))throw Error('service_environment_unverified');
+    if(key==='HOME'&&line!==`HOME=${account.home}`)throw Error('service_environment_unverified');
+    if(key==='XDG_RUNTIME_DIR'&&line!==`XDG_RUNTIME_DIR=/run/user/${account.uid}`)throw Error('service_environment_unverified');
+  }
+  if(!/^\{ path=\/usr\/bin\/podman ; argv\[\]=\/usr\/bin\/podman system service ;[^{}]*\}$/.test(show('ExecStart'))||['ExecStartPre','ExecStartPost'].some(key=>show(key)))throw Error('service_command_unverified');
+  const pid=show('MainPID');
+  if(!/^(0|[1-9][0-9]*)$/.test(pid))throw Error('service_environment_unverified');
+  if(pid!=='0') {
+    const before=await processIdentity(pid);qualifiedProcess(before);
+    const actual=await processEnvironment(pid);
+    if(actual.filter(line=>line.startsWith('CONTAINERS_CONF=')).join('')!==`CONTAINERS_CONF=${config}`||actual.filter(line=>line.startsWith('HOME=')).join('')!==`HOME=${account.home}`||actual.filter(line=>line.startsWith('XDG_RUNTIME_DIR=')).join('')!==`XDG_RUNTIME_DIR=/run/user/${account.uid}`||actual.some(line=>sensitive(line.split('=')[0])&&!line.startsWith('CONTAINERS_CONF=')))throw Error('service_environment_unverified');
+    const after=await processIdentity(pid);qualifiedProcess(after);
+    if(show('MainPID')!==pid||['startTime','executable','device','inode'].some(key=>before[key]!==after[key])||!before.commandLine.equals(after.commandLine))throw Error('service_process_changed');
+  }
+}
 
 export async function checkCommandRuntimeConfig(env, dependencies = {}) {
   const tool = dependencies.tool ?? ((name) => {
@@ -17,7 +69,7 @@ export async function checkCommandRuntimeConfig(env, dependencies = {}) {
     throw new Error('tool_unavailable');
   });
   const run = dependencies.run ?? ((name, args) => execFileSync(tool(name), args, { env: { PATH: '/usr/bin:/bin:/usr/sbin', LANG: 'C', LC_ALL: 'C' }, cwd: '/', timeout: 10000, maxBuffer: 1048576, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim());
-  const fs = dependencies.fs ?? { lstat, realpath, statfs, readFile };
+  const fs = dependencies.fs ?? { lstat, realpath, statfs, readFile, readdir };
   for (const name of ['RUNNER_POOL_CONFIG', 'RUNNER_ROOTLESS_SOCKET', 'RUNNER_WORKSPACE_ROOT', 'RUNNER_SOURCE_ROOT', 'RUNNER_CHECKOUT_ROOT', 'RUNNER_COMMAND_IMAGE', 'RUNNER_ISOLATION_POOL_ID', 'RUNNER_SERVICE_UID', 'RUNNER_SERVICE_GID']) if (!env[name]) throw new Error('configuration_missing');
   const pool = await (dependencies.inventory ?? readCommandPoolInventory)(env.RUNNER_POOL_CONFIG);
   if (pool.poolId !== env.RUNNER_ISOLATION_POOL_ID || pool.socket !== env.RUNNER_ROOTLESS_SOCKET || pool.workspaceRoot !== env.RUNNER_WORKSPACE_ROOT || pool.sourceRoot !== env.RUNNER_SOURCE_ROOT || pool.sourceRoot !== `${env.RUNNER_CHECKOUT_ROOT}/command-sources` || String(pool.serviceUid) !== env.RUNNER_SERVICE_UID || String(pool.serviceGid) !== env.RUNNER_SERVICE_GID || !imagePattern.test(env.RUNNER_COMMAND_IMAGE)) throw new Error('configuration_mismatch');
@@ -37,12 +89,16 @@ export async function checkCommandRuntimeConfig(env, dependencies = {}) {
   for (const path of [env.RUNNER_CHECKOUT_ROOT, pool.sourceRoot]) { const stat = await fs.lstat(path); if (stat.uid !== pool.serviceUid || stat.mode & 0o077) throw new Error('private_storage_untrusted'); }
   if ((await fs.statfs(pool.workspaceRoot)).type !== 0x58465342) throw new Error('pool_not_xfs');
   const asUser = (args) => run('runuser', ['--user', account[0], '--', tool('env'), '-i', 'PATH=/usr/bin:/bin', 'LANG=C', `HOME=${account[5]}`, `XDG_RUNTIME_DIR=/run/user/${pool.serviceUid}`, ...args]);
+  const serviceConfig=dependencies.serviceConfig??(()=>checkPodmanServiceConfiguration({home:account[5],uid:pool.serviceUid},{fs,show:property=>asUser([tool('systemctl'),'--user','show','podman.service',`--property=${property}`,'--value']),managerEnvironment:()=>asUser([tool('systemctl'),'--user','show-environment'])}));
+  await serviceConfig();
   for (const [flag, path] of [['-r',env.RUNNER_POOL_CONFIG],['-w',env.RUNNER_CHECKOUT_ROOT],['-w',pool.sourceRoot],['-x',pool.workspaceRoot]]) asUser([tool('test'),flag,path]);
-  const docker = (args) => asUser([tool('docker'), '--host', `unix://${pool.socket}`, ...args]);
-  const info = JSON.parse(docker(['info', '--format', '{{json .}}']));
-  if (info.ID !== pool.daemonId || !info.SecurityOptions?.includes('name=rootless') || info.CgroupDriver !== 'systemd' || info.CgroupVersion !== '2') throw new Error('daemon_identity_invalid');
-  const images = JSON.parse(docker(['image', 'inspect', env.RUNNER_COMMAND_IMAGE]));
-  if (images.length !== 1 || !/^sha256:[0-9a-f]{64}$/.test(images[0]?.Id) || images[0].Config?.Labels?.['concord.supervisor'] !== 'command-supervisor-v1' || Object.keys(images[0].Config?.Volumes ?? {}).length) throw new Error('image_unavailable');
+  const podman = dependencies.podman ?? createCommandPodman(pool.socket);
+  await podman.identity();
+  await serviceConfig();
+  await podman.image(env.RUNNER_COMMAND_IMAGE);
+  const activation = await (dependencies.activation ?? readEngineCheckpoint)(env.RUNNER_CHECKOUT_ROOT);
+  if (activation.poolId !== pool.poolId || activation.markerId !== pool.markerId || activation.journalId !== pool.journalId) throw new Error('pool_marker_invalid');
+  await (dependencies.verifyMarker ?? verifyCommandPoolMarker)(env.RUNNER_CHECKOUT_ROOT, pool, podman);
   const mounts = JSON.parse(run('findmnt', ['--json', '--mountpoint', pool.workspaceRoot, '--output', 'UUID,FSTYPE,OPTIONS'])).filesystems;
   if (mounts?.length !== 1 || mounts[0].uuid !== pool.filesystemUuid || mounts[0].fstype !== 'xfs' || !String(mounts[0].options).split(',').some((v) => v === 'prjquota' || v === 'pquota')) throw new Error('filesystem_identity_invalid');
   const report = run('xfs_quota', ['-x', '-c', 'report -p -b -n -N', '--', pool.workspaceRoot]);

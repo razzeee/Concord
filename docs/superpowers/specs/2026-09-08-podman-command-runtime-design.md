@@ -2,7 +2,7 @@
 
 **Date:** 2026-09-08
 **Issue:** `.scratch/product-context-platform/issues/14-approve-execute-isolated-command.md`
-**Status:** Execution scope, identity/cutover policy, deployment rules and test seams approved in conversation. Written design awaiting final review before implementation.
+**Status:** Implemented and independently reviewed on 2026-09-08; final software verification passed. Implementation plan: [Podman command runtime](../plans/2026-09-08-podman-command-runtime.md). Host provisioning, live cutover and dedicated-host physical/browser acceptance remain outstanding.
 
 ## Purpose and scope
 
@@ -137,7 +137,7 @@ Promote the disposable mount experiment into repeatable, version-qualified tests
 
 Run typechecking and single test files regularly, then the full serialized software suite with PostgreSQL/MinIO and native tests. Review both documented standards and this spec before committing implementation. The physical suite must fail rather than skip when its designated dedicated-host prerequisites are absent. Issue 14 remains open until real isolation, fresh-volume and browser acceptance pass under Podman.
 
-## Implementation map and final review
+## Implementation map
 
 - `apps/runner/src/command-podman.ts`: new native client replacing `command-docker.ts`.
 - `command-runtime.ts`, `command-pool.ts`, `command-host-runtime.ts`: normalized records, explicit engine/store binding, recovery and readiness integration.
@@ -147,4 +147,4 @@ Run typechecking and single test files regularly, then the full serialized softw
 - `scripts/check-runner-host.mjs`, `scripts/check-command-runtime-config.mjs`, `scripts/setup-runner-host.sh`: Podman-aware read-only checks and guided setup, without automatic privileged provisioning.
 - `Dockerfile`, `compose.runner-rootless.yaml`, host runbook and physical/browser fixtures: scoped deployment and acceptance changes.
 
-The conversation approved the design sections and test seams. Review this written document before implementation planning. The plan must make the cross-store cutover guard, bootstrap interruption states, native exec framing and response classification explicit. No application implementation or host provisioning is part of this documentation change.
+The user approved this written design for implementation. The linked plan specifies the cross-store cutover guard, bootstrap interruption states, protected attestation, native exec framing and response classification. This documentation change does not implement application code, provision the host or perform cutover. The parent session delegates and integrates implementation; no commit is requested here.

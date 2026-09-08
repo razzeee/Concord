@@ -3,7 +3,7 @@ services:
   runner:
     user: "${RUNNER_SERVICE_UID:?Set dedicated runner UID}:${RUNNER_SERVICE_GID:?Set dedicated runner GID}"
     environment:
-      RUNNER_ROOTLESS_SOCKET: ${RUNNER_ROOTLESS_SOCKET:?Set dedicated rootless socket}
+      RUNNER_ROOTLESS_SOCKET: ${RUNNER_ROOTLESS_SOCKET:?Set dedicated /run/user/UID/podman/podman.sock}
       RUNNER_POOL_CONFIG: /etc/concord/runner-pool.json
       RUNNER_WORKSPACE_ROOT: ${RUNNER_WORKSPACE_ROOT:?Set dedicated XFS pool}
       RUNNER_SOURCE_ROOT: ${RUNNER_SOURCE_ROOT:?Set daemon-visible command sources}
@@ -15,7 +15,7 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-replace-with-a-long-random-value}
       S3_REGION: ${S3_REGION:-us-east-1}
     volumes: !override
-      # A file bind retains the old socket inode after daemon replacement.
+      # A file bind retains the old socket inode after Podman socket replacement.
       # Recreate only runner using docs/runner-host.md#daemon-socket-replacement.
       # Never widen this mount to /run/user/<uid>, which exposes other services.
       - type: bind

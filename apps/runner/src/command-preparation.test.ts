@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { commandSourcePreparationSchema, digestCommandSourceDescriptor, commandExecutionRequestSchema, commandRequestSchema, commandLimits, digestCommandRequest, type CommandResult } from "@concord/contracts";
 import { signCommandRequest, commandBodyDigest } from "@concord/commands/protocol";
-import { createRunnerApp } from "./app.js";
+import { createCommandTestApp as createRunnerApp } from "./command-runtime-fixtures.js";
 import { CommandSourceError } from "./command-sources.js";
 import { withCommandLock } from "./command-source-lock.js";
 import { CommandSourceDeadline } from "./command-source-deadline.js";

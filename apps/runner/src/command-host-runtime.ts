@@ -1,4 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID, randomBytes } from "node:crypto";
+import { commandBodyDigest } from '@concord/commands/protocol';
+import { expectedAttestation, validateAttestation } from './command-attestation.js';
 import { lstat, realpath, readdir, statfs, readFile, access } from "node:fs/promises";
 import { constants } from "node:fs";
 import { execFile } from "node:child_process";
@@ -6,11 +8,15 @@ import { promisify } from "node:util";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
-import { createCommandDocker, imagePattern, type DockerRun } from "./command-docker.js";
+import { createCommandPodman, imagePattern, type PodmanTransport } from "./command-podman.js";
+import { createEngineGuard } from "./command-engine-state.js";
+import { verifyCommandPoolMarker } from "./command-bootstrap.js";
 import { createCommandPool, readCommandPoolInventory, type CommandSlot } from "./command-pool.js";
 import { createCommandRuntime } from "./command-runtime.js";
 import type { CommandSources } from "./command-sources.js";
 import type { CommandRuntime } from "./commands.js";
+import { createRuntimeSocketCheck } from "./command-socket.js";
+export { createRuntimeSocketCheck } from "./command-socket.js";
 
 export const unavailableCommandRuntime: CommandRuntime = {
   available: async () => false, reconcile: async () => ({ state: "unknown" }), recover: async () => null,
@@ -33,28 +39,7 @@ export async function readOnlyProbeSources(sourceRoot: string, nestedMount: (pat
   return [{kind:"code" as const,path:root},{kind:"context" as const,path:root}];
 }
 
-type SocketInfo = { uid: number; mode: number; dev: number; ino: number; ctimeMs: number; isSocket(): boolean };
-export function createRuntimeSocketCheck(options: { socket: string; uid: number; daemonId: string; inspect?: (path: string) => Promise<SocketInfo>; identity(): Promise<{ ID: string }>; verifyJournal(): Promise<void>; invalidate(): void }) {
-  let accepted = "";
-  const inspect = options.inspect ?? lstat;
-  const fingerprint = (socket: SocketInfo) => `${socket.dev}:${socket.ino}:${socket.ctimeMs}`;
-  return async () => {
-    try {
-      const socket = await inspect(options.socket);
-      if (!socket.isSocket() || socket.uid !== options.uid || socket.mode & 0o007) throw new Error("command_socket_untrusted");
-      const current = fingerprint(socket);
-      if (accepted && accepted !== current) options.invalidate();
-      if ((await options.identity()).ID !== options.daemonId) throw new Error("command_daemon_changed");
-      await options.verifyJournal();
-      if (fingerprint(await inspect(options.socket)) !== current) throw new Error("command_socket_changed_during_verification");
-      // Adopt only a validated replacement. Invalidating the cached readiness
-      // timestamp forces a full pool probe before new execution is advertised.
-      accepted = current;
-    } catch (error) { options.invalidate(); throw error; }
-  };
-}
-
-export async function createHostCommandRuntime(options: { root: string; sources: Pick<CommandSources, "fence" | "cleanup">; environment?: NodeJS.ProcessEnv; run?: DockerRun }) {
+export async function createHostCommandRuntime(options: { root: string; sources: Pick<CommandSources, "fence" | "cleanup">; environment?: NodeJS.ProcessEnv; transport?: PodmanTransport }) {
   const env = options.environment ?? process.env;
   const settings = [env.RUNNER_ROOTLESS_SOCKET, env.RUNNER_POOL_CONFIG, env.RUNNER_WORKSPACE_ROOT, env.RUNNER_SOURCE_ROOT, env.RUNNER_COMMAND_IMAGE];
   if (settings.every((s) => !s)) return undefined;
@@ -64,15 +49,18 @@ export async function createHostCommandRuntime(options: { root: string; sources:
   if (!env.S3_COMMAND_BUCKET) throw new Error("command_runtime_store_missing");
   const store = createCommandArtifactStore(env);
   if (!store) throw new Error("command_runtime_store_missing");
-  const docker = createCommandDocker(inventory.socket, options.run);
+  const podman = createCommandPodman(inventory.socket, options.transport);
+  const engineGuard = createEngineGuard(options.root);
+  const activation = await engineGuard.activation().catch((error) => { store.close(); throw error; });
+  if (activation.inventoryDigest !== createHash("sha256").update(JSON.stringify(inventory)).digest("hex")) { store.close(); throw new Error("command_pool_inventory_changed"); }
   let checkedAt = 0, closed = false, probing: Promise<void> | undefined;
   let probeDeadline = Number.POSITIVE_INFINITY;
-  let verifyJournal: () => Promise<void>;
-  const checkSocket = createRuntimeSocketCheck({ socket: inventory.socket, uid: inventory.serviceUid, daemonId: inventory.daemonId, identity: docker.identity, verifyJournal: () => verifyJournal(), invalidate: () => { checkedAt = 0; } });
+  const verifyJournal=()=>verifyCommandPoolMarker(options.root, inventory, podman);
+  const checkSocket = createRuntimeSocketCheck({ socket: inventory.socket, uid: inventory.serviceUid, gid: inventory.serviceGid, identity: podman.identity, verifyJournal, invalidate: () => { checkedAt = 0; } });
   async function hostChecks() {
     if (JSON.stringify(await readCommandPoolInventory(env.RUNNER_POOL_CONFIG!)) !== JSON.stringify(inventory)) throw new Error("command_pool_inventory_changed");
     await checkSocket();
-    await docker.image(env.RUNNER_COMMAND_IMAGE!);
+    await podman.image(env.RUNNER_COMMAND_IMAGE!);
     for (const path of [inventory.workspaceRoot, inventory.sourceRoot]) if (await realpath(path) !== path || !(await lstat(path)).isDirectory()) throw new Error("command_host_path_invalid");
     const poolRoot = await lstat(inventory.workspaceRoot);
     if (poolRoot.uid !== 0 || poolRoot.mode & 0o022) throw new Error("command_pool_parent_untrusted");
@@ -87,16 +75,17 @@ export async function createHostCommandRuntime(options: { root: string; sources:
     if (await realpath(slot.path) !== slot.path) return false;
     const stat = await lstat(slot.path);
     if (!stat.isDirectory() || stat.uid !== slot.uid || stat.gid !== slot.gid) return false;
-    const names = (await docker.call(["container", "ls", "--all", "--filter", `label=concord.pool=${inventory.poolId}`, "--format", "{{.Names}}"])).toString().trim().split("\n").filter(Boolean);
+    const names = await podman.list(inventory.poolId);
     let priorMaintenance = false;
-    for (const name of names) {
-      const existing = await docker.inspect(name);
+    for (const { name, id } of names) {
+      const existing = await podman.inspect(id);
+      if (!existing || existing.Name !== name) return false;
       if (existing?.Mounts?.some((mount: { Source: string }) => mount.Source === slot.path)) {
         if (!name.startsWith(`concord-maintenance-${inventory.poolId}-${slot.id}`) && !name.startsWith(`concord-probe-${inventory.poolId}-${slot.id}`)) return false;
         if (existing.Config?.Labels?.["concord.pool"] !== inventory.poolId || existing.Config?.Labels?.["concord.slot"] !== slot.id) return false;
         priorMaintenance = true;
-        await docker.remove(name);
-        if (await docker.inspect(name)) return false;
+        await podman.remove(id);
+        if (await podman.inspect(id)) return false;
       }
     }
     if (!owned && !priorMaintenance && (await readdir(slot.path)).length !== 0) return false;
@@ -104,25 +93,44 @@ export async function createHostCommandRuntime(options: { root: string; sources:
     for (const mode of ["clean", "probe"] as const) {
       if (Date.now() >= probeDeadline) return false;
       const name = `concord-${mode === "clean" ? "maintenance" : "probe"}-${inventory.poolId}-${slot.id}`;
-      await docker.create({ name, image: env.RUNNER_COMMAND_IMAGE!, slot: slot.path, sources: mode === "probe" ? inputs : [], mode, projectId: slot.projectId, filesystemUuid: inventory.filesystemUuid, labels: { "concord.pool": inventory.poolId, "concord.slot": slot.id } });
-      await docker.start(name);
+      const operation=randomUUID(),token=randomBytes(32).toString('hex'),challenge=randomBytes(32).toString('hex');
+      const configuration={version:'command-supervisor-v1',operation,commandId:operation,command:{executable:mode,arguments:[],workingDirectory:'.'},revision:'0'.repeat(40)};
+      const configurationDigest=commandBodyDigest(JSON.stringify(configuration));
+      const selected=mode==='probe'?inputs:[];
+      const expected=await expectedAttestation(commandBodyDigest(`${inventory.poolId}:${slot.id}:${mode}`),slot.projectId,inventory.filesystemUuid,selected.map(source=>({...source,revision:'0'.repeat(40)})),slot.path,inventory.socket,selected.flatMap(source=>[{path:join(source.path,'top'),destination:`/inputs/${source.kind}/top`},{path:join(source.path,'nested','child'),destination:`/inputs/${source.kind}/nested/child`}]));
+      await checkSocket();
+      expected.containerId=await podman.create({ name, image: env.RUNNER_COMMAND_IMAGE!, slot: slot.path, sources: selected, mode, projectId: slot.projectId, filesystemUuid: inventory.filesystemUuid, labels: { "concord.pool": inventory.poolId, "concord.slot": slot.id } });
+      await checkSocket();
+      await podman.start(name);
       const deadline = Math.min(probeDeadline, Date.now() + (mode === "clean" ? 30_000 : 180_000));
       let success = false;
       try {
+        await checkSocket();
+        const binding={operation,challenge,configurationDigest,expected};
+        validateAttestation(await podman.control(name,{version:'command-supervisor-v1',action:'attest',token,...binding},262144),binding);
+        await checkSocket();
+        const ack=JSON.parse((await podman.control(name,{...configuration,action:'configure',token,challenge,configurationDigest})).toString());
+        if(ack.accepted!==true||Object.keys(ack).length!==1)throw Error('command_probe_unacknowledged');
         while (Date.now() < deadline && !closed) {
-          const container = await docker.inspect(name);
-          if (!container) break;
-          if (!container.State?.Running) { success = container.State?.ExitCode === 0 && !container.State?.OOMKilled; break; }
+          await checkSocket();
+          let bytes:Buffer;
+          try {bytes=await podman.control(name,{version:'command-supervisor-v1',action:'status',operation,token});}
+          catch {await delay(100);continue;}
+          const report=JSON.parse(bytes.toString());
+          if(report.operation!==operation||report.configurationDigest!==configurationDigest)throw Error('command_probe_identity_invalid');
+          if(report.state==='terminal'){success=report.success===true;break;}
           await delay(100);
         }
-      } finally { await docker.remove(name); }
-      if (!success || await docker.inspect(name)) return false;
+      } finally { await checkSocket(); await podman.remove(name); }
+      if (!success || await podman.inspect(name)) return false;
     }
     return (await readdir(slot.path)).length === 0;
   }
   const pool = await createCommandPool(join(options.root, "command-runtime"), inventory, verifySlot).catch((error) => { store.close(); throw error; });
-  const runtime = await createCommandRuntime({ root: options.root, docker, pool, image: env.RUNNER_COMMAND_IMAGE!, store, sources: options.sources, ready: async () => checkedAt > Date.now() - 60_000, proveJournal: (identity) => docker.claimPool(inventory.poolId, identity, env.RUNNER_COMMAND_IMAGE!) }).catch((error) => { pool.close(); store.close(); throw error; });
-  verifyJournal = runtime.verifyIdentity;
+  const runtime = await createCommandRuntime({ root: options.root, podman, pool, engineGuard, checkSocket, image: env.RUNNER_COMMAND_IMAGE!, store, sources: options.sources, ready: async () => checkedAt > Date.now() - 60_000, proveJournal: async (identity) => {
+    if (identity !== inventory.journalId) throw new Error("command_pool_journal_conflict");
+    await verifyCommandPoolMarker(options.root, inventory, podman);
+  } }).catch((error) => { pool.close(); store.close(); throw error; });
   async function check() {
     try {
       await hostChecks();

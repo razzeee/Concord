@@ -9,7 +9,8 @@ import { commandBodyDigest } from "../../packages/commands/src/protocol.js";
 import { createCommandSources } from "../../apps/runner/src/command-sources.js";
 import { createHostCommandRuntime } from "../../apps/runner/src/command-host-runtime.js";
 import { readCommandPoolInventory } from "../../apps/runner/src/command-pool.js";
-import { createCommandDocker } from "../../apps/runner/src/command-docker.js";
+import { createCommandPodman, podmanRequest } from "../../apps/runner/src/command-podman.js";
+import { createEngineGuard, admitEngineAction } from "../../apps/runner/src/command-engine-state.js";
 import { DatabaseSync } from "node:sqlite";
 import { protectionWorkload, protectionRelease } from "./protection-fixture.mjs";
 
@@ -20,6 +21,20 @@ let runtime: NonNullable<Awaited<ReturnType<typeof createHostCommandRuntime>>>;
 let fixtureRoot: string, repository: string, revision: string, privateCanary: string;
 const requests: CommandExecutionRequest[] = [];
 const root = process.env.RUNNER_CHECKOUT_ROOT;
+
+async function fixtureExec(name: string, command: string[], user = "1000:1000", input = Buffer.alloc(0)) {
+  const socket = process.env.RUNNER_ROOTLESS_SOCKET!;
+  const container = await createCommandPodman(socket).inspect(name);
+  if (!container || container.Config.Labels["concord.pool"] !== process.env.RUNNER_ISOLATION_POOL_ID) throw new Error("fixture ownership invalid");
+  const created = await podmanRequest({ socket, method: "POST", path: `/containers/${container.Id}/exec`, body: { Cmd: command, User: user, AttachStdin: true, AttachStdout: true, AttachStderr: true, Tty: false, Privileged: false } });
+  expect(created.status).toBe(201);
+  const id = JSON.parse(created.body.toString()).Id;
+  expect(id).toMatch(/^[0-9a-f]{64}$/);
+  const result = await podmanRequest({ socket, method: "POST", path: `/exec/${id}/start`, body: { Detach: false, Tty: false }, input, maxBytes: 1048576 });
+  const status = await podmanRequest({ socket, method: "GET", path: `/exec/${id}/json` });
+  expect(JSON.parse(status.body.toString())).toMatchObject({ Running: false, ExitCode: 0, ContainerID: container.Id });
+  return result.body;
+}
 
 function controlIdentity(request: CommandExecutionRequest) {
   const journal=new DatabaseSync(join(root!,"command-runtime/runtime.sqlite"),{readOnly:true});
@@ -64,6 +79,9 @@ async function start(script: string, workingDirectory = ".") {
   const command = commandRequestSchema.parse({ version: "command-request-v1", workspaceId: id, analysisSessionId: id, attemptId: id, commandRequestId: id, generation: 1, command: { executable: "node", arguments: ["-e", script], workingDirectory }, sources: [{ kind: "context", availability: "unavailable", connectionId: null, sourceGeneration: null, snapshotId: null, revision: null }, { kind: "code", availability: "available", connectionId: id, sourceGeneration: 1, snapshotId: id, revision }], limits: commandLimits, network: "none", secrets: [], resultContractVersion: "command-result-v1" });
   const request = commandExecutionRequestSchema.parse({ version: "command-execution-v1", requestOperationId: id, executionOperationId: id, executionId: id, command, commandDigest: await digestCommandRequest(command), policyDecisionId: id, policy: { outcome: "approval_required", policyVersion: "command-policy-v1", ruleId: "command.local-tool-review", reason: "local_tool_requires_review", limits: commandLimits }, reviewId: id, objectPrefix: `workspaces/${id}/sessions/${id}/commands/${id}/executions/${id}` });
   const descriptor = { version: "command-source-descriptor-v1" as const, workspaceId: id, analysisSessionId: id, attemptId: id, commandRequestId: id, executionId: id, executionOperationId: id, sources: command.sources.map((pin) => pin.availability === "available" ? { ...pin, url: "https://isolation.example.test/repository.git" } : pin) };
+  const activation = await createEngineGuard(root!).activation();
+  const signed = new DatabaseSync(join(root!, "command-state", "operations.sqlite"));
+  try { admitEngineAction(signed, activation, request, () => { signed.prepare("INSERT INTO operations(id,execution_id,action,digest,body) VALUES(?,?,'execute',?,?)").run(id, id, commandBodyDigest(JSON.stringify(request)), JSON.stringify(request)); }); } finally { signed.close(); }
   const prepared = await sources.prepare(commandSourcePreparationSchema.parse({ version: "command-source-preparation-v1", requestOperationId: crypto.randomUUID(), executionOperationId: id, policyDecisionId: id, commandDigest: request.commandDigest, executionBodyDigest: commandBodyDigest(JSON.stringify(request)), descriptor, descriptorDigest: await digestCommandSourceDescriptor(descriptor), credentials: [] }));
   await expect.poll(() => runtime.available(), { timeout: 600000, interval: 500 }).toBe(true);
   requests.push(request);
@@ -124,20 +142,20 @@ test("the five-minute deadline is enforced without runner polling", async () => 
 
 test("cancellation kills detached descendants and recovery does not launch again", async () => {
   const request = await start("const fs=require('node:fs');const child=require('node:child_process').spawn(process.execPath,['-e',\"setInterval(()=>{},1000)\"],{detached:true,stdio:'ignore'});child.unref();console.log('before cancellation');fs.writeFileSync('ready',String(child.pid));setInterval(()=>{},1000)");
-  const docker = createCommandDocker(process.env.RUNNER_ROOTLESS_SOCKET!);
-  await expect.poll(async () => docker.call(["container", "exec", `concord-command-${request.executionOperationId}`, "/usr/local/bin/node", "-e", "process.exit(require('node:fs').existsSync('/workspace/repo/ready')?0:1)"]).then(() => true, () => false), { timeout: 60000, interval: 250 }).toBe(true);
-  const childPid=Number((await docker.call(["container","exec",`concord-command-${request.executionOperationId}`,"/usr/local/bin/node","-e","process.stdout.write(require('node:fs').readFileSync('/workspace/repo/ready'))"])).toString());
+  const podman = createCommandPodman(process.env.RUNNER_ROOTLESS_SOCKET!);
+  await expect.poll(async () => fixtureExec(`concord-command-${request.executionOperationId}`, ["/usr/local/bin/node", "-e", "process.exit(require('node:fs').existsSync('/workspace/repo/ready')?0:1)"]).then(() => true, () => false), { timeout: 60000, interval: 250 }).toBe(true);
+  const childPid=Number((await fixtureExec(`concord-command-${request.executionOperationId}`,["/usr/local/bin/node","-e","process.stdout.write(require('node:fs').readFileSync('/workspace/repo/ready'))"])).toString());
   await runtime.close();
   try {
     const identity=controlIdentity(request), name=`concord-command-${request.executionOperationId}`;
-    expect(JSON.parse((await docker.control(name,{...identity,action:"cancel"})).toString()).accepted).toBe(true);
-    await expect.poll(async()=>JSON.parse((await docker.control(name,{...identity,action:"status"},48*1024*1024)).toString()).state,{timeout:60000,interval:250}).toBe("terminal");
-    expect((await docker.inspect(name))?.State.Running).toBe(true);
-    expect(JSON.parse((await docker.control(name,{...identity,action:"collection-quiescence"})).toString())).toEqual({verified:true});
-    await docker.call(["container","exec","--user","1001:1001",name,"/usr/local/bin/node","-e",`if(require('node:fs').existsSync('/proc/${childPid}'))process.exit(1)`]);
+    expect(JSON.parse((await podman.control(name,{...identity,action:"cancel"})).toString()).accepted).toBe(true);
+    await expect.poll(async()=>JSON.parse((await podman.control(name,{...identity,action:"status"},48*1024*1024)).toString()).state,{timeout:60000,interval:250}).toBe("terminal");
+    expect((await podman.inspect(name))?.State.Running).toBe(true);
+    expect(JSON.parse((await podman.control(name,{...identity,action:"collection-quiescence"})).toString())).toEqual({verified:true});
+    await fixtureExec(name,["/usr/local/bin/node","-e",`if(require('node:fs').existsSync('/proc/${childPid}'))process.exit(1)`],"1001:1001");
   } finally {runtime=(await createHostCommandRuntime({root:root!,sources}))!;}
   const result = await finish(request); expect(result).toMatchObject({ state: "cancelled", cleanup: "completed" }); expect(result.stdout.head).toContain("before cancellation");
-  expect(await docker.inspect(`concord-command-${request.executionOperationId}`)).toBeNull();
+  expect(await podman.inspect(`concord-command-${request.executionOperationId}`)).toBeNull();
   expect(await runtime.recover(request, "a".repeat(64))).toEqual(result);
 }, 650000);
 
@@ -161,24 +179,24 @@ test("aggregate disk quota is independent of memory and cannot be escaped across
 test("kernel access checks protect client startup stdin, supervisor memory and terminal output",async()=>{
   const barrier=`concord-protection-${crypto.randomUUID()}`;
   const request=await start(protectionWorkload(barrier));
-  const docker=createCommandDocker(process.env.RUNNER_ROOTLESS_SOCKET!);
+  const podman=createCommandPodman(process.env.RUNNER_ROOTLESS_SOCKET!);
   const name=`concord-command-${request.executionOperationId}`;
-  await expect.poll(()=>docker.call(["container","exec",name,"/usr/local/bin/node","-e","process.exit(require('node:fs').existsSync('/workspace/repo/protection-ready')?0:1)"]).then(()=>true,()=>false),{timeout:60000,interval:100}).toBe(true);
+  await expect.poll(()=>fixtureExec(name,["/usr/local/bin/node","-e","process.exit(require('node:fs').existsSync('/workspace/repo/protection-ready')?0:1)"]).then(()=>true,()=>false),{timeout:60000,interval:100}).toBe(true);
   await runtime.close();
   try {
     const identity=controlIdentity(request);
-    expect(JSON.parse((await docker.control(name,{...identity,action:"status"})).toString()).state).toBe("running");
-    await docker.call(["container","exec","--user","1001:1001",name,"/usr/local/bin/node","-e",protectionRelease(barrier)]);
-    await expect.poll(async()=>JSON.parse((await docker.control(name,{...identity,action:"status"},48*1024*1024)).toString()).state,{timeout:60000,interval:250}).toBe("terminal");
-    const hostile=await docker.call(["container","exec","--user","1000:1000","--interactive",name,"/usr/local/bin/concord-supervisor","security-probe"],{input:Buffer.from(JSON.stringify(identity))});
+    expect(JSON.parse((await podman.control(name,{...identity,action:"status"})).toString()).state).toBe("running");
+    await fixtureExec(name,["/usr/local/bin/node","-e",protectionRelease(barrier)],"1001:1001");
+    await expect.poll(async()=>JSON.parse((await podman.control(name,{...identity,action:"status"},48*1024*1024)).toString()).state,{timeout:60000,interval:250}).toBe("terminal");
+    const hostile=await fixtureExec(name,["/usr/local/bin/concord-supervisor","security-probe"],"1000:1000",Buffer.from(JSON.stringify(identity)));
     expect(hostile.toString()).toContain("security denied");
-    const denied=await docker.control(name,{...identity,token:"0".repeat(64),action:"ack-collected"});expect(denied.length).toBe(0);
-    const forged=await docker.control(name,{...identity,action:"publish-result",result:{state:"completed",exitCode:99}});expect(forged.length).toBe(0);
-    const held=docker.call(["container","exec","--user","1001:1001","--interactive",name,"/usr/local/bin/concord-supervisor","startup-canary"],{input:Buffer.from("private-startup-canary"),timeoutMs:10000});
+    const denied=await podman.control(name,{...identity,token:"0".repeat(64),action:"ack-collected"});expect(denied.length).toBe(0);
+    const forged=await podman.control(name,{...identity,action:"publish-result",result:{state:"completed",exitCode:99}});expect(forged.length).toBe(0);
+    const held=fixtureExec(name,["/usr/local/bin/concord-supervisor","startup-canary"],"1001:1001",Buffer.from("private-startup-canary"));
     try {
-      await expect.poll(()=>docker.call(["container","exec","--user","1000:1000",name,"/usr/local/bin/concord-supervisor","startup-attack"]).then((bytes)=>bytes.toString(),()=>"not observed"),{timeout:2500,interval:100}).toContain("startup stdin denied");
+      await expect.poll(()=>fixtureExec(name,["/usr/local/bin/concord-supervisor","startup-attack"]).then((bytes)=>bytes.toString(),()=>"not observed"),{timeout:2500,interval:100}).toContain("startup stdin denied");
     } finally {await held;}
-    const output=await docker.control(name,{...identity,action:"read-artifact",artifact:"stdout",offset:0});expect(output.toString()).toBe("authentic output\n");
+    const output=await podman.control(name,{...identity,action:"read-artifact",artifact:"stdout",offset:0});expect(output.toString()).toBe("authentic output\n");
   } finally {runtime=(await createHostCommandRuntime({root:root!,sources}))!;}
   expect(await finish(request)).toMatchObject({state:"completed",exitCode:0,stdout:{head:"authentic output\n"}});
 },650000);

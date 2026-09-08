@@ -55,7 +55,7 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
     expect(receipt.digest).toBe(before.commands[0].digest);
     expect(receipt.review.outcome).toBe("approved"); expect(receipt.review.reviewerUserId).not.toBe(receipt.requestedByUserId);
     expect(receipt.execution.preparation.state).toBe("prepared");
-    expect(result).toMatchObject({ state: "completed", reason: "process_exited", exitCode: 0, cleanup: "completed", sourceCleanup: "completed", runtime: { kind: "rootless-docker" } });
+    expect(result).toMatchObject({ state: "completed", reason: "process_exited", exitCode: 0, cleanup: "completed", sourceCleanup: "completed", runtime: { kind: "rootless-podman" } });
     expect(result.changedFiles).toEqual({ complete: true, files: [{ path: "concord-analysis.txt", change: "added" }] });
     for (const action of ["command.review_approved", "command.started", "command.finished"]) expect(receipt.audit.filter((event: { action: string }) => event.action === action)).toHaveLength(1);
     const card = reviewPage.locator('[aria-label="Command receipt"]');

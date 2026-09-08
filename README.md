@@ -65,7 +65,7 @@ Run `pnpm test:penpot` after building to qualify a fresh disposable Penpot deplo
 
 ## Runner host setup
 
-Isolated command execution will use a dedicated systemd-managed rootless Docker daemon on a Linux host, separate from the Docker daemon running Compose. The workspace filesystem will enforce disk quotas independently of container memory limits.
+Isolated command execution uses a dedicated rootless Podman 5.8.4/crun 1.28 service on Linux, separate from Docker Compose. Explicit bootstrap and quiesced cross-store activation are required; old Docker execution identities cannot be replayed through Podman. XFS project quotas enforce disk limits independently of container memory. Dedicated-host isolation and browser acceptance remain required before deployment qualification.
 
 Start the administrator-guided setup with:
 
@@ -75,7 +75,7 @@ bash scripts/setup-runner-host.sh
 
 The wizard walks through compatible rootless packages, a dedicated service account, systemd delegation, and an administrator-selected XFS mount with project quotas. It does not install packages, format storage, change accounts, or restart services itself. It shows the manual steps and asks before running the read-only diagnostic with sudo. See [runner host operations](docs/runner-host.md) for scope and deployment requirements.
 
-This tooling currently checks prerequisites only. Workspace-pool provisioning, actual enforcement tests, and executor integration are not implemented yet. Passing the diagnostic does not enable command execution. The existing stack still starts with `docker compose up --build` without this setup.
+The diagnostic checks prerequisites only. Pool provisioning remains an administrator task; runtime integration and enforcement tests require explicit activation and a qualified dedicated host. Passing the diagnostic alone does not enable command execution. The existing application stack still starts with `docker compose up --build` without this setup.
 
 ## State ownership
 

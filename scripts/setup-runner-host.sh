@@ -227,14 +227,11 @@ stage 'Linux and administrator prerequisites'
 say 'This is guided setup, not fully automatic provisioning. Keep an administrator terminal open elsewhere.'
 say 'No packages, accounts, services, formats, images, mounts, ownership, or filesystem settings are changed by this wizard.'
 say 'Only public account/path values are captured in memory. Nothing is saved for a later run; do not enter secrets.'
-say 'Use Docker-supported distro installation and rootless documentation:'
-say 'https://docs.docker.com/engine/install/'
-say 'https://docs.docker.com/engine/security/rootless/'
-say 'https://docs.docker.com/engine/security/rootless/tips/'
-say 'The reported Fedora/Moby host lacks rootless tools. An administrator must select compatible packages for the installed engine.'
-say 'Do not blindly mix Moby and Docker CE packages or replace the running engine.'
+say 'Use the qualified Podman 5.8.4 and crun 1.28 packages and rootless service documentation:'
+say 'https://docs.podman.io/en/latest/markdown/podman-system-service.1.html'
+say 'See docs/runner-host.md for controlled defaults, explicit bootstrap and quiesced activation.'
 say 'Retain the existing rootful Docker daemon and socket. Do NOT follow the optional stop/disable/remove-socket steps in the docs.'
-say 'Install compatible docker, dockerd-rootless-setuptool.sh, RootlessKit/network helpers, newuidmap/newgidmap, and xfs_quota.'
+say 'Install Podman 5.8.4, crun 1.28, newuidmap/newgidmap, and xfs_quota without changing application Docker.'
 say 'Also require systemd/logind, cgroup v2 with cpu/memory/pids delegation, id, getent, realpath, findmnt, sudo/runuser, and Node.js.'
 say 'The doctor expects its host tools in standard system directories, not only a personal bin directory.'
 gate 'Has the administrator reviewed the docs and installed compatible prerequisites without disrupting rootful Docker?'
@@ -258,12 +255,12 @@ IFS=: read -r account_name _ account_uid _ _ runner_home _ <<< "$passwd_entry"
 runtime="/run/user/$runner_uid"
 service_path='/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 
-stage 'Systemd user manager and rootless Docker'
+stage 'Systemd user manager and rootless Podman'
 say "Verified account: $runner_user, UID: $runner_uid, home: $runner_home"
 say 'The commands below are for the administrator to run in another Bash terminal, not commands this wizard executes.'
 say 'Delegation applies only to this account, never every user@.service. Restarting its manager interrupts all of its user services.'
-say 'Enabling linger may start its manager and previously enabled user services. The rootless installer can start Docker immediately.'
-gate 'Do you authorize this dedicated user manager restart, lingering, scoped delegation, and rootless Docker installation/start?'
+say 'Enabling linger may start its manager and previously enabled user services. Socket activation starts the API on demand.'
+gate 'Do you authorize this dedicated user manager restart, lingering, scoped delegation, and Podman socket activation?'
 printf '  sudo systemctl edit user@%s.service\n' "$runner_uid"
 say 'In the drop-in editor, add these two lines, save, and exit:'
 say '[Service]'
@@ -271,12 +268,10 @@ say 'Delegate=yes'
 printf '  sudo systemctl daemon-reload\n  sudo loginctl enable-linger %q\n  sudo systemctl restart user@%s.service\n' "$runner_user" "$runner_uid"
 say 'Verify the manager is active and delegation is enabled:'
 printf '  sudo systemctl show user@%s.service --property=ActiveState --property=Delegate --property=ControlGroup\n' "$runner_uid"
-say 'Now run the installer AS the service account with a clean environment. --force retains the existing rootful daemon.'
-rootless_tool=$(PATH="$service_path" type -P dockerd-rootless-setuptool.sh) || die 'Install the compatible rootless setup tool in a standard system directory, then rerun.'
+say 'Before activation, have the administrator install the controlled containers.conf, empty mounts.conf override and empty hooks directory from docs/runner-host.md.'
 as_user=(sudo runuser --user "$runner_user" -- env -i "PATH=$service_path" "HOME=$runner_home" "XDG_RUNTIME_DIR=$runtime" "DBUS_SESSION_BUS_ADDRESS=unix:path=$runtime/bus")
-printf '  %q' "${as_user[@]}" "$rootless_tool" install --force; printf '\n'
-printf '  %q' "${as_user[@]}" systemctl --user enable --now docker.service; printf '\n'
-say 'Do not run the installer as root or use an administrator login environment. Leave rootful Docker and the current Compose stack alone.'
+printf '  %q' "${as_user[@]}" systemctl --user enable --now podman.socket; printf '\n'
+say 'An idle podman.service is normal when podman.socket is active. Leave rootful Docker and the current Compose stack alone.'
 gate 'Have those manual commands succeeded for the selected service account?'
 
 stage 'Administrator-provisioned XFS workspace mount'
@@ -284,7 +279,7 @@ say 'Ask the storage administrator to supply an EXISTING, dedicated XFS mount ro
 say 'Project quota accounting and enforcement must both be ON. Supply the exact canonical mountpoint, not a subdirectory or symlink.'
 say 'Never select /, a shared data mount, or the rootful Docker data directory. Have the administrator verify the mount is exclusively for runner workspaces.'
 say 'This wizard never formats devices, allocates images, mounts storage, chowns paths, or alters an existing filesystem.'
-say 'A project-quota workspace pool is still required. Its provisioning and verification implementation is pending; there is no ready pool command here.'
+say 'Provision each slot with the existing XFS project/inheritance model and exactly 1073741824 bytes. The runner never assigns quotas.'
 say 'Mount-level quota enforcement alone does not prove per-workspace project assignment, limits, safe reuse, or workload enforcement.'
 printf '  Existing dedicated canonical XFS mount root: '
 IFS= read -r workspace_root || die 'Input ended.'
@@ -309,6 +304,6 @@ fi
 
 printf '\nHost prerequisites passed only. Workload enforcement is NOT verified.\n'
 printf 'Service account: %s (UID %s)\nWorkspace mount root: %s\n' "$runner_user" "$runner_uid" "$workspace_root"
-say 'Next prerequisite: implement and verify the project-quota workspace pool and workload enforcement before enabling execution.'
-say 'Executor/Compose integration is pending. No .env or Compose environment was emitted; no values were persisted by this wizard.'
+say 'Next: explicit marker-only bootstrap, root-owned command-pool-v2 inventory, quiesced cross-store activation and real enforcement acceptance.'
+say 'Use scripts/command-runtime-cutover.mjs only after the separately reviewed operator procedure. No .env or Compose environment was emitted; no values were persisted by this wizard.'
 say 'Normal docker compose up remains unchanged. Isolated command execution is unavailable.'
