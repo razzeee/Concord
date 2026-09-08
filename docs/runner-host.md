@@ -4,11 +4,13 @@ Concord's isolated-command runtime uses Podman 5.8.4 with crun 1.28, a dedicated
 
 ## Current status
 
-Command approval, signed requests, durable continuation, receipts, reviewer controls and signed source preparation are implemented. The Podman adaptation includes a bounded native Unix API client, explicit bootstrap and activation, durable execution eligibility, quota-pool leases, protected supervisor attestation/control, recovery/fencing, readiness probes and an opt-in Compose override. These changes await parent review. They have not passed dedicated-host/XFS acceptance, and configuring keys alone cannot enable execution.
+Command approval, signed requests, durable continuation, receipts, reviewer controls and signed source preparation are implemented. The Podman adaptation includes a bounded native Unix API client, explicit bootstrap and activation, durable execution eligibility, quota-pool leases, protected supervisor attestation/control, recovery/fencing, readiness probes and an opt-in Compose override. Software verification and independent review passed. Dedicated-host/XFS acceptance has not passed, and configuring keys alone cannot enable execution.
 
-The development host has no verified dedicated service or XFS pool. Disposable native API probes have verified binary exec after stdin EOF, qualified image/container inspection and the image-owned Rust control client. They are not full supervisor or quota acceptance. Do not substitute a rootful sandbox. The full repository suite and commit are reserved for the parent; issue 14 remains incomplete until real isolation, fresh-volume and browser acceptance pass.
+The development host has no verified dedicated service or XFS pool. Disposable native API probes have verified binary exec after stdin EOF, qualified image/container inspection and the image-owned Rust control client. They are not full supervisor or quota acceptance. Do not substitute a rootful sandbox. Issue 14 remains incomplete until real isolation, fresh-volume and browser acceptance pass.
 
 The intended deployment has a one-time host provisioning step followed by normal Compose startup. The current wizard is administrator-guided, not an unattended installer. It neither chooses storage nor resolves package conflicts automatically.
+
+The [automatic pilot setup design](superpowers/specs/2026-09-08-automatic-concord-setup-design.md) describes the agreed replacement: one exact-plan confirmation, resumable provisioning of a fresh dedicated deployment, and retained-data acceptance. Its written design awaits final review; the automated installer and its proposed command flags are not implemented. The current manual instructions below remain applicable until that work is qualified.
 
 ## Guided setup
 
