@@ -5,7 +5,7 @@ use crate::{
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io};
 
-fn required_steps(plan: &Value) -> io::Result<BTreeMap<String, &'static str>> {
+pub(crate) fn required_steps(plan: &Value) -> io::Result<BTreeMap<String, &'static str>> {
     let mut required = BTreeMap::<String, &str>::from([
         ("builder-metadata".into(), "build"),
         ("import:command".into(), "build"),
@@ -145,6 +145,8 @@ pub fn check(
         }
     }
     journal.effect_intent(&format!("write-budget:{key}"))?;
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::begin_measurement(plan, key)?;
     Ok(json!({"reserved":true,"key":key}))
 }
 
@@ -175,6 +177,10 @@ pub(crate) fn check_observations(
 }
 
 pub fn complete(journal: &mut Journal<'_>, key: &str) -> io::Result<Value> {
+    #[cfg(feature = "qualification-guest")]
+    if key != "application-data" {
+        crate::guest_authority::complete_measurement(key)?;
+    }
     let name = format!("write-budget:{key}");
     if !journal.state.effects.contains_key(&name) {
         return Err(refused("write_reservation_missing"));

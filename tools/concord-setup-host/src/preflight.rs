@@ -133,6 +133,8 @@ pub fn validate_live(plan: &Value, hash: &str, fresh: bool) -> io::Result<File> 
         "scripts/concord-setup/trusted-inspection.mjs",
         "scripts/concord-setup/pilot-service.mjs",
         "scripts/concord-setup/plan.mjs",
+        "scripts/concord-setup/qualification.mjs",
+        "scripts/concord-setup/qualification-files.mjs",
         "scripts/concord-setup/images.mjs",
         "scripts/concord-setup/build-task.mjs",
         "scripts/concord-setup/owned-launch.mjs",
@@ -172,6 +174,7 @@ pub fn validate_live(plan: &Value, hash: &str, fresh: bool) -> io::Result<File> 
     let recipe_bytes = recipe_bytes.ok_or_else(|| refused("qualification_file_missing"))?;
     let recipes: Value =
         serde_json::from_slice(&recipe_bytes).map_err(|_| refused("qualification_file_invalid"))?;
+    #[cfg(not(feature = "qualification-guest"))]
     if !recipes["recipes"]
         .as_array()
         .is_some_and(|rows| rows.contains(&plan["qualification"]))
@@ -179,6 +182,21 @@ pub fn validate_live(plan: &Value, hash: &str, fresh: bool) -> io::Result<File> 
         return Err(refused("qualification_not_in_snapshot"));
     }
     let q = &plan["qualification"];
+    let kernel = std::fs::read_to_string("/proc/sys/kernel/osrelease")?;
+    if plan["host"]["kernel"] != kernel.trim() {
+        return Err(refused("qualification_kernel_changed"));
+    }
+    #[cfg(not(feature = "qualification-guest"))]
+    if q["evidence"]["host"]["kernel"] != kernel.trim() {
+        return Err(refused("qualification_kernel_changed"));
+    }
+    #[cfg(feature = "qualification-guest")]
+    {
+        if recipes["recipes"].as_array().is_none_or(|r| !r.is_empty()) {
+            return Err(refused("qualification_guest_requires_empty_recipes"));
+        }
+        crate::guest_authority::validate(plan, hash)?;
+    }
     crate::space::validate(plan)?;
     let build_manifest = Value::Array(
         plan["source"]["manifest"]
@@ -192,16 +210,8 @@ pub fn validate_live(plan: &Value, hash: &str, fresh: bool) -> io::Result<File> 
     if q["sourceHash"] != transaction::plan_digest(&build_manifest)? {
         return Err(refused("qualification_source_changed"));
     }
-    if !["packages", "storage", "selinux", "oci", "boot"]
-        .iter()
-        .all(|field| {
-            q["evidence"][field].as_str().is_some_and(|value| {
-                value.len() == 64 && value.bytes().all(|c| c.is_ascii_hexdigit())
-            })
-        })
-    {
-        return Err(refused("qualification_evidence_missing"));
-    }
+    #[cfg(not(feature = "qualification-guest"))]
+    crate::qualification::validate(q)?;
     let actual = inspection::plan_filesystems(plan)?;
     let installed_packages = packages::installed()?;
     packages::verify_required(&plan["qualification"]["packages"], &installed_packages)?;

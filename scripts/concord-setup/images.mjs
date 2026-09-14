@@ -33,16 +33,17 @@ export async function archiveIdentity(path, { rootOwned = false } = {}) {
 
 function imageDigest(value) { return typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value); }
 
-export function runBuildTool(program, args, environment, descriptor) {
+export function runBuildTool(program, args, environment, descriptor, observed) {
   return new Promise((resolve, reject) => {
     const child = spawn(program, args, { env: environment, cwd: '/', stdio: ['ignore', 'pipe', 'pipe', ...(descriptor === undefined ? [] : [descriptor])] });
-    const chunks = []; let bytes = 0, overflow = false;
+    const chunks = []; let bytes = 0, errorBytes = 0, overflow = false;
+    const stdoutHash=createHash('sha256'), stderrHash=createHash('sha256');
     const timer = setTimeout(() => child.kill('SIGKILL'), 30 * 60 * 1000);
-    child.stdout.on('data', chunk => { bytes += chunk.length; if (bytes > 8 * 1024 * 1024) { overflow = true; child.kill('SIGKILL'); } else chunks.push(chunk); });
+    child.stdout.on('data', chunk => { stdoutHash.update(chunk); bytes += chunk.length; if (bytes > 8 * 1024 * 1024) { overflow = true; child.kill('SIGKILL'); } else chunks.push(chunk); });
     // Build errors can include registry credentials. Never forward raw output.
-    child.stderr.resume();
+    child.stderr.on('data',chunk=>{stderrHash.update(chunk);errorBytes+=chunk.length;if(errorBytes>8*1024*1024){overflow=true;child.kill('SIGKILL');}});
     child.once('error', () => { clearTimeout(timer); reject(Error('image_tool_failed')); });
-    child.once('close', code => { clearTimeout(timer); if (code !== 0 || overflow) reject(Error('image_tool_failed')); else resolve(Buffer.concat(chunks).toString('utf8')); });
+    child.once('close', async (code,signal) => { clearTimeout(timer); try {await observed?.({argv:[program,...args],exitCode:code,signal,stdout:{bytes,sha256:stdoutHash.digest('hex'),limitBytes:8*1024*1024,truncated:overflow},stderr:{bytes:errorBytes,sha256:stderrHash.digest('hex'),limitBytes:8*1024*1024,truncated:overflow}});if (code !== 0 || overflow) reject(Error('image_tool_failed')); else resolve(Buffer.concat(chunks).toString('utf8'));}catch(error){reject(error);} });
   });
 }
 

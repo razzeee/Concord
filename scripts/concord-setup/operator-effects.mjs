@@ -64,6 +64,8 @@ export function createLocalEffects(rawContext, rootRpc, dependencies = {}) {
   let docker = dependencies.docker;
   const getDocker = () => docker ??= createDockerSession({ endpoint: context.plan.deployment.docker.endpoint, daemonId: context.plan.deployment.docker.id, context: context.plan.deployment.docker.context, project: context.plan.deployment.project, installationId: context.installationId, snapshotRoot: context.snapshotRoot, deploymentDir: context.deploymentDir, serviceUid: context.serviceUid, serviceGid: context.serviceGid }, {
     run: dependencies.runDocker,dockerConfig:dependencies.dockerConfig,
+    registerActor:data=>rootRpc('early-actor',data),retireActor:data=>rootRpc('early-actor-retire',data),
+    beginOperation:data=>rootRpc('daemon-operation',data),completeOperation:data=>rootRpc('daemon-operation-complete',data),
     beginReplacement:()=>rootRpc('replacement-begin',{}),finishReplacement:key=>rootRpc('replacement-finish',{key}),
     reserve:async key=>{if((await rootRpc('space',{key})).reserved!==true)throw Error('docker_space_unverified');},complete:async key=>{if((await rootRpc('space-complete',{key})).completed!==true)throw Error('docker_space_unverified');}
   });
@@ -303,7 +305,7 @@ export function createLocalEffects(rawContext, rootRpc, dependencies = {}) {
       await getMaintenance()({ phase: 'restoring', fixtureId: fixture.fixtureId, owner: null, drain });
       return getMaintenance()({ phase: 'normal', fixtureId: fixture.fixtureId });
     }
-    if (ROOT_KINDS.has(kind)) return root(kind, data);
+    if (ROOT_KINDS.has(kind)||['early-actor','early-actor-retire','daemon-operation','daemon-operation-complete'].includes(kind)) return root(kind, data);
     if (kind === 'docker') return getDocker().raw(data.args, data.options);
     if (kind === 'record-services') return root('artifact', { name: 'service-control.json', content: JSON.stringify(await getDocker().serviceConfiguration(context.sourceHash)), secret: false });
     if (kind === 'upstream-images') {

@@ -50,6 +50,7 @@ test('a monitor using a stale manifest stops remaining verified actors and repla
     throw Error('unexpected_engine_action');
   };
   const session=createDockerSession({endpoint:'unix:///fixture',daemonId:'owned',project:'concord-pilot',installationId:id,snapshotRoot:'/snapshot',deploymentDir:root},{run,emergency:check,
+    retireActor:async()=>({retired:true}),beginOperation:async()=>({recorded:true}),completeOperation:async()=>({completed:true}),
     beginReplacement:async()=>{events.push('intent');await writeFile(join(root,'intent.json'),JSON.stringify(control()));return {key:'owned'};},
     finishReplacement:async key=>{assert.equal(key,'owned');events.push('publish');await writeFile(join(root,'manifest.json'),JSON.stringify(control()));},
   });

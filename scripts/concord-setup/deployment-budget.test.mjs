@@ -17,15 +17,17 @@ test('the production deployment constructor reserves and completes a real archiv
     const request=async(kind,data)=>{
       if(kind==='space'){events.push('reserve');if(deny)throw Error('deficit');return {reserved:true};}
       if(kind==='space-complete'){events.push('complete');return {completed:true};}
+      if(kind==='daemon-operation'){events.push('intent');return {recorded:true};}
+      if(kind==='daemon-operation-complete'){events.push('operation-complete');return {completed:true};}
       assert.equal(kind,'docker');
       if(data.args.includes('info'))return JSON.stringify({ID:'owned'});
       if(data.args.includes('load')){events.push('load');assert.equal(await readFile(data.args.at(-1),'utf8'),'test archive');return 'Loaded image';}
       if(data.args.includes('inspect'))return JSON.stringify([{Id:image}]);
       throw Error('unexpected_dispatch');
     };
-    const session=dockerFor(context,request,{archiveIdentity});
+    const session=dockerFor(context,request,{archiveIdentity,emergency:async()=>0});
     assert.equal((await session.loadArchives({api:{id:image,archive}})).api.id,image);
-    assert.deepEqual(events,['reserve','load','complete']);
+    assert.deepEqual(events,['reserve','intent','load','operation-complete','complete']);
     events.length=0;deny=true;
     await assert.rejects(session.loadArchives({api:{id:image,archive}}),/deficit/);
     assert.deepEqual(events,['reserve']);

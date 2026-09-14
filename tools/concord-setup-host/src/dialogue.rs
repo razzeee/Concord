@@ -202,6 +202,10 @@ fn exchange(
         let mut ended = false;
         let mut buffer = [0; 65536];
         loop {
+            #[cfg(feature = "qualification-guest")]
+            if crate::guest_authority::measurement_failed() {
+                return Err(refused("qualification_measurement_failed"));
+            }
             match output.read(&mut buffer) {
                 Ok(0) => ended = true,
                 Ok(size) => {

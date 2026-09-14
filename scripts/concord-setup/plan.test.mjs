@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import { requiredWriteSteps } from './images.mjs';
+import { evidenceFixture } from './qualification-fixture.mjs';
 import assert from 'node:assert/strict';
 import { planInstallation, digest, validatePlan, reserveStorage, chooseAccount } from './plan.mjs';
 
@@ -47,14 +48,17 @@ test('qualified observations yield an exact plan; package changes and capacity c
    const recipe = { version: 'concord-fedora-qualification-v1', release: 'test-release', architecture: 'x64', podman: '5.8.4', crun: '1.28', sourceHash: digest(source.manifest), buildBytes: 10737418240, applicationBytes: 10737418240, packages: [{ name: 'podman', nevra: 'podman-5.8.4-1.x86_64', sha256: 'd'.repeat(64), repository: 'qualified', signer: 'qualified-key' }], images: Object.fromEntries(['postgres','minio','forgejo','node','nginx','rust','mc'].map(k => [k, `${k}@sha256:${'e'.repeat(64)}`])), evidence: Object.fromEntries(['packages','storage','selinux','oci','boot'].map(k => [k, 'f'.repeat(64)])) };
   const filesystem = { filesystem: 'test-fs', available: 107374182400 };
   recipe.images.playwright = `playwright@sha256:${'e'.repeat(64)}`;
-  recipe.writeBudgets=Object.fromEntries(Object.entries(requiredWriteSteps(recipe.images)).map(([key,role])=>[key,{role,bytes:1}]));
+  recipe.writeBudgets=Object.fromEntries(Object.entries(requiredWriteSteps(recipe.images)).map(([key,role])=>[key,{role,bytes:2}]));
   for(const role of ['build','application']) {
     const keys=Object.keys(recipe.writeBudgets).filter(key=>recipe.writeBudgets[key].role===role);
-    recipe.writeBudgets[keys[0]].bytes+=recipe[`${role}Bytes`]-keys.length;
+    recipe.writeBudgets[keys[0]].bytes+=recipe[`${role}Bytes`]-keys.length*2;
   }
   recipe.selinuxPolicyDigest = 'e'.repeat(64);
+  recipe.packages[0].signer='abcd';
+  recipe.evidence = evidenceFixture(recipe);
   const facts = { operator:{uid:1000,gid:1000,groups:[1000],home:'/home/operator',name:'operator'}, os: 'fedora', release: 'test-release', architecture: 'x64', cpus: 2, systemd: true, cgroupV2: true, selinux: 'Enforcing', docker: { id: 'test-daemon', endpoint: 'unix:///var/run/docker.sock', context: 'test', root: '/var/lib/docker', compose: '2.24.4' }, accounts: { users: [], groups: [], subuids: [], subgids: [] }, packages: [], packageTransactionDigest: digest(recipe.packages), privilegedInspection: { fixture: true }, filesystems: { backing: filesystem, source: filesystem, build: filesystem, application: filesystem }, occupiedPorts: [], reserved: [] };
   facts.privilegedInspection.selinuxPolicyDigest = recipe.selinuxPolicyDigest;
+  facts.kernel = recipe.evidence.host.kernel;
   const plan = planInstallation(facts, { recipes: [recipe] }, source);
   assert.deepEqual(plan.blockers, ['package_installation_decision_required']);
   assert.equal(plan.executable, false);

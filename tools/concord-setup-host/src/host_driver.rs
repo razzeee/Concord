@@ -1416,6 +1416,8 @@ fn build_images(
     ensure_root_directory(journal, &account.home)?;
     ensure_service_directory(journal, &archive_root, account.uid, account.gid, 0o700)?;
     object.insert("archiveRoot".into(), Value::String(archive_root.clone()));
+    #[cfg(feature = "qualification-guest")]
+    object.insert("qualificationRecording".into(), json!(true));
     let input_bytes = serde_json::to_vec(&input)?;
     if input_bytes.len() > MAX_RPC_BYTES {
         return Err(invalid("build_context_too_large"));
@@ -1429,6 +1431,13 @@ fn build_images(
     };
     let source_hash = journal.state.source_hash.clone();
     let manifest = crate::dialogue::run_builder(&builder, &source_hash, input, |kind, data| {
+        #[cfg(feature = "qualification-guest")]
+        if kind == "qualification-command" {
+            crate::guest_authority::event(
+                json!({"kind":"invocation","stage":"images","observation":data}),
+            )?;
+            return Ok(json!({"recorded":true}));
+        }
         let key = text(data, "key")?;
         if plan["qualification"]["writeBudgets"][key]["role"] != "build" {
             return Err(invalid("build_budget_scope_invalid"));
@@ -1560,7 +1569,10 @@ fn publish_maintenance(
     data: &Value,
 ) -> io::Result<Value> {
     ensure_deployment(journal)?;
-    crate::maintenance::publish(journal, plan, data)
+    let result = crate::maintenance::publish(journal, plan, data)?;
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::maybe_interrupt(&data["state"])?;
+    Ok(result)
 }
 
 fn reject_secret_fields(value: &Value) -> bool {

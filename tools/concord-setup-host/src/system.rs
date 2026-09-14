@@ -78,6 +78,10 @@ fn run_as(
     environment: &BTreeMap<String, String>,
     input: &[u8],
 ) -> io::Result<Vec<u8>> {
+    #[cfg(feature = "qualification-guest")]
+    if crate::guest_authority::measurement_failed() {
+        return Err(refused("qualification_measurement_failed"));
+    }
     if uid.is_none() && ["/usr/bin/node", "/usr/bin/docker", "/usr/bin/podman"].contains(&program) {
         return Err(refused("host_root_application_execution_forbidden"));
     }
@@ -132,6 +136,8 @@ fn run_as(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    #[cfg(feature = "qualification-guest")]
+    command.stderr(Stdio::piped());
     unsafe {
         command.pre_exec(move || {
             if libc::setpgid(0, 0) != 0 || libc::fcntl(fd, libc::F_SETFD, 0) != 0 {
@@ -157,7 +163,12 @@ fn run_as(
     let mut child = command.spawn()?;
     let mut stdin = child.stdin.take().unwrap();
     let mut stdout = child.stdout.take().unwrap();
-    for descriptor in [stdin.as_raw_fd(), stdout.as_raw_fd()] {
+    let stderr = child.stderr.take();
+    let mut descriptors = vec![stdin.as_raw_fd(), stdout.as_raw_fd()];
+    if let Some(stderr) = &stderr {
+        descriptors.push(stderr.as_raw_fd());
+    }
+    for descriptor in descriptors {
         let flags = unsafe { libc::fcntl(descriptor, libc::F_GETFL) };
         if flags < 0
             || unsafe { libc::fcntl(descriptor, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
@@ -191,6 +202,11 @@ fn run_as(
         Ok(())
     });
     let overflow = Arc::new(AtomicBool::new(false));
+    let error_reader = stderr.map(|stderr| {
+        let finished = finished.clone();
+        let overflow = overflow.clone();
+        std::thread::spawn(move || read_bounded_output(stderr, finished, overflow))
+    });
     let excessive = overflow.clone();
     let reader_finished = finished.clone();
     let reader = std::thread::spawn(move || -> io::Result<Vec<u8>> {
@@ -233,7 +249,11 @@ fn run_as(
                 return Err(error);
             }
         }
-        if overflow.load(Ordering::Acquire) || Instant::now() >= deadline {
+        #[cfg(feature = "qualification-guest")]
+        let qualification_failed = crate::guest_authority::measurement_failed();
+        #[cfg(not(feature = "qualification-guest"))]
+        let qualification_failed = false;
+        if overflow.load(Ordering::Acquire) || Instant::now() >= deadline || qualification_failed {
             unsafe {
                 libc::kill(-(child.id() as i32), libc::SIGKILL);
             }
@@ -249,9 +269,54 @@ fn run_as(
     let output = reader
         .join()
         .map_err(|_| refused("host_tool_output_failed"))??;
+    let error_output = match error_reader {
+        Some(reader) => reader
+            .join()
+            .map_err(|_| refused("host_tool_error_output_failed"))??,
+        None => Vec::new(),
+    };
+    #[cfg(not(feature = "qualification-guest"))]
+    drop(error_output);
+    #[cfg(feature = "qualification-guest")]
+    if std::path::Path::new("/var/lib/concord-qualification/authority.json").exists() {
+        use sha2::Digest;
+        use std::os::unix::process::ExitStatusExt;
+        crate::guest_authority::event(
+            serde_json::json!({"kind":"invocation","stage":"native","observation":{"argv":std::iter::once(program.to_string()).chain(args.iter().cloned()).collect::<Vec<_>>(),"exitCode":status.code(),"signal":status.signal(),"stdout":{"bytes":output.len(),"sha256":format!("{:x}",sha2::Sha256::digest(&output)),"limitBytes":8388608,"truncated":overflow.load(Ordering::Acquire)},"stderr":{"bytes":error_output.len(),"sha256":format!("{:x}",sha2::Sha256::digest(&error_output)),"limitBytes":8388608,"truncated":overflow.load(Ordering::Acquire)}}}),
+        )?;
+    }
     drop(executable);
     if !status.success() || overflow.load(Ordering::Acquire) {
         return Err(refused("host_tool_failed"));
     }
     Ok(output)
+}
+
+fn read_bounded_output(
+    mut stream: impl Read,
+    finished: Arc<AtomicBool>,
+    overflow: Arc<AtomicBool>,
+) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut buffer = [0; 65536];
+    loop {
+        match stream.read(&mut buffer) {
+            Ok(0) => return Ok(bytes),
+            Ok(n) => {
+                if bytes.len() + n > 8388608 {
+                    overflow.store(true, Ordering::Release);
+                } else {
+                    bytes.extend_from_slice(&buffer[..n]);
+                }
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                if finished.load(Ordering::Acquire) {
+                    return Err(refused("host_tool_descendants_unsettled"));
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(e) => return Err(e),
+        }
+    }
 }

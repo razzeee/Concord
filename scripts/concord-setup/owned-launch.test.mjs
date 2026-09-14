@@ -33,13 +33,17 @@ for(const crash of ['intent','create-response','created','start-response','runni
     const record=async state=>{
       await writeFile(`${ledger}.tmp`,JSON.stringify(state));await rename(`${ledger}.tmp`,ledger);
       if(state.phase===crash&&!failed){failed=true;throw Error('coordinator_interrupted');}
-      if(state.phase==='running')await writeFile(release,'continue');
+      if(state.phase==='running'&&crash!=='exited')await writeFile(release,'continue');
     };
     const intent={name:'owned-process',sourceHash:'a'.repeat(64)};
     try {
       try {await launchOwnedActor(intent,undefined,engine,record);}catch(error){assert.equal(error.message,'coordinator_interrupted');}
       let previous=JSON.parse(await readFile(ledger,'utf8'));
       const recovered=await launchOwnedActor(intent,previous,engine,record);
+      if(crash==='exited'){
+        assert.equal(recovered.actor.phase,'running');
+        await writeFile(release,'continue');
+      }
       await exited;
       if(crash==='exited'&&!failed){await assert.rejects(recovered.save({phase:'exited'}),/coordinator_interrupted/);}
       previous=JSON.parse(await readFile(ledger,'utf8'));

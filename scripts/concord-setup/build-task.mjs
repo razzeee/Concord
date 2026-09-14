@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { open, statfs } from 'node:fs/promises';
 import { constants } from 'node:fs';
-import { buildLocalImages } from './images.mjs';
+import { buildLocalImages, runBuildTool } from './images.mjs';
 import { digest } from './plan.mjs';
 
 function inputFor(context) {
@@ -65,6 +65,7 @@ async function main() {
    if(input.stage!=='images'||!input.context)throw Error('build_task_input_invalid');
    const rpc=async(kind,data)=>{process.stdout.write(JSON.stringify({event:'request',kind,data})+'\n');const answer=await next();if(answer.ok!==true)throw Error('build_reservation_refused');return answer.result;};
    const result = await runBuildTask(input.context,{
+     ...(input.context.qualificationRecording===true?{run:(program,args,descriptor)=>runBuildTool(program,args,{PATH:'/usr/bin:/bin',LANG:'C',HOME:'/var/lib/concord/runner-home',XDG_RUNTIME_DIR:`/run/user/${process.getuid()}`,CONTAINERS_CONF:'/etc/concord/podman-containers.conf'},descriptor,observation=>rpc('qualification-command',observation))}:{}),
      space:async(key,path)=>{if((await rpc('space',{key,path})).reserved!==true)throw Error('build_reservation_refused');},
      completeSpace:async key=>{if((await rpc('space-complete',{key})).completed!==true)throw Error('build_reservation_refused');},
    });

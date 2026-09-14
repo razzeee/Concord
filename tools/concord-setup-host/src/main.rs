@@ -34,6 +34,12 @@ enum Request {
 
 fn main() {
     if let Err(error) = execute() {
+        #[cfg(feature = "qualification-guest")]
+        if concord_setup_host::guest_authority::measurement_failed()
+            && concord_setup_host::guest_authority::finish_abort().is_err()
+        {
+            eprintln!("qualification_failure_stop_unverified");
+        }
         eprintln!(
             "{}",
             if error.to_string() == "request_binding_invalid" {
@@ -47,12 +53,48 @@ fn main() {
 }
 
 fn execute() -> io::Result<()> {
+    #[cfg(feature = "qualification-guest")]
+    concord_setup_host::guest_authority::context()?;
     let args = std::env::args().skip(1).collect::<Vec<_>>();
+    #[cfg(feature = "qualification-guest")]
+    if args.as_slice() == ["--qualification-boot-sampler"] {
+        return concord_setup_host::boot_measurement::run();
+    }
+    #[cfg(feature = "qualification-guest")]
+    if args.as_slice() == ["--qualification-stop-writers"] {
+        concord_setup_host::guest_authority::require_retained()?;
+        println!("{}", concord_setup_host::guest_authority::stop_writers()?);
+        return Ok(());
+    }
+    #[cfg(feature = "qualification-guest")]
+    if args.first().map(String::as_str) == Some("--qualification-work") {
+        if args.len() != 2 {
+            return Err(io::Error::other("qualification_work_invalid"));
+        }
+        println!(
+            "{}",
+            concord_setup_host::guest_authority::operator_work(&args[1])?
+        );
+        return Ok(());
+    }
+    #[cfg(feature = "qualification-guest")]
+    if args.first().map(String::as_str) == Some("--qualification-probe") {
+        if args.len() != 2 {
+            return Err(io::Error::other("qualification_probe_invalid"));
+        }
+        println!("{}", concord_setup_host::guest_authority::probe(&args[1])?);
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("--unit") {
+        #[cfg(feature = "qualification-guest")]
+        concord_setup_host::guest_authority::require_retained()?;
         if args.len() != 2 || unsafe { libc::geteuid() } != 0 {
             return Err(io::Error::other("unit_invocation_invalid"));
         }
         let result = concord_setup_host::lifecycle::unit(&args[1])?;
+        if ["stop", "fail-stop"].contains(&args[1].as_str()) && result["ok"] != true {
+            return Err(io::Error::other("owned_writer_stop_unverified"));
+        }
         println!("{}", serde_json::to_string(&result)?);
         return Ok(());
     }
@@ -99,6 +141,14 @@ fn execute() -> io::Result<()> {
             io::ErrorKind::InvalidInput,
             "inspection_binding_invalid",
         ));
+    }
+    #[cfg(feature = "qualification-guest")]
+    match &request {
+        Request::Inspect { .. } => {}
+        Request::Apply { plan, .. } => {
+            concord_setup_host::guest_authority::validate(plan, &plan_hash)?
+        }
+        _ => concord_setup_host::guest_authority::validate_retained_request(&plan_hash)?,
     }
     match request {
         Request::Apply { plan, .. } => {

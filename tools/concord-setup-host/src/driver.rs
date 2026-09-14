@@ -69,6 +69,12 @@ fn callback(
     data: &Value,
 ) -> io::Result<Value> {
     match kind {
+        "early-actor" | "early-actor-retire" => {
+            crate::early_actors::record(journal, plan, data, kind == "early-actor-retire")
+        }
+        "daemon-operation" | "daemon-operation-complete" => {
+            crate::early_actors::operation(journal, plan, data, kind == "daemon-operation-complete")
+        }
         "fixture-prepare"
             if ["physical_acceptance", "onboarding", "browser_acceptance"].contains(&stage) =>
         {
@@ -291,6 +297,10 @@ fn run(
     let resuming_acceptance =
         mode == "resume" && journal.state.next >= 16 && journal.state.next < STAGES.len();
     for stage in STAGES {
+        #[cfg(feature = "qualification-guest")]
+        if crate::guest_authority::measurement_failed() {
+            return Err(refused("qualification_measurement_failed"));
+        }
         // Acceptance deliberately stops these services. Its restoration path
         // verifies readiness after the physical owner and cleanup are settled.
         if resuming_acceptance && ["preflight", "ready"].contains(&stage) {
@@ -356,6 +366,10 @@ fn run(
         let receipt = match outcome {
             Ok(value) => value,
             Err(error) => {
+                #[cfg(feature = "qualification-guest")]
+                crate::guest_authority::event(
+                    json!({"kind":"stage","id":stage,"mode":mode,"status":"failed"}),
+                )?;
                 if fresh {
                     if let Some(operation) = journal.state.operations.get_mut(stage) {
                         operation.phase = Phase::Blocked;
@@ -375,6 +389,10 @@ fn run(
                 return Err(error);
             }
         };
+        #[cfg(feature = "qualification-guest")]
+        crate::guest_authority::event(
+            json!({"kind":"stage","id":stage,"mode":mode,"status":"passed","receipt":receipt}),
+        )?;
         if ["infrastructure", "stores"].contains(&stage) {
             crate::space::complete(journal, "application-data")?;
         }
@@ -392,12 +410,16 @@ fn run(
         }
     }
     let ready = installed::verify(&journal.state.plan_hash, true)?;
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::complete_measurement("application-data")?;
     Ok(
         json!({"ok":ready["ok"],"installed":ready["installed"],"ready":ready["ready"],"physical_acceptance_passed":journal.state.operations.get("physical_acceptance").is_some_and(|op|op.phase==Phase::Verified),"installationId":journal.state.installation_id,"url":"http://127.0.0.1:14180","credentialFile":"/etc/concord/deployments/concord-pilot/credentials.json","retainedState":JOURNAL}),
     )
 }
 
 pub fn apply(plan: Value, approved: &str) -> io::Result<Value> {
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::validate(&plan, approved)?;
     check_helper(&plan)?;
     let source = host_driver::revalidate(&plan, approved, true)?;
     let operator: Operator = serde_json::from_value(plan["host"]["operator"].clone())
@@ -482,6 +504,8 @@ pub fn apply(plan: Value, approved: &str) -> io::Result<Value> {
 }
 
 pub fn resume(approved: &str, stop_generation: Option<u64>) -> io::Result<Value> {
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::validate_retained_request(approved)?;
     if unsafe { libc::geteuid() } != 0 {
         return Err(refused("host_privilege_required"));
     }
@@ -491,6 +515,8 @@ pub fn resume(approved: &str, stop_generation: Option<u64>) -> io::Result<Value>
     let directory = install.open("concord-pilot")?;
     let plan = decode_plan(&directory)?;
     check_helper(&plan)?;
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::begin_measurement(&plan, "application-data")?;
     let mut journal = Journal::resume(&directory, approved)?;
     let emergency = crate::emergency::status(&journal)?;
     if emergency["active"] == true {
@@ -517,9 +543,10 @@ pub fn resume(approved: &str, stop_generation: Option<u64>) -> io::Result<Value>
         control["recoveryStopGeneration"] = json!(generation);
         let operator: Operator = serde_json::from_value(plan["host"]["operator"].clone())
             .map_err(|_| refused("operator_plan_invalid"))?;
-        crate::operator::service_task(
+        crate::early_actors::start_service(
+            &mut journal,
+            &plan,
             &operator,
-            &journal.state.source_hash,
             crate::operator::ServiceAction::StartInfrastructure,
             control,
         )?;
@@ -550,6 +577,8 @@ pub fn resume(approved: &str, stop_generation: Option<u64>) -> io::Result<Value>
 }
 
 pub fn acceptance(approved: &str) -> io::Result<Value> {
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::validate_retained_request(approved)?;
     if unsafe { libc::geteuid() } != 0 {
         return Err(refused("host_privilege_required"));
     }
@@ -559,6 +588,8 @@ pub fn acceptance(approved: &str) -> io::Result<Value> {
     let directory = install.open("concord-pilot")?;
     let plan = decode_plan(&directory)?;
     check_helper(&plan)?;
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::begin_measurement(&plan, "application-data")?;
     let mut journal = Journal::resume(&directory, approved)?;
     crate::emergency::require_open(&journal.state.installation_id)?;
     resume_physical_owner(&mut journal, &plan, &install, &mut lock)?;
@@ -673,6 +704,8 @@ fn resume_physical_owner(
 }
 
 fn run_acceptance(journal: &mut Journal<'_>, plan: &Value) -> io::Result<Value> {
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::begin_measurement(plan, "application-data")?;
     if !journal
         .state
         .acceptance
@@ -697,6 +730,10 @@ fn run_acceptance(journal: &mut Journal<'_>, plan: &Value) -> io::Result<Value> 
             continue;
         }
         let receipt = operator_stage(journal, plan, stage, "acceptance", false)?;
+        #[cfg(feature = "qualification-guest")]
+        crate::guest_authority::event(
+            json!({"kind":"stage","id":stage,"mode":"acceptance","status":"passed","receipt":receipt}),
+        )?;
         let invocation = journal.state.acceptance.as_mut().unwrap();
         invocation.receipts.insert((*stage).into(), receipt);
         invocation.next = index + 1;
@@ -704,6 +741,8 @@ fn run_acceptance(journal: &mut Journal<'_>, plan: &Value) -> io::Result<Value> 
     }
     journal.state.acceptance.as_mut().unwrap().complete = true;
     journal.persist()?;
+    #[cfg(feature = "qualification-guest")]
+    crate::guest_authority::complete_measurement("application-data")?;
     Ok(
         json!({"ok":true,"installed":true,"physical_acceptance_passed":true,"acceptanceId":journal.state.acceptance.as_ref().unwrap().id}),
     )

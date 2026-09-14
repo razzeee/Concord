@@ -138,6 +138,9 @@ export function dockerFor(context, request, dependencies = {}) {
   if (!docker?.endpoint) throw Error('deployment_docker_missing');
   return createDockerSession({ endpoint: docker.endpoint, daemonId:docker.id, context: docker.context, project: context.plan.deployment.project, installationId: context.installationId, snapshotRoot: context.snapshotRoot, deploymentDir: context.deploymentDir }, {
     archiveIdentity:dependencies.archiveIdentity,
+    emergency:dependencies.emergency,
+    registerActor:data=>request('early-actor',data),retireActor:data=>request('early-actor-retire',data),
+    beginOperation:data=>request('daemon-operation',data),completeOperation:data=>request('daemon-operation-complete',data),
     beginReplacement:()=>request('replacement-begin',{}),finishReplacement:key=>request('replacement-finish',{key}),
     run: (args, options) => request('docker', { args, options }),
     reserve:async key=>{if((await request('space',{key})).reserved!==true)throw Error('deployment_space_unverified');},

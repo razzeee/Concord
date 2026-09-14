@@ -6,10 +6,15 @@ use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::MetadataExt;
 pub mod accounts;
 pub mod artifacts;
+#[cfg(feature = "qualification-guest")]
+pub mod boot_measurement;
 pub mod dialogue;
 pub mod driver;
+pub mod early_actors;
 pub mod emergency;
 pub mod fixtures;
+#[cfg(feature = "qualification-guest")]
+pub mod guest_authority;
 pub mod host_driver;
 pub mod host_files;
 pub mod inspection;
@@ -20,6 +25,7 @@ pub mod mounts;
 pub mod operator;
 pub mod packages;
 pub mod preflight;
+pub mod qualification;
 pub mod quota;
 pub mod replacement;
 pub mod snapshot;

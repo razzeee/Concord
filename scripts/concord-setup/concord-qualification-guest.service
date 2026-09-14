@@ -1,0 +1,14 @@
+[Unit]
+Description=Explicitly authorized Concord disposable guest qualification
+After=systemd-user-sessions.service docker.service concord-pilot.service
+Wants=docker.service
+ConditionPathExists=/sys/firmware/qemu_fw_cfg/by_name/opt/concord/launch/raw
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I -S /usr/local/libexec/concord-qualification/guest-init.py
+TimeoutStartSec=infinity
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

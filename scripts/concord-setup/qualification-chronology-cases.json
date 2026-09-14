@@ -1,0 +1,18 @@
+[
+  { "name": "stop-before-first-writer", "stopAtNs": "0", "valid": false },
+  { "name": "stop-before-apply-completes", "stopAtNs": "101", "valid": false },
+  { "name": "stop-just-before-apply-end", "stopAtNs": "1899", "valid": false },
+  { "name": "stop-at-apply-end", "stopAtNs": "1900", "valid": true },
+  { "name": "post-apply-shutdown-stop", "stopAtNs": "1950", "valid": true },
+  { "name": "stop-at-final-sample", "stopAtNs": "2000", "valid": true },
+  { "name": "stop-after-final-sample", "stopAtNs": "2001", "valid": false },
+  { "name": "negative-time", "stopAtNs": "-1", "valid": false },
+  { "name": "numeric-not-string", "stopAtNs": 1950, "valid": false },
+  { "name": "leading-zero", "stopAtNs": "01950", "valid": false },
+  { "name": "fractional-time", "stopAtNs": "1950.0", "valid": false },
+  { "name": "exponent-time", "stopAtNs": "1.95e3", "valid": false },
+  { "name": "elapsed-time-too-wide", "stopAtNs": "10000000000000000000000000", "valid": false },
+  { "name": "beyond-safe-integer-before-apply-end", "offset": "9007199254739093", "stopAtNs": "1899", "valid": false },
+  { "name": "beyond-safe-integer-at-apply-end", "offset": "9007199254739093", "stopAtNs": "1900", "valid": true },
+  { "name": "supported-25-digit-clock", "offset": "9999999999999999999900000", "stopAtNs": "1950", "valid": true }
+]

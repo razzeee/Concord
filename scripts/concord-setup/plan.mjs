@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { requiredWriteSteps } from './images.mjs';
+import { validateQualificationEvidence } from './qualification.mjs';
 
 export const canonical = value => {
   if (value === null || typeof value === 'boolean' || typeof value === 'string') return JSON.stringify(value);
@@ -58,7 +59,8 @@ export function chooseAccount({ users, groups, subuids, subgids }) {
 function qualifiedRecipe(facts, recipes, source) {
   const recipe = recipes?.recipes?.find(r => r.release === facts.release && r.architecture === facts.architecture);
   if (!recipe || recipe.version !== 'concord-fedora-qualification-v1' || recipe.podman !== '5.8.4' || recipe.crun !== '1.28' || recipe.sourceHash !== buildSourceHash(source.manifest)) return null;
-  if (!recipe.evidence || !['packages', 'storage', 'selinux', 'oci', 'boot'].every(k => /^[a-f0-9]{64}$/.test(recipe.evidence[k] ?? ''))) return null;
+  try { validateQualificationEvidence(recipe); } catch { return null; }
+  if(recipe.evidence.host.kernel!==facts.kernel)return null;
   if (!/^[a-f0-9]{64}$/.test(recipe.selinuxPolicyDigest ?? '') || facts.privilegedInspection && facts.privilegedInspection.selinuxPolicyDigest !== recipe.selinuxPolicyDigest) return null;
   if (!Number.isSafeInteger(recipe.buildBytes) || recipe.buildBytes <= 0 || !Number.isSafeInteger(recipe.applicationBytes) || recipe.applicationBytes <= 0) return null;
   if (!recipe.writeBudgets || typeof recipe.writeBudgets !== 'object' || Array.isArray(recipe.writeBudgets)) return null;
@@ -76,8 +78,14 @@ function qualifiedRecipe(facts, recipes, source) {
 }
 
 export function planInstallation(facts, recipes, source) {
-  const blockers = [...facts.blockers ?? []];
   const recipe = qualifiedRecipe(facts, recipes, source);
+  return deriveInstallation(facts, recipe, source);
+}
+
+// Shared derivation only. Public validation always selects a reviewed recipe.
+// The guest driver may explore a candidate, but cannot pass validatePlan.
+export function deriveInstallation(facts, recipe, source) {
+  const blockers = [...facts.blockers ?? []];
   if (facts.os !== 'fedora') blockers.push('host_family_unsupported');
   if (!(facts.cpus >= 2)) blockers.push('two_cpus_required');
   if (!facts.operator || ![facts.operator.uid,facts.operator.gid].every(value=>Number.isInteger(value)&&value>0) || !facts.operator.name || !facts.operator.home?.startsWith('/') || !Array.isArray(facts.operator.groups)) blockers.push('nonroot_operator_required');

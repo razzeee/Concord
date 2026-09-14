@@ -14,6 +14,10 @@ The [automatic pilot setup design](superpowers/specs/2026-09-08-automatic-concor
 
 ### Automatic setup development
 
+The [task-11 twelve-finding review](automatic-setup-qualification.md#review-findings) now has semantic evidence/provenance validation, invocation-scoped enforcement and recovery fixes. Finding 5 remains open: private execution-disk ownership is not qualified, so VM launch is explicitly blocked. The earlier host-pipeline completion claim is withdrawn. Candidate recording is neither execution evidence nor completion; production recipes remain empty.
+
+The [four-finding re-review](automatic-setup-qualification.md#four-finding-re-review) adds complete native-observation validation, expected index-pending HTTP handling, early actor/daemon-operation stop authority, and the independent guest boot sampler/start barriers. Stop acknowledgement is not inferred from a cancelled client. Boot evidence cannot be inferred from later measurements. The sampler and FD7 receiving handoff remain physically unqualified; launch remains refused.
+
 `node scripts/concord-setup.mjs plan --format text` or `--format json` performs unprivileged discovery and emits an exact prerequisite plan. It does not read checkout `.env`, generate secrets, build, install packages, activate an idle daemon or provision storage. Missing facts and qualification produce exit code 3 and a non-executable preview. The empty `scripts/concord-setup/qualified-fedora.json` deliberately contains no invented supported recipe.
 
 The explicit `inspect` command uses the isolated Python bootstrap to copy a hash-bound native helper into a sealed anonymous executable FD. It requires a clean source record, a prepared helper and a terminal. It returns a rerendered plan containing bound filesystem, RPM and SELinux-recipe observations. Incomplete previews direct the operator to explicit inspection; the default flow never elevates implicitly. Apply binds the helper to the confirmed source root and digest; retained operations require the installed locator and root-owned snapshot.

@@ -157,15 +157,29 @@ fn retained(action: &str) -> io::Result<Value> {
         serde_json::from_value(plan["host"]["operator"].clone())
             .map_err(|_| refused("operator_plan_invalid"))?;
     boot_sequence(|step| match step {
+        #[cfg(feature = "qualification-guest")]
+        BootStep::Sampling => {
+            crate::boot_measurement::before_start(
+                &plan,
+                &control["containers"]
+                    .as_array()
+                    .ok_or_else(|| refused("boot_actor_control_missing"))?
+                    .iter()
+                    .map(|c| c["id"].as_str().unwrap_or("").to_string())
+                    .collect::<Vec<_>>(),
+            )?;
+            Ok(json!({"samplerReady":true}))
+        }
         BootStep::Local => {
             if installed::prestart(&hash)?["localVerified"] != true {
                 return Err(refused("startup_prerequisites_incomplete"));
             }
             Ok(json!({"localVerified":true}))
         }
-        BootStep::Infrastructure => operator::service_task(
+        BootStep::Infrastructure => crate::early_actors::start_service(
+            &mut journal,
+            &plan,
             &original_operator,
-            &journal.state.source_hash,
             operator::ServiceAction::StartInfrastructure,
             control.clone(),
         ),
@@ -184,15 +198,17 @@ fn retained(action: &str) -> io::Result<Value> {
                 return Err(refused("startup_maintenance_active"));
             }
             crate::maintenance::publish(&mut journal, &plan, &json!({"state":state}))?;
-            let runner = operator::service_task(
+            let runner = crate::early_actors::start_service(
+                &mut journal,
+                &plan,
                 &original_operator,
-                &journal.state.source_hash,
                 operator::ServiceAction::StartRunner,
                 control.clone(),
             )?;
-            let application = operator::service_task(
+            let application = crate::early_actors::start_service(
+                &mut journal,
+                &plan,
                 &original_operator,
-                &journal.state.source_hash,
                 operator::ServiceAction::StartApplication,
                 control.clone(),
             )?;
@@ -203,12 +219,16 @@ fn retained(action: &str) -> io::Result<Value> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BootStep {
+    #[cfg(feature = "qualification-guest")]
+    Sampling,
     Local,
     Infrastructure,
     Database,
     Writers,
 }
 fn boot_sequence(mut run: impl FnMut(BootStep) -> io::Result<Value>) -> io::Result<Value> {
+    #[cfg(feature = "qualification-guest")]
+    run(BootStep::Sampling)?;
     for step in [
         BootStep::Local,
         BootStep::Infrastructure,
@@ -219,7 +239,7 @@ fn boot_sequence(mut run: impl FnMut(BootStep) -> io::Result<Value>) -> io::Resu
     run(BootStep::Writers)
 }
 
-fn stop_recorded(emergency: bool) -> io::Result<Value> {
+pub(crate) fn stop_recorded(emergency: bool) -> io::Result<Value> {
     let directory = host_files::root_directory("/var/lib/concord/install/concord-pilot")?;
     let plan = installed::read_json(&directory, "plan.json")?;
     crate::driver::check_helper(&plan)?;
@@ -244,10 +264,7 @@ fn stop_recorded(emergency: bool) -> io::Result<Value> {
             if journal.state.installation_id != installation {
                 return Err(refused("stop_installation_changed"));
             }
-            let mut control = installed::read_json(
-                &host_files::root_directory("/etc/concord/deployments/concord-pilot")?,
-                "service-control.json",
-            )?;
+            let mut control = crate::early_actors::stop_control(journal, &plan)?;
             if control["installationId"] != journal.state.installation_id
                 || control["sourceHash"] != journal.state.source_hash
                 || control["endpoint"] != plan["deployment"]["docker"]["endpoint"]
@@ -256,15 +273,37 @@ fn stop_recorded(emergency: bool) -> io::Result<Value> {
                 return Err(refused("stop_manifest_changed"));
             }
             control["actors"] = json!(stop_actors(journal, &plan));
+            if control["containers"]
+                .as_array()
+                .is_some_and(|r| r.is_empty())
+                && control["actors"].as_array().is_some_and(|r| !r.is_empty())
+            {
+                control["containers"] = control["actors"].clone();
+                control["actors"] = json!([]);
+            }
             let original_operator: operator::Operator =
                 serde_json::from_value(plan["host"]["operator"].clone())
                     .map_err(|_| refused("operator_plan_invalid"))?;
-            operator::service_task(
-                &original_operator,
-                &journal.state.source_hash,
-                operator::ServiceAction::Stop,
-                control,
-            )
+            let stopped = if control["containers"]
+                .as_array()
+                .is_some_and(|rows| rows.is_empty())
+            {
+                json!({"ok":true,"stopped":[],"missing":[],"changed":[],"failed":[]})
+            } else {
+                operator::service_task(
+                    &original_operator,
+                    &journal.state.source_hash,
+                    operator::ServiceAction::Stop,
+                    control,
+                )?
+            };
+            let acknowledgement = crate::early_actors::stop_acknowledgement(
+                stopped,
+                crate::early_actors::unsettled(journal),
+            );
+            #[cfg(feature = "qualification-guest")]
+            crate::boot_measurement::stop_receipt(journal, &plan, &acknowledgement)?;
+            Ok(acknowledgement)
         },
     )
 }
@@ -517,7 +556,9 @@ fn systemd_units(journal: &Journal<'_>, service_uid: u32) -> io::Result<BTreeMap
         native_unit_command(&hash, "start"),
         native_unit_command(&hash, "stop")
     );
-    Ok(BTreeMap::from([
+    #[cfg(feature = "qualification-guest")]
+    let start_unit=start_unit.replace("[Unit]\n","[Unit]\nRequires=concord-qualification-boot-sampler.service\nAfter=docker.service concord-qualification-boot-sampler.service\nBindsTo=concord-qualification-boot-sampler.service\n");
+    let units=BTreeMap::from([
         ("concord-pilot-monitor.service".into(), format!("[Unit]\nDescription=Concord native mount and socket identity monitor\nRequires=concord-pilot-loop.service concord-pilot-fixtures.service\nAfter=concord-pilot-loop.service concord-pilot-fixtures.service\nBindsTo=concord-pilot-loop.service concord-pilot-fixtures.service\n\n[Service]\nType=notify\nNotifyAccess=main\nExecStart={}\nExecStopPost={}\n",native_unit_command(&hash,"monitor"),native_unit_command(&hash,"fail-stop")).into_bytes()),
         ("concord-pilot-loop.service".into(), loop_unit.into_bytes()),
         (
@@ -537,7 +578,14 @@ fn systemd_units(journal: &Journal<'_>, service_uid: u32) -> io::Result<BTreeMap
             )
             .into_bytes(),
         ),
-    ]))
+    ]);
+    #[cfg(feature = "qualification-guest")]
+    let units = {
+        let mut units = units;
+        units.insert(crate::boot_measurement::UNIT.into(),format!("[Unit]\nDescription=Independent Concord qualification boot sampler\nAfter=local-fs.target\nBefore=docker.service concord-pilot.service\n\n[Service]\nType=notify\nNotifyAccess=main\nExecStart=/usr/local/libexec/concord-setup/{hash}/concord-setup-host --qualification-boot-sampler\nTimeoutStopSec=240\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\n").into_bytes());
+        units
+    };
+    Ok(units)
 }
 
 /// Publish the immutable unit templates. The unit contents are compiled here,
@@ -902,6 +950,8 @@ mod tests {
         assert_eq!(
             calls,
             [
+                #[cfg(feature = "qualification-guest")]
+                BootStep::Sampling,
                 BootStep::Local,
                 BootStep::Infrastructure,
                 BootStep::Database
@@ -916,6 +966,8 @@ mod tests {
         assert_eq!(
             calls,
             [
+                #[cfg(feature = "qualification-guest")]
+                BootStep::Sampling,
                 BootStep::Local,
                 BootStep::Infrastructure,
                 BootStep::Database,
@@ -932,6 +984,17 @@ mod tests {
         );
         assert!(escaped_mount_unit("/srv/../etc").is_err());
         assert!(escaped_mount_unit("relative/path").is_err());
+    }
+    #[cfg(feature = "qualification-guest")]
+    #[test]
+    fn boot_sampler_failure_prevents_all_application_start_steps() {
+        let mut calls = Vec::new();
+        let result = boot_sequence(|step| {
+            calls.push(step);
+            Err(refused("boot_sampler_not_ready"))
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, [BootStep::Sampling]);
     }
 
     #[test]

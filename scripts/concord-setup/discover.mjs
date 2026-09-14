@@ -1,9 +1,9 @@
-import { readFile, open, lstat, realpath } from 'node:fs/promises';
-import { constants } from 'node:fs';
+import { readFile, lstat, realpath } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import { availableParallelism, arch, homedir } from 'node:os';
+import { availableParallelism, arch, homedir, release as kernelRelease } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bytesDigest, paths } from './plan.mjs';
+import {openPath,readBounded} from './qualification-files.mjs';
 
 const environment = Object.freeze({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: process.env.HOME ?? '', LANG: 'C', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0' });
 const run = (command, args, cwd = '/') => execFileSync(command, args, { cwd, env: environment, timeout: 10000, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
@@ -17,21 +17,15 @@ export async function sourceManifest(root) {
   const manifest = [];
   for (const path of files) {
     if (path.startsWith('/') || path.split('/').some(v => !v || v === '..' || v === '.')) throw Error('source_path_invalid');
-    let parent = root;
-    for (const part of path.split('/').slice(0, -1)) {
-      parent = join(parent, part);
-      const info = await lstat(parent);
-      if (!info.isDirectory() || info.isSymbolicLink()) throw Error('source_parent_invalid');
-    }
-    const file = await open(join(root, path), constants.O_RDONLY | constants.O_NOFOLLOW);
+    const file = await openPath(join(root,path));
     try {
       const stat = await file.stat();
       if (!stat.isFile() || stat.nlink !== 1 || stat.size > 32 * 1024 * 1024) throw Error('source_file_invalid');
-      manifest.push({ path, bytes: stat.size, mode: stat.mode & 0o777, sha256: bytesDigest(await file.readFile()) });
+      manifest.push({ path, bytes: stat.size, mode: stat.mode & 0o777, sha256: bytesDigest(await readBounded(file,32*1024*1024)) });
     } finally { await file.close(); }
   }
   let helperDigest = null;
-  try { helperDigest = bytesDigest(await readFile(join(root, 'tools/concord-setup-host/target/release/concord-setup-host'))); } catch { /* Preview reports missing prepared artifact. */ }
+  try {const file=await openPath(join(root,'tools/concord-setup-host/target/release/concord-setup-host'));try{helperDigest=bytesDigest(await readBounded(file,32*1024*1024));}finally{await file.close();}} catch { /* Preview reports missing prepared artifact. */ }
   return { root, commit, dirty, manifest, helperDigest };
 }
 
@@ -45,6 +39,7 @@ export async function discoverHost(dependencies = {}) {
   const os = Object.fromEntries(release.split('\n').flatMap(line => /^([A-Z_]+)=(.*)$/.test(line) ? [[line.split('=')[0], line.slice(line.indexOf('=') + 1).replace(/^"|"$/g, '')]] : []));
   const facts = { os: os.ID ?? null, release: os.VERSION_ID ?? null, architecture: arch(), cpus: availableParallelism(), systemd: false, cgroupV2: false, selinux: null, packages: [], accounts: null, reserved: [], occupiedPorts: [], docker: null, privilegedInspection: null, blockers };
   facts.operator={uid:process.getuid?.()??null,gid:process.getgid?.()??null,groups:[...new Set([...(process.getgroups?.()??[]),process.getgid?.()].filter(value=>value!==undefined))].sort((a,b)=>a-b),home:homedir(),name:null};
+  facts.kernel=kernelRelease();
   // Presence of the system manager directory is metadata, not a D-Bus activation.
   facts.systemd = await optional('systemd_directory', async () => (await (dependencies.stat ?? lstat)('/run/systemd/system')).isDirectory(), false);
   facts.cgroupV2 = Boolean(await optional('cgroup', () => read('/sys/fs/cgroup/cgroup.controllers'), ''));

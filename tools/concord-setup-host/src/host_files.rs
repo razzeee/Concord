@@ -834,6 +834,10 @@ pub fn copy_verified_file(
     let mut output = parent.create_file(&temporary)?;
     copied = 0;
     while copied < bytes {
+        #[cfg(feature = "qualification-guest")]
+        if crate::guest_authority::measurement_failed() {
+            return Err(refused("qualification_measurement_failed"));
+        }
         let count = source.read_at(&mut buffer, copied)?;
         if count == 0 {
             return Err(refused("archive_source_short"));

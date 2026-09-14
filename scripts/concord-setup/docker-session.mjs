@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { archiveIdentity as verifyArchive } from './images.mjs';
 import { containerConfiguration } from './pilot-service.mjs';
 import {assertEmergencyOpen,guardedStart} from './emergency-gate.mjs';
+import {request as httpRequest} from 'node:http';
+import {digest as canonicalDigest} from './plan.mjs';
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const digest = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
@@ -80,7 +82,13 @@ export function createDockerSession(rawInput, dependencies = {}) {
       const observed = JSON.parse(await run(['--host', input.endpoint, 'info', '--format', '{{json .}}']));
       if (observed.ID !== input.daemonId || observed.SecurityOptions?.some(value => String(value).includes('rootless'))) throw Error('docker_daemon_identity_changed');
     }
-    return String(await run(args, options) ?? '');
+    const command=args[2], verb=args[3];
+    const mutation=['create','run','load'].includes(command)||command==='image'&&verb==='pull'||command==='container'&&['start','stop','rm','exec'].includes(verb)||command==='compose'&&args.includes('create');
+    let operation;
+    if(mutation){if(!dependencies.beginOperation||!dependencies.completeOperation)throw Error('daemon_operation_journal_required');operation=randomUUID();if((await dependencies.beginOperation({id:operation,kind:command==='compose'?'compose-create':command==='image'?'pull':command==='container'?verb:command,requestHash:canonicalDigest(args)}))?.recorded!==true)throw Error('daemon_operation_unrecorded');await emergency();}
+    const result=String(await run(args, options) ?? '');
+    if(operation&&(await dependencies.completeOperation({id:operation}))?.completed!==true)throw Error('daemon_operation_unsettled');
+    return result;
   };
   const json = async (args, options) => JSON.parse(await call(args, options));
   let overrideFiles = [];
@@ -114,6 +122,40 @@ export function createDockerSession(rawInput, dependencies = {}) {
     if (!mount || !absolute(mount.source) || !absolute(mount.destination) || typeof mount.readOnly !== 'boolean') throw Error('docker_mount_invalid');
     return mount;
   };
+  const register = async id => {
+    if(!dependencies.registerActor||(await dependencies.registerActor({id}))?.recorded!==true)throw Error('early_actor_journal_required');
+  };
+  const createApi=dependencies.createContainer??((name,body)=>new Promise((resolve,reject)=>{
+    const req=httpRequest({socketPath:input.endpoint.slice(7),path:`/containers/create?name=${encodeURIComponent(name)}`,method:'POST',headers:{'content-type':'application/json'}},response=>{
+      const chunks=[];let size=0;response.on('data',chunk=>{size+=chunk.length;if(size>1048576)req.destroy(Error('docker_create_response_unbounded'));else chunks.push(chunk);});
+      response.on('end',()=>{try{if(response.statusCode!==201)throw Error('docker_create_failed');resolve(JSON.parse(Buffer.concat(chunks)));}catch(error){reject(error);}});
+    });req.setTimeout(120000,()=>req.destroy(Error('docker_create_timeout')));req.on('error',reject);req.end(JSON.stringify(body));
+  }));
+  const stoppedService = async(service,args,options,entrypoint)=>{
+    await session.assertProjectOwnership();
+    const name=options.name??oneShotName(service);
+    if(options.inputDigest){const previous=await recoverOneShot(name,options.inputDigest);if(previous)return {previous};}
+    await compose(['create','--no-recreate','--no-build','--pull','never','--no-deps',service],{},['bootstrap']);
+    const templates=(await session.inspect(await session.listOwned())).filter(row=>row.Config.Labels['com.docker.compose.service']===service&&row.Config.Labels['com.docker.compose.oneoff']!=='True');
+    if(templates.length!==1)throw Error('docker_oneshot_template_missing');
+    const row=templates[0];
+    if(row.State.Status!=='created'||row.State.Running||row.State.Pid!==0)throw Error('docker_oneshot_template_started');
+    const user=options.user??(service==='pilot-tool'?'1000:1000':`${input.serviceUid}:${input.serviceGid}`);
+    if(!/^[1-9][0-9]*:[1-9][0-9]*$/.test(user)||!['host','none',`${input.project}_default`].includes(row.HostConfig.NetworkMode))throw Error('docker_oneshot_template_invalid');
+    const body={...structuredClone(row.Config),Image:row.Image,User:user,OpenStdin:true,StdinOnce:true,AttachStdin:true,AttachStdout:true,AttachStderr:true,Tty:false,Healthcheck:{Test:['NONE']},Labels:{...row.Config.Labels,'com.docker.compose.oneoff':'True',...(options.inputDigest?{'concord.task.input':options.inputDigest}:{})},HostConfig:{...structuredClone(row.HostConfig),AutoRemove:false,RestartPolicy:{Name:'no',MaximumRetryCount:0}}};
+    if(args.length)body.Cmd=args;if(entrypoint)body.Entrypoint=[entrypoint];
+    if(!dependencies.beginOperation||!dependencies.completeOperation)throw Error('daemon_operation_journal_required');
+    const operation=randomUUID();if((await dependencies.beginOperation({id:operation,kind:'create',requestHash:canonicalDigest({name,body})}))?.recorded!==true)throw Error('daemon_operation_unrecorded');await emergency();
+    const created=await createApi(name,body);if((await dependencies.completeOperation({id:operation}))?.completed!==true)throw Error('daemon_operation_unsettled');
+    if(!containerId(created.Id))throw Error('docker_oneshot_create_invalid');
+    const [actor]=await session.inspect([created.Id]);
+    if(actor.Name!==`/${name}`||actor.State.Status!=='created'||actor.State.Running||actor.State.Pid!==0||actor.Image!==body.Image||actor.Config.User!==user)throw Error('docker_oneshot_create_changed');
+    // The stopped template is only a way to obtain Compose's exact resolved
+    // configuration. It never starts or enters the actor inventory.
+    if(['pilot-tool','runtime-tool'].includes(service))await call(['--host',input.endpoint,'container','rm',row.Id]);
+    await register(actor.Id);
+    return {id:actor.Id};
+  };
   const session = {
     input,
     async resumeTransport() { overrideFiles = [`${input.deploymentDir}/acceptance-transport.yaml`]; },
@@ -126,6 +168,7 @@ export function createDockerSession(rawInput, dependencies = {}) {
         if(selected.length!==1||selected[0].State.Running||selected[0].State.Pid!==0)throw Error('docker_transport_not_drained');
       }
       const intent=await dependencies.beginReplacement();
+      for(const row of rows.filter(row=>['worker','command-transport'].includes(row.Config.Labels['com.docker.compose.service']))){if(!dependencies.retireActor||(await dependencies.retireActor({id:row.Id}))?.retired!==true)throw Error('early_actor_retirement_required');}
       await emergency(generation);
       await compose(['create','--force-recreate','--no-build','--pull','never','--no-deps','worker','command-transport'],{},['acceptance']);
       const after=await this.inspect(await this.listOwned());
@@ -194,12 +237,14 @@ export function createDockerSession(rawInput, dependencies = {}) {
       throw Error('docker_infrastructure_not_ready');
     },
     async startServices(services, profiles = []) {
+      await emergency();
       if (!Array.isArray(services) || !services.length || services.some(service => !/^[a-z][a-z0-9-]*$/.test(service))) throw Error('docker_service_invalid');
       await this.assertProjectOwnership();
       const before=await this.inspect(await this.listOwned());
       const selected=before.filter(row=>services.includes(row.Config.Labels['com.docker.compose.service'])&&row.Config.Labels['com.docker.compose.oneoff']!=='True');
       if(selected.length!==services.length)throw Error('docker_start_identity_missing');
       const ids=selected.map(row=>row.Id);
+      for(const id of ids)await register(id);
       await guardedStart(emergency,()=>call(['--host',input.endpoint,'container','start',...ids]),async()=>{await call(['--host',input.endpoint,'container','stop','--time','30',...ids]);});
       return this.inspect(await this.listOwned());
     },
@@ -235,8 +280,11 @@ export function createDockerSession(rawInput, dependencies = {}) {
       }
       const user = options.user ?? (service === 'runner' ? `${input.serviceUid ?? 1000}:${input.serviceGid ?? 1000}` : '1000:1000');
       if (!/^[1-9][0-9]*:[1-9][0-9]*$/.test(user)) throw Error('docker_oneshot_user_invalid');
-      const output = await compose(['run', '--name', name, ...(options.inputDigest ? ['--label', `concord.task.input=${options.inputDigest}`] : []), '--no-build', '--pull', 'never', '--no-deps', '--user', user, service, ...args], { ...options, input: inputData }, service === 'pilot-tool' ? ['bootstrap'] : []);
-      const receipt = await inspectOneShot(name);
+      const created=await stoppedService(service,args,{...options,name,user});if(created.previous)return created.previous;
+      const generation=await emergency();
+      const output = await call(['--host',input.endpoint,'container','start','--attach','--interactive',created.id],{...options,input:inputData});
+      await emergency(generation);
+      const receipt = await inspectOneShot(created.id);
       if (receipt.exitCode !== 0) throw Error('docker_oneshot_failed');
       return { output, receipt };
     },
@@ -253,8 +301,12 @@ export function createDockerSession(rawInput, dependencies = {}) {
       }
       const user = options.user ?? `${input.serviceUid ?? 1000}:${input.serviceGid ?? 1000}`;
       if (!/^[1-9][0-9]*:[1-9][0-9]*$/.test(user)) throw Error('docker_interactive_user_invalid');
-      const events = await collectInteractive(dependencies, config, [...composeArguments(input, service === 'runtime-tool' ? ['bootstrap'] : []), 'run', '--name', name, ...(options.inputDigest ? ['--label', `concord.task.input=${options.inputDigest}`] : []), '--no-build', '--pull', 'never', '--no-deps', '--user', user, '--entrypoint', 'node', service, ...args], inputData, onLine, options.timeout);
-      const receipt = await inspectOneShot(name);
+      const created=await stoppedService(service,args,{...options,name,user},'node');if(created.previous)return {receipt:created.previous.receipt,events:created.previous.output.trim().split('\n').filter(Boolean).map(JSON.parse).filter(e=>e.event==='result')};
+      const generation=await emergency();
+      const operation=randomUUID();if((await dependencies.beginOperation({id:operation,kind:'start',requestHash:canonicalDigest({id:created.id,inputDigest:options.inputDigest??null})}))?.recorded!==true)throw Error('daemon_operation_unrecorded');
+      const events = await collectInteractive(dependencies, config, ['--host',input.endpoint,'container','start','--attach','--interactive',created.id], inputData, onLine, options.timeout);if((await dependencies.completeOperation({id:operation}))?.completed!==true)throw Error('daemon_operation_unsettled');
+      await emergency(generation);
+      const receipt = await inspectOneShot(created.id);
       if (receipt.exitCode !== 0) throw Error('docker_interactive_failed');
       return { events, receipt };
     },
@@ -270,11 +322,14 @@ export function createDockerSession(rawInput, dependencies = {}) {
     },
     async runToolReceipt(image, args, inputData, mounts = []) {
       await emergency();
+      await this.assertProjectOwnership();
       if (!imageReference(image) || !Array.isArray(args) || args.some(arg => typeof arg !== 'string' || /[\x00-\x1f\x7f]/.test(arg)) || !Array.isArray(mounts)) throw Error('docker_tool_invalid');
       const name = oneShotName('tool');
       const mountArgs = mounts.map(normalizeMount).flatMap(mount => ['--mount', `type=bind,src=${mount.source},dst=${mount.destination}${mount.readOnly ? ',readonly' : ''}`]);
-      const output = await call(['--host', input.endpoint, 'run', '--name', name, '--restart', 'no', '--log-driver', 'none', '--interactive', '--pull', 'never', '--network', `${input.project}_default`, '--user', `${process.getuid()}:${process.getgid()}`, '--security-opt', 'no-new-privileges', '--cap-drop', 'ALL', '--label', `concord.installation=${input.installationId}`, '--label', `com.docker.compose.project=${input.project}`, ...mountArgs, image, ...args], { input: inputData, timeout: 120_000 });
-      const receipt = await inspectOneShot(name);
+      const id=(await call(['--host', input.endpoint, 'create', '--name', name, '--restart', 'no', '--log-driver', 'none', '--interactive', '--pull', 'never', '--network', `${input.project}_default`, '--user', `${process.getuid()}:${process.getgid()}`, '--security-opt', 'no-new-privileges', '--cap-drop', 'ALL', '--label', `concord.installation=${input.installationId}`, '--label', `com.docker.compose.project=${input.project}`, '--label','com.docker.compose.service=tool',...mountArgs, image, ...args])).trim();
+      if(!containerId(id))throw Error('docker_tool_create_invalid');await register(id);const generation=await emergency();
+      const output=await call(['--host',input.endpoint,'container','start','--attach','--interactive',id],{input:inputData,timeout:120000});await emergency(generation);
+      const receipt = await inspectOneShot(id);
       if (receipt.exitCode !== 0) throw Error('docker_tool_failed');
       return { output, receipt };
     },
@@ -285,6 +340,7 @@ export function createDockerSession(rawInput, dependencies = {}) {
       if (present.length !== 1 || present[0] !== id) throw Error('docker_oneshot_identity_changed');
       const row = (await this.inspect([id]))[0];
       if (row.State.Running || row.State.Pid !== 0) throw Error('docker_oneshot_still_running');
+      if(!dependencies.retireActor||(await dependencies.retireActor({id}))?.retired!==true)throw Error('early_actor_retirement_required');
       await call(['--host', input.endpoint, 'container', 'rm', id]);
     },
     async loadArchive(path, expected) {
