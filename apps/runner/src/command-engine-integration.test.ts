@@ -28,6 +28,7 @@ test.runIf(Boolean(process.env.TEST_DATABASE_URL))('finalized ledger with Postgr
     await admin.pool.query(`CREATE DATABASE "${name}"`);created=true;
     await migrateDatabase(url.toString());database=createDatabase(url.toString());
     const db=database.db;
+    expect((await assessPostgresCutover(db, true)).records).toMatchObject({ requests: [], decisions: [], queueInstalled: false });
     async function execution(suffix:string) {
       const [user]=await db.insert(users).values({email:`${suffix}@guard.test`,name:suffix,passwordHash:'unused'}).returning();
       const [workspace]=await db.insert(workspaces).values({name:suffix,slug:suffix}).returning();
@@ -43,6 +44,7 @@ test.runIf(Boolean(process.env.TEST_DATABASE_URL))('finalized ledger with Postgr
       return {body,job};
     }
     const old=await execution('old'),fresh=await execution('fresh');
+    expect((await assessPostgresCutover(db, true)).records).toHaveProperty('requests', expect.arrayContaining([{ id: old.body.command.commandRequestId }, { id: fresh.body.command.commandRequestId }]));
     const prepare=(await recordCommandSourceDelivery(db,old.job,[]))!;
     await mkdir(join(root,'command-state'));
     const token='t'.repeat(32),key=Buffer.alloc(32,7).toString('base64');

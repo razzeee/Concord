@@ -59,3 +59,30 @@ test('writer reader checks actual unit/container identity, stopped state, restar
   populated=1;await assert.rejects(inspectStoppedWriter(unit,dependencies));populated=0;
   properties.ExecStart='different deployment';await assert.rejects(inspectStoppedWriter(unit,dependencies));
 });
+
+test('fresh evidence requires actual never-started writers, installed empty queue and matching installation receipt', async () => {
+  const writers = ['api', 'worker', 'runner', 'web', 'command-transport'].map((service, index) => ({ kind: 'docker', id: String(index + 1).repeat(64), imageId: `sha256:${'a'.repeat(64)}`, context: 'app', project: 'concord-pilot', service, role: ['web', 'command-transport'].includes(service) ? 'proxy' : service, stoppedGeneration: '0001-01-01T00:00:00Z' }));
+  const installation = { version: 'concord-fresh-installation-v1', id, planHash: 'a'.repeat(64), sourceHash: 'b'.repeat(64), database: { database: 'test', databaseOid: '1', systemIdentifier: '2' }, bootId: id, writers: writers.map(w => w.id), volumes: ['postgres-data', 'minio-data', 'forgejo-data'].map(name => ({ name, receipt: 'c'.repeat(64) })), stores: { signed: 'd'.repeat(64), source: 'e'.repeat(64), queue: 'f'.repeat(64) } };
+  const fresh = { version: 'command-fresh-quiescence-v1', deployment: { id: 'concord-pilot', root: '/runner', legacyRuntime: null, database: 'test', databaseOid: '1', systemIdentifier: '2', bootId: id }, writers, transports: { epoch: id, settledAt: '2026-09-08T00:00:00Z', pending: [], ownerIds: writers.map(w => w.id) }, installation };
+  const empty = { ...pg, records: { ...pg.records, requests: [], decisions: [], executions: [], outbox: [], nonExecutableCommands: [] } };
+  let started = false;
+  const deps = { bootId: async () => id, projectWriters: async () => writers.map(w => w.id).sort(), inspectWriter: async w => ({ id: w.id, stopped: true, generation: w.stoppedGeneration, neverStarted: !started }), installation: async () => installation };
+  assert.equal((await verifyCutoverQuiescence('/runner', undefined, empty, fresh, deps)).fresh, true);
+  started = true;
+  await assert.rejects(verifyCutoverQuiescence('/runner', undefined, empty, fresh, deps));
+  started = false;
+  await assert.rejects(verifyCutoverQuiescence('/runner', undefined, pg, fresh, deps));
+  await assert.rejects(verifyCutoverQuiescence('/runner', undefined, { ...empty, records: { ...empty.records, queueInstalled: false } }, fresh, deps));
+  await assert.rejects(verifyCutoverQuiescence('/runner', undefined, empty, { ...fresh, legacyEngine: {} }, deps));
+  await assert.rejects(verifyCutoverQuiescence('/runner', undefined, empty, fresh, { ...deps, installation: async () => ({ ...installation, planHash: '9'.repeat(64) }) }));
+});
+
+test('fresh classification cannot discard nonce, request, decision or source history', () => {
+  const empty = { records: { requests: [], decisions: [], executions: [], outbox: [], targets: [], deliveries: [], queue: [], nonExecutableCommands: [], queueInstalled: true } };
+  const freshSigned = { records: { nonces: [], operations: [], preparation_actions: [], preparation_fences: [] } };
+  const freshEvidence = { verified: true, fresh: true, queuedAdmissions: [], queueDigest: cutoverDigest([]) };
+  assert.deepEqual(classifyCutover(empty, freshSigned, null, sources, freshEvidence).blockers, []);
+  for (const key of ['requests', 'decisions']) assert.ok(classifyCutover({ records: { ...empty.records, [key]: [{ id }] } }, freshSigned, null, sources, freshEvidence).blockers.includes('command_fresh_history_present'));
+  assert.ok(classifyCutover(empty, { records: { ...freshSigned.records, nonces: [{ nonce: 'retained' }] } }, null, sources, freshEvidence).blockers.includes('command_fresh_history_present'));
+  assert.ok(classifyCutover(empty, freshSigned, null, { records: { ...sources.records, reservations: [{ slot: 1 }] } }, freshEvidence).blockers.includes('command_fresh_history_present'));
+});

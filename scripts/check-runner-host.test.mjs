@@ -50,8 +50,9 @@ test('setup help is noninteractive and does not claim execution is ready', () =>
     encoding: 'utf8', timeout: 5_000,
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /not automatic provisioning/);
-  assert.match(result.stdout, /execution is unavailable/);
+  assert.match(result.stdout, /Planning is read-only/);
+  assert.match(result.stdout, /exact interactive confirmation/);
+  assert.match(result.stdout, /Installed, ready and physical acceptance are separate/);
   assert.doesNotMatch(result.stdout, /Stage 1/);
 });
 
@@ -60,7 +61,7 @@ test('setup rejects unknown options and noninteractive input before any stage', 
     const result = spawnSync('bash', [new URL('./setup-runner-host.sh', import.meta.url).pathname, ...args], {
       input: 'yes\nyes\nyes\n', encoding: 'utf8', timeout: 5_000,
     });
-    assert.equal(result.status, args.length === 0 ? 1 : 2, result.stderr);
+    assert.equal(result.status, args.length === 0 ? 3 : 2, result.stderr);
     assert.doesNotMatch(result.stdout, /Stage 1/);
   }
 });

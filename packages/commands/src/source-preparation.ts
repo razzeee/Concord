@@ -1,4 +1,5 @@
 import { and, asc, eq, sql } from "drizzle-orm";
+import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
 import { applicationIndexRuns, contextIndexRuns, repositoryConnections, repositoryRevisions, commandSourceTargets, commandSourceDeliveries, commandExecutions, analysisSessions, analysisSessionEvents, auditEvents, jobOutbox, type createDatabase } from "@concord/database";
 import { commandSourceDescriptorSchema, digestCommandSourceDescriptor, commandSourcePreparationSchema, commandPreparationVerificationSchema, commandSourceFailureSchema, commandSourcePreparationResultSchema, type CommandExecutionRequest, type CommandJob, type CommandSourcePreparation, type CommandPreparationVerification, type CommandPreparationFailureReason, type CommandSourcePreparationResult } from "@concord/contracts";
 import { commandBodyDigest } from "./protocol.js";
@@ -82,6 +83,7 @@ export async function selectCommandSourceCredentials(db: Database, job: CommandJ
 
 export async function recordCommandSourceDelivery(db: Database, job: CommandJob, credentials: CommandSourcePreparation["credentials"], selected: SelectedCommandCredential[] = []) {
   return db.transaction(async (tx) => {
+    await assertPilotAdmission(tx, job.operationId);
     const row = await loadTarget(tx, job, true);
     if (!row || row.target.state === "failed" || row.session.cancellationRequestedAt || row.execution.state !== "running") return null;
     const { target, execution } = row;
@@ -163,6 +165,7 @@ export async function queueCommandSourceRetry(db: Database, job: CommandJob) {
 
 export async function sweepCommandSourceReconciliation(db: Database) {
   return db.transaction(async (tx) => {
+    await assertPilotRecovery(tx);
     const due = await tx.select({ target: commandSourceTargets, execution: commandExecutions }).from(commandSourceTargets)
       .innerJoin(commandExecutions, eq(commandExecutions.operationId, commandSourceTargets.executionOperationId))
       .where(sql`${commandSourceTargets.reconciliation} = 'pending' and ${commandSourceTargets.reconcileAt} <= clock_timestamp() and (${commandSourceTargets.reconcileLeaseUntil} is null or ${commandSourceTargets.reconcileLeaseUntil} <= clock_timestamp())`)
@@ -177,6 +180,7 @@ export async function sweepCommandSourceReconciliation(db: Database) {
 
 export async function recordCommandSourceReconciliation(db: Database, job: CommandJob, outcome?: { runtimeState: "unknown" | "existing" | "not_started"; sourceCleanup: "pending" | "completed" | "failed" }) {
   await db.transaction(async (tx) => {
+    await assertPilotRecovery(tx);
     const row = await loadTarget(tx, job, true);
     if (!row || row.target.reconciliation === "completed") return;
     const attempts = row.target.reconciliationAttempts + 1;

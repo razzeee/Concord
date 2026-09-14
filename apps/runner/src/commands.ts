@@ -1,5 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
-import { mkdir, type FileHandle } from "node:fs/promises";
+import { openCommandStore } from "./command-store.js";
+import { type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { commandCancellationRequestSchema, commandExecutionRequestSchema, commandExecutionResponseSchema, commandNotStartedSchema, commandResultSchema, commandVerificationOutcomeSchema, digestCommandRequest, type CommandCancellationRequest, type CommandExecutionRequest, type CommandResult } from "@concord/contracts";
@@ -40,10 +40,7 @@ async function reconciliationWindow<T>(work: Promise<T>, pending: T): Promise<T>
 }
 
 export async function registerCommandRoutes(app: FastifyInstance, root: string, options?: CommandRunnerOptions) {
-  await mkdir(join(root, "command-state"), { recursive: true, mode: 0o700 });
-  const state = new DatabaseSync(join(root, "command-state", "operations.sqlite"));
-  state.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, action TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, verification_digest TEXT, result TEXT)");
-  state.exec("CREATE TABLE IF NOT EXISTS preparation_actions (id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, action TEXT NOT NULL, digest TEXT NOT NULL, binding TEXT NOT NULL, result TEXT); CREATE TABLE IF NOT EXISTS preparation_fences (execution_id TEXT PRIMARY KEY, body TEXT NOT NULL)");
+  const state = await openCommandStore(root);
   const ownedSources = options?.sources ? undefined : await createCommandSources(join(root, "command-sources"), { trustedHttpOrigins: options?.trustedHttpOrigins });
   const sources = options?.sources ?? ownedSources!;
   app.addHook("onClose", async () => ownedSources?.close());

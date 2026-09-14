@@ -12,13 +12,13 @@ import { readCommandPoolInventory } from '../apps/runner/dist/command-pool.js';
 import { bootstrapCommandPool, finalizeCommandPool, activateCommandEngine, verifyCommandPoolMarker } from '../apps/runner/dist/command-bootstrap.js';
 import { engineActivationSchema } from '../apps/runner/dist/command-engine-state.js';
 
-async function administratorFile(path) {
+export async function administratorFile(path) {
   for (let current = path; current; current = current.substring(0, current.lastIndexOf('/'))) {
     const stat = await lstat(current);
     if (stat.uid !== 0 || stat.mode & 0o022 || stat.isSymbolicLink()) throw new Error('command_cutover_evidence_untrusted');
   }
   const stat = await lstat(path);
-  if (!stat.isFile() || stat.size > 1048576 || await realpath(path) !== path) throw new Error('command_cutover_evidence_untrusted');
+  if (!stat.isFile() || stat.nlink !== 1 || stat.size > 1048576 || await realpath(path) !== path) throw new Error('command_cutover_evidence_untrusted');
   return JSON.parse(await readFile(path, 'utf8'));
 }
 
@@ -42,8 +42,8 @@ export async function inspectStoppedWriter(writer,dependencies={}) {
     if(!/^[0-9a-f]{64}$/.test(writer.id)||!/^[a-zA-Z0-9_.-]+$/.test(writer.context))throw Error('writer_identity_invalid');
     const rows=JSON.parse(run('/usr/bin/docker',['--context',writer.context,'container','inspect',writer.id]));
     const row=rows[0];
-    if(rows.length!==1||row.Id!==writer.id||row.Image!==writer.imageId||row.Config.Labels?.['com.docker.compose.project']!==writer.project||row.Config.Labels?.['com.docker.compose.service']!==writer.service||!(writer.role===writer.service||writer.role==='proxy'&&['web','command-proxy'].includes(writer.service))||row.State.Running||row.State.Paused||row.State.Restarting||row.State.Pid!==0||row.HostConfig.RestartPolicy.Name!=='no')throw Error('writer_not_quiesced');
-    return {id:writer.id,generation:row.State.FinishedAt,stopped:true};
+    if(rows.length!==1||row.Id!==writer.id||row.Image!==writer.imageId||row.Config.Labels?.['com.docker.compose.project']!==writer.project||row.Config.Labels?.['com.docker.compose.service']!==writer.service||!(writer.role===writer.service||writer.role==='proxy'&&['web','command-proxy','command-transport'].includes(writer.service))||row.State.Running||row.State.Paused||row.State.Restarting||row.State.Pid!==0||row.HostConfig.RestartPolicy.Name!=='no')throw Error('writer_not_quiesced');
+    return {id:writer.id,generation:row.State.FinishedAt,stopped:true,neverStarted:row.State.Status==='created'&&row.State.StartedAt==='0001-01-01T00:00:00Z'&&row.State.FinishedAt==='0001-01-01T00:00:00Z'&&row.RestartCount===0};
   }
   if(writer.kind!=='systemd'||! /^[a-zA-Z0-9@_.:-]+\.service$/.test(writer.id))throw Error('writer_identity_invalid');
   const show=property=>run('/usr/bin/systemctl',['show',writer.id,`--property=${property}`,'--value']);
@@ -60,13 +60,14 @@ export async function inspectStoppedWriter(writer,dependencies={}) {
 function projectWriterIds(context,project) {
   if(!/^[a-zA-Z0-9_.-]+$/.test(context)||!/^[a-zA-Z0-9_.-]+$/.test(project))throw Error('writer_identity_invalid');
   const lines=readOnlyCommand('/usr/bin/docker',['--context',context,'container','ls','--all','--no-trunc','--filter',`label=com.docker.compose.project=${project}`,'--format','{{.ID}} {{.Label "com.docker.compose.service"}}']);
-  return lines.split('\n').filter(Boolean).map(line=>line.split(' ')).filter(([,service])=>['api','worker','runner','command-proxy','web'].includes(service)).map(([id])=>id).sort();
+  return lines.split('\n').filter(Boolean).map(line=>line.split(' ')).filter(([,service])=>['api','worker','runner','command-proxy','command-transport','web'].includes(service)).map(([id])=>id).sort();
 }
 
 export async function verifyCutoverQuiescence(root,legacyRuntime,pg,evidence,dependencies={}) {
+  const fresh=evidence.version==='command-fresh-quiescence-v1';
   const bootId=(await (dependencies.bootId??(()=>readFile('/proc/sys/kernel/random/boot_id','utf8')))()).trim();
   const deployment=evidence.deployment;
-  if(evidence.version!=='command-cutover-quiescence-v2'||!deployment||deployment.root!==root||deployment.legacyRuntime!==(legacyRuntime??null)||deployment.database!==pg.metadata.database||!/^[0-9]+$/.test(deployment.databaseOid??'')||deployment.databaseOid!==pg.metadata.database_oid||!/^[0-9]+$/.test(deployment.systemIdentifier??'')||deployment.systemIdentifier!==pg.metadata.system_identifier||deployment.bootId!==bootId||!deployment.id||!Array.isArray(evidence.writers)||evidence.writers.length<3||evidence.writers.length>128)throw Error('command_cutover_deployment_unverified');
+  if(!fresh&&evidence.version!=='command-cutover-quiescence-v2'||!deployment||deployment.root!==root||deployment.legacyRuntime!==(legacyRuntime??null)||deployment.database!==pg.metadata.database||!/^[0-9]+$/.test(deployment.databaseOid??'')||deployment.databaseOid!==pg.metadata.database_oid||!/^[0-9]+$/.test(deployment.systemIdentifier??'')||deployment.systemIdentifier!==pg.metadata.system_identifier||deployment.bootId!==bootId||!deployment.id||!Array.isArray(evidence.writers)||evidence.writers.length<3||evidence.writers.length>128)throw Error('command_cutover_deployment_unverified');
   const ids=evidence.writers.map(writer=>writer.id);
   if(new Set(ids).size!==ids.length||!['api','worker','runner'].every(role=>evidence.writers.some(writer=>writer.role===role)))throw Error('command_cutover_writers_unverified');
   const writers=[];
@@ -79,11 +80,22 @@ export async function verifyCutoverQuiescence(root,legacyRuntime,pg,evidence,dep
   for(const writer of evidence.writers) {
     if(writer.kind==='docker'&&writer.project!==deployment.id)throw Error('writer_identity_invalid');
     const actual=await (dependencies.inspectWriter??inspectStoppedWriter)(writer);
-    if(actual.id!==writer.id||actual.stopped!==true||!writer.stoppedGeneration||actual.generation!==writer.stoppedGeneration)throw Error('command_cutover_writer_changed');
+    if(actual.id!==writer.id||actual.stopped!==true||!writer.stoppedGeneration||actual.generation!==writer.stoppedGeneration||fresh&&(writer.kind!=='docker'||actual.neverStarted!==true))throw Error('command_cutover_writer_changed');
     writers.push(actual);
   }
   const transports=evidence.transports;
   if(!transports||! /^[0-9a-f-]{36}$/.test(transports.epoch??'')||!Number.isFinite(Date.parse(transports.settledAt))||Date.parse(transports.settledAt)>Date.now()||!Array.isArray(transports.pending)||transports.pending.length||JSON.stringify([...transports.ownerIds??[]].sort())!==JSON.stringify([...ids].sort()))throw Error('command_cutover_transports_unverified');
+  if(fresh) {
+    const exact=(value,keys)=>value&&typeof value==='object'&&!Array.isArray(value)&&JSON.stringify(Object.keys(value).sort())===JSON.stringify(keys.sort());
+    const hash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+    const receipt=evidence.installation;
+    if(!exact(deployment,['id','root','legacyRuntime','database','databaseOid','systemIdentifier','bootId'])||!exact(transports,['epoch','settledAt','pending','ownerIds'])||evidence.writers.some(writer=>!exact(writer,['kind','id','imageId','context','project','service','role','stoppedGeneration'])))throw Error('command_fresh_fields_invalid');
+    if(!exact(evidence,['version','deployment','writers','transports','installation'])||legacyRuntime||deployment.legacyRuntime!==null||deployment.id!=='concord-pilot'||!exact(receipt,['version','id','planHash','sourceHash','database','bootId','writers','volumes','stores'])||receipt.version!=='concord-fresh-installation-v1'||! /^[0-9a-f-]{36}$/.test(receipt.id)||!hash(receipt.planHash)||!hash(receipt.sourceHash)||receipt.bootId!==bootId||cutoverDigest(receipt.database)!==cutoverDigest({database:deployment.database,databaseOid:deployment.databaseOid,systemIdentifier:deployment.systemIdentifier})||!Array.isArray(receipt.writers)||cutoverDigest([...receipt.writers].sort())!==cutoverDigest([...ids].sort())||!Array.isArray(receipt.volumes)||receipt.volumes.length!==3||new Set(receipt.volumes.map(v=>v.name)).size!==3||receipt.volumes.some(v=>!exact(v,['name','receipt'])||!['postgres-data','minio-data','forgejo-data'].includes(v.name)||!hash(v.receipt))||!exact(receipt.stores,['signed','source','queue'])||Object.values(receipt.stores).some(v=>!hash(v)))throw Error('command_fresh_receipt_invalid');
+    if(!pg.records.queueInstalled||['requests','decisions','executions','outbox','targets','deliveries','queue','nonExecutableCommands'].some(key=>!Array.isArray(pg.records[key])||pg.records[key].length))throw Error('command_fresh_history_present');
+    const installed=await (dependencies.installation??(()=>administratorFile('/etc/concord/deployments/concord-pilot/fresh-installation.json')))();
+    if(cutoverDigest(installed)!==cutoverDigest(receipt))throw Error('command_fresh_installation_changed');
+    return {verified:true,fresh:true,deployment,writers,transports,installation:receipt,queueDigest:cutoverDigest(pg.records.queue),queuedAdmissions:[]};
+  }
   const legacy=evidence.legacyEngine;
   if(!legacy||legacy.kind!=='rootless-docker'||!Array.isArray(legacy.containers)||legacy.containers.length||!Array.isArray(legacy.retainedMounts)||legacy.retainedMounts.length||!legacy.inspectionId||!Number.isFinite(Date.parse(legacy.inspectedAt)))throw Error('command_cutover_legacy_engine_unverified');
   if(!pg.records.queueInstalled&&(pg.records.executions.length||pg.records.outbox.length))throw Error('command_cutover_queue_unavailable');
@@ -108,6 +120,9 @@ function snapshot(path, tables) {
 
 export function classifyCutover(pg, signed, runtime, sources, evidence) {
   const blockers = [], identities = new Map(), historical = new Set();
+  if(evidence.fresh) {
+    if(runtime||!pg.records.queueInstalled||['requests','decisions','executions','outbox','targets','deliveries','queue','nonExecutableCommands'].some(key=>!Array.isArray(pg.records[key])||pg.records[key].length)||['nonces','operations','preparation_actions','preparation_fences'].some(key=>!Array.isArray(signed.records[key])||signed.records[key].length)||['targets','deliveries','reservations'].some(key=>!Array.isArray(sources.records[key])||sources.records[key].length))blockers.push('command_fresh_history_present');
+  }
   const add = (id, decision, digest, bodyDigest) => {
     const old = identities.get(id);
     if (!id || !decision || !digest || old && (old.policyDecisionId !== decision || old.commandDigest !== digest || old.executionBodyDigest && bodyDigest && old.executionBodyDigest !== bodyDigest)) { blockers.push('identity_conflict'); return; }
@@ -191,13 +206,21 @@ export function classifyCutover(pg, signed, runtime, sources, evidence) {
 }
 
 export async function assessCommandCutover(root, legacyRuntime, database, evidence) {
-  const pg = await assessPostgresCutover(database);
+  const pg = await assessPostgresCutover(database, evidence.version === 'command-fresh-quiescence-v1');
   const quiescence=await verifyCutoverQuiescence(root,legacyRuntime,pg,evidence);
+  return assembleCutoverAssessment(pg, await readLocalCutoverStores(root,legacyRuntime), evidence,quiescence);
+}
+
+export async function readLocalCutoverStores(root,legacyRuntime) {
   const signed = snapshot(join(root, 'command-state', 'operations.sqlite'), ['nonces', 'operations', 'preparation_actions', 'preparation_fences']);
   const sources = snapshot(join(root, 'command-sources', 'state', 'sources.sqlite'), ['targets', 'deliveries', 'reservations']);
   const runtime = legacyRuntime ? snapshot(join(legacyRuntime, 'runtime.sqlite'), ['identity', 'inventory', 'runtime', 'executions', 'slots', 'released']) : null;
-  const classification = classifyCutover(pg, signed, runtime, sources, quiescence);
   const retained = { bases: (await readdir(join(root,'command-sources','bases'))).sort(), staging: (await readdir(join(root,'command-sources','staging'))).sort() };
+  return {signed,sources,runtime,retained};
+}
+
+export function assembleCutoverAssessment(pg, {signed,sources,runtime,retained}, evidence,quiescence) {
+  const classification = classifyCutover(pg, signed, runtime, sources, quiescence);
   if (retained.bases.length || retained.staging.length) classification.blockers.push('legacy_source_paths_retained');
   const queuedCandidates=pg.records.executions.filter(row=>row.state==='queued'&&!row.signed_body_digest&&!row.hasResult).flatMap(row=>pg.records.outbox.filter(job=>job.queue==='command-execute'&&job.payload?.operationId===row.operation_id&&!job.dispatched_at).map(job=>({executionId:row.operation_id,authorityDigest:cutoverDigest(row),outboxDigest:cutoverDigest(job),queueDigest:quiescence.queueDigest})));
   const records = { postgres: pg.digest, signed: signed.digest, sources: sources.digest, sourcePaths: cutoverDigest(retained), runtime: runtime?.digest ?? null, evidence: cutoverDigest(evidence), quiescence,queuedCandidates, ...classification };

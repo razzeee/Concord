@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { checkCommandRuntimeConfig, checkPodmanServiceConfiguration, readPodmanProcessIdentity } from './check-command-runtime-config.mjs';
+import { checkCommandRuntimeConfig, checkCommandRuntimePrerequisites, checkPodmanServiceConfiguration, readPodmanProcessIdentity } from './check-command-runtime-config.mjs';
 
 test('real service validator rejects unaccounted environment sources and required-variable removals', async()=>{
   const template=await readFile(new URL('./runner-podman-containers.conf',import.meta.url),'utf8');
@@ -68,6 +68,12 @@ test('preflight checks daemon, image, hard project quotas and inheritance, not j
   for(const failure of ['host','daemon','image','quota','inheritance','recursive','mapping','permissions','defaults','marker']) {const f=fixture(failure);await assert.rejects(checkCommandRuntimeConfig(env,f.dependencies));}
   const f=fixture();assert.deepEqual(await checkCommandRuntimeConfig(env,f.dependencies),{ok:true});
   assert.ok(f.calls.every(([,args])=>!args.some((arg)=>['create','start','exec','mount','limit','project -s'].includes(arg))));
+});
+test('pre-activation prerequisites never claim activation and final preflight cannot bypass it', async () => {
+  const f = fixture();
+  f.dependencies.activation = async () => { throw Error('not_activated'); };
+  assert.deepEqual(await checkCommandRuntimePrerequisites(env, f.dependencies), { ok: true, activation: 'unchecked' });
+  await assert.rejects(checkCommandRuntimeConfig(env, f.dependencies), /not_activated/);
 });
 test('acceptance checks prerequisites before installing its destructive cleanup trap',async()=>{
   const script=await readFile(new URL('./acceptance.sh',import.meta.url),'utf8');

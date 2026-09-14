@@ -16,6 +16,7 @@ import { createCommandRuntime } from "./command-runtime.js";
 import type { CommandSources } from "./command-sources.js";
 import type { CommandRuntime } from "./commands.js";
 import { createRuntimeSocketCheck } from "./command-socket.js";
+import { acquireMaintenanceOwnership, pilotMaintenanceOptions, withMaintenanceAdmission } from "@concord/commands/runtime-maintenance";
 export { createRuntimeSocketCheck } from "./command-socket.js";
 
 export const unavailableCommandRuntime: CommandRuntime = {
@@ -40,6 +41,23 @@ export async function readOnlyProbeSources(sourceRoot: string, nestedMount: (pat
 }
 
 export async function createHostCommandRuntime(options: { root: string; sources: Pick<CommandSources, "fence" | "cleanup">; environment?: NodeJS.ProcessEnv; transport?: PodmanTransport }) {
+  const env = options.environment ?? process.env;
+  if (!env.CONCORD_INSTALLATION_ID) return createOwnedHostCommandRuntime(options);
+  const inventory = await readCommandPoolInventory(env.RUNNER_POOL_CONFIG!);
+  const maintenance = pilotMaintenanceOptions(inventory.poolId, env)!;
+  const owner = await acquireMaintenanceOwnership(maintenance, env.CONCORD_PHYSICAL_ACCEPTANCE === "1" ? "physical" : "normal");
+  try {
+    const runtime = await createOwnedHostCommandRuntime(options);
+    if (!runtime) { await owner.close(); return runtime; }
+    return {
+      ...runtime,
+      execute: (...args: Parameters<typeof runtime.execute>) => withMaintenanceAdmission(maintenance, args[0].executionOperationId, () => runtime.execute(...args)),
+      close: async () => { try { await runtime.close(); } finally { await owner.close(); } },
+    };
+  } catch (error) { await owner.close(); throw error; }
+}
+
+async function createOwnedHostCommandRuntime(options: { root: string; sources: Pick<CommandSources, "fence" | "cleanup">; environment?: NodeJS.ProcessEnv; transport?: PodmanTransport }) {
   const env = options.environment ?? process.env;
   const settings = [env.RUNNER_ROOTLESS_SOCKET, env.RUNNER_POOL_CONFIG, env.RUNNER_WORKSPACE_ROOT, env.RUNNER_SOURCE_ROOT, env.RUNNER_COMMAND_IMAGE];
   if (settings.every((s) => !s)) return undefined;

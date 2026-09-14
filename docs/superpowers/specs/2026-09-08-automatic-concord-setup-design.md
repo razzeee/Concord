@@ -2,7 +2,7 @@
 
 Date: 2026-09-08
 
-Status: Written from approved architectural sections; pending final user review. Design only. Approval of defaults and recovery behavior is not authorization to apply privileged changes. No installer implementation, host provisioning, probes or physical acceptance is claimed here.
+Status: Design approved by explicit user confirmation on 2026-09-09. The preinstalled-package software path was implemented, independently reviewed and software-tested through 2026-09-14. Nonempty package installation and qualified Fedora/physical/browser apply remain incomplete. Execution plan: [automatic Concord setup](../plans/2026-09-08-automatic-concord-setup.md). Approval of implementation is not authorization to apply privileged changes to this host.
 
 Issue: [14, approve and execute an isolated command](../../../.scratch/product-context-platform/issues/14-approve-execute-isolated-command.md).
 
@@ -38,7 +38,7 @@ The implementation should need one concrete orchestrator, one small fixed-operat
 
 ## Defaults and planning
 
-These are the proposed exact defaults for final review. Values chosen by host discovery must appear as concrete values in the plan before confirmation, not be deferred to apply.
+These are the approved exact defaults. Values chosen by host discovery must appear as concrete values in the plan before confirmation, not be deferred to apply.
 
 | Setting | Default |
 | --- | --- |
@@ -231,4 +231,4 @@ Implement test-first at these agreed boundaries. Inject privileged execution and
 
 During implementation run targeted Node/Vitest tests, `pnpm test:runner-host`, `pnpm test:command-supervisor`, relevant package checks and `pnpm exec tsc -p tests/isolation/tsconfig.json`. Final integration runs `pnpm check` and the full serialized `pnpm test` workflow with its required PostgreSQL/MinIO/native dependencies, then reviews standards and this spec before committing. Keep reset-capable software tests isolated from the retained pilot. Physical/browser qualification requires a separately authorized disposable Fedora host and then retained-pilot lifecycle testing; fail rather than skip when prerequisites are absent.
 
-Final review must confirm the concrete defaults above. No essential product or architecture choice is left open. The implementation plan must supply measured Fedora package/build-space inputs, the tested SELinux label recipe and the qualified local OCI digest roundtrip before claiming an executable host plan. Those are qualification details with refusal behavior, not permission to improvise unsafe alternatives. This document does not establish that any privileged path or physical test has run successfully.
+The user has confirmed the concrete defaults above. No essential product or architecture choice is left open. Implementation must supply measured Fedora package/build-space inputs, the tested SELinux label recipe and the qualified local OCI digest roundtrip before claiming an executable host plan. The execution plan records these as outstanding qualification gates, not invented measurements. Those are qualification details with refusal behavior, not permission to improvise unsafe alternatives. This document does not establish that any privileged path or physical test has run successfully.

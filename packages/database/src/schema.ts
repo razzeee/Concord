@@ -31,6 +31,36 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [uniqueIndex("users_email_unique").on(sql`lower(${table.email})`)]);
 
+export const pilotInstallations = pgTable("pilot_installations", {
+  singleton: integer("singleton").primaryKey().default(1),
+  id: uuid("id").notNull().unique(),
+  planHash: text("plan_hash").notNull(),
+  sourceHash: text("source_hash").notNull(),
+  databaseOid: text("database_oid").notNull(),
+  databaseSystemIdentifier: text("database_system_identifier").notNull(),
+  phase: text("phase").notNull().default("initializing"),
+  generation: integer("generation").notNull().default(1),
+  owner: jsonb("owner").$type<{ bootId: string; pid: number; startTime: string; pidNamespace: string } | null>(),
+  drainOperations: uuid("drain_operations").array().notNull().default(sql`ARRAY[]::uuid[]`),
+  administratorId: uuid("administrator_id").references(() => users.id),
+  reviewerId: uuid("reviewer_id").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  check("pilot_singleton", sql`${table.singleton} = 1`),
+  check("pilot_hashes", sql`${table.planHash} ~ '^[a-f0-9]{64}$' and ${table.sourceHash} ~ '^[a-f0-9]{64}$'`),
+  check("pilot_phase", sql`${table.phase} in ('initializing','normal','draining','physical','restoring','blocked')`),
+  check("pilot_generation", sql`${table.generation} > 0`),
+  check("pilot_users", sql`(${table.administratorId} is null and ${table.reviewerId} is null) or (${table.administratorId} is not null and ${table.reviewerId} is not null and ${table.administratorId} <> ${table.reviewerId})`),
+]);
+
+export const pilotFixtureReceipts = pgTable("pilot_fixture_receipts", {
+  id: uuid("id").primaryKey(),
+  installationId: uuid("installation_id").notNull().references(() => pilotInstallations.id),
+  kind: text("kind").notNull(),
+  identity: jsonb("identity").$type<Record<string, unknown>>().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const sessions = pgTable("sessions", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),

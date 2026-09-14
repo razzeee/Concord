@@ -169,6 +169,13 @@
       "when": 1788772248616,
       "tag": "0023_hard_katie_power",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1788957518153,
+      "tag": "0024_overconfident_prism",
+      "breakpoints": true
     }
   ]
 }

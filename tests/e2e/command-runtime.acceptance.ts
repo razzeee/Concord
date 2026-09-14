@@ -1,22 +1,34 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { createServer, request as forwardRequest } from "node:http";
+import { commandAcceptanceCredentials, parsePilotFixture, readProtectedJson } from "../fixtures/concord-pilot.mjs";
+
+async function retainedCase(name: string) {
+  const path = process.env.CONCORD_PILOT_FIXTURE;
+  if (!path) throw new Error("Retained acceptance requires CONCORD_PILOT_FIXTURE; it never creates a disposable workspace");
+  const fixture = parsePilotFixture(await readProtectedJson(path));
+  if (name !== "desktop" && name !== "narrow") throw new Error(`Retained fixture has no ${name} browser scope`);
+  const scope = fixture.scopes?.browser?.[name];
+  if (!scope) throw new Error(`Retained fixture has no ${name} browser scope`);
+  return { fixture, scope, credentials: await commandAcceptanceCredentials() };
+}
 
 // A separate mandatory acceptance selection. The unavailable-runtime UI suite
 // retains its original fixtures and expectations; neither suite mocks this flow.
 test("reviewer approval executes signed Forgejo sources and retains the complete receipt", async ({ page, browser, baseURL }, testInfo) => {
   const origin = baseURL!;
-  const requester = process.env.BOOTSTRAP_EMAIL;
-  const reviewer = process.env.MEMBER_EMAIL;
-  const password = process.env.BOOTSTRAP_PASSWORD;
-  const forgejo = process.env.FORGEJO_INTERNAL_URL;
+  const { fixture, scope, credentials } = await retainedCase(testInfo.project.name);
+  const requester = credentials.requester;
+  const reviewer = credentials.reviewer;
+  const password = credentials.password;
+  const reviewerPassword = credentials.reviewerPassword;
+  const forgejo = process.env.FORGEJO_REPOSITORY_ORIGIN;
   if (!requester || !reviewer || !password || !forgejo || requester === reviewer) throw new Error("Real runtime acceptance requires Forgejo, a provisioned runtime and distinct requester/reviewer accounts");
   await page.goto("/login");
   await page.getByLabel("Email").fill(requester); await page.getByLabel("Password").fill(password); await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: /Choose the context/ })).toBeVisible();
-  const workspace = await (await page.request.post("/api/workspaces", { headers: { origin }, data: { name: "Real command acceptance", slug: `runtime-${testInfo.project.name}-${crypto.randomUUID()}`, capabilities: ["core"] } })).json();
-  expect(workspace.id).toBeTruthy();
-  expect((await page.request.post(`/api/workspaces/${workspace.id}/members`, { headers: { origin }, data: { email: reviewer, role: "reviewer" } })).ok()).toBe(true);
+  const workspace = { id: scope.workspaceId };
+  expect(fixture.workspaces).toContain(workspace.id);
   const repositoriesUrl = `/api/workspaces/${workspace.id}/repositories`;
   await expect.poll(async () => {
     const response = await page.request.get(repositoriesUrl);
@@ -27,7 +39,7 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
     const response = await page.request.get(`/api/workspaces/${workspace.id}/${collection}`);
     return response.ok() ? (await response.json()).indexStatus : "pending";
   }, { timeout: 90000 }).toBe("current");
-  const taskId = `runtime-${testInfo.project.name}`;
+  const taskId = scope.operationId;
   const started = await page.request.post(`/api/workspaces/${workspace.id}/analysis-sessions`, { headers: { origin }, data: { origin: { kind: "task", taskId }, instruction: "Execute the approved fixed command against the managed Forgejo pins", capabilities: ["core"] } });
   expect(started.ok()).toBe(true);
   const { session } = await started.json();
@@ -41,7 +53,7 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
   const reviewerContext = await browser.newContext({ baseURL: origin, viewport: page.viewportSize()! });
   try {
     const reviewPage = await reviewerContext.newPage();
-    expect((await reviewerContext.request.post("/api/auth/login", { headers: { origin }, data: { email: reviewer, password } })).ok()).toBe(true);
+    expect((await reviewerContext.request.post("/api/auth/login", { headers: { origin }, data: { email: reviewer, password: reviewerPassword } })).ok()).toBe(true);
     await reviewPage.goto(url);
     await expect(reviewPage.getByRole("button", { name: "Approve command" })).toBeVisible();
     await reviewPage.getByLabel("Review note (optional)").fill("Approve the exact immutable Forgejo pins and fixed limits");
@@ -80,13 +92,15 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
 });
 
 test("browser cancellation traverses signed runner HTTP and replays missed SSE events with Last-Event-ID", async ({ page, browser, baseURL }, testInfo) => {
-  const origin=baseURL!, requester=process.env.BOOTSTRAP_EMAIL, reviewer=process.env.MEMBER_EMAIL, password=process.env.BOOTSTRAP_PASSWORD;
-  const transport=process.env.COMMAND_PROXY_URL, token=process.env.ACCEPTANCE_PROXY_TOKEN, forgejo=process.env.FORGEJO_INTERNAL_URL;
+  const origin=baseURL!;
+  const { fixture, scope, credentials } = await retainedCase(testInfo.project.name);
+  const requester = credentials.requester, reviewer = credentials.reviewer, password = credentials.password;
+  const reviewerPassword = credentials.reviewerPassword;
+  const transport=process.env.COMMAND_PROXY_URL, token=process.env.ACCEPTANCE_PROXY_TOKEN, forgejo=process.env.FORGEJO_REPOSITORY_ORIGIN;
   if(!requester||!reviewer||!password||!transport||!token||!forgejo) throw new Error("Signed cancellation acceptance requires the real deployment and acceptance transport");
   expect((await page.request.post('/api/auth/login',{headers:{origin},data:{email:requester,password}})).ok()).toBe(true);
-  const workspace=await (await page.request.post('/api/workspaces',{headers:{origin},data:{name:'Signed cancellation',slug:`cancel-${testInfo.project.name}-${crypto.randomUUID()}`,capabilities:['core']}})).json();
-  expect(workspace.id).toBeTruthy();
-  expect((await page.request.post(`/api/workspaces/${workspace.id}/members`,{headers:{origin},data:{email:reviewer,role:'reviewer'}})).ok()).toBe(true);
+  const workspace={id:scope.workspaceId};
+  expect(fixture.workspaces).toContain(workspace.id);
   await expect.poll(async()=>{
     const repos=await (await page.request.get(`/api/workspaces/${workspace.id}/repositories`)).json();
     return Array.isArray(repos)&&repos.length===2&&repos.every(repo=>repo.status==='current'&&new URL(repo.url).origin===new URL(forgejo).origin);
@@ -94,13 +108,13 @@ test("browser cancellation traverses signed runner HTTP and replays missed SSE e
   for(const collection of ['code','artifacts']) await expect.poll(async()=>{
     const response=await page.request.get(`/api/workspaces/${workspace.id}/${collection}`);return response.ok()?(await response.json()).indexStatus:'pending';
   },{timeout:90000}).toBe('current');
-  const started=await page.request.post(`/api/workspaces/${workspace.id}/analysis-sessions`,{headers:{origin},data:{origin:{kind:'task',taskId:'signed-cancellation'},instruction:'Use the unchanged deterministic command adapter',capabilities:['core']}});
+  const started=await page.request.post(`/api/workspaces/${workspace.id}/analysis-sessions`,{headers:{origin},data:{origin:{kind:'task',taskId:scope.operationId},instruction:'Use the unchanged deterministic command adapter',capabilities:['core']}});
   expect(started.ok()).toBe(true);
   const {session}=await started.json(), url=`/workspaces/${workspace.id}/sessions/${session.id}`, detailUrl=`/api/workspaces/${workspace.id}/analysis-sessions/${session.id}`;
   await page.goto(url);await expect(page.getByRole('status',{name:'Analysis status'})).toContainText('Waiting for approval',{timeout:30000});
   const pending=await (await page.request.get(detailUrl)).json(), commandId=pending.commands[0].id;
   const controlHeaders={'x-acceptance-token':token};
-  expect((await page.request.post(`${transport}/_control/arm`,{headers:controlHeaders,data:{commandId}})).ok()).toBe(true);
+   expect((await page.request.post(`${transport}/_control/arm`,{headers:controlHeaders,data:{fixtureId:fixture.fixtureId,commandId}})).ok()).toBe(true);
   const context=await browser.newContext({baseURL:origin,viewport:page.viewportSize()!});
   const target=new URL(origin);
   if(target.protocol!=='http:')throw new Error('The acceptance SSE transport requires its private HTTP deployment');
@@ -133,7 +147,7 @@ test("browser cancellation traverses signed runner HTTP and replays missed SSE e
   });
   try {
     const review=await context.newPage();
-    expect((await context.request.post('/api/auth/login',{headers:{origin},data:{email:reviewer,password}})).ok()).toBe(true);
+    expect((await context.request.post('/api/auth/login',{headers:{origin},data:{email:reviewer,password:reviewerPassword}})).ok()).toBe(true);
     await review.goto(url);await review.getByRole('button',{name:'Approve command'}).click();
     await expect.poll(async()=>(await (await page.request.get(`${transport}/_control/state`,{headers:controlHeaders})).json()).held?.commandId,{timeout:15000}).toBe(commandId);
     const held=(await (await page.request.get(`${transport}/_control/state`,{headers:controlHeaders})).json()).held;

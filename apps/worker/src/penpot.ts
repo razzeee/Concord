@@ -6,6 +6,7 @@ import { createDatabase, jobOutbox, penpotConnections, penpotSnapshots, penpotSo
 import type { PgBoss } from "pg-boss";
 import { decryptRepositoryCredential } from "@concord/git";
 import type { PenpotProvider, PenpotSnapshot } from "@concord/penpot";
+import { createPenpotQueues } from "./queue-bootstrap.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 export type PenpotDocumentStorage = { put(key: string, document: string): Promise<void> };
@@ -58,9 +59,7 @@ export async function processPenpotWebhookDelivery(db: Database, deliveryId: str
 }
 
 export async function registerPenpotWorkers(boss: PgBoss, db: Database, options?: PenpotWorkerOptions) {
-  await boss.createQueue("penpot-synchronize", { retryLimit: 2, retryDelay: 10, retryBackoff: true });
-  await boss.createQueue("penpot-webhook", { retryLimit: 2, retryDelay: 10 });
-  await boss.createQueue("penpot-poll", { retryLimit: 2, retryDelay: 10 });
+  await createPenpotQueues(boss);
   await boss.work<PenpotSynchronizationJob>("penpot-synchronize", async (jobs) => {
     for (const job of jobs) {
       if (!options) throw new SynchronizationError("penpot_unavailable");

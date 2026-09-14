@@ -9,7 +9,7 @@ export function cutoverDigest(value: unknown): string {
 
 // Operator-only evidence gathering. This transaction cannot mutate authority,
 // renew a lease, consume an approval or reset an outbox delivery marker.
-export async function assessPostgresCutover(db: Omit<ReturnType<typeof createDatabase>["db"], "$client">) {
+export async function assessPostgresCutover(db: Omit<ReturnType<typeof createDatabase>["db"], "$client">, fresh = false) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`set transaction isolation level repeatable read, read only`);
     await tx.execute(sql`set local statement_timeout = '10s'`);
@@ -20,10 +20,13 @@ export async function assessPostgresCutover(db: Omit<ReturnType<typeof createDat
     const queueInstalled=Boolean((await tx.execute(sql`select to_regclass('pgboss.job') is not null as installed`)).rows[0]?.installed);
     const queue=queueInstalled?(await tx.execute(sql`select id,name,data,state::text,retry_count,created_on,started_on,completed_on from pgboss.job where name in ('command-execute','command-cancel','command-source-reconcile','analysis-command-resume') order by id limit 10001`)).rows:[];
     const nonExecutableCommands=(await tx.execute(sql`select c.id as command_id,c.digest as command_digest,d.id as policy_decision_id,c.status,d.outcome from command_requests c join command_policy_decisions d on d.command_id=c.id where c.status in ('policy_denied','review_denied','review_expired') and not exists (select 1 from command_executions e where e.command_id=c.id) order by c.id limit 10001`)).rows;
+    const requests = fresh ? (await tx.execute(sql`select id from command_requests order by id limit 10001`)).rows : [];
+    const decisions = fresh ? (await tx.execute(sql`select id from command_policy_decisions order by id limit 10001`)).rows : [];
     const metadata = (await tx.execute(sql`select current_database() as database,(select oid::text from pg_database where datname=current_database()) as database_oid,(select system_identifier::text from pg_control_system()) as system_identifier,pg_current_snapshot()::text as snapshot,pg_current_wal_lsn()::text as wal_position`)).rows[0]!;
-    if ([executions, outbox, targets, deliveries, queue, nonExecutableCommands].some((rows) => rows.length > 10000)) throw new Error("command_cutover_evidence_too_large");
+    if ([executions, outbox, targets, deliveries, queue, nonExecutableCommands, requests, decisions].some((rows) => rows.length > 10000)) throw new Error("command_cutover_evidence_too_large");
     // Do not export retained command output; its digest still detects changes.
     const records = { databaseIdentity:{database:metadata.database,oid:metadata.database_oid,systemIdentifier:metadata.system_identifier},executions: executions.map(({ result, ...row }) => ({ ...row, resultDigest: cutoverDigest(result), resultKind: (result as { runtime?: { kind?: string } } | null)?.runtime?.kind ?? null, hasResult: result !== null })), outbox, targets, deliveries, queueInstalled, queue,nonExecutableCommands };
-    return { version: "command-postgres-assessment-v1" as const, metadata, records, digest: cutoverDigest(records) };
+    const assessed = fresh ? { ...records, requests, decisions } : records;
+    return { version: "command-postgres-assessment-v1" as const, metadata, records: assessed, digest: cutoverDigest(assessed) };
   });
 }

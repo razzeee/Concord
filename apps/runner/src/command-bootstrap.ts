@@ -88,6 +88,21 @@ export async function bootstrapCommandPool(root: string, input: BootstrapRequest
   });
 }
 
+export async function verifyCommandBootstrap(root: string, input: BootstrapRequest, client: CommandPodman) {
+  const database = new DatabaseSync(join(root, 'command-runtime/runtime.sqlite'), { readOnly: true });
+  try {
+    const row = database.prepare('SELECT value FROM bootstrap WHERE id=1').get() as { value: string } | undefined;
+    const state = bootstrapSchema.parse(row ? JSON.parse(row.value) : undefined);
+    if (!['marker_recorded', 'inventory_finalized'].includes(state.state) || state.poolId !== input.poolId || state.serviceUid !== input.serviceUid || state.serviceGid !== input.serviceGid || state.image !== input.image || !await marker(client, state)) throw Error('command_bootstrap_identity_conflict');
+    const identity = await open(join(root, 'command-runtime/identity'), constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      const info = await identity.stat();
+      if (!info.isFile() || info.nlink !== 1 || info.uid !== process.getuid!() || info.mode & 0o077 || await identity.readFile('utf8') !== state.journalId) throw Error('command_bootstrap_identity_conflict');
+    } finally { await identity.close(); }
+    return state;
+  } finally { database.close(); }
+}
+
 export async function finalizeCommandPool(root: string, input: CommandPoolInventory, client: CommandPodman) {
   const inventory = commandPoolInventorySchema.parse(input);
   const directory = join(root, "command-runtime");

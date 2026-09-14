@@ -10,6 +10,9 @@ import { commandReviewExpiryJobSchema } from "@concord/contracts";
 import { commandRequests } from "@concord/database";
 import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
 import { PgBoss } from "pg-boss";
+import { createWorkerQueues, forgejoWebhookRetryLimit, workspaceProvisioningRetryLimit, contextIndexRetryDelaySeconds } from "./queue-bootstrap.js";
+import { assertPilotRecovery, lockPilotState } from "@concord/commands/maintenance";
+import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
 import { createHash, randomBytes } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
@@ -30,12 +33,6 @@ type JobSender = {
   send(name: string, data: object, options: { singletonKey: string }): Promise<string | null>;
 };
 type ForgejoProviderFactory = (baseUrl: string, token: string) => ForgejoProvider;
-const forgejoWebhookRetryLimit = 2;
-const contextReviewRetryLimit = 2;
-const workspaceProvisioningRetryLimit = 2;
-const contextIndexRetryLimit = 2;
-const contextIndexRetryDelaySeconds = 60;
-const contextIndexHeartbeatSeconds = 30;
 const analysisCancellationPollMilliseconds = 50;
 const analysisEvidencePerSourceLimit = 500;
 
@@ -1535,8 +1532,24 @@ export async function processCommandContinuation(db: Database, input: unknown, j
 }
 
 export async function dispatchOutbox(db: Database, sender: JobSender, commandExecutionAvailable = false) {
+  if (process.env.CONCORD_INSTALLATION_ID) {
+    await db.transaction(async tx => {
+      const state = await lockPilotState(tx);
+      await assertPilotRecovery(tx);
+      await dispatchOwnedOutbox(tx, sender, commandExecutionAvailable, state?.phase === "draining" ? state.drainOperations : undefined);
+    });
+    return;
+  }
+  await dispatchOwnedOutbox(db, sender, commandExecutionAvailable);
+}
+
+async function dispatchOwnedOutbox(db: Database | Transaction, sender: JobSender, commandExecutionAvailable: boolean, draining?: string[]) {
   await reconcileStaleCommands(db);
-  const pending = await db.select().from(jobOutbox).where(and(isNull(jobOutbox.dispatchedAt), sql`${jobOutbox.availableAt} <= now()`, commandExecutionAvailable ? undefined : sql`(${jobOutbox.queue} <> 'command-execute' or exists (select 1 from ${commandExecutions} where ${commandExecutions.operationId}::text = ${jobOutbox.payload}->>'operationId' and ${commandExecutions.state} <> 'queued'))`)).orderBy(asc(jobOutbox.createdAt)).limit(20);
+  const drainPredicate = draining === undefined ? undefined : draining.length === 0 ? sql`false` : and(
+    inArray(jobOutbox.queue, ['command-execute', 'command-cancel', 'command-source-reconcile']),
+    inArray(sql<string>`coalesce(${jobOutbox.payload}->>'executionOperationId', ${jobOutbox.payload}->>'operationId', '')`, draining),
+  );
+  const pending = await db.select().from(jobOutbox).where(and(isNull(jobOutbox.dispatchedAt), sql`${jobOutbox.availableAt} <= now()`, drainPredicate, commandExecutionAvailable ? undefined : sql`(${jobOutbox.queue} <> 'command-execute' or exists (select 1 from ${commandExecutions} where ${commandExecutions.operationId}::text = ${jobOutbox.payload}->>'operationId' and ${commandExecutions.state} <> 'queued'))`)).orderBy(asc(jobOutbox.createdAt)).limit(20);
   for (const item of pending) {
     const generation = ["context-reindex", "application-reindex"].includes(item.queue) && typeof item.payload.generation === "number" ? item.payload.generation : null;
     await sender.send(item.queue, item.payload, { singletonKey: generation === null ? item.id : `${item.id}:${generation}` });
@@ -1562,23 +1575,24 @@ async function createHealthServer(port: number, checkReady: () => Promise<void>)
   return app;
 }
 
-export async function startWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; applicationSnapshotReader?: ApplicationRepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; forgejoProviderFactory?: ForgejoProviderFactory; encryptionKey: string; provisioning?: Omit<WorkspaceProvisioningOptions, "encryptionKey" | "providerFactory">; analysisAdapter?: AnalysisSessionAdapter; commandRunner?: CommandRunnerClient; penpot?: PenpotWorkerOptions }) {
-  const boss = new PgBoss(databaseUrl);
+export async function startWorker(...args: Parameters<typeof startOwnedWorker>) {
+  const maintenance=pilotMaintenanceOptions(process.env.CONCORD_POOL_ID ?? '');
+  if(!maintenance)return startOwnedWorker(...args);
+  const ownership=await acquireMaintenanceOwnership(maintenance,'normal');
+  try {
+    const stop=await startOwnedWorker(...args);
+    return async()=>{try{await stop();}finally{await ownership.close();}};
+  }catch(error){await ownership.close();throw error;}
+}
+
+async function startOwnedWorker(databaseUrl: string, port: number, repositoryOptions?: { resolver: RepositoryResolver; snapshotReader?: RepositorySnapshotReader; applicationSnapshotReader?: ApplicationRepositorySnapshotReader; draftPublisher?: RepositoryDraftPublisher; forgejoProviderFactory?: ForgejoProviderFactory; encryptionKey: string; provisioning?: Omit<WorkspaceProvisioningOptions, "encryptionKey" | "providerFactory">; analysisAdapter?: AnalysisSessionAdapter; commandRunner?: CommandRunnerClient; penpot?: PenpotWorkerOptions }) {
+  const boss = process.env.CONCORD_INSTALLATION_ID ? new PgBoss({ connectionString: databaseUrl, migrate: false }) : new PgBoss(databaseUrl);
   const { db, pool } = createDatabase(databaseUrl);
+  let healthServer: Awaited<ReturnType<typeof createHealthServer>> | undefined;
+  let outboxInterval: ReturnType<typeof setInterval> | undefined;
+  try {
   await boss.start();
-  await boss.createQueue("workspace-created", { retryLimit: workspaceProvisioningRetryLimit });
-  await boss.createQueue("repository-synchronize");
-  await boss.createQueue("context-draft-publish");
-  await boss.createQueue("context-review-open", { retryLimit: contextReviewRetryLimit });
-  await boss.createQueue("context-reindex", { retryLimit: contextIndexRetryLimit, retryDelay: contextIndexRetryDelaySeconds, heartbeatSeconds: contextIndexHeartbeatSeconds });
-  await boss.createQueue("application-reindex", { retryLimit: contextIndexRetryLimit, retryDelay: contextIndexRetryDelaySeconds, heartbeatSeconds: contextIndexHeartbeatSeconds });
-  await boss.createQueue("forgejo-webhook", { retryLimit: forgejoWebhookRetryLimit });
-  await boss.createQueue("analysis-session");
-  await boss.createQueue("command-review-expire");
-  await boss.createQueue("analysis-command-resume");
-  await boss.createQueue("command-execute", { retryLimit: 1000, retryDelay: 10 });
-  await boss.createQueue("command-cancel", { retryLimit: 1000, retryDelay: 10 });
-  await boss.createQueue("command-source-reconcile", { retryLimit: 2, retryDelay: 10 });
+  await createWorkerQueues(boss);
   await boss.work("command-source-reconcile", async (jobs) => {
     if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
     for (const job of jobs) await processCommandSourceReconciliation(db, job.data, repositoryOptions.commandRunner);
@@ -1656,12 +1670,12 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
   await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false);
   let nextSourceSweep = Date.now() + 10_000;
   let dispatchError: unknown;
-  const healthServer = await createHealthServer(port, async () => {
+  healthServer = await createHealthServer(port, async () => {
     if (dispatchError) throw dispatchError;
     await db.select({ id: jobOutbox.id }).from(jobOutbox).limit(1);
   });
   let dispatching = false;
-  const outboxInterval = setInterval(() => {
+  outboxInterval = setInterval(() => {
     if (dispatching) return;
     dispatching = true;
     void (async () => {
@@ -1675,8 +1689,15 @@ export async function startWorker(databaseUrl: string, port: number, repositoryO
 
   return async () => {
     clearInterval(outboxInterval);
-    await healthServer.close();
+    await healthServer?.close();
     await boss.stop({ graceful: true });
     await pool.end();
   };
+  } catch(error) {
+    if(outboxInterval)clearInterval(outboxInterval);
+    await healthServer?.close();
+    await boss.stop({graceful:true});
+    await pool.end();
+    throw error;
+  }
 }

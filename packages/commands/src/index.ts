@@ -3,6 +3,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import { commandLimitsSchema, commandRequestSchema, digestCommandRequest, type Capability, type NormalizedCommandRequest } from "@concord/contracts";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, type createDatabase, jobOutbox, workspaceMemberships, workspaces } from "@concord/database";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
+import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -30,6 +31,7 @@ export async function recordCommandRequest(db: Database, input: NormalizedComman
   const digest = await digestCommandRequest(request);
   const policy = decideCommand(request);
   return db.transaction(async (tx) => {
+    await assertPilotAdmission(tx);
     const { session, attempt } = await lockSession(tx, request.workspaceId, request.analysisSessionId, request.attemptId);
     const [existing] = await tx.select().from(commandRequests).where(eq(commandRequests.id, request.commandRequestId));
     if (existing) {
@@ -80,6 +82,7 @@ async function queueCommandOutcome(tx: Transaction, command: typeof commandReque
 export async function reviewCommand(db: Database, input: { workspaceId: string; analysisSessionId: string; commandId: string; reviewerUserId: string; outcome: "approved" | "denied"; note?: string; requestId: string }) {
   if (!["approved", "denied"].includes(input.outcome) || (input.note?.length ?? 0) > 1000) throw new CommandConflict("command_review_invalid");
   const result = await db.transaction(async (tx) => {
+    if (input.outcome === "approved") await assertPilotAdmission(tx); else await assertPilotRecovery(tx);
     // The workspace lock follows membership mutation's lock order. Keep the
     // membership row locked until the authority and outbox transaction commits.
     await tx.execute(sql`select pg_advisory_xact_lock_shared(hashtext(${input.workspaceId}))`);
@@ -128,6 +131,7 @@ export async function reviewCommand(db: Database, input: { workspaceId: string; 
 
 export async function expireCommandReview(db: Database, job: { workspaceId: string; analysisSessionId: string; attemptId: string; commandId: string; policyDecisionId: string }) {
   return db.transaction(async (tx) => {
+    await assertPilotRecovery(tx);
     const { session, attempt } = await lockSession(tx, job.workspaceId, job.analysisSessionId, job.attemptId);
     const [command] = await tx.select().from(commandRequests).where(and(eq(commandRequests.workspaceId, job.workspaceId), eq(commandRequests.analysisSessionId, job.analysisSessionId), eq(commandRequests.attemptId, job.attemptId), eq(commandRequests.id, job.commandId))).for("update");
     if (!command || command.status !== "waiting_for_approval" || session.status !== "waiting_for_approval" || attempt.status !== "waiting_for_approval" || session.cancellationRequestedAt || session.staleAt || attempt.attemptNumber !== session.attemptCount) return false;

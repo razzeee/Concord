@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { pilotMaintenanceOptions, withMaintenanceAdmission } from "@concord/commands/runtime-maintenance";
 import { createHash } from "node:crypto";
 import { open, readFile, lstat } from "node:fs/promises";
 import { constants } from "node:fs";
@@ -88,7 +89,12 @@ export async function readEngineCheckpoint(root: string): Promise<EngineActivati
 export function createEngineGuard(root: string) {
   return {
     activation: () => readEngineCheckpoint(root),
-    admit: async (db: DatabaseSync, identity: ExecutionIdentity, action: () => void) => admitEngineAction(db, await readEngineCheckpoint(root), identity, action),
+    admit: async (db: DatabaseSync, identity: ExecutionIdentity, action: () => void) => {
+      const activation = await readEngineCheckpoint(root);
+      const maintenance = pilotMaintenanceOptions(activation.poolId);
+      const admit = async () => admitEngineAction(db, activation, identity, action);
+      return maintenance ? withMaintenanceAdmission(maintenance, identity.executionOperationId, admit) : admit();
+    },
     assert: async (identity: ExecutionIdentity) => {
       const activation = await readEngineCheckpoint(root);
       const db = new DatabaseSync(join(root, "command-state", "operations.sqlite"), { readOnly: true });

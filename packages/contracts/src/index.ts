@@ -6,6 +6,7 @@ export * from "./command-execution.js";
 export * from "./command-source-preparation.js";
 export { repositoryCredentialSchema } from "./repository-credential.js";
 export * from "./penpot.js";
+export * from "./pilot.js";
 
 export const idSchema = z.string().uuid();
 

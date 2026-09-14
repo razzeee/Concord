@@ -1,4 +1,5 @@
 import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
 import { commandSourceTargets, commandSourceDeliveries } from "@concord/database";
 import { commandPreparationVerificationSchema, commandSourceDescriptorSchema, digestCommandSourceDescriptor, type CommandPreparationVerification } from "@concord/contracts";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, type createDatabase, jobOutbox, repositoryConnections, workspaceMemberships, workspaces } from "@concord/database";
@@ -48,6 +49,7 @@ async function transition(tx: Transaction, row: Loaded, action: string, metadata
 export async function prepareCommandExecution(db: Database, input: CommandJob) {
   const job = commandJobSchema.parse(input);
   return db.transaction(async (tx) => {
+    await assertPilotAdmission(tx, job.operationId);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${job.analysisSessionId}`}))`);
     // Repository triggers write the session. Take repository rows first to avoid
     // deadlocking against a source movement that is waiting for the session row.
@@ -94,6 +96,7 @@ export async function prepareCommandExecution(db: Database, input: CommandJob) {
 export async function verifyExecutionAuthority(db: Database, decisionId: string, operationId: string, signedBodyDigest: string) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`set transaction read only`);
+    await assertPilotAdmission(tx, operationId);
     const row = await load(tx, operationId, false);
     if (!row || row.decision.id !== decisionId || row.execution.state !== "running" || row.command.status !== "running" || row.session.status !== "running" || row.session.cancellationRequestedAt || row.execution.signedBodyDigest !== signedBodyDigest) return null;
     const body = await authority(tx, row);
@@ -223,6 +226,7 @@ export async function finishUnstartedCommandExecution(db: Database, job: Command
 export async function reconcileStaleCommands(db: Database) {
   const candidates = await db.select({ id: commandRequests.id, sessionId: commandRequests.analysisSessionId }).from(commandRequests).innerJoin(analysisSessions, eq(analysisSessions.id, commandRequests.analysisSessionId)).where(and(isNotNull(analysisSessions.staleAt), inArray(commandRequests.status, ["waiting_for_approval", "execution_queued"]))).limit(100);
   for (const candidate of candidates) await db.transaction(async (tx) => {
+    await assertPilotRecovery(tx);
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${candidate.sessionId}`}))`);
     const [session] = await tx.select().from(analysisSessions).where(eq(analysisSessions.id, candidate.sessionId)).for("update");
     const [command] = await tx.select().from(commandRequests).where(eq(commandRequests.id, candidate.id)).for("update");

@@ -1,4 +1,6 @@
 import cookie from "@fastify/cookie";
+import { createWorkspace, addWorkspaceMembership } from "./workspace-creation.js";
+import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
 import cors from "@fastify/cors";
 import { createHash, randomBytes } from "node:crypto";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
@@ -72,9 +74,21 @@ async function authorizeWorkspace(executor: SqlExecutor, userId: string, workspa
 }
 
 export async function createApp(options: AppOptions) {
+  const maintenance=pilotMaintenanceOptions(process.env.CONCORD_POOL_ID ?? '');
+  if(!maintenance)return createOwnedApp(options);
+  const ownership=await acquireMaintenanceOwnership(maintenance,'normal');
+  try {
+    const app=await createOwnedApp(options);
+    app.addHook('onClose',async()=>ownership.close());
+    return app;
+  } catch(error) {await ownership.close();throw error;}
+}
+
+async function createOwnedApp(options: AppOptions) {
   const { db, pool } = createDatabase(options.databaseUrl);
   const publicApiUrl = (options.publicApiUrl ?? options.webOrigin).replace(/\/+$/, "");
   const app = Fastify({ logger: apiLogger(options.logger), genReqId: () => crypto.randomUUID() });
+  try {
 
   app.removeContentTypeParser("application/json");
   app.addContentTypeParser("application/json", { parseAs: "buffer" }, (request, body, done) => {
@@ -714,17 +728,7 @@ export async function createApp(options: AppOptions) {
     const user = await requireUser(request, reply);
     if (!user) return;
     const input = createWorkspaceSchema.parse(request.body);
-    const workspace = await db.transaction(async (tx) => {
-      const [created] = await tx.insert(workspaces).values(input).returning();
-      if (!created) throw new Error("Workspace was not created");
-      const operationId = crypto.randomUUID();
-      await tx.insert(workspaceMemberships).values({ workspaceId: created.id, userId: user.id, role: "owner" });
-      await recordAudit(tx, { workspaceId: created.id, actorId: user.id, action: "workspace.created", targetType: "workspace", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { capabilities: input.capabilities } });
-      await tx.insert(sessionEvents).values({ workspaceId: created.id, type: "workspace.created", payload: { name: created.name, actorId: user.id } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "workspace-created", payload: { workspaceId: created.id, operationId, requestedByUserId: user.id, action: "workspace.setup" } });
-      if (options.provisioningEnabled) await tx.insert(workspaceProvisioning).values({ workspaceId: created.id, operationId, requestedByUserId: user.id });
-      return created;
-    });
+    const workspace = await db.transaction(tx => createWorkspace(tx, input, user.id, request.id, Boolean(options.provisioningEnabled)));
     return reply.code(201).send({ ...workspace, role: "owner", actions: getWorkspaceActions("owner", workspace.capabilities as Capability[]), createdAt: workspace.createdAt.toISOString() });
   });
 
@@ -801,8 +805,7 @@ export async function createApp(options: AppOptions) {
       const [target] = await tx.select({ id: users.id, email: users.email, name: users.name }).from(users)
         .where(eq(sql`lower(${users.email})`, input.email)).limit(1);
       if (!target) throw new HttpError(404, "user_not_found", "No local account has that email address");
-      await tx.insert(workspaceMemberships).values({ workspaceId, userId: target.id, role: input.role });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.member_added", targetType: "user", targetId: target.id, requestId: request.id, outcome: "succeeded", metadata: { newRole: input.role } });
+      await addWorkspaceMembership(tx, { workspaceId, userId: target.id, role: input.role, actorId: user.id, requestId: request.id });
       return { ...target, role: input.role };
     });
     return reply.code(201).send(member);
@@ -1934,4 +1937,5 @@ export async function createApp(options: AppOptions) {
 
   app.addHook("onClose", async () => pool.end());
   return app;
+  } catch(error) {await app.close();await pool.end();throw error;}
 }

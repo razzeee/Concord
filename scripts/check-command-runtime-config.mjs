@@ -4,11 +4,6 @@ import { execFileSync } from 'node:child_process';
 import { accessSync, constants } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
-import { readCommandPoolInventory } from '../apps/runner/dist/command-pool.js';
-import { imagePattern, createCommandPodman } from '../apps/runner/dist/command-podman.js';
-import { readEngineCheckpoint } from '../apps/runner/dist/command-engine-state.js';
-import { verifyCommandPoolMarker } from '../apps/runner/dist/command-bootstrap.js';
-import { readOnlyProbeSources } from '../apps/runner/dist/command-host-runtime.js';
 import { checkRunnerHost } from './check-runner-host.mjs';
 
 async function readProcessFile(path) {
@@ -62,6 +57,20 @@ export async function checkPodmanServiceConfiguration(account, {fs,show,managerE
 }
 
 export async function checkCommandRuntimeConfig(env, dependencies = {}) {
+  const { readCommandPoolInventory } = await import('../apps/runner/dist/command-pool.js');
+  const { readEngineCheckpoint } = await import('../apps/runner/dist/command-engine-state.js');
+  await checkCommandRuntimePrerequisites(env, dependencies);
+  const pool = await (dependencies.inventory ?? readCommandPoolInventory)(env.RUNNER_POOL_CONFIG);
+  const activation = await (dependencies.activation ?? readEngineCheckpoint)(env.RUNNER_CHECKOUT_ROOT);
+  if (activation.poolId !== pool.poolId || activation.markerId !== pool.markerId || activation.journalId !== pool.journalId) throw new Error('pool_marker_invalid');
+  return { ok: true };
+}
+
+export async function checkCommandRuntimePrerequisites(env, dependencies = {}) {
+  const { readCommandPoolInventory } = await import('../apps/runner/dist/command-pool.js');
+  const { imagePattern, createCommandPodman } = await import('../apps/runner/dist/command-podman.js');
+  const { verifyCommandPoolMarker } = await import('../apps/runner/dist/command-bootstrap.js');
+  const { readOnlyProbeSources } = await import('../apps/runner/dist/command-host-runtime.js');
   const tool = dependencies.tool ?? ((name) => {
     for (const directory of ['/usr/bin', '/usr/sbin', '/bin', '/sbin', '/usr/local/bin', '/usr/local/sbin']) {
       try { accessSync(`${directory}/${name}`, constants.X_OK); return `${directory}/${name}`; } catch { /* Fixed trusted locations only. */ }
@@ -96,8 +105,6 @@ export async function checkCommandRuntimeConfig(env, dependencies = {}) {
   await podman.identity();
   await serviceConfig();
   await podman.image(env.RUNNER_COMMAND_IMAGE);
-  const activation = await (dependencies.activation ?? readEngineCheckpoint)(env.RUNNER_CHECKOUT_ROOT);
-  if (activation.poolId !== pool.poolId || activation.markerId !== pool.markerId || activation.journalId !== pool.journalId) throw new Error('pool_marker_invalid');
   await (dependencies.verifyMarker ?? verifyCommandPoolMarker)(env.RUNNER_CHECKOUT_ROOT, pool, podman);
   const mounts = JSON.parse(run('findmnt', ['--json', '--mountpoint', pool.workspaceRoot, '--output', 'UUID,FSTYPE,OPTIONS'])).filesystems;
   if (mounts?.length !== 1 || mounts[0].uuid !== pool.filesystemUuid || mounts[0].fstype !== 'xfs' || !String(mounts[0].options).split(',').some((v) => v === 'prjquota' || v === 'pquota')) throw new Error('filesystem_identity_invalid');
@@ -112,7 +119,7 @@ export async function checkCommandRuntimeConfig(env, dependencies = {}) {
     if (Number(project?.[1]) !== slot.projectId || !(Number(flags?.[1]) & 0x200)) throw new Error('slot_inheritance_invalid');
   }
   await (dependencies.readonly ?? readOnlyProbeSources)(pool.sourceRoot);
-  return { ok: true };
+  return { ok: true, activation: 'unchecked' };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
