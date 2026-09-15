@@ -2,7 +2,8 @@ import cookie from "@fastify/cookie";
 import { createWorkspace, addWorkspaceMembership } from "./workspace-creation.js";
 import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
 import cors from "@fastify/cors";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createStoryDraftSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -442,10 +443,12 @@ async function createOwnedApp(options: AppOptions) {
   }
 
   async function loadDraft(userId: string, workspaceId: string, draftId: string, executor: SqlExecutor = db) {
+    await authorizeWorkspace(executor, userId, workspaceId, "workspace.view");
     if (!idSchema.safeParse(draftId).success) throw new HttpError(400, "invalid_draft_id", "Draft ID is invalid");
     const [draft] = await executor.select().from(contextDrafts).where(and(eq(contextDrafts.id, draftId), eq(contextDrafts.workspaceId, workspaceId))).limit(1);
     if (!draft) throw new HttpError(404, "draft_not_found", "Context draft was not found");
     await authorizeWorkspace(executor, userId, workspaceId, draftAction(draft.path));
+    if (draft.artifact.type === "story") await authorizeWorkspace(executor, userId, workspaceId, "product.use");
     return draft;
   }
 
@@ -1315,11 +1318,60 @@ async function createOwnedApp(options: AppOptions) {
     }
   });
 
+  app.get("/api/workspaces/:workspaceId/stories/drafts", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+    const rows = await db.select().from(contextDrafts).where(and(eq(contextDrafts.workspaceId, workspaceId), sql`${contextDrafts.path} like 'context/product/stories/%'`, sql`${contextDrafts.artifact}->>'type' = 'story'`)).orderBy(desc(contextDrafts.updatedAt));
+    const connections = await db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, workspaceId));
+    return storyDraftCollectionSchema.parse({ drafts: await Promise.all(rows.map((draft) => {
+      const connection = connections.find((item) => item.id === draft.connectionId);
+      const stale = draft.status === "draft" && (!connection || connection.deletedAt || connection.currentRevision !== draft.baseRevision || connection.generation !== draft.baseGeneration);
+      return publicDraft(stale ? { ...draft, status: "stale", conflictRevision: connection?.currentRevision ?? null } : draft);
+    })) });
+  });
+
+  app.post("/api/workspaces/:workspaceId/stories/drafts", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    const input = createStoryDraftSchema.parse(request.body);
+    await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+    const draft = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${input.requestId}`}))`);
+      await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+      const [existing] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, input.requestId)).limit(1);
+      if (existing) {
+        if (existing.workspaceId !== workspaceId || existing.createdByUserId !== user.id || existing.artifact.type !== "story") throw new HttpError(409, "request_id_conflict", "Start a new story request");
+        return existing;
+      }
+      const source = await contextSource(user.id, workspaceId, "product.use");
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`story-create:${workspaceId}`}))`);
+      let id: string;
+      let path: string;
+      let collision: boolean;
+      do {
+        id = `story-${randomUUID()}`;
+        path = `context/product/stories/${id}.md`;
+        const [reserved] = await tx.select({ id: contextDrafts.id }).from(contextDrafts).where(and(eq(contextDrafts.workspaceId, workspaceId), eq(contextDrafts.path, path))).limit(1);
+        collision = Boolean(reserved) || source.files.some((file) => file.path === path) || source.artifacts.some((artifact) => artifact.id === id);
+      } while (collision);
+      const artifact: DraftArtifactInput = { ...input.artifact, id, type: "story", capabilities: ["product"] };
+      const renderedMarkdown = renderContextArtifact("", artifact);
+      const [created] = await tx.insert(contextDrafts).values({ id: input.requestId, workspaceId, connectionId: source.connection.id, createdByUserId: user.id, path, baseRevision: source.revision, baseGeneration: source.connection.generation, baseContent: null, artifact, renderedMarkdown }).returning();
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created!.id, requestId: request.id, outcome: "succeeded", metadata: { path, baseRevision: source.revision } });
+      return created!;
+    });
+    return reply.code(201).send(await publicDraft(draft));
+  });
+
   app.post("/api/workspaces/:workspaceId/drafts", async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId } = request.params as { workspaceId: string };
     const input = createContextDraftSchema.parse(request.body);
+    if (input.artifact?.type === "story") await authorizeWorkspace(db, user.id, workspaceId, "product.use");
     const source = await contextSource(user.id, workspaceId, draftAction(input.path));
     const baseFile = source.files.find((file) => file.path === input.path);
     if (baseFile && input.artifact) throw new HttpError(409, "artifact_exists", "An artifact already exists at this path");
@@ -1361,6 +1413,8 @@ async function createOwnedApp(options: AppOptions) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`draft:${draftId}`}))`);
       const draft = await loadDraft(user.id, workspaceId, draftId, tx);
       if (draft.status !== "draft") throw new HttpError(409, "draft_not_editable", "Only unpublished drafts can be edited");
+      if (artifact.type === "story") await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+      if (draft.artifact.type === "story" && (artifact.id !== draft.artifact.id || artifact.type !== "story")) throw new HttpError(409, "story_identity_immutable", "A story keeps its original identity and type");
       const renderedMarkdown = renderContextArtifact(draft.renderedMarkdown, artifact);
       const [updated] = await tx.update(contextDrafts).set({ artifact, renderedMarkdown, updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id)).returning();
       return updated!;
@@ -1441,7 +1495,9 @@ async function createOwnedApp(options: AppOptions) {
     const source = await contextSource(user.id, workspaceId, draftAction(draft.path));
     const currentContent = source.files.find((file) => file.path === draft.path)?.content ?? null;
     const merge = mergeContextDraft(draft.path, draft.baseContent, draft.artifact, currentContent, source.capabilities);
-    if (merge.markdown) {
+    // Rebase records a new base for saved work; story publication still requires full validation.
+    if (merge.artifact) draftArtifactInputSchema.parse(merge.artifact);
+    if (merge.markdown && draft.artifact.type !== "story") {
       const errors = validateContextDraft(source.files, draft.path, merge.markdown, source.capabilities);
       if (errors.length > 0) throw new HttpError(422, "validation_failed", "The rebased draft does not pass full context validation");
     }

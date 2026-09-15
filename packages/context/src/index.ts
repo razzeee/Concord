@@ -1,6 +1,8 @@
 import { posix } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { parseDocument } from "yaml";
+import { isMap, isSeq, parseDocument } from "yaml";
+import { projectStoryMarkdown } from "./story.js";
+export { projectStoryMarkdown, updateStoryMarkdown } from "./story.js";
 import { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, type ArtifactLink, type ArtifactRelationship, type ArtifactRelationshipType, type ArtifactStatus, type ArtifactType, type ArtifactValidationError, type Capability, type ContextArtifact, type ContextDraftConflict, type DraftArtifactInput } from "@concord/contracts";
 
 export { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema } from "@concord/contracts";
@@ -9,6 +11,7 @@ export type { ArtifactRelationshipType, ArtifactStatus, ArtifactType, ContextArt
 const canonicalDirectories: Record<string, { type: ArtifactType; capability: Exclude<Capability, "core"> }> = {
   "context/product/initiatives": { type: "initiative", capability: "product" },
   "context/product/features": { type: "feature", capability: "product" },
+  "context/product/stories": { type: "story", capability: "product" },
   "context/product/requirements": { type: "requirement", capability: "product" },
   "context/product/decisions": { type: "decision", capability: "product" },
   "context/design/flows": { type: "flow", capability: "design" },
@@ -73,13 +76,20 @@ export function renderContextArtifact(baseContent: string, input: DraftArtifactI
   if (document.errors.length > 0 || (value !== null && (typeof value !== "object" || Array.isArray(value)))) {
     throw new Error("Base artifact front matter is invalid");
   }
-  document.set("id", input.id);
-  document.set("type", input.type);
-  document.set("title", input.title);
-  document.set("status", input.status);
-  document.set("owners", input.owners);
-  document.set("capabilities", input.capabilities);
-  document.set("relationships", input.relationships);
+  for (const field of ["id", "type", "title", "status", "owners", "capabilities", "relationships"] as const) {
+    if (field === "relationships") {
+      const sequence = document.get(field, true);
+      if (isSeq(sequence)) {
+        const remaining = [...sequence.items];
+        sequence.items = input.relationships.map((relationship) => {
+          const index = remaining.findIndex((node) => isMap(node) && node.get("type") === relationship.type && node.get("target") === relationship.target);
+          return index < 0 ? document.createNode(relationship) : remaining.splice(index, 1)[0];
+        });
+        continue;
+      }
+    }
+    if (JSON.stringify(value?.[field]) !== JSON.stringify(input[field])) document.set(field, input[field]);
+  }
   return `---\n${document.toString()}---\n${input.markdown}`;
 }
 
@@ -177,6 +187,13 @@ function parseArtifact(path: string, content: string, enabledCapabilities: Set<C
     if (capability !== "core" && !enabledCapabilities.has(capability)) error(errors, "capability_disabled", `The workspace does not enable the ${capability} capability`, "capabilities");
   }
 
+  if (declaredType === "story") {
+    const story = projectStoryMarkdown(markdown);
+    errors.push(...story.errors);
+    for (const field of ["description", "acceptanceCriteria"] as const) {
+      if (!story[field].trim() && !story.errors.some((item) => item.field === field)) error(errors, "missing_story_section", `Fill in the ${field === "description" ? "Description" : "Acceptance criteria"} section before publication`, field);
+    }
+  }
   const relationships: ArtifactRelationship[] = [];
   if (properties.relationships !== undefined && !Array.isArray(properties.relationships)) {
     error(errors, "invalid_relationships", "relationships must be a list", "relationships");
@@ -232,9 +249,11 @@ export function parseContextSnapshot(files: readonly { path: string; content: st
   }
 
   for (const artifact of artifacts) {
+    if (artifact.relationships.filter((item) => item.type === "part-of").length > 1) error(artifact.errors, "duplicate_story_parent", "A story can have at most one parent feature", "relationships");
     artifact.relationships = artifact.relationships.map((relationship, index) => {
       const targetPath = resolveTarget(artifact, relationship.target);
       if (!targetPath) error(artifact.errors, "unresolved_relationship", `Relationship target ${relationship.target} could not be resolved`, `relationships.${index}.target`);
+      if (relationship.type === "part-of" && (artifact.type !== "story" || targetPath === artifact.path || (targetPath && byPath.get(targetPath)?.type !== "feature"))) error(artifact.errors, "invalid_story_parent", "part-of must link a story to a different feature in this snapshot", `relationships.${index}.target`);
       return { ...relationship, targetPath };
     });
     artifact.links = artifact.links.map((link, index) => {
@@ -244,6 +263,14 @@ export function parseContextSnapshot(files: readonly { path: string; content: st
       const targetPath = external || !artifactReference ? null : resolveTarget(artifact, link.target);
       if (!external && artifactReference && !targetPath) error(artifact.errors, "unresolved_link", `Link target ${link.target} could not be resolved`, `links.${index}`);
       return { ...link, targetPath };
+    });
+  }
+  for (const artifact of artifacts) {
+    artifact.relationships.forEach((relationship, index) => {
+      if (relationship.type === "part-of" && relationship.targetPath) {
+        const target = byPath.get(relationship.targetPath);
+        if (target?.type === "feature" && target.errors.length > 0) error(artifact.errors, "invalid_story_parent", "Repair the parent feature's validation errors before linking this story", `relationships.${index}.target`);
+      }
     });
     artifact.authoritative = artifact.errors.length === 0;
   }

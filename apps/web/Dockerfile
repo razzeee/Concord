@@ -8,8 +8,9 @@ RUN npm install --global pnpm@${PNPM_VERSION}
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY apps/web ./apps/web
 COPY packages/contracts ./packages/contracts
+COPY packages/context ./packages/context
 RUN --mount=type=cache,id=concord-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
-RUN pnpm --filter @concord/contracts build && pnpm --filter @concord/web build
+RUN pnpm --filter @concord/contracts build && pnpm --filter @concord/context build && pnpm --filter @concord/web build
 
 FROM ${NGINX_IMAGE}
 RUN apk add --no-cache util-linux

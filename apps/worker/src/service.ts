@@ -1116,15 +1116,17 @@ export async function processContextDraftPublication(db: Database, input: Contex
     const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
     if (completed) return null;
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
     const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
     const [draft] = await tx.select().from(contextDrafts).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.workspaceId, data.workspaceId))).limit(1);
+    if (draft?.artifact.type === "story" || draft?.path.startsWith("context/product/stories/")) data.action = "product.use";
+    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
     const [connection] = draft ? await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, draft.connectionId)).limit(1) : [];
     const [forgejoConnection] = connection?.forgejoConnectionId ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, connection.forgejoConnectionId)).limit(1) : [];
     const [author] = await tx.select({ name: users.name, email: users.email }).from(users).where(eq(users.id, data.requestedByUserId)).limit(1);
     const publication = workspace ? decideContextPublication(workspace.contextPublicationMode) : null;
     const reviewProviderValid = publication?.outcome !== "approval_required" || Boolean(connection?.forgejoConnectionId && connection.fullName && connection.defaultBranch && forgejoConnection?.status === "current");
-    const valid = decision.outcome === "allow" && publication && draft?.status === "publishing" && draft.publicationOperationId === data.operationId && connection?.kind === "context" && !connection.deletedAt && connection.generation === draft.baseGeneration && connection.currentRevision === draft.baseRevision && connection.url && connection.ref && draft.publishRequestedAt && author && reviewProviderValid;
+    const recoverableDirectStory = draft?.artifact.type === "story" && workspace?.contextPublicationMode === "direct";
+    const valid = decision.outcome === "allow" && publication && draft?.status === "publishing" && draft.publicationOperationId === data.operationId && connection?.kind === "context" && !connection.deletedAt && connection.generation === draft.baseGeneration && (connection.currentRevision === draft.baseRevision || recoverableDirectStory) && connection.url && connection.ref && draft.publishRequestedAt && author && reviewProviderValid;
     if (valid) return { draft, connection, forgejoConnection: workspace!.contextPublicationMode === "forgejo_review" ? forgejoConnection : undefined, mode: workspace!.contextPublicationMode, author, capabilities: access!.capabilities as Capability[] };
     const reason = decision.outcome !== "allow" ? decision.reason : connection?.currentRevision !== draft?.baseRevision || connection?.generation !== draft?.baseGeneration ? "stale_base" : "superseded";
     if (draft?.publicationOperationId === data.operationId) await tx.update(contextDrafts).set({ status: reason === "stale_base" ? "stale" : "draft", conflictRevision: reason === "stale_base" ? connection?.currentRevision ?? null : draft.conflictRevision, updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id));
@@ -1152,34 +1154,7 @@ export async function processContextDraftPublication(db: Database, input: Contex
     return;
   }
 
-  const authorizedToPublish = await db.transaction(async (tx) => {
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
-    const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
-    if (decision.outcome === "allow") return true;
-    await tx.update(contextDrafts).set({ status: "draft", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
-    await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.publication_denied", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason: decision.reason } }).onConflictDoNothing({ target: sessionEvents.operationKey });
-    await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason: decision.reason } });
-    return false;
-  });
-  if (!authorizedToPublish) return;
-
-  let result: Awaited<ReturnType<RepositoryDraftPublisher>>;
   try {
-    result = await publisher({ url: prepared.connection.url!, ref: prepared.connection.ref!, revision: prepared.draft.baseRevision, credential, draftId: prepared.draft.id, operationId: data.operationId, path: prepared.draft.path, content: prepared.draft.renderedMarkdown, authoredAt: prepared.draft.publishRequestedAt!.toISOString(), authorName: prepared.author.name, authorEmail: prepared.author.email });
-  } catch (error) {
-    if (!(error instanceof RepositoryPublicationError && error.code === "stale_base")) throw error;
-    await db.transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
-      const inserted = await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.stale", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason: "stale_base" } }).onConflictDoNothing({ target: sessionEvents.operationKey }).returning({ id: sessionEvents.id });
-      if (inserted.length === 0) return;
-      await tx.update(contextDrafts).set({ status: "stale", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
-      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.publication_failed", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "failed", metadata: { operationId: data.operationId, errorCode: "stale_base" } });
-    });
-    return;
-  }
-  if (result.path !== prepared.draft.path || result.content !== prepared.draft.renderedMarkdown) throw new Error("published_readback_mismatch");
-
   await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
     const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
@@ -1187,16 +1162,20 @@ export async function processContextDraftPublication(db: Database, input: Contex
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
     const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
     const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
-    const [draft] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, data.draftId)).limit(1).for("update");
-    const [connection] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.connection.id)).limit(1).for("update");
     const [forgejoConnection] = prepared.forgejoConnection ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.forgejoConnection.id)).limit(1).for("update") : [];
+    const [connection] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.connection.id)).limit(1).for("update");
+    const [draft] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, data.draftId)).limit(1).for("update");
     const stillCurrent = decision.outcome === "allow"
       && workspace?.contextPublicationMode === prepared.mode
       && draft?.status === "publishing"
       && draft.publicationOperationId === data.operationId
       && connection?.generation === prepared.connection.generation
-      && connection.currentRevision === prepared.draft.baseRevision
-      && (!prepared.forgejoConnection || forgejoConnection?.generation === prepared.forgejoConnection.generation);
+      && !connection.deletedAt
+      && connection.url === prepared.connection.url && connection.ref === prepared.connection.ref
+      && connection.credentialEncrypted === prepared.connection.credentialEncrypted
+      && connection.currentRevision === prepared.connection.currentRevision
+      && (!prepared.forgejoConnection || (forgejoConnection?.generation === prepared.forgejoConnection.generation && forgejoConnection.status === "current"))
+      && validateContextDraft(snapshot.files, prepared.draft.path, prepared.draft.renderedMarkdown, access?.capabilities ?? []).length === 0;
     if (!stillCurrent) {
       const reason = decision.outcome === "allow" ? "superseded" : decision.reason;
       await tx.update(contextDrafts).set({ status: connection?.currentRevision !== prepared.draft.baseRevision ? "stale" : "draft", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
@@ -1204,7 +1183,15 @@ export async function processContextDraftPublication(db: Database, input: Contex
       await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: data.action, targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "denied", metadata: { operationId: data.operationId, reason } });
       return;
     }
+    // These row locks also fence normal membership, policy, provider and source mutations.
+    // Keep them through the authoritative Git write and receipt, not just the permission read.
+    const result = await publisher({ url: connection.url!, ref: connection.ref!, revision: prepared.draft.baseRevision, credential, draftId: prepared.draft.id, operationId: data.operationId, path: prepared.draft.path, content: prepared.draft.renderedMarkdown, authoredAt: prepared.draft.publishRequestedAt!.toISOString(), authorName: prepared.author.name, authorEmail: prepared.author.email, ...(prepared.draft.artifact.type === "story" && prepared.mode === "direct" ? { advanceSource: true } : {}) });
+    if (result.path !== prepared.draft.path || result.content !== prepared.draft.renderedMarkdown) throw new Error("published_readback_mismatch");
     if (prepared.mode === "direct") {
+      if (prepared.draft.artifact.type === "story") {
+        await tx.update(repositoryConnections).set({ currentRevision: result.revision, status: "current", synchronizedAt: new Date(), errorCode: null, updatedAt: new Date() }).where(eq(repositoryConnections.id, prepared.connection.id));
+        await enqueueRepositoryReindex(tx, connection!, result.revision);
+      }
       await tx.insert(repositoryRevisions).values({ connectionId: prepared.connection.id, operationId: data.operationId, revision: result.revision, url: prepared.connection.url!, ref: result.branch, sourceGeneration: prepared.connection.sourceGeneration, sourceTimestamp: prepared.draft.publishRequestedAt!, synchronizedAt: new Date() }).onConflictDoNothing({ target: repositoryRevisions.operationId });
       await tx.update(contextDrafts).set({ status: "published", branch: result.branch, publishedRevision: result.revision, publishedMarkdown: result.content, updatedAt: new Date() }).where(eq(contextDrafts.id, data.draftId));
       await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.published", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, branch: result.branch, revision: result.revision, path: result.path } });
@@ -1229,6 +1216,16 @@ export async function processContextDraftPublication(db: Database, input: Contex
     await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.review_requested", operationKey, payload: { draftId: data.draftId, reviewId: review.id, operationId: data.operationId, branch: result.branch, revision: result.revision, targetBranch: review.targetBranch, targetRevision: review.targetRevision } });
     await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.review_requested", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "succeeded", metadata: { reviewId: review.id, operationId: data.operationId, branch: result.branch, revision: result.revision, targetBranch: review.targetBranch, targetRevision: review.targetRevision } });
   });
+  } catch (error) {
+    if (!(error instanceof RepositoryPublicationError && error.code === "stale_base")) throw error;
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${draftLock}))`);
+      const inserted = await tx.insert(sessionEvents).values({ workspaceId: data.workspaceId, type: "context_draft.stale", operationKey, payload: { draftId: data.draftId, operationId: data.operationId, reason: "stale_base" } }).onConflictDoNothing({ target: sessionEvents.operationKey }).returning({ id: sessionEvents.id });
+      if (inserted.length === 0) return;
+      await tx.update(contextDrafts).set({ status: "stale", updatedAt: new Date() }).where(and(eq(contextDrafts.id, data.draftId), eq(contextDrafts.publicationOperationId, data.operationId)));
+      await recordAudit(tx, { workspaceId: data.workspaceId, actorId: data.requestedByUserId, action: "context_draft.publication_failed", targetType: "context_draft", targetId: data.draftId, requestId: jobId, outcome: "failed", metadata: { operationId: data.operationId, errorCode: "stale_base" } });
+    });
+  }
 }
 
 export async function processContextReviewOpening(db: Database, input: ContextReviewOpeningJob, jobId: string, providerFactory: ForgejoProviderFactory, encryptionKey: string) {
@@ -1240,10 +1237,11 @@ export async function processContextReviewOpening(db: Database, input: ContextRe
     const [completed] = await tx.select({ id: sessionEvents.id }).from(sessionEvents).where(eq(sessionEvents.operationKey, operationKey)).limit(1);
     if (completed) return null;
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
     const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
     const [review] = await tx.select().from(contextReviews).where(and(eq(contextReviews.id, data.reviewId), eq(contextReviews.workspaceId, data.workspaceId))).limit(1);
     const [draft] = review ? await tx.select().from(contextDrafts).where(eq(contextDrafts.id, review.draftId)).limit(1) : [];
+    if (draft?.artifact.type === "story" || draft?.path.startsWith("context/product/stories/")) data.action = "product.use";
+    const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
     const [repository] = review ? await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, review.connectionId)).limit(1) : [];
     const [forgejoConnection] = review ? await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, review.forgejoConnectionId)).limit(1) : [];
     if (review?.externalPullRequestId) return null;
@@ -1313,10 +1311,10 @@ export async function processContextReviewOpening(db: Database, input: ContextRe
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
     const decision = decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action);
     const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
+    const [forgejoConnection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.forgejoConnection.id)).limit(1).for("update");
+    const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
     const [review] = await tx.select().from(contextReviews).where(eq(contextReviews.id, data.reviewId)).limit(1).for("update");
     const [draft] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, data.draftId)).limit(1).for("update");
-    const [repository] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, prepared.repository.id)).limit(1).for("update");
-    const [forgejoConnection] = await tx.select().from(forgejoConnections).where(eq(forgejoConnections.id, prepared.forgejoConnection.id)).limit(1).for("update");
     const current = decision.outcome === "allow"
       && workspace?.contextPublicationMode === "forgejo_review"
       && review?.generation === prepared.review.generation

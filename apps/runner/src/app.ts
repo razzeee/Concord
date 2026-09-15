@@ -87,7 +87,7 @@ async function publishedBranch(mirror: string, input: RunnerDraftPublication, br
   }
   const { stdout } = await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"]);
   const revision = stdout.trim();
-  const { stdout: parent } = await git(["--git-dir", mirror, "rev-parse", `${revision}^`]);
+  const { stdout: parents } = await git(["--git-dir", mirror, "rev-list", "--parents", "-n", "1", revision]);
   const { stdout: message } = await git(["--git-dir", mirror, "show", "-s", "--format=%B", revision]);
   let content: string;
   try {
@@ -95,15 +95,43 @@ async function publishedBranch(mirror: string, input: RunnerDraftPublication, br
   } catch {
     throw new RepositoryError("publication_conflict");
   }
-  if (parent.trim() !== input.revision || content !== input.content || !message.includes(`Concord-Operation: ${input.operationId}`)) throw new RepositoryError("publication_conflict");
+  const changed = (await git(["--git-dir", mirror, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", input.revision, revision])).stdout;
+  const baseEntry = (await git(["--git-dir", mirror, "ls-tree", input.revision, "--", input.path])).stdout;
+  const resultEntry = (await git(["--git-dir", mirror, "ls-tree", revision, "--", input.path])).stdout;
+  const expectedMode = baseEntry ? baseEntry.split(" ", 1)[0] : "100644";
+  if (parents.trim() !== `${revision} ${input.revision}` || changed !== `${input.path}\0` || !["100644", "100755"].includes(expectedMode!) || !resultEntry.startsWith(`${expectedMode} blob `) || content !== input.content || !message.split("\n").includes(`Concord-Operation: ${input.operationId}`)) throw new RepositoryError("publication_conflict");
   return { branch, revision, path: input.path, content };
 }
 
 async function publishDraft(root: string, input: RunnerDraftPublication) {
   const mirror = await ensureMirror(root, input.url);
-  const branch = `concord/drafts/${input.draftId}`;
+  const branch = `concord/drafts/${input.draftId}-${input.operationId}`;
+  async function finish(result: { branch: string; revision: string; path: string; content: string }) {
+    if (!input.advanceSource) return result;
+    const target = input.ref.startsWith("refs/heads/") ? input.ref : `refs/heads/${input.ref}`;
+    try {
+      await git(["check-ref-format", target]);
+      await git(["--git-dir", mirror, "fetch", "--force", input.url, target], { credential: input.credential });
+      const current = (await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"])).stdout.trim();
+      if (current !== result.revision) {
+        if (current !== input.revision) throw new RepositoryError("stale_base");
+        // Only the validated single-parent commit may replace exactly the pinned base.
+        try {
+          await git(["--git-dir", mirror, "push", `--force-with-lease=${target}:${input.revision}`, input.url, `${result.revision}:${target}`], { credential: input.credential });
+        } catch { throw new RepositoryError("stale_base"); }
+      }
+      await git(["--git-dir", mirror, "fetch", "--force", input.url, target], { credential: input.credential });
+      const accepted = (await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"])).stdout.trim();
+      const content = (await git(["--git-dir", mirror, "show", `${accepted}:${input.path}`])).stdout;
+      if (accepted !== result.revision || content !== input.content) throw new RepositoryError("stale_base");
+      return result;
+    } catch (error) {
+      if (error instanceof RepositoryError) throw error;
+      throw new RepositoryError("publication_conflict");
+    }
+  }
   const existing = await publishedBranch(mirror, input, branch);
-  if (existing) return existing;
+  if (existing) return finish(existing);
   let current: string;
   try {
     await git(["--git-dir", mirror, "fetch", "--force", input.url, input.ref], { credential: input.credential });
@@ -129,13 +157,13 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
       await git(["push", input.url, `${revision}:refs/heads/${branch}`], { cwd: directory, credential: input.credential });
     } catch {
       const raced = await publishedBranch(mirror, input, branch);
-      if (raced) return raced;
+      if (raced) return finish(raced);
       throw new RepositoryError("publication_conflict");
     }
     await git(["--git-dir", mirror, "fetch", "--force", input.url, `refs/heads/${branch}`], { credential: input.credential });
     const result = await publishedBranch(mirror, input, branch);
     if (!result || result.revision !== revision) throw new RepositoryError("publication_conflict");
-    return result;
+    return finish(result);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

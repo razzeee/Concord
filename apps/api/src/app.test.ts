@@ -1603,6 +1603,72 @@ integration("walking-skeleton API", () => {
     expect(oversized.json()).toMatchObject({ error: { code: "context_neighborhood_limit" } });
   });
 
+  test("an incomplete story can rebase after another publication, finish, and publish", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Incomplete story", slug: "incomplete-story", capabilities: ["core", "product"] } })).json().id;
+    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    const draft = (await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin }, payload: { requestId: crypto.randomUUID(), artifact: { title: "", status: "proposed", owners: [], relationships: [], markdown: "## Description\nOutcome\n\n## Acceptance criteria\n" } } })).json();
+    const revision = "b".repeat(40);
+    await database.db.update(repositoryConnections).set({ currentRevision: revision }).where(eq(repositoryConnections.workspaceId, workspaceId));
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } })).json().status).toBe("stale");
+    const rebase = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/rebase`, headers: { cookie, origin }, payload: {} });
+    expect(rebase.statusCode, rebase.body).toBe(200);
+    expect(rebase.json()).toMatchObject({ status: "draft", baseRevision: revision, artifact: draft.artifact });
+    const preview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } });
+    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json().contentHash } })).statusCode).toBe(422);
+    await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...draft.artifact, title: "Finished", owners: ["po@example.com"], markdown: "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n" } });
+    const valid = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } });
+    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: valid.json().contentHash } })).statusCode).toBe(202);
+  });
+
+  test("Product story creation is retry-safe and saved drafts are discoverable only with Product access", async () => {
+    const cookie = await signIn();
+    const workspaceId = (await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Stories", slug: "stories", capabilities: ["core", "product"] } })).json<{ id: string }>().id;
+    await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", url: "https://git.example/context.git", ref: "main", status: "current", currentRevision: pinnedRevision });
+    const payload = { requestId: "10d1474c-07d2-43ac-9535-1be2a7472101", artifact: { title: "", status: "proposed", owners: [], relationships: [], markdown: "" } };
+    const create = () => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin }, payload });
+    const [response, concurrent] = await Promise.all([create(), create()]);
+    expect(response.statusCode, response.body).toBe(201);
+    expect(concurrent.json()).toEqual(response.json());
+    const draft = response.json<{ id: string; path: string; artifact: DraftArtifactInput }>();
+    expect(draft.artifact.id).toMatch(/^story-[0-9a-f-]{36}$/);
+    expect(draft.path).toBe(`context/product/stories/${draft.artifact.id}.md`);
+    expect((await create()).json()).toMatchObject({ id: draft.id, path: draft.path });
+    const list = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie } });
+    expect(list.statusCode, list.body).toBe(200);
+    expect(list.json()).toMatchObject({ drafts: [{ id: draft.id, artifact: { title: "" } }] });
+    const preview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } });
+    expect(preview.json().errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: `${draft.path}:description` }), expect.objectContaining({ field: `${draft.path}:acceptanceCriteria` })]));
+    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json().contentHash } })).statusCode).toBe(422);
+    const updated = { ...draft.artifact, title: "Retained outcome", owners: ["po@example.com", "second@example.com"], markdown: "## Description\nA retained outcome.\n\n## Acceptance criteria\n- A retained condition.\n" };
+    expect((await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: updated })).statusCode).toBe(200);
+    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: preview.json().contentHash } })).statusCode).toBe(409);
+    const validPreview = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/preview`, headers: { cookie, origin } });
+    expect(validPreview.json()).toMatchObject({ errors: [], markdown: expect.stringContaining("A retained condition.") });
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } })).json()).toMatchObject({ path: draft.path, artifact: updated });
+    expect((await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie, origin }, payload: { ...updated, id: "changed-identity" } })).statusCode).toBe(409);
+    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin: "https://other.example" }, payload })).statusCode).toBe(403);
+    expect((await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie, origin }, payload: { ...payload, artifact: { ...payload.artifact, capabilities: ["design"] } } })).statusCode).toBe(400);
+    const outsider = await signIn("outsider@example.com");
+    for (const suffix of ["stories/drafts", `drafts/${draft.id}`, "drafts/00000000-0000-4000-8000-000000000000"]) {
+      expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/${suffix}`, headers: { cookie: outsider } })).statusCode).toBe(404);
+    }
+    const published = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}/publish`, headers: { cookie, origin }, payload: { contentHash: validPreview.json().contentHash } });
+    expect(published.statusCode).toBe(202);
+    expect(published.json()).toMatchObject({ status: "publishing", artifact: updated });
+    const [user] = await database.db.select().from(users).where(eq(users.email, "admin@example.com"));
+    await database.db.update(workspaceMemberships).set({ role: "viewer" }).where(eq(workspaceMemberships.userId, user!.id));
+    expect((await create()).statusCode).toBe(403);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie } })).statusCode).toBe(403);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } })).statusCode).toBe(403);
+    await database.db.update(workspaceMemberships).set({ role: "owner" }).where(eq(workspaceMemberships.userId, user!.id));
+    await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, workspaceId));
+    expect((await create()).statusCode).toBe(403);
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie } })).statusCode).toBe(403);
+    await database.db.delete(workspaceMemberships).where(eq(workspaceMemberships.userId, user!.id));
+    expect((await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/drafts/${draft.id}`, headers: { cookie } })).statusCode).toBe(404);
+  });
+
   test("contributors edit lossless drafts, preview full-snapshot validation, and queue valid publication", async () => {
     const cookie = await signIn();
     const created = await app.inject({ method: "POST", url: "/api/workspaces", headers: { cookie, origin }, payload: { name: "Drafts", slug: "drafts", capabilities: ["core", "product"] } });
