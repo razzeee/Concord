@@ -4,6 +4,8 @@ The twelve-finding review supersedes the earlier completion claim. Eleven findin
 
 No physical qualification has run. `qualified-fedora.json` remains empty. This is not completion of task 11 or of the host launch pipeline.
 
+The user selected a dedicated non-root storage broker with retained failure disks, one live VM and QEMU sharing its trusted service identity. The [written broker design](superpowers/specs/2026-09-15-qualification-storage-broker-design.md) is awaiting final review. It addresses the proposed ownership and recovery boundaries, but has not been implemented or qualified; the launch guards remain in force.
+
 Final software verification on 2026-09-14 passed 866 distinct tests, with nine optional integration skips. This count combines 37 host-script tests, 15 supervisor tests, 174 setup Node tests, 68 native setup tests across the default and guest-feature configurations, and 572 workspace tests. Qualification wrappers and nested Python/child-process tests are not counted twice. Typechecking, builds, formatting, both setup-helper Clippy configurations and whitespace checks passed. The first setup run exposed an existing crash-fixture timing race; the fixture now holds its child until recovery reaches the intended point, and all six affected cases passed after that correction. No production launch behavior was changed by the test fix.
 
 Independent reviews closed the reported evidence-consistency, path-acquisition, bounded-output, measurement and guest-stop findings. Execution-disk ownership remains unresolved and launch remains refused. The sender-side startup receipt tests do not qualify the missing receiver-side launch handshake. No usable VM launch or qualified Fedora recipe is claimed by the passing software checks.
