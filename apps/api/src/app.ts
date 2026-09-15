@@ -1671,7 +1671,7 @@ async function createOwnedApp(options: AppOptions) {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    const session = await loadAnalysisSession(user.id, workspaceId, sessionId);
+    const session = await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
     const { source: sourceKind, reference } = analysisSessionEvidenceQuerySchema.parse(request.query);
     const [source] = await db.select().from(analysisSessionSources).where(and(
       eq(analysisSessionSources.workspaceId, workspaceId),

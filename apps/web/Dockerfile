@@ -15,6 +15,6 @@ FROM ${NGINX_IMAGE}
 RUN apk add --no-cache util-linux
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
-RUN mkdir -p /var/cache/nginx /var/log/nginx /var/run && chown -R 101:101 /var/cache/nginx /var/log/nginx /var/run /usr/share/nginx/html
+RUN mkdir -p /var/cache/nginx /var/log/nginx /run && chown -R 101:101 /var/cache/nginx /var/log/nginx /run /usr/share/nginx/html
 USER 101:101
 EXPOSE 8080

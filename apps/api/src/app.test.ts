@@ -621,6 +621,35 @@ integration("walking-skeleton API", () => {
     expect(codeEvidence.statusCode, codeEvidence.body).toBe(200);
     expect(codeEvidence.json()).toEqual({ source: "code", revision: pinnedRevision, reference: codeReference, content: "export function oldCheckout() {}\n", metadata: { snapshotId: codeRun!.id, connectionId: codeConnection!.id, sourceGeneration: 1, path: "src/checkout.ts", language: "typescript", byteCount: 33, checksum: "6".repeat(64), location: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 32 } } });
 
+    const reviewerCookie = await signIn("reviewer@example.com");
+    const [reviewer] = await database.db.update(users).set({ isAdministrator: false }).where(eq(users.email, "reviewer@example.com")).returning();
+    await database.db.insert(workspaceMemberships).values([
+      { workspaceId, userId: reviewer!.id, role: "reviewer" },
+      { workspaceId: otherWorkspaceId, userId: reviewer!.id, role: "reviewer" },
+    ]);
+    for (const [source, reference, expected] of [["context", contextPath, contextEvidence.json()], ["code", codeReference, codeEvidence.json()]] as const) {
+      const response = await app.inject({ method: "GET", url: `${evidenceUrl}?source=${source}&reference=${encodeURIComponent(reference)}`, headers: { cookie: reviewerCookie } });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toEqual(expected);
+    }
+    const crossWorkspace = await app.inject({ method: "GET", url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}/evidence?source=code&reference=${encodeURIComponent(codeReference)}`, headers: { cookie: reviewerCookie } });
+    expect(crossWorkspace.statusCode).toBe(404);
+    expect(crossWorkspace.json().error.code).toBe("analysis_session_not_found");
+
+    for (const role of ["viewer", null] as const) {
+      if (role) await database.db.update(workspaceMemberships).set({ role }).where(eq(workspaceMemberships.userId, reviewer!.id));
+      else await database.db.delete(workspaceMemberships).where(eq(workspaceMemberships.userId, reviewer!.id));
+      const denied = [];
+      for (const id of [sessionId, crypto.randomUUID()]) {
+        const response = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/analysis-sessions/${id}/evidence?source=code&reference=${encodeURIComponent(codeReference)}`, headers: { cookie: reviewerCookie } });
+        expect(response.statusCode).toBe(role ? 403 : 404);
+        expect(response.json()).not.toHaveProperty("content");
+        const { requestId: _requestId, ...error } = response.json().error;
+        denied.push(error);
+      }
+      expect(denied[0]).toEqual(denied[1]);
+    }
+
     expect((await app.inject({ method: "GET", url: `${evidenceUrl}?source=context&reference=${encodeURIComponent(`${contextPath}:1-2`)}`, headers: { cookie } })).statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url: `${evidenceUrl}?source=code&reference=src%2Fmissing.ts`, headers: { cookie } })).statusCode).toBe(404);
     expect((await app.inject({ method: "GET", url: `/api/workspaces/${otherWorkspaceId}/analysis-sessions/${sessionId}/evidence?source=context&reference=${encodeURIComponent(contextPath)}`, headers: { cookie } })).statusCode).toBe(404);
