@@ -1,5 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import type { ArtifactValidationError } from "@concord/contracts";
+export { createContextTargetResolver } from "./targets.js";
 
 const headings = { description: "Description", acceptanceCriteria: "Acceptance criteria" } as const;
 type StoryField = keyof typeof headings;

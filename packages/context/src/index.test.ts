@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mergeContextDraft, parseContextSnapshot, projectStoryMarkdown, updateStoryMarkdown, renderContextArtifact, validateContextDraft } from "./index.js";
+import { createContextTargetResolver, mergeContextDraft, parseContextSnapshot, projectStoryMarkdown, updateStoryMarkdown, renderContextArtifact, validateContextDraft } from "./index.js";
 
 const canonicalPaths = {
   "context/product/initiatives/initiative.md": "initiative",
@@ -21,6 +21,27 @@ function artifact(path: string, type: string, extra = "") {
 }
 
 describe("parseContextSnapshot", () => {
+  test.each(["feature-parent", "../features/parent.md^block", "../features/parent#Heading", "parent", "Parent capability", "/context/product/features/parent.md"])("form target resolution agrees with canonical snapshot references for %s", (target) => {
+    const path = "context/product/stories/outcome.md";
+    const parentPath = "context/product/features/parent.md";
+    const parent = artifact(parentPath, "feature").replace("feature-1", "feature-parent").replace("feature title", "Parent capability");
+    const content = artifact(path, "story", `relationships:\n  - type: part-of\n    target: ${JSON.stringify(target)}\n`) + "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n";
+    const snapshot = parseContextSnapshot([{ path, content }, { path: parentPath, content: parent }], ["core", "product"]);
+    expect(snapshot.artifacts[0]!.relationships[0]!.targetPath).toBe(parentPath);
+    const resolve = createContextTargetResolver(snapshot.artifacts);
+    expect(resolve(path, target)).toBe(parentPath);
+    expect(resolve(path, "absent")).toBeNull();
+    expect(resolve(path, "../features/parent.md/")).toBeNull();
+  });
+  test("form target resolution considers non-feature identities and ambiguous names in the full snapshot", () => {
+    const resolve = createContextTargetResolver([
+      { path: "context/product/features/parent.md", id: "feature-parent", title: "Shared name" },
+      { path: "context/product/requirements/parent.md", id: "requirement-parent", title: "Shared name" },
+    ]);
+    expect(resolve("context/product/stories/outcome.md", "parent")).toBeNull();
+    expect(resolve("context/product/stories/outcome.md", "Shared name")).toBeNull();
+    expect(resolve("context/product/stories/outcome.md", "requirement-parent")).toBe("context/product/requirements/parent.md");
+  });
   test("consecutive field changes cannot duplicate a section boundary and explicit raw repair keeps the latest buffer", () => {
     let source = "Preamble\n\n## Description\nOld outcome\n\n## Acceptance criteria\n- Condition\n\n## Appendix\nKeep\n";
     const original = source;

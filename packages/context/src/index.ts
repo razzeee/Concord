@@ -2,6 +2,8 @@ import { posix } from "node:path";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { isMap, isSeq, parseDocument } from "yaml";
 import { projectStoryMarkdown } from "./story.js";
+import { createContextTargetResolver } from "./targets.js";
+export { createContextTargetResolver } from "./targets.js";
 export { projectStoryMarkdown, updateStoryMarkdown } from "./story.js";
 import { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, type ArtifactLink, type ArtifactRelationship, type ArtifactRelationshipType, type ArtifactStatus, type ArtifactType, type ArtifactValidationError, type Capability, type ContextArtifact, type ContextDraftConflict, type DraftArtifactInput } from "@concord/contracts";
 
@@ -148,15 +150,6 @@ function pathCapability(path: string): Exclude<Capability, "core"> | null {
   return match?.[1] as Exclude<Capability, "core"> | undefined ?? null;
 }
 
-function localTarget(sourcePath: string, target: string) {
-  const withoutFragment = target.split("#", 1)[0] ?? "";
-  if (!withoutFragment || /^[a-z][a-z\d+.-]*:/i.test(withoutFragment) || withoutFragment.startsWith("//")) return null;
-  let decoded;
-  try { decoded = decodeURIComponent(withoutFragment); } catch { return null; }
-  const resolved = decoded.startsWith("/") ? posix.normalize(decoded.slice(1)) : posix.normalize(posix.join(posix.dirname(sourcePath), decoded));
-  return resolved.endsWith(".md") ? resolved : `${resolved}.md`;
-}
-
 function parseArtifact(path: string, content: string, enabledCapabilities: Set<Capability>): ContextArtifact | null {
   const expected = pathType(path);
   const domainCapability = pathCapability(path);
@@ -237,21 +230,12 @@ export function parseContextSnapshot(files: readonly { path: string; content: st
     for (const artifact of matches) error(artifact.errors, "duplicate_id", `Stable ID ${id} is used by more than one artifact`, "id");
   }
 
-  function resolveTarget(source: ContextArtifact, target: string) {
-    if (target.startsWith("#") || target.startsWith("^")) return source.path;
-    const lookupTarget = target.split(/[#^]/, 1)[0] ?? target;
-    const idMatch = byId.get(lookupTarget);
-    if (idMatch?.length === 1) return idMatch[0]!.path;
-    const path = localTarget(source.path, lookupTarget);
-    if (path && byPath.has(path)) return path;
-    const nameMatches = artifacts.filter((artifact) => posix.basename(artifact.path, ".md") === lookupTarget || artifact.title === lookupTarget);
-    return nameMatches.length === 1 ? nameMatches[0]!.path : null;
-  }
+  const resolveTarget = createContextTargetResolver(artifacts);
 
   for (const artifact of artifacts) {
     if (artifact.relationships.filter((item) => item.type === "part-of").length > 1) error(artifact.errors, "duplicate_story_parent", "A story can have at most one parent feature", "relationships");
     artifact.relationships = artifact.relationships.map((relationship, index) => {
-      const targetPath = resolveTarget(artifact, relationship.target);
+      const targetPath = resolveTarget(artifact.path, relationship.target);
       if (!targetPath) error(artifact.errors, "unresolved_relationship", `Relationship target ${relationship.target} could not be resolved`, `relationships.${index}.target`);
       if (relationship.type === "part-of" && (artifact.type !== "story" || targetPath === artifact.path || (targetPath && byPath.get(targetPath)?.type !== "feature"))) error(artifact.errors, "invalid_story_parent", "part-of must link a story to a different feature in this snapshot", `relationships.${index}.target`);
       return { ...relationship, targetPath };
@@ -260,7 +244,7 @@ export function parseContextSnapshot(files: readonly { path: string; content: st
       const external = /^[a-z][a-z\d+.-]*:/i.test(link.target) || link.target.startsWith("//");
       const extension = posix.extname(link.target.split(/[#^]/, 1)[0] ?? "").toLowerCase();
       const artifactReference = link.kind !== "markdown-image" && (extension === "" || extension === ".md");
-      const targetPath = external || !artifactReference ? null : resolveTarget(artifact, link.target);
+      const targetPath = external || !artifactReference ? null : resolveTarget(artifact.path, link.target);
       if (!external && artifactReference && !targetPath) error(artifact.errors, "unresolved_link", `Link target ${link.target} could not be resolved`, `links.${index}`);
       return { ...link, targetPath };
     });
@@ -306,9 +290,9 @@ function same(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-export function mergeContextDraft(path: string, baseContent: string | null, draft: DraftArtifactInput, currentContent: string | null, capabilities: readonly Capability[]) {
+export function mergeContextDraft(path: string, baseContent: string | null, draft: DraftArtifactInput, currentContent: string | null, capabilities: readonly Capability[], draftContent = "") {
   if (baseContent === null && currentContent === null) {
-    return { artifact: draft, markdown: renderContextArtifact("", draft), conflicts: [] };
+    return { artifact: draft, markdown: renderContextArtifact(draftContent, draft), conflicts: [] };
   }
   if (baseContent === null || currentContent === null) {
     return {

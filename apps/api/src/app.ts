@@ -217,6 +217,12 @@ async function createOwnedApp(options: AppOptions) {
     return `${domain}.use` as WorkspaceAction;
   }
 
+  function draftPreviewHash(draft: typeof contextDrafts.$inferSelect) {
+    const hash = createHash("sha256").update(draft.renderedMarkdown);
+    if (draft.artifact.type === "story") hash.update(JSON.stringify([draft.id, draft.baseRevision, draft.baseGeneration, draft.updatedAt.toISOString()]));
+    return hash.digest("hex");
+  }
+
   async function publicDraft(draft: typeof contextDrafts.$inferSelect) {
     const [review] = await db.select().from(contextReviews).where(eq(contextReviews.draftId, draft.id)).orderBy(desc(contextReviews.generation)).limit(1);
     return contextDraftSchema.parse({
@@ -286,6 +292,7 @@ async function createOwnedApp(options: AppOptions) {
     const rawQuery = (query.q as string | undefined) ?? "";
     if (rawQuery.length > 200) throw new HttpError(400, "invalid_artifact_filters", "Artifact search query must be at most 200 characters");
     const filters = artifactSearchFiltersSchema.parse({
+      ...(query.feature !== undefined ? { feature: query.feature } : {}),
       q: rawQuery.trim(),
       types: repeatedQueryValue(query, "type").map((value) => artifactTypeSchema.parse(value)),
       statuses: repeatedQueryValue(query, "status").map((value) => artifactStatusSchema.parse(value)),
@@ -612,7 +619,7 @@ async function createOwnedApp(options: AppOptions) {
     const errors = validateContextDraft(source.files, draft.path, draft.renderedMarkdown, source.capabilities)
       .map(({ path, ...item }) => ({ ...item, field: item.field ? `${path}:${item.field}` : path }));
     const { diff } = await options.repositoryDraftPreviewer({ path: draft.path, baseContent: draft.baseContent, content: draft.renderedMarkdown });
-    const contentHash = createHash("sha256").update(draft.renderedMarkdown).digest("hex");
+    const contentHash = draftPreviewHash(draft);
     return contextDraftPreviewSchema.parse({ contentHash, markdown: draft.renderedMarkdown, diff, errors });
   }
 
@@ -1140,6 +1147,19 @@ async function createOwnedApp(options: AppOptions) {
     const context = await indexedContext(user.id, workspaceId);
     const filters = artifactFilters(request.query as Record<string, unknown>, context.access.capabilities as Capability[]);
     const conditions = [eq(indexedContextArtifacts.runId, context.run.id)];
+    if (filters.feature) {
+      conditions.push(eq(indexedContextArtifacts.type, "story"));
+      if (filters.feature === "@unlinked") conditions.push(sql`not exists (
+        select 1 from ${indexedContextRelationships} as parent_edge
+        where parent_edge.run_id = ${context.run.id} and parent_edge.source_artifact_id = ${indexedContextArtifacts.id} and parent_edge.type = 'part-of'
+      )`);
+      else conditions.push(sql`exists (
+        select 1 from ${indexedContextRelationships} as parent_edge
+        join ${indexedContextArtifacts} as parent on parent.id = parent_edge.resolved_target_artifact_id and parent.run_id = parent_edge.run_id
+        where parent_edge.run_id = ${context.run.id} and parent_edge.source_artifact_id = ${indexedContextArtifacts.id}
+          and parent_edge.type = 'part-of' and parent.type = 'feature' and parent.authoritative and parent.stable_id = ${filters.feature}
+      )`);
+    }
     if (filters.types.length > 0) conditions.push(inArray(indexedContextArtifacts.type, filters.types));
     if (filters.statuses.length > 0) conditions.push(inArray(indexedContextArtifacts.status, filters.statuses));
     if (filters.owners.length > 0) conditions.push(sql`${indexedContextArtifacts.owners} && ARRAY[${sql.join(filters.owners.map((owner) => sql`${owner}`), sql`, `)}]::text[]`);
@@ -1165,6 +1185,8 @@ async function createOwnedApp(options: AppOptions) {
     const path = (request.query as { path?: unknown }).path;
     if (typeof path !== "string" || !path) throw new HttpError(400, "invalid_artifact_path", "Artifact path is required");
     const context = await indexedContext(user.id, workspaceId);
+    const revision = (request.query as { revision?: unknown }).revision;
+    if (revision !== undefined && revision !== context.run.revision) throw new HttpError(409, "indexed_revision_changed", "The indexed revision changed. Open the current artifact explicitly to continue.");
     const [artifact] = await db.select().from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, context.run.id), eq(indexedContextArtifacts.path, path))).limit(1);
     if (!artifact) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the indexed revision");
     const [ownLinks, backlinksRows, relationships] = await Promise.all([
@@ -1373,18 +1395,28 @@ async function createOwnedApp(options: AppOptions) {
     const input = createContextDraftSchema.parse(request.body);
     if (input.artifact?.type === "story") await authorizeWorkspace(db, user.id, workspaceId, "product.use");
     const source = await contextSource(user.id, workspaceId, draftAction(input.path));
+    if (input.baseRevision && input.baseRevision !== source.revision) throw new HttpError(409, "stale_base", "The displayed artifact revision has changed. Reload current context before starting a revision.");
     const baseFile = source.files.find((file) => file.path === input.path);
-    if (baseFile && input.artifact) throw new HttpError(409, "artifact_exists", "An artifact already exists at this path");
     const parsed = source.artifacts.find((artifact) => artifact.path === input.path);
+    const previous = input.sourceDraftId ? await loadDraft(user.id, workspaceId, input.sourceDraftId) : undefined;
+    if (previous) {
+      const [review] = await db.select().from(contextReviews).where(eq(contextReviews.draftId, previous.id)).orderBy(desc(contextReviews.generation)).limit(1);
+      if (input.artifact || previous.path !== input.path || previous.artifact.type !== "story" || previous.status !== "reviewing" || !review || !["closed", "stale"].includes(review.state)) throw new HttpError(409, "invalid_review_restart", "Start a new story draft from a closed or stale review of this path");
+      if (baseFile && (parsed?.id !== previous.artifact.id || parsed.properties.type !== "story")) throw new HttpError(409, "story_source_replaced", "This path no longer identifies the original story. The reviewed proposal is preserved; open the replacement separately.");
+      if (!baseFile && previous.baseContent !== null && !input.restoreDeleted) throw new HttpError(409, "restore_confirmation_required", "The reviewed story was deleted from current context. Explicitly restore the preserved proposal to start a new draft.");
+    }
+    if (baseFile && input.artifact) throw new HttpError(409, "artifact_exists", "An artifact already exists at this path");
     if (baseFile && (!parsed || !parsed.id || !parsed.type || !parsed.title || !parsed.status)) throw new HttpError(409, "artifact_invalid", "The existing artifact must have valid canonical fields before it can be edited in the form");
-    if (!baseFile && !input.artifact) throw new HttpError(400, "artifact_required", "Canonical artifact fields are required for a new draft");
-    const artifact: DraftArtifactInput = input.artifact ?? draftArtifactInputSchema.parse({ id: parsed!.id, type: parsed!.type, title: parsed!.title, status: parsed!.status, owners: parsed!.owners, capabilities: parsed!.capabilities, relationships: parsed!.relationships.map(({ type, target }) => ({ type, target })), markdown: parsed!.markdown });
-    const renderedMarkdown = renderContextArtifact(baseFile?.content ?? "", artifact);
+    if (!baseFile && !input.artifact && !previous) throw new HttpError(400, "artifact_required", "Canonical artifact fields are required for a new draft");
+    const artifact: DraftArtifactInput = input.artifact ?? (!baseFile && previous ? previous.artifact : draftArtifactInputSchema.parse({ id: parsed!.id, type: parsed!.type, title: parsed!.title, status: parsed!.status, owners: parsed!.owners, capabilities: parsed!.capabilities, relationships: parsed!.relationships.map(({ type, target }) => ({ type, target })), markdown: parsed!.markdown }));
+    const renderedMarkdown = renderContextArtifact(baseFile?.content ?? previous?.renderedMarkdown ?? "", artifact);
     const [draft] = await db.transaction(async (tx) => {
+      await authorizeWorkspace(tx, user.id, workspaceId, draftAction(input.path));
+      if (artifact.type === "story") await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
       const rows = await tx.insert(contextDrafts).values({ workspaceId, connectionId: source.connection.id, createdByUserId: user.id, path: input.path, baseRevision: source.revision, baseGeneration: source.connection.generation, baseContent: baseFile?.content ?? null, artifact, renderedMarkdown }).returning();
       const created = rows[0];
       if (!created) throw new Error("Draft was not created");
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { path: input.path, baseRevision: source.revision } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { path: input.path, baseRevision: source.revision, ...(previous ? { sourceDraftId: previous.id, restored: !baseFile && previous.baseContent !== null } : {}) } });
       return rows;
     });
     return reply.code(201).send(await publicDraft(draft!));
@@ -1416,7 +1448,7 @@ async function createOwnedApp(options: AppOptions) {
       if (artifact.type === "story") await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
       if (draft.artifact.type === "story" && (artifact.id !== draft.artifact.id || artifact.type !== "story")) throw new HttpError(409, "story_identity_immutable", "A story keeps its original identity and type");
       const renderedMarkdown = renderContextArtifact(draft.renderedMarkdown, artifact);
-      const [updated] = await tx.update(contextDrafts).set({ artifact, renderedMarkdown, updatedAt: new Date() }).where(eq(contextDrafts.id, draft.id)).returning();
+      const [updated] = await tx.update(contextDrafts).set({ artifact, renderedMarkdown, updatedAt: new Date(Math.max(Date.now(), draft.updatedAt.getTime() + 1)) }).where(eq(contextDrafts.id, draft.id)).returning();
       return updated!;
     });
     return publicDraft(current);
@@ -1464,7 +1496,7 @@ async function createOwnedApp(options: AppOptions) {
     }
     if (draft.status === "stale" || draft.status === "conflicted") throw new HttpError(409, "stale_base", "Rebase and resolve the draft before publication");
     if (draft.status === "abandoned") throw new HttpError(409, "draft_abandoned", "An abandoned draft cannot be published");
-    if (createHash("sha256").update(draft.renderedMarkdown).digest("hex") !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed after this preview; review the latest preview");
+    if (draftPreviewHash(draft) !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed after this preview; review the latest preview");
     const preview = await prepareDraft(user.id, workspaceId, draft);
     if (preview.errors.length > 0) throw new HttpError(422, "validation_failed", "Resolve all context validation errors before publication");
     if (!preview.diff) throw new HttpError(422, "no_changes", "Change the artifact before publication");
@@ -1476,7 +1508,7 @@ async function createOwnedApp(options: AppOptions) {
       await authorizeWorkspace(tx, user.id, workspaceId, action);
       const [current] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, draft.id)).limit(1);
       if (current && (current.status === "publishing" || current.status === "reviewing" || current.status === "published")) return current;
-      if (!current || current.status !== "draft" || createHash("sha256").update(current.renderedMarkdown).digest("hex") !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed while publication was being prepared; review the latest preview");
+      if (!current || current.status !== "draft" || draftPreviewHash(current) !== input.contentHash) throw new HttpError(409, "draft_changed", "The draft changed while publication was being prepared; review the latest preview");
       const [publishing] = await tx.update(contextDrafts).set({ status: "publishing", publicationOperationId: operationId, publishRequestedAt: requestedAt, updatedAt: requestedAt }).where(eq(contextDrafts.id, draft.id)).returning();
       await tx.insert(jobOutbox).values({ id: operationId, queue: "context-draft-publish", payload: { workspaceId, draftId: draft.id, operationId, requestedByUserId: user.id, action } });
       await tx.insert(sessionEvents).values({ workspaceId, type: "context_draft.publication_requested", payload: { draftId: draft.id, operationId, path: draft.path } });
@@ -1491,10 +1523,12 @@ async function createOwnedApp(options: AppOptions) {
     if (!user) return;
     const { workspaceId, draftId } = request.params as { workspaceId: string; draftId: string };
     const draft = await loadDraft(user.id, workspaceId, draftId);
-    if (draft.status === "publishing" || draft.status === "published" || draft.status === "abandoned") throw new HttpError(409, "draft_not_rebasable", "This draft cannot be rebased in its current state");
+    if (draft.status === "publishing" || draft.status === "published" || draft.status === "abandoned" || draft.status === "reviewing") throw new HttpError(409, "draft_not_rebasable", "This draft cannot be rebased in its current state. Start a new draft from current context after a closed or stale review.");
     const source = await contextSource(user.id, workspaceId, draftAction(draft.path));
     const currentContent = source.files.find((file) => file.path === draft.path)?.content ?? null;
-    const merge = mergeContextDraft(draft.path, draft.baseContent, draft.artifact, currentContent, source.capabilities);
+    const currentArtifact = source.artifacts.find((artifact) => artifact.path === draft.path);
+    if (currentContent !== null && draft.artifact.type === "story" && (currentArtifact?.id !== draft.artifact.id || currentArtifact.properties.type !== "story")) throw new HttpError(409, "story_source_replaced", "This path no longer identifies the original story. Your draft is preserved. Abandon it or restore the original source before rebasing.");
+    const merge = mergeContextDraft(draft.path, draft.baseContent, draft.artifact, currentContent, source.capabilities, draft.renderedMarkdown);
     // Rebase records a new base for saved work; story publication still requires full validation.
     if (merge.artifact) draftArtifactInputSchema.parse(merge.artifact);
     if (merge.markdown && draft.artifact.type !== "story") {
@@ -1507,7 +1541,7 @@ async function createOwnedApp(options: AppOptions) {
       const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, current.connectionId), isNull(repositoryConnections.deletedAt))).limit(1);
       if (current.updatedAt.getTime() !== draft.updatedAt.getTime()) throw new HttpError(409, "draft_changed", "The draft changed while the rebase was being prepared");
       if (connection?.currentRevision !== source.revision || connection.generation !== source.connection.generation) throw new HttpError(409, "target_changed", "The context repository changed while the rebase was being prepared");
-      const now = new Date();
+      const now = new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1));
       const [result] = merge.conflicts.length > 0
         ? await tx.update(contextDrafts).set({ status: "conflicted", artifact: merge.artifact, conflictRevision: source.revision, conflictContent: currentContent, conflicts: merge.conflicts, updatedAt: now }).where(eq(contextDrafts.id, draftId)).returning()
         : await tx.update(contextDrafts).set({ status: "draft", baseRevision: source.revision, baseGeneration: source.connection.generation, baseContent: currentContent, artifact: merge.artifact!, renderedMarkdown: merge.markdown!, conflictRevision: null, conflictContent: null, conflicts: [], publicationOperationId: null, publishRequestedAt: null, updatedAt: now }).where(eq(contextDrafts.id, draftId)).returning();
@@ -1525,11 +1559,15 @@ async function createOwnedApp(options: AppOptions) {
     const input = resolveContextDraftSchema.parse(request.body);
     const draft = await loadDraft(user.id, workspaceId, draftId);
     if (draft.status !== "conflicted" || draft.conflictRevision !== input.targetRevision) throw new HttpError(409, "conflict_changed", "Rebase again before resolving this conflict");
+    if (draft.artifact.type === "story") {
+      if (input.artifact.id !== draft.artifact.id || input.artifact.type !== "story") throw new HttpError(409, "story_identity_immutable", "A story keeps its original identity and type");
+      if (draft.baseContent !== null && draft.conflictContent === null && !input.restoreDeleted) throw new HttpError(409, "restore_confirmation_required", "This story was deleted upstream. Explicitly choose to restore it or abandon the draft.");
+    }
     const source = await contextSource(user.id, workspaceId, draftAction(draft.path));
     if (source.revision !== input.targetRevision) throw new HttpError(409, "target_changed", "The context repository changed after this conflict was recorded");
     let renderedMarkdown: string;
     try {
-      renderedMarkdown = renderContextArtifact(draft.conflictContent ?? "", input.artifact);
+      renderedMarkdown = renderContextArtifact(draft.conflictContent ?? (draft.artifact.type === "story" && input.restoreDeleted ? draft.renderedMarkdown : ""), input.artifact);
     } catch {
       renderedMarkdown = renderContextArtifact("", input.artifact);
     }
@@ -1540,7 +1578,7 @@ async function createOwnedApp(options: AppOptions) {
       const [current] = await tx.select().from(contextDrafts).where(eq(contextDrafts.id, draftId)).limit(1);
       const [connection] = await tx.select().from(repositoryConnections).where(and(eq(repositoryConnections.id, draft.connectionId), isNull(repositoryConnections.deletedAt))).limit(1);
       if (current?.status !== "conflicted" || current.conflictRevision !== input.targetRevision || connection?.currentRevision !== input.targetRevision || connection.generation !== source.connection.generation) throw new HttpError(409, "target_changed", "The draft or context repository changed while the resolution was being prepared");
-      const [result] = await tx.update(contextDrafts).set({ status: "draft", baseRevision: input.targetRevision, baseGeneration: source.connection.generation, baseContent: draft.conflictContent, artifact: input.artifact, renderedMarkdown, conflictRevision: null, conflictContent: null, conflicts: [], publicationOperationId: null, publishRequestedAt: null, updatedAt: new Date() }).where(eq(contextDrafts.id, draftId)).returning();
+      const [result] = await tx.update(contextDrafts).set({ status: "draft", baseRevision: input.targetRevision, baseGeneration: source.connection.generation, baseContent: draft.conflictContent, artifact: input.artifact, renderedMarkdown, conflictRevision: null, conflictContent: null, conflicts: [], publicationOperationId: null, publishRequestedAt: null, updatedAt: new Date(Math.max(Date.now(), current.updatedAt.getTime() + 1)) }).where(eq(contextDrafts.id, draftId)).returning();
       await tx.insert(sessionEvents).values({ workspaceId, type: "context_draft.resolved", payload: { draftId, revision: input.targetRevision } });
       await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.resolved", targetType: "context_draft", targetId: draftId, requestId: request.id, outcome: "succeeded", metadata: { revision: input.targetRevision } });
       return result!;

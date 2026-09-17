@@ -377,6 +377,7 @@ export const indexedContextArtifactSchema = contextArtifactSchema.extend({
   relationships: z.array(indexedArtifactReferenceSchema),
 }).strict();
 export const artifactSearchFiltersSchema = z.object({
+  feature: z.string().max(200).regex(/^(?:@unlinked|[a-z0-9]+(?:-[a-z0-9]+)*)$/).optional(),
   q: z.string().max(200),
   types: z.array(artifactTypeSchema).max(20),
   statuses: z.array(artifactStatusSchema).max(20),
@@ -435,6 +436,9 @@ export const draftArtifactInputSchema = z.object({
 }).strict();
 export const createContextDraftSchema = z.object({
   path: contextDraftPathSchema,
+  baseRevision: runnerCheckoutSchema.shape.revision.optional(),
+  sourceDraftId: idSchema.optional(),
+  restoreDeleted: z.boolean().optional(),
   artifact: draftArtifactInputSchema.optional(),
 }).strict();
 export const updateContextDraftSchema = draftArtifactInputSchema;
@@ -494,7 +498,7 @@ export const contextDraftPreviewSchema = z.object({
 }).strict();
 export const storyDraftCollectionSchema = z.object({ drafts: z.array(contextDraftSchema) }).strict();
 export const publishContextDraftSchema = z.object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
-export const resolveContextDraftSchema = z.object({ targetRevision: runnerCheckoutSchema.shape.revision, artifact: draftArtifactInputSchema }).strict();
+export const resolveContextDraftSchema = z.object({ targetRevision: runnerCheckoutSchema.shape.revision, artifact: draftArtifactInputSchema, restoreDeleted: z.boolean().optional() }).strict();
 export const contextDraftPublicationJobSchema = z.object({
   workspaceId: idSchema,
   draftId: idSchema,

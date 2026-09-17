@@ -2014,7 +2014,7 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-draft-publish:${operationId}`))).toMatchObject([{ type: "context_draft.publication_denied" }]);
   });
 
-  async function createReviewPublication(beforeSnapshot?: (repositoryId: string, providerId: string) => Promise<void>) {
+  async function createReviewPublication(beforeSnapshot?: (repositoryId: string, providerId: string) => Promise<void>, type: "feature" | "story" = "feature") {
     await database.db.update(workspaces).set({ capabilities: ["core", "product"], contextPublicationMode: "forgejo_review" }).where(eq(workspaces.id, workspaceId));
     const token = "review-api-secret";
     const [forgejoConnection] = await database.db.insert(forgejoConnections).values({
@@ -2028,8 +2028,9 @@ integration("workspace worker durability", () => {
     }).returning();
     const baseRevision = "1".repeat(40);
     const headRevision = "2".repeat(40);
-    const path = "context/product/features/reviewed-payments.md";
-    const content = "---\nid: feature-reviewed-payments\ntype: feature\ntitle: Reviewed payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\nReviewed.\n";
+    const path = `context/product/${type === "story" ? "stories" : "features"}/reviewed-payments.md`;
+    const markdown = type === "story" ? "## Description\nReviewed.\n\n## Acceptance criteria\n- Accepted.\n" : "Reviewed.\n";
+    const content = `---\nid: ${type}-reviewed-payments\ntype: ${type}\ntitle: Reviewed payments\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\n${markdown}`;
     const [repository] = await database.db.insert(repositoryConnections).values({
       workspaceId,
       forgejoConnectionId: forgejoConnection!.id,
@@ -2053,7 +2054,7 @@ integration("workspace worker durability", () => {
       baseRevision,
       baseGeneration: repository!.generation,
       baseContent: content.replace("Reviewed.", "Base."),
-      artifact: { id: "feature-reviewed-payments", type: "feature", title: "Reviewed payments", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Reviewed.\n" },
+      artifact: { id: `${type}-reviewed-payments`, type, title: "Reviewed payments", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown },
       renderedMarkdown: content,
       status: "publishing",
       publicationOperationId: operationId,
@@ -2100,8 +2101,8 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "reviewing" }]);
   });
 
-  test("Forgejo review publication persists one deterministic branch and stable opening job", async () => {
-    const fixture = await createReviewPublication();
+  test.each(["feature", "story"] as const)("Forgejo review publication persists one deterministic branch and stable opening job for %s", async (type) => {
+    const fixture = await createReviewPublication(undefined, type);
 
     await processContextDraftPublication(database.db, fixture.data, "review-publication-retry", vi.fn(), fixture.publisher, encryptionKey);
 
@@ -2194,8 +2195,8 @@ integration("workspace worker durability", () => {
     });
   }
 
-  test("Forgejo review webhooks approve, reject, stale, and close a correlated review without publishing its draft", async () => {
-    const fixture = await createReviewPublication();
+  test.each(["feature", "story"] as const)("Forgejo review webhooks approve, reject, stale, and close a correlated review without publishing its draft for %s", async (type) => {
+    const fixture = await createReviewPublication(undefined, type);
     const [review] = await database.db.select().from(contextReviews);
     await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/worker/context/pulls/12" }).where(eq(contextReviews.id, review!.id));
     const resolver = vi.fn<RepositoryResolver>();
@@ -2287,8 +2288,8 @@ integration("workspace worker durability", () => {
     }
   });
 
-  test("a merged Forgejo review reads the exact merge revision and publishes once", async () => {
-    const fixture = await createReviewPublication();
+  test.each(["feature", "story"] as const)("a merged Forgejo review reads the exact merge revision and publishes once for %s", async (type) => {
+    const fixture = await createReviewPublication(undefined, type);
     const [review] = await database.db.select().from(contextReviews);
     await database.db.update(contextReviews).set({ externalPullRequestId: 91, pullRequestNumber: 12, pullRequestUrl: "https://forge.example.test/worker/context/pulls/12" }).where(eq(contextReviews.id, review!.id));
     const mergeRevision = "4".repeat(40);

@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import type { ArtifactCollection, ContextDraft, ContextDraftPreview, DraftArtifactInput } from "@concord/contracts";
 import { artifactStatusSchema } from "@concord/contracts";
-import { projectStoryMarkdown, updateStoryMarkdown } from "@concord/context/story";
+import { createContextTargetResolver, projectStoryMarkdown, updateStoryMarkdown } from "@concord/context/story";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
@@ -22,7 +22,10 @@ export function StoryForm({ draft, features, featureError, pending, preview, onC
   const projection = projectStoryMarkdown(artifact.markdown);
   const feature = artifact.relationships.find((item) => item.type === "part-of")?.target ?? "";
   const featureCurrent = features?.indexedRevision === draft.baseRevision && features.indexStatus === "current";
-  const featureOptions = featureCurrent ? features.artifacts.filter((item) => item.authoritative && item.id) : [];
+  const featureOptions = featureCurrent ? features.artifacts.filter((item) => item.type === "feature" && item.authoritative && item.id) : [];
+  const resolveTarget = useMemo(() => createContextTargetResolver(features?.artifacts ?? []), [features?.artifacts]);
+  const selectedOption = featureOptions.find((item) => item.path === resolveTarget(draft.path, feature));
+  const displayedFeature = selectedOption?.id ?? feature;
   const change = (patch: Partial<DraftArtifactInput>) => { setArtifact((current) => ({ ...current, ...patch })); setDirty(true); onChange(); };
   const errors = (field: string) => preview?.errors.filter((item) => item.field === `${draft.path}:${field}` || (field === "relationships" && item.field?.startsWith(`${draft.path}:relationships`))) ?? [];
   const markdownChange = (field: "description" | "acceptanceCriteria", value: string) => {
@@ -52,9 +55,9 @@ export function StoryForm({ draft, features, featureError, pending, preview, onC
           <Field data-invalid={errors("owners").length > 0}><FieldLabel htmlFor="story-owner">Owner</FieldLabel><Input id="story-owner" value={ownerText} onChange={(event) => { setOwnerText(event.target.value); change({ owners: event.target.value.split(",").map((owner) => owner.trim()).filter(Boolean) }); }} aria-invalid={errors("owners").length > 0} /><FieldDescription>Separate multiple owners with commas.</FieldDescription><FieldError errors={errors("owners")} /></Field>
           <Field><FieldLabel htmlFor="story-status">Artifact status</FieldLabel><NativeSelect id="story-status" value={artifact.status} onChange={(event) => change({ status: artifactStatusSchema.parse(event.target.value) })}>{artifactStatusSchema.options.map((status) => <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>)}</NativeSelect><FieldDescription>Independent of draft and publication status.</FieldDescription></Field>
         </FieldGroup>
-        <Field data-invalid={errors("relationships").length > 0}><FieldLabel htmlFor="story-feature">Feature, optional</FieldLabel><NativeSelect id="story-feature" value={feature} disabled={!featureCurrent} onChange={(event) => change({ relationships: [...artifact.relationships.filter((item) => item.type !== "part-of"), ...(event.target.value ? [{ type: "part-of" as const, target: event.target.value }] : [])] })} aria-invalid={errors("relationships").length > 0}>
+        <Field data-invalid={errors("relationships").length > 0}><FieldLabel htmlFor="story-feature">Feature, optional</FieldLabel><NativeSelect id="story-feature" value={displayedFeature} disabled={!featureCurrent} onChange={(event) => change({ relationships: [...artifact.relationships.filter((item) => item.type !== "part-of"), ...(event.target.value ? [{ type: "part-of" as const, target: event.target.value }] : [])] })} aria-invalid={errors("relationships").length > 0}>
           <NativeSelectOption value="">Unlinked</NativeSelectOption>
-          {feature && !featureOptions.some((item) => item.id === feature) ? <NativeSelectOption value={feature}>{feature} · retained target unavailable in this snapshot</NativeSelectOption> : null}
+          {feature && !featureOptions.some((item) => item.id === displayedFeature) ? <NativeSelectOption value={feature}>{feature} · retained target unavailable in this snapshot</NativeSelectOption> : null}
           {featureOptions.map((item) => <NativeSelectOption key={item.path} value={item.id!}>{item.title}</NativeSelectOption>)}
         </NativeSelect><FieldDescription>{featureError ? featureError.message : !features ? "Loading features..." : !featureCurrent ? "Features are not indexed at this draft's base revision. The existing parent is preserved." : "Features from the draft's pinned revision."}</FieldDescription><FieldError errors={errors("relationships")} /></Field>
       </FieldGroup>
