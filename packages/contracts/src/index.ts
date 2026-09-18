@@ -656,10 +656,11 @@ export const analysisSessionEvidenceCoverageSchema = z.object({
   if (sources.length !== analysisSessionSourceKindSchema.options.length) {
     context.addIssue({ code: "custom", path: ["unavailableSources"], message: "Coverage must account for context and code sources" });
   }
-  const expectedLevel = coverage.evidenceCount === 0
-    ? "none"
-    : coverage.availableSources.length === analysisSessionSourceKindSchema.options.length ? "complete" : "partial";
-  if (coverage.level !== expectedLevel) {
+  // Available sources do not imply every relevant item was examined.
+  const validLevel = coverage.evidenceCount === 0 ? coverage.level === "none"
+    : coverage.availableSources.length > 0 && (coverage.level === "partial"
+      || (coverage.level === "complete" && coverage.availableSources.length === analysisSessionSourceKindSchema.options.length));
+  if (!validLevel) {
     context.addIssue({ code: "custom", path: ["level"], message: "Coverage level must match evidence count and source availability" });
   }
 });

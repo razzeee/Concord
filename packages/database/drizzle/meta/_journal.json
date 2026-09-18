@@ -176,6 +176,13 @@
       "when": 1788957518153,
       "tag": "0024_overconfident_prism",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1789744960990,
+      "tag": "0025_yellow_rumiko_fujikawa",
+      "breakpoints": true
     }
   ]
 }
