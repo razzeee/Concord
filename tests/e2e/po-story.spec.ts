@@ -50,13 +50,13 @@ test.describe("retained Product story authoring", () => {
       const saved = page.waitForResponse(response => response.request().method() === "PATCH" && response.url().includes(`${root}/drafts/`));
       await page.getByRole("button", { name: "Save draft", exact: true }).click();
       expect((await saved).ok()).toBe(true);
-      await expect(page.getByText("Saved draft.", { exact: false })).toBeVisible();
+      await expect(page.getByText("Draft saved.", { exact: false })).toBeVisible();
       await page.reload();
       await expect(page.getByLabel("Title", { exact: true })).toBeVisible();
     }
     async function preview() {
       const result = page.waitForResponse(response => response.url().endsWith("/preview") && response.request().method() === "POST");
-      await page.getByRole("button", { name: "Preview", exact: true }).click();
+      await page.getByRole("button", { name: "Check changes", exact: true }).click();
       const response = await result;
       expect(response.ok()).toBe(true);
       return response.json();
@@ -64,25 +64,26 @@ test.describe("retained Product story authoring", () => {
     async function publish(expectedMarkdown: string) {
       const draftURL = page.url();
       const id = new URL(draftURL).pathname.split("/").at(-1)!;
-      await page.getByRole("button", { name: "Publish", exact: true }).click();
-      await expect(page.getByText("Published once", { exact: true }).or(page.getByRole("button", { name: "Rebase draft", exact: true }))).toBeVisible({ timeout: 45_000 });
+      await page.getByRole("button", { name: "Publish story", exact: true }).click();
+      await expect(page.getByText("Changes published", { exact: true }).or(page.getByRole("button", { name: "Update draft to latest version", exact: true }))).toBeVisible({ timeout: 45_000 });
       // A real source synchronization may fence publication while the user is editing.
       // Follow the offered human flow once, and require identical proposed Git bytes.
-      if (await page.getByRole("button", { name: "Rebase draft", exact: true }).isVisible()) {
+      if (await page.getByRole("button", { name: "Update draft to latest version", exact: true }).isVisible()) {
         const stale = await json(`${root}/drafts/${id}`);
         const repreview = page.waitForResponse(response => response.url().endsWith(`/drafts/${id}/preview`) && response.request().method() === "POST");
-        await page.getByRole("button", { name: "Rebase draft", exact: true }).click();
+        await page.getByRole("button", { name: "Update draft to latest version", exact: true }).click();
         const response = await repreview;
         expect(response.ok()).toBe(true);
         const rebased = await response.json();
         expect(rebased.errors).toEqual([]);
         expect(rebased.markdown).toBe(expectedMarkdown);
         evidence.push({ recoveredStaleDraft: id, baseRevision: stale.baseRevision, conflictRevision: stale.conflictRevision });
-        await page.getByRole("button", { name: "Publish", exact: true }).click();
+        await page.getByRole("button", { name: "Publish story", exact: true }).click();
       }
-      await expect(page.getByText("Published once", { exact: true })).toBeVisible({ timeout: 45_000 });
+      await expect(page.getByText("Changes published", { exact: true })).toBeVisible({ timeout: 45_000 });
       await page.reload();
-      await expect(page.getByText("Published once", { exact: true })).toBeVisible();
+      await expect(page.getByText("Changes published", { exact: true })).toBeVisible();
+      await expect(page.getByRole("link", { name: "View published story", exact: true })).toBeVisible();
       const draft = await json(`${root}/drafts/${id}`);
       expect(draft.status).toBe("published");
       expect(draft.publishedRevision).toMatch(/^[a-f0-9]{40}$/);
@@ -103,8 +104,9 @@ test.describe("retained Product story authoring", () => {
         const criteria = "- Receipt survives reload.\n- Receipt identifies the order.";
         const preamble = "Human editorial preamble.\n\n";
         const notes = "## Notes\n\nKeep [receipt details][receipt] and this human note.\n\n[receipt]: https://example.com/receipt\n";
-        await page.goto(product);
-        const create = page.getByRole("button", { name: "New Story", exact: true });
+        await page.goto(`/workspaces/${workspace}`);
+        await page.getByRole("link", { name: "Write a story", exact: true }).click();
+        const create = page.getByRole("button", { name: "New story", exact: true });
         await create.focus();
         await page.keyboard.press("Enter");
         await expect(page.getByLabel("Title", { exact: true })).toBeVisible();
@@ -117,7 +119,7 @@ test.describe("retained Product story authoring", () => {
         expect(invalid.errors.length).toBeGreaterThan(0);
         await expect(page.getByLabel("Title", { exact: true })).toHaveAttribute("aria-invalid", "true");
         await expect(page.getByLabel("Description", { exact: true })).toHaveAttribute("aria-invalid", "true");
-        await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Publish story", exact: true })).toBeDisabled();
         await page.getByLabel("Title", { exact: true }).focus();
         await page.keyboard.type(title);
         await page.keyboard.press("Tab");
@@ -137,13 +139,13 @@ test.describe("retained Product story authoring", () => {
           await expect(page.getByLabel(label!, { exact: true })).toHaveValue(value!);
         }
         await page.getByRole("link", { name: "← Product stories", exact: true }).click();
-        const savedSection = page.locator("section").filter({ has: page.getByRole("heading", { name: "Saved story drafts", exact: true }) }).last();
+        const savedSection = page.locator("#drafts");
         await savedSection.getByRole("link", { name: title, exact: true }).click();
         const oldPreview = await preview();
         expect(oldPreview.errors).toEqual([]);
         await page.getByLabel("Title", { exact: true }).fill(`${title} revised title`);
-        await expect(page.getByRole("button", { name: "Preview", exact: true })).toBeDisabled();
-        await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Check changes", exact: true })).toBeDisabled();
+        await expect(page.getByRole("button", { name: "Publish story", exact: true })).toBeDisabled();
         await expect(page.getByText(/Preview content hash:/)).toHaveCount(0);
         await page.getByLabel("Title", { exact: true }).fill(title);
         await saveReload();
@@ -167,7 +169,7 @@ test.describe("retained Product story authoring", () => {
         await expect(page.getByLabel("Owner filter")).toHaveValue(email);
         await expect(page.getByLabel("Artifact status filter")).toHaveValue("active");
         await expect(page.getByLabel("Feature filter")).toHaveValue(linked ? feature : "@unlinked");
-        const indexed = page.locator("section").filter({ has: page.getByRole("heading", { name: "Indexed stories", exact: true }) }).last();
+        const indexed = page.locator("#published-stories");
         const canonical = indexed.getByRole("link", { name: title, exact: true });
         await expect(canonical).toHaveAttribute("href", new RegExp(published.publishedRevision));
         await canonical.click();
@@ -189,7 +191,7 @@ test.describe("retained Product story authoring", () => {
       }
       // Retain a saved, incomplete story that a product owner can resume.
       await page.goto(product);
-      await page.getByRole("button", { name: "New Story", exact: true }).click();
+      await page.getByRole("button", { name: "New story", exact: true }).click();
       const resumeTitle = `Resume PO acceptance ${run}`;
       await page.getByLabel("Title", { exact: true }).fill(resumeTitle);
       await page.getByLabel("Description", { exact: true }).fill("Continue defining acceptance criteria here.");
@@ -199,10 +201,10 @@ test.describe("retained Product story authoring", () => {
       // Abort only this owned draft's preview to exercise a real visible transport error.
       const previewURL = `**${root}/drafts/${new URL(retainedURL).pathname.split("/").at(-1)}/preview`;
       await page.route(previewURL, route => route.abort("failed"));
-      await page.getByRole("button", { name: "Preview", exact: true }).click();
+      await page.getByRole("button", { name: "Check changes", exact: true }).click();
       await expect(page.getByRole("alert").filter({ hasText: /fetch|network/i })).toBeVisible();
       await expect(page.getByLabel("Title", { exact: true })).toHaveValue(resumeTitle);
-      await expect(page.getByRole("button", { name: "Publish", exact: true })).toBeDisabled();
+      await expect(page.getByRole("button", { name: "Publish story", exact: true })).toBeDisabled();
       await page.unroute(previewURL);
       expect((await preview()).errors.length).toBeGreaterThan(0);
       await page.screenshot({ path: testInfo.outputPath("retained-incomplete.png"), fullPage: true });

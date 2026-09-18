@@ -6,13 +6,16 @@ import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactS
 import type { AddWorkspaceMember, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { StoryForm } from "@/story-form";
+import { draftGuidance } from "@/story-guidance";
+import Markdown from "react-markdown";
+import { projectStoryMarkdown } from "@concord/context/story";
 import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
 import { PenpotArea } from "@/penpot";
 import { CommandReceiptCard } from "@/command-receipts";
 import type { CommandReceipt } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -30,9 +33,9 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10
 const themeController = createThemeController(document.documentElement, window.matchMedia.bind(window), document.querySelector<HTMLMetaElement>("#theme-color") ?? undefined);
 const bootstrappedTheme = document.documentElement.dataset.themePreference;
 themeController.apply(bootstrappedTheme === "light" || bootstrappedTheme === "dark" ? bootstrappedTheme : "system");
-const pageTitle = "font-heading text-[clamp(2.8rem,6vw,5.8rem)] leading-[.95] font-medium tracking-[-.04em]";
+const pageTitle = "font-heading text-[clamp(2.6rem,5vw,5rem)] leading-[.98] font-medium tracking-[-.035em]";
 const sectionTitle = "font-heading text-2xl font-medium leading-tight";
-const eyebrow = "font-mono text-[.72rem] font-medium tracking-[.1em] text-primary uppercase";
+const eyebrow = "eyebrow";
 const artifactTypes: ArtifactType[] = ["initiative", "feature", "story", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"];
 const artifactStatuses: ArtifactStatus[] = ["proposed", "active", "approved", "deprecated", "superseded", "archived"];
 const codeScopes = codeSearchScopeSchema.options;
@@ -171,16 +174,16 @@ function LoginPage() {
     onError: (error) => setMessage(error.message),
   });
   return <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.35fr_minmax(340px,.65fr)]">
-    <section className="flex min-h-[42vh] flex-col justify-between border-border bg-muted px-8 py-8 lg:min-h-dvh lg:border-r lg:px-[clamp(2rem,7vw,7rem)] lg:py-[clamp(2rem,7vw,7rem)]">
-      <p className="font-mono text-base font-medium tracking-[.08em] uppercase">Concord</p>
+    <section className="flex min-h-[42vh] flex-col justify-between border-border bg-sidebar px-8 py-8 lg:min-h-dvh lg:border-r lg:px-[clamp(2rem,7vw,7rem)] lg:py-[clamp(2rem,7vw,7rem)]">
+      <p className="font-heading text-xl font-semibold tracking-[-.02em]">Concord</p>
       <h1 className={`${pageTitle} my-16 max-w-[850px] lg:mt-auto lg:mb-8`}>Product decisions,<br />with their receipts.</h1>
       <p className="max-w-xl leading-7 text-muted-foreground">Connect Markdown context, source revisions, and agent work without hiding what changed or why.</p>
     </section>
-    <Card className="m-4 self-center rounded-none border-t-4 border-t-primary bg-card lg:m-12">
+    <Card className="m-4 self-center bg-card lg:m-12 lg:max-w-md">
       <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); login.mutate({ email: String(data.get("email")), password: String(data.get("password")) }); }}>
-        <CardHeader className="pb-6">
+         <CardHeader className="pb-6">
           <p className={eyebrow}>Local account</p>
-          <CardTitle><h2 className="font-heading text-4xl">Sign in</h2></CardTitle>
+           <CardTitle><h2 className="font-heading text-4xl font-medium">Sign in</h2></CardTitle>
           <CardDescription>Use your local Concord account.</CardDescription>
         </CardHeader>
         <CardContent>
@@ -200,9 +203,9 @@ function AppLayout() {
   const { data } = useQuery(sessionQuery());
   const [themeError, setThemeError] = useState("");
   return <div className="min-h-dvh overflow-x-hidden">
-    <header className="flex h-[68px] items-center gap-4 border-b bg-card/60 px-[clamp(1.2rem,4vw,4rem)] sm:gap-8">
-      <Link to="/" className="font-mono text-base font-medium tracking-[.08em] uppercase no-underline">Concord</Link>
-      <span className="mr-auto hidden font-mono text-xs text-muted-foreground sm:inline"><i className="mr-2 inline-block size-[7px] rounded-full bg-success" /> Local system</span>
+    <header className="flex h-[72px] items-center gap-4 border-b bg-card px-[clamp(1.2rem,4vw,4rem)] sm:gap-8">
+      <Link to="/" className="font-heading text-xl font-semibold tracking-[-.02em] no-underline">Concord</Link>
+      <span className="mr-auto hidden border-l border-border pl-4 text-sm text-muted-foreground sm:inline"><i className="mr-2 inline-block size-2 rounded-full bg-success align-[1px]" /> Local workspace</span>
       <div className="flex items-center gap-3 text-xs"><span className="hidden sm:inline">{data?.user.name}</span>{data ? <ThemeControl preference={data.user.themePreference} onError={setThemeError} /> : null}<Button variant="link" className="h-auto px-0" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</Button></div>
     </header>
     {themeError ? <Alert variant="destructive"><AlertTitle>Could not save theme</AlertTitle><AlertDescription>{themeError} Your saved preference has been restored. Try again.</AlertDescription></Alert> : null}
@@ -242,10 +245,10 @@ function WorkspacesPage() {
       </Dialog>
     </section>
     {workspaces.isError ? <ErrorAlert message={workspaces.error.message} /> : null}
-    <section className="border-t border-foreground">
+     <section className="border-t border-border">
       {workspaces.data?.map((workspace) => <Link key={workspace.id} to="/workspaces/$workspaceId" params={{ workspaceId: workspace.id }} className="group block no-underline">
-        <Card className="grid min-h-[130px] grid-cols-[56px_1fr] items-center gap-6 rounded-none border-0 border-b bg-transparent px-2 py-6 shadow-none transition-[padding,background-color] hover:bg-card/60 sm:grid-cols-[72px_1fr_auto] sm:hover:pl-5">
-          <span className="grid size-14 place-items-center border border-primary font-mono text-xs font-medium text-primary">{workspace.name.slice(0, 2).toUpperCase()}</span>
+         <Card className="grid min-h-[130px] grid-cols-[56px_1fr] items-center gap-6 rounded-none border-0 border-b border-border bg-transparent px-2 py-6 shadow-none transition-[padding,background-color] hover:bg-card sm:grid-cols-[72px_1fr_auto] sm:hover:pl-5">
+           <span className="grid size-14 place-items-center rounded-full bg-accent font-heading text-xl font-semibold text-primary">{workspace.name.slice(0, 1).toUpperCase()}</span>
           <CardHeader className="p-0"><CardTitle className="font-heading text-3xl">{workspace.name}</CardTitle><CardDescription className="font-mono text-[.7rem] uppercase">{workspace.capabilities.join(" · ")}</CardDescription><CardAction className="hidden pr-2 text-2xl sm:block">↗</CardAction></CardHeader>
         </Card>
       </Link>)}
@@ -311,7 +314,10 @@ function WorkspacePage() {
   const latestFailure = events.findLast((event) => event.type === "workspace.provisioning_failed" || (event.type === "workspace.setup_denied" && event.payload.retryable === true));
   const latestRecovery = events.findLast((event) => event.type === "workspace.ready" || event.type === "workspace.provisioning_retry_requested");
   const canRetry = session?.user.isAdministrator && latestFailure && (!latestRecovery || latestFailure.id > latestRecovery.id);
-  return <WorkspaceShell workspace={workspace} active="activity"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><p className={`${eyebrow} mb-3`}>Pinned context</p><PageHeading>{workspace?.name ?? "Workspace"}</PageHeading><div className="mt-12 max-w-[840px]">
+  return <WorkspaceShell workspace={workspace} active="activity"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><PageHeading>{workspace?.name ?? "Workspace"}</PageHeading>
+    <p className="my-6 max-w-2xl text-muted-foreground">Keep your team's stories, decisions and source code together. Draft changes here, then publish them directly or send them for review.</p>
+    {workspace?.actions.includes("product.use") ? <section className="mb-10"><h2 className={sectionTitle}>What would you like to work on?</h2><p className="my-3 text-sm text-muted-foreground">Write a new story, pick up unfinished work, or read what your team has published.</p><div className="flex flex-wrap gap-3"><Link className={buttonVariants()} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} hash="start-story">Write a story</Link><Link className={buttonVariants({ variant: "outline" })} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} hash="drafts">Continue a draft</Link><Link className={buttonVariants({ variant: "outline" })} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} hash="published-stories">Browse stories</Link></div></section> : <p className="my-6"><Link className="text-primary underline" to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }}>Browse your team's documents</Link></p>}
+    <h2 className={sectionTitle}>Workspace activity</h2><div className="mt-6 max-w-[840px]">
     {events.map((event) => <Revision key={event.id} time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} title={eventCopy[event.type]?.title ?? event.type} description={workspaceEventDescription(event, eventCopy[event.type]?.description ?? "A durable workspace event was recorded.")} code={`event ${event.id}`} />)}
     {events.length === 0 ? <Revision time="Now" title="Loading activity" description="Replaying the durable event log." /> : null}
     {canRetry ? <div className="ml-16 border-l pb-10 pl-7 sm:ml-[85px] sm:pl-9"><Button disabled={retryProvisioning.isPending} onClick={() => retryProvisioning.mutate()}>{retryProvisioning.isPending ? "Requesting retry..." : "Retry provisioning"}</Button>{retryProvisioning.isError ? <div className="mt-4"><RequestErrorAlert error={retryProvisioning.error} /></div> : null}</div> : null}
@@ -331,20 +337,23 @@ function Revision({ time, title, description, code, muted = false }: { time: str
 }
 
 function PageHeading({ children }: { children: React.ReactNode }) {
-  return <><h1 className={`${pageTitle} pb-8`}>{children}</h1><Separator className="bg-foreground" /></>;
+  return <><h1 className="break-words pb-5 font-heading text-4xl leading-tight font-medium tracking-tight sm:text-5xl">{children}</h1><Separator /></>;
 }
 
 function WorkspaceShell({ workspace, active, children }: { workspace: Workspace | undefined; active: string; children: React.ReactNode }) {
   const workspaceId = workspace?.id ?? "";
   const navLink = (name: string) => `shrink-0 border-l-2 px-3 py-2 text-sm sm:w-full ${active === name ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`;
-  return <main className="grid min-h-[calc(100dvh-68px)] min-w-0 grid-cols-1 sm:grid-cols-[240px_minmax(0,1fr)]"><aside className="min-w-0 border-b bg-card/50 p-5 sm:border-r sm:border-b-0 sm:p-8"><Link to="/" className="text-xs">← All workspaces</Link><nav className="mt-6 flex min-w-0 gap-1 overflow-x-auto pb-2 sm:mt-16 sm:flex-col sm:overflow-visible">
-    <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Activity</Link>
-    <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Sources</Link>
-    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link><a className={navLink("")}>Relationships</a>{workspace?.actions.some((action) => action === "engineering.use" || action === "reviews.manage") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Sessions</Link> : null}
-    <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
-    {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} className={navLink("product")}>Product</Link> : null}
+  return <main className="grid min-h-[calc(100dvh-72px)] min-w-0 grid-cols-1 sm:grid-cols-[248px_minmax(0,1fr)]"><aside className="min-w-0 border-b bg-sidebar p-5 sm:border-r sm:border-b-0 sm:p-7"><Link to="/" className="text-sm text-muted-foreground no-underline hover:text-foreground">← All workspaces</Link><nav className="mt-8 flex min-w-0 gap-1 overflow-x-auto pb-2 sm:mt-16 sm:flex-col sm:overflow-visible">
+    <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Overview</Link>
+    {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} className={navLink("product")}>Stories</Link> : null}
     {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>Design</Link> : null}
     {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
+    <p className="mt-6 hidden px-3 text-xs text-muted-foreground sm:block">Repository tools</p>
+    <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>All documents</Link>
+    <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
+    {workspace?.actions.some((action) => action === "engineering.use" || action === "reviews.manage") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Analysis sessions</Link> : null}
+    <p className="mt-6 hidden px-3 text-xs text-muted-foreground sm:block">Workspace settings</p>
+    <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Connected sources</Link>
     {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={navLink("members")}>Members</Link> : null}
   </nav></aside>{children}</main>;
 }
@@ -885,14 +894,15 @@ function DraftPage() {
   }, [denied, client, workspaceId]);
   if (denied || accessRevoked) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10"><Alert variant="destructive"><AlertTitle>Draft access unavailable</AlertTitle><AlertDescription>Access was denied. The editor and cached preview have been cleared. Reload after workspace access is restored.</AlertDescription></Alert></section></WorkspaceShell>;
   if (!current) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10">{draft.error ? <><ErrorAlert message={draft.error.message} /><Button variant="outline" onClick={() => void draft.refetch()}>Retry draft</Button></> : <p role="status">Loading draft...</p>}</section></WorkspaceShell>;
+  if (current.artifact.type === "story" && current.status === "abandoned") return <WorkspaceShell workspace={workspace} active="product"><section className="min-w-0 p-6 sm:p-10"><PageHeading>{current.artifact.title || "Untitled story"}</PageHeading><Alert className="my-6"><AlertTitle>Draft closed without publishing</AlertTitle><AlertDescription>Your saved work remains in history. This draft did not publish changes.</AlertDescription></Alert><Link className={buttonVariants({ variant: "outline" })} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link></section></WorkspaceShell>;
   if (current?.artifact.type === "story") return <WorkspaceShell workspace={workspace} active="product"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
     <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)} className="mb-8 inline-block text-xs">← Product stories</Link>
-    <PageHeading>{current.artifact.title || "New Story"}</PageHeading><p className="my-4 text-sm">Draft status: {current.status}</p><p className="mb-6 overflow-wrap-anywhere text-xs">Base revision: {current.baseRevision}</p>
+    <PageHeading>{current.artifact.title || "New story"}</PageHeading><p role="status" className="my-4 text-sm">{draftGuidance(current)}</p><details className="mb-6 text-xs"><summary className="cursor-pointer">Version details</summary><p className="mt-2 break-all">Base revision: {current.baseRevision}</p></details>
     {error || saveStory.error || previewStory.error ? <ErrorAlert message={(error ?? saveStory.error ?? previewStory.error)!.message} /> : null}
-    {current.status === "draft" ? <><PublicationIntent mode={workspace?.contextPublicationMode} /><div className="mt-8 grid grid-cols-1 gap-10 2xl:grid-cols-2"><StoryForm key={`${current.id}:${current.baseRevision}`} draft={current} features={features.data} featureError={features.error} pending={saveStory.isPending || previewStory.isPending || publish.isPending} preview={preview} onChange={() => setPreview(undefined)} onSave={(artifact) => saveStory.mutateAsync(artifact)} onPreview={() => previewStory.mutate()} onPublish={() => publish.mutate()} /><DraftPreview preview={preview} /></div></> : current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : <Alert className="mt-8"><AlertTitle>{current.status === "stale" ? "Context repository changed" : current.status === "publishing" ? "Publication queued" : "Draft abandoned"}</AlertTitle><AlertDescription><p>Your saved content is preserved. {current.status === "publishing" ? "The worker is checking the pinned revision and publication policy." : null}</p>{current.status === "stale" ? <Button disabled={rebase.isPending} onClick={() => { setPreview(undefined); rebase.mutate(); }}>Rebase draft</Button> : null}</AlertDescription></Alert>}
+    {current.status === "draft" ? <><PublicationIntent mode={workspace?.contextPublicationMode} /><div className="mt-8 grid grid-cols-1 gap-10 2xl:grid-cols-2"><StoryForm key={`${current.id}:${current.baseRevision}`} draft={current} publicationMode={workspace?.contextPublicationMode} features={features.data} featureError={features.error} pending={saveStory.isPending || previewStory.isPending || publish.isPending} preview={preview} onChange={() => setPreview(undefined)} onSave={(artifact) => saveStory.mutateAsync(artifact)} onPreview={() => previewStory.mutate()} onPublish={() => publish.mutate()} /><StoryPreview draft={current} preview={preview} /></div></> : current.status === "published" ? <><Link className={buttonVariants()} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(current.path, current.publishedRevision!, { ...returnFilters, product: true })}>View published story</Link><PublishedDraft draft={current} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : <Alert className="mt-8"><AlertTitle>{current.status === "stale" ? "The source changed since you started" : current.status === "publishing" ? "Publishing your changes" : "Draft closed without publishing"}</AlertTitle><AlertDescription><p>Your saved content is preserved. {current.status === "publishing" ? "Concord is processing your request. This page updates automatically." : "Update your draft to compare your work with the latest source. If changes overlap, you will choose what to keep."}</p>{current.status === "stale" ? <Button disabled={rebase.isPending} onClick={() => { setPreview(undefined); rebase.mutate(); }}>{rebase.isPending ? "Updating..." : "Update draft to latest version"}</Button> : null}</AlertDescription></Alert>}
     {current.status === "stale" ? <Button className="mt-4" variant="outline" disabled={rebase.isPending || abandon.isPending} onClick={() => { setPreview(undefined); abandon.mutate(); }}>Abandon draft</Button> : null}
     {current.status === "reviewing" && (current.review?.state === "closed" || current.review?.state === "stale") ? <RestartStoryReview draft={current} /> : null}
-    {preview ? <p className="mt-6 overflow-wrap-anywhere text-xs">Preview content hash: {preview.contentHash}</p> : null}
+    <Link className="mt-8 inline-block text-primary underline" to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link>
   </section></WorkspaceShell>;
   return <WorkspaceShell workspace={workspace} active="artifacts"><section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]"><Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="mb-8 inline-block text-xs">← All artifacts</Link>{error ? <ErrorAlert message={error.message} /> : null}{current ? <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-3`}>Draft · {current.status}</p><h1 className={`${pageTitle} pb-8`}>{current.artifact.title}</h1></div><code className="mb-8 max-w-full overflow-wrap-anywhere font-mono text-xs">base {current.baseRevision}</code></div><Separator className="bg-foreground" />
     {current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "abandoned" ? <Alert className="mt-8"><AlertTitle>Draft abandoned</AlertTitle><AlertDescription>The decision was recorded. The preserved draft did not modify Git.</AlertDescription></Alert> : current.status === "stale" ? <Alert variant="destructive" className="mt-8"><AlertTitle>Context repository changed</AlertTitle><AlertDescription><p>Your content is preserved. The source moved from <code>{current.baseRevision}</code>{current.conflictRevision ? <> to <code>{current.conflictRevision}</code></> : null} after this draft started.</p><div className="mt-4 flex flex-wrap gap-3"><Button disabled={rebase.isPending} onClick={() => rebase.mutate()}>{rebase.isPending ? "Comparing revisions..." : "Rebase draft"}</Button><Button variant="outline" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon draft</Button></div></AlertDescription></Alert> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : current.status === "publishing" ? <><Alert className="mt-8"><AlertTitle>Publication queued</AlertTitle><AlertDescription>The worker is checking policy and the pinned revision before it creates the draft branch.</AlertDescription></Alert><PublicationIntent mode={workspace?.contextPublicationMode} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]"><form key={current.updatedAt} onSubmit={(event) => { event.preventDefault(); save.mutate(artifactInput(new FormData(event.currentTarget))); }}><ArtifactFields artifact={current.artifact} /><PublicationIntent mode={workspace?.contextPublicationMode} /><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={save.isPending}>{save.isPending ? "Preparing preview..." : "Save and preview"}</Button><Button type="button" variant="outline" disabled={!preview || preview.errors.length > 0 || publish.isPending} onClick={() => publish.mutate()}>{publish.isPending ? "Queuing..." : workspace?.contextPublicationMode === "forgejo_review" ? "Send for Forgejo review" : "Publish validated draft"}</Button><Button type="button" variant="ghost" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon</Button></div></form><DraftPreview preview={preview} /></div>}
@@ -900,13 +910,24 @@ function DraftPage() {
 }
 
 function PublicationIntent({ mode }: { mode: Workspace["contextPublicationMode"] | undefined }) {
-  return <Alert className="mt-6"><AlertTitle>{mode === "forgejo_review" ? "Forgejo review will be required" : "This draft will publish directly"}</AlertTitle><AlertDescription>{mode === "forgejo_review" ? "Publishing creates a review branch and pull request. The context revision stays unchanged until that pull request merges." : "Publishing writes the validated change to Git without a pull request."}</AlertDescription></Alert>;
+  return <Alert className="mt-6"><AlertTitle>{!mode ? "Loading publication settings" : mode === "forgejo_review" ? "This workspace requires a review" : "You can publish directly"}</AlertTitle><AlertDescription>{!mode ? "Wait for workspace settings before publishing." : mode === "forgejo_review" ? "After checking your changes, request a review. Concord opens a pull request in Forgejo. A reviewer with merge permission must merge it before your story is published." : "Save your draft and check the preview. Publishing then adds the story to your team's repository without a pull request."}</AlertDescription></Alert>;
+}
+
+function StoryPreview({ draft, preview }: { draft: ContextDraft; preview?: ContextDraftPreview }) {
+  if (!preview) return <Empty className="h-fit"><EmptyHeader><EmptyTitle>Check your changes next</EmptyTitle><EmptyDescription>Save your draft, then choose Check changes. Your story preview and any issues will appear here. These checks validate the document format and links; they do not use AI.</EmptyDescription></EmptyHeader></Empty>;
+  const body = projectStoryMarkdown(draft.artifact.markdown);
+  return <section id="story-preview" className="min-w-0 scroll-mt-6" aria-label="Story preview"><h2 className={sectionTitle}>Review your saved story</h2>
+    <Alert className="my-4" variant={preview.errors.length ? "destructive" : "default"}><AlertTitle>{preview.errors.length ? "Changes need attention" : "Publication checks passed"}</AlertTitle><AlertDescription>{preview.errors.length ? <ul className="list-disc pl-4">{preview.errors.map((error, index) => <li key={index}>{error.message}</li>)}</ul> : "Read the story below before continuing. These checks validate format and links, not the story's feasibility."}</AlertDescription></Alert>
+    <article className="markdown-body rounded-lg border bg-card p-5"><h3>{draft.artifact.title || "Untitled story"}</h3><h4>Description</h4><Markdown skipHtml components={{ img: () => null }}>{body.description}</Markdown><h4>Acceptance criteria</h4><Markdown skipHtml components={{ img: () => null }}>{body.acceptanceCriteria}</Markdown></article>
+    <details className="mt-5"><summary className="cursor-pointer text-sm">Technical details: checks, Git diff and Markdown</summary><DraftPreview preview={preview} /><p className="mt-3 break-all text-xs">Preview content hash: {preview.contentHash}</p></details>
+    <a className="mt-5 inline-block text-sm text-primary underline" href="#story-actions">Back to publication actions</a>
+  </section>;
 }
 
 const reviewStateCopy = {
   open: { title: "Review open", action: "Review and approve or merge the pull request in Forgejo." },
-  approved: { title: "Review approved", action: "Merge the approved pull request in Forgejo to make this revision authoritative." },
-  merged: { title: "Review merged", action: "The merged revision is authoritative." },
+  approved: { title: "Approved, waiting for merge", action: "A reviewer with merge permission must merge the pull request in Forgejo to publish these changes." },
+  merged: { title: "Review merged", action: "The changes have been accepted into the repository." },
   closed: { title: "Review closed", action: "The draft and pull request remain in history. Start a new draft for another attempt." },
   stale: { title: "Review stale", action: "The target or review branch changed outside this operation. Start a new draft from the current context revision." },
   unavailable: { title: "Review temporarily unavailable", action: "Concord will keep checking. Restore Forgejo access if this state persists." },
@@ -915,7 +936,10 @@ const reviewStateCopy = {
 function ReviewDraft({ draft }: { draft: ContextDraft }) {
   const review = draft.review!;
   const copy = reviewStateCopy[review.state];
-  return <div className="mt-10 grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(280px,.7fr)_minmax(0,1fr)]"><Card className="h-fit rounded-sm border-t-4 border-t-primary"><CardHeader><p className={eyebrow}>Forgejo receipt</p><CardTitle className="font-heading text-2xl">{copy.title}</CardTitle><CardDescription>{copy.action}</CardDescription></CardHeader><CardContent><ReviewDetails draft={draft} /></CardContent></Card><Alert className="h-fit rounded-sm" variant={review.state === "stale" || review.state === "unavailable" ? "destructive" : "default"}><AlertTitle>{review.pullRequest ? `Pull request #${review.pullRequest.number}` : "Branch created; pull request pending"}</AlertTitle><AlertDescription><p>{review.pullRequest ? <a href={review.pullRequest.url} target="_blank" rel="noreferrer">Open pull request in Forgejo</a> : "Concord recorded the branch before continuing the retryable pull-request step."}</p>{review.approval ? <p className="mt-3">Approved by {review.approval.approvedBy} on {new Date(review.approval.approvedAt).toLocaleString()}.</p> : null}{review.error ? <p className="mt-3"><code>{review.error.code}</code> {review.error.message}</p> : null}</AlertDescription></Alert></div>;
+  return <section className="mt-8 flex min-w-0 flex-col gap-5"><Alert variant={review.state === "stale" || review.state === "unavailable" ? "destructive" : "default"}><AlertTitle>{copy.title}</AlertTitle><AlertDescription>{copy.action}{review.approval ? <p>Approved by {review.approval.approvedBy} on {new Date(review.approval.approvedAt).toLocaleString()}.</p> : null}{review.error ? <p>{review.error.message}</p> : null}</AlertDescription></Alert>
+    {review.pullRequest ? <a className={buttonVariants({ variant: "outline" })} href={review.pullRequest.url} target="_blank" rel="noreferrer">Open pull request #{review.pullRequest.number} in Forgejo</a> : <p role="status" className="text-sm">Concord is opening the pull request. This page updates automatically.</p>}
+    <details><summary className="cursor-pointer text-sm">Review version details</summary><ReviewDetails draft={draft} /></details>
+  </section>;
 }
 
 function ReviewDetails({ draft }: { draft: ContextDraft }) {
@@ -944,7 +968,7 @@ function DraftPreview({ preview }: { preview: ContextDraftPreview | undefined })
 
 function PublishedDraft({ draft }: { draft: ContextDraft }) {
   const reviewed = draft.review?.state === "merged";
-  return <div className="mt-10 grid grid-cols-1 gap-8 xl:grid-cols-[minmax(280px,.6fr)_minmax(0,1fr)]"><Card className="h-fit rounded-sm border-t-4 border-t-primary"><CardHeader><p className={eyebrow}>{reviewed ? "Forgejo receipt" : "Git receipt"}</p><CardTitle className="font-heading text-2xl">{reviewed ? "Merged and authoritative" : "Published once"}</CardTitle><CardDescription>{reviewed ? "Forgejo reported the merge and Concord read the authoritative bytes from that exact revision." : "The worker read these bytes back from the resulting revision."}</CardDescription></CardHeader><CardContent>{reviewed ? <ReviewDetails draft={draft} /> : <dl><div className="border-b py-3"><dt className="text-xs text-muted-foreground">Branch</dt><dd className="overflow-wrap-anywhere font-mono text-xs">{draft.branch}</dd></div><div className="py-3"><dt className="text-xs text-muted-foreground">Authoritative revision</dt><dd className="overflow-wrap-anywhere font-mono text-xs text-primary">{draft.publishedRevision}</dd></div></dl>}</CardContent></Card><pre className="max-h-[60dvh] overflow-auto whitespace-pre-wrap bg-secondary p-5 font-mono text-xs">{draft.publishedMarkdown}</pre></div>;
+  return <section className="mt-8 flex min-w-0 flex-col gap-5"><Alert><AlertTitle>Changes published</AlertTitle><AlertDescription>{reviewed ? "The pull request was merged and Concord confirmed the published version." : "Concord saved your changes to the repository and confirmed the published version."} The story list may take a moment to refresh.</AlertDescription></Alert><details><summary className="cursor-pointer text-sm">Publication receipt and exact Markdown</summary><div className="mt-4 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-2">{reviewed ? <ReviewDetails draft={draft} /> : <dl className="min-w-0 text-sm"><dt>Branch</dt><dd className="break-all">{draft.branch}</dd><dt className="mt-4">Published revision</dt><dd className="break-all">{draft.publishedRevision}</dd></dl>}<pre className="max-h-[60dvh] overflow-auto whitespace-pre-wrap bg-secondary p-5 font-mono text-xs">{draft.publishedMarkdown}</pre></div></details></section>;
 }
 
 const roleOptions: { value: WorkspaceRole; label: string }[] = [
@@ -1003,16 +1027,23 @@ function ProductStories({ workspaceId }: { workspaceId: string }) {
   const options = features.data?.indexedRevision === stories.data?.indexedRevision ? features.data?.artifacts.filter((item) => item.authoritative && item.id) ?? [] : [];
   const create = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/stories/drafts`, { method: "POST", body: JSON.stringify({ requestId, artifact: { title: "", status: "proposed", owners: [session.data!.user.email], relationships: [], markdown: "## Description\n\n## Acceptance criteria\n" } }) }), onSuccess: async (draft) => { await queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "story-drafts"] }); await router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: filters }); } });
   return <div className="mt-8 flex flex-col gap-8">
-    <div className="flex flex-wrap items-center justify-between gap-4"><p>Define deliverable user outcomes and their acceptance criteria.</p><Button disabled={create.isPending || !session.data || drafts.isError} onClick={() => create.mutate()}>{create.isPending ? "Creating..." : "New Story"}</Button></div>
+    <div id="start-story" className="flex scroll-mt-6 flex-wrap items-center justify-between gap-4"><div><p>Describe what someone needs to do and how you will know it works.</p><p className="mt-2 text-sm text-muted-foreground">Start a draft, check your changes, then publish or request a review.</p></div><Button disabled={create.isPending || !session.data || drafts.isError} onClick={() => create.mutate()}>{create.isPending ? "Creating..." : "New story"}</Button></div>
     {create.error ? <ErrorAlert message={create.error.message} /> : null}
-    <ProductFilters key={JSON.stringify(filters)} workspaceId={workspaceId} filters={filters} options={options} error={features.error} />
-    <section className="flex flex-col gap-4"><h2 className={sectionTitle}>Saved story drafts</h2>
-      <p className="text-sm">Saved work has its own lifecycle. The filters above apply to indexed stories.</p>
-      {drafts.isPending ? <p role="status">Loading saved drafts...</p> : drafts.error ? <><ErrorAlert message={drafts.error.message} /><Button variant="outline" onClick={() => void drafts.refetch()}>Retry drafts</Button></> : drafts.data.drafts.length ? <ul className="divide-y">{drafts.data.drafts.map((draft) => <li key={draft.id} className="flex flex-col gap-2 py-4"><Link to="/workspaces/$workspaceId/drafts/$draftId" params={{ workspaceId, draftId: draft.id }} search={filters}>{draft.artifact.title || "Untitled story"}</Link><p className="text-sm">Draft: {draft.status}. Artifact: {draft.artifact.status}{draft.review ? `. Review: ${draft.review.state}` : ""}.</p><p className="overflow-wrap-anywhere text-xs">Base revision: {draft.baseRevision}</p>{draft.publishedRevision ? <p className="overflow-wrap-anywhere text-xs">Published Git revision: {draft.publishedRevision}. See indexed stories for current context.</p> : null}</li>)}</ul> : <Empty><EmptyHeader><EmptyTitle>No saved story drafts</EmptyTitle><EmptyDescription>Use New Story to start writing an outcome.</EmptyDescription></EmptyHeader></Empty>}
+    <section id="drafts" className="flex scroll-mt-6 flex-col gap-4"><h2 className={sectionTitle}>Continue your work</h2>
+      <p className="text-sm text-muted-foreground">Open a draft to continue. Saved drafts are separate from your team's published stories.</p>
+      {drafts.isPending ? <p role="status">Loading saved drafts...</p> : drafts.error ? <><ErrorAlert message={drafts.error.message} /><Button variant="outline" onClick={() => void drafts.refetch()}>Retry drafts</Button></> : <>
+        {(["attention", "review", "history"] as const).map((group) => {
+          const entries = drafts.data.drafts.filter((draft) => group === "history" ? ["published", "abandoned"].includes(draft.status) : group === "review" ? draft.status === "publishing" || (draft.status === "reviewing" && !["closed", "stale"].includes(draft.review?.state ?? "")) : ["draft", "stale", "conflicted"].includes(draft.status) || (draft.status === "reviewing" && ["closed", "stale"].includes(draft.review?.state ?? "")));
+          const content = <ul className="divide-y">{entries.map((draft) => <li key={draft.id} className="flex flex-col gap-2 py-4"><Link className="font-semibold text-primary underline" to="/workspaces/$workspaceId/drafts/$draftId" params={{ workspaceId, draftId: draft.id }} search={filters}>{draft.artifact.title || "Untitled story"}</Link><p className="text-sm text-muted-foreground">{draftGuidance(draft)}</p></li>)}</ul>;
+          return group === "history" ? entries.length ? <details key={group}><summary className="cursor-pointer text-sm">Completed draft history ({entries.length})</summary>{content}</details> : null : <section key={group}><h3 className="text-sm font-semibold">{group === "attention" ? "Drafts needing attention" : "Review and publication in progress"} ({entries.length})</h3>{entries.length ? content : <p className="py-3 text-sm text-muted-foreground">{group === "attention" ? "No drafts to resume. Choose New story to start writing." : "Nothing waiting for review or publication."}</p>}</section>;
+        })}
+      </>}
     </section>
-    <section className="flex flex-col gap-4"><h2 className={sectionTitle}>Indexed stories</h2>
+    <section id="published-stories" className="flex scroll-mt-6 flex-col gap-4"><h2 className={sectionTitle}>Published stories</h2>
+      <p className="text-sm text-muted-foreground">Read a story or open it to draft a revision. These filters apply only to published stories.</p>
+      <ProductFilters key={JSON.stringify(filters)} workspaceId={workspaceId} filters={filters} options={options} error={features.error} />
       {stories.isPending ? <p role="status">Loading stories...</p> : stories.error ? <><ErrorAlert message={stories.error.message} /><Button variant="outline" onClick={() => void stories.refetch()}>Retry stories</Button></> : <>
-        <p className="overflow-wrap-anywhere text-xs">Indexed revision: {stories.data.indexedRevision}</p>
+        <details className="text-xs"><summary className="cursor-pointer">Source version</summary><p className="mt-2 break-all">Indexed revision: {stories.data.indexedRevision}</p></details>
         {stories.data.indexStatus !== "current" ? <Alert variant="destructive"><AlertTitle>Story source is {stories.data.indexStatus}</AlertTitle><AlertDescription>These results are from the displayed index revision and are not current context.</AlertDescription></Alert> : null}
         {stories.data.artifacts.length ? <ul className="divide-y">{stories.data.artifacts.map((story) => <li key={story.path} className="flex flex-col gap-2 py-4"><Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(story.path, stories.data.indexedRevision, { ...filters, product: true })}>{story.title || story.id || story.path}</Link><p className="text-sm">Artifact status: {story.status}. Owner: {story.owners.join(", ")}</p><StoryFeatureLink artifact={story} workspaceId={workspaceId} revision={stories.data.indexedRevision} />{story.errors.length ? <ErrorAlert message={story.errors.map((item) => item.message).join(" ")} /> : null}</li>)}</ul> : <Empty><EmptyHeader><EmptyTitle>{Object.keys(filters).length ? "No stories match these filters" : "No indexed stories"}</EmptyTitle><EmptyDescription>{Object.keys(filters).length ? "Change or clear the filters to see other stories." : "Publish a story and wait for indexing to see it here."}</EmptyDescription></EmptyHeader></Empty>}
       </>}
@@ -1033,7 +1064,7 @@ function ModulePage() {
   const availability = useQuery({ queryKey: ["workspaces", workspaceId, "modules", module], queryFn: () => api<{ module: string; status: "available" }>(`/api/workspaces/${workspaceId}/modules/${module}`), enabled: module !== "design" });
   return <WorkspaceShell workspace={workspace} active={module}>
     <section className="min-w-0 px-[clamp(1.2rem,6vw,6rem)] py-[clamp(2.5rem,6vw,6rem)]">
-      <p className={`${eyebrow} mb-3`}>Enabled capability</p><PageHeading>{module[0]?.toUpperCase()}{module.slice(1)}</PageHeading>
+      <PageHeading>{module === "product" ? "Stories" : `${module[0]?.toUpperCase()}${module.slice(1)}`}</PageHeading>
       {module === "product" ? availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <ProductStories key={workspaceId} workspaceId={workspaceId} /> : <p role="status">Checking Product access...</p> : module === "design" ? <>
         {workspaces.isError ? <><ErrorAlert message={workspaces.error.message} /><Button onClick={() => void workspaces.refetch()}>Retry</Button></> : workspaces.isPending ? <p role="status" className="mt-6">Checking workspace access...</p> : workspace?.capabilities.includes("design") ? <PenpotArea key={`${workspaceId}-${workspace.role}`} workspace={workspace} request={api} /> : <Alert className="mt-6"><AlertTitle>Design unavailable</AlertTitle><AlertDescription>Design is not enabled or this workspace is not accessible.</AlertDescription></Alert>}
       </> : <div className="mt-6">{availability.isError ? <ErrorAlert message={availability.error.message} /> : <Alert><AlertTitle>Capability status</AlertTitle><AlertDescription>{availability.data ? "This workspace capability is available." : "Checking workspace access..."}</AlertDescription></Alert>}</div>}

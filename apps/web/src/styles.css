@@ -10,76 +10,76 @@
 @font-face { font-family: 'IBM Plex Mono'; font-style: normal; font-display: swap; font-weight: 500; src: url('@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2') format('woff2'); }
 
 :root {
-  --background: #edf0f2;
-  --foreground: #17242d;
-  --card: #f8f9f7;
-  --card-foreground: #17242d;
-  --popover: #f8f9f7;
-  --popover-foreground: #17242d;
-  --primary: #174a68;
+  --background: #f2f3f1;
+  --foreground: #252a27;
+  --card: #ffffff;
+  --card-foreground: #252a27;
+  --popover: #ffffff;
+  --popover-foreground: #252a27;
+  --primary: #58705b;
   --primary-foreground: #ffffff;
-  --secondary: #dce4e8;
-  --secondary-foreground: #17242d;
-  --muted: #dce4e8;
-  --muted-foreground: #53616a;
-  --accent: #e7edf0;
-  --accent-foreground: #17242d;
-  --destructive: #8b2f24;
-  --border: #6b7880;
-  --input: #6b7880;
-  --ring: #9b5718;
-  --success: #28704b;
-  --warning: #8a5a20;
-  --chart-1: #174a68;
-  --chart-2: #28704b;
-  --chart-3: #8a5a20;
-  --chart-4: #8b2f24;
-  --chart-5: #53616a;
-  --radius: 0.25rem;
-  --sidebar: #f4f6f6;
-  --sidebar-foreground: #17242d;
-  --sidebar-primary: #174a68;
+  --secondary: #e7ebe7;
+  --secondary-foreground: #252a27;
+  --muted: #e9ece9;
+  --muted-foreground: #6c746d;
+  --accent: #e7eee7;
+  --accent-foreground: #405844;
+  --destructive: #a85e5a;
+  --border: #d9ded9;
+  --input: #c5cec5;
+  --ring: #829783;
+  --success: #5d8066;
+  --warning: #a57a42;
+  --chart-1: #58705b;
+  --chart-2: #5d8066;
+  --chart-3: #a57a42;
+  --chart-4: #a85e5a;
+  --chart-5: #76677a;
+  --radius: 0.5rem;
+  --sidebar: #e9ece9;
+  --sidebar-foreground: #252a27;
+  --sidebar-primary: #58705b;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e7edf0;
-  --sidebar-accent-foreground: #17242d;
-  --sidebar-border: #6b7880;
-  --sidebar-ring: #9b5718;
+  --sidebar-accent: #dfe8df;
+  --sidebar-accent-foreground: #252a27;
+  --sidebar-border: #d9ded9;
+  --sidebar-ring: #829783;
 }
 
 .dark {
-  --background: #10181e;
-  --foreground: #e8edef;
-  --card: #182229;
-  --card-foreground: #e8edef;
-  --popover: #182229;
-  --popover-foreground: #e8edef;
-  --primary: #75b8de;
-  --primary-foreground: #0d171d;
-  --secondary: #24323a;
-  --secondary-foreground: #e8edef;
-  --muted: #24323a;
-  --muted-foreground: #aab7be;
-  --accent: #203039;
-  --accent-foreground: #e8edef;
-  --destructive: #ff9b8d;
-  --border: #71808a;
-  --input: #71808a;
-  --ring: #f2a45d;
-  --success: #71d49a;
-  --warning: #f1be72;
-  --chart-1: #75b8de;
-  --chart-2: #71d49a;
-  --chart-3: #f1be72;
-  --chart-4: #ff9b8d;
-  --chart-5: #aab7be;
-  --sidebar: #151f25;
-  --sidebar-foreground: #e8edef;
-  --sidebar-primary: #75b8de;
-  --sidebar-primary-foreground: #0d171d;
-  --sidebar-accent: #203039;
-  --sidebar-accent-foreground: #e8edef;
-  --sidebar-border: #71808a;
-  --sidebar-ring: #f2a45d;
+  --background: #202420;
+  --foreground: #eef1eb;
+  --card: #2a302a;
+  --card-foreground: #eef1eb;
+  --popover: #2a302a;
+  --popover-foreground: #eef1eb;
+  --primary: #a8bd9f;
+  --primary-foreground: #202820;
+  --secondary: #384038;
+  --secondary-foreground: #eef1eb;
+  --muted: #343b34;
+  --muted-foreground: #b6c0b5;
+  --accent: #3b493a;
+  --accent-foreground: #eef1eb;
+  --destructive: #df9991;
+  --border: #566156;
+  --input: #697669;
+  --ring: #b9ceb0;
+  --success: #8fbd9b;
+  --warning: #dfb77b;
+  --chart-1: #a8bd9f;
+  --chart-2: #8fbd9b;
+  --chart-3: #dfb77b;
+  --chart-4: #df9991;
+  --chart-5: #b9aabd;
+  --sidebar: #1b201b;
+  --sidebar-foreground: #eef1eb;
+  --sidebar-primary: #a8bd9f;
+  --sidebar-primary-foreground: #202820;
+  --sidebar-accent: #303b30;
+  --sidebar-accent-foreground: #eef1eb;
+  --sidebar-border: #566156;
+  --sidebar-ring: #b9ceb0;
 }
 
 @theme inline {
@@ -142,6 +142,14 @@
 
 @layer components {
   .traceability-row { @apply flex min-w-0 flex-col gap-1 border-b pb-4 last:border-b-0 last:pb-0; }
+  .app-surface { @apply bg-card shadow-[0_1px_2px_rgba(28,39,51,.04)]; }
+  .eyebrow { @apply font-sans text-[.68rem] font-semibold tracking-[.08em] text-primary uppercase; }
+  [data-slot="card"] { @apply rounded-lg ring-1 ring-foreground/8; }
+  [data-slot="card-header"] { @apply rounded-t-lg; }
+  [data-slot="card-footer"] { @apply rounded-b-lg; }
+  [data-slot="button"] { @apply rounded-md; }
+  [data-slot="input"], [data-slot="textarea"], [data-slot="native-select"] { @apply rounded-md bg-white/70; }
+  [data-slot="field-label"] { @apply text-[.82rem] font-semibold text-foreground; }
   .markdown-body { @apply text-base leading-7; }
   .markdown-body h1, .markdown-body h2, .markdown-body h3 { @apply mt-[1.6em] mb-[.6em] font-heading leading-[1.1] font-medium; }
   .markdown-body h1 { @apply text-4xl; }
