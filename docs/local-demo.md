@@ -13,8 +13,8 @@ The retained local deployment is at http://localhost:4180. It uses the
 
 Passwords are the `DEMO_ADMIN_PASSWORD`, `DEMO_PO_PASSWORD`, and
 `DEMO_REVIEWER_PASSWORD` values in the gitignored, mode-600 `.env.local`.
-A readable credential receipt also lives in
-`/tmp/opencode/concord-demo-credentials.json`, mode 600.
+Temporary credential receipts were lost on host reboot. Read credentials
+privately from `.env.local`; do not paste them into logs or browser commands.
 
 The **Concord demo** workspace has private Forgejo repositories
 `demo-provider/demo-context` and `demo-provider/demo-application`. Both are
@@ -56,6 +56,75 @@ All published ports bind to loopback:
 | PostgreSQL | `127.0.0.1:15432` |
 
 ## Verified workflow and current limit
+
+### Product story authoring, 2026-09-17 UTC
+
+Use the [product owner guide](product-owner-guide.md) for creating, resuming,
+finding, revising, and publishing stories.
+
+- [Product stories](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/modules/product)
+  uses direct publication. `po@demo.local` is the product contributor.
+- [Unlinked story revision receipt](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/5931b8c9-6ab3-400f-a917-ffe4a3e291be).
+- [Linked story revision receipt](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/dcf47d75-e69c-47bd-8768-f445df3e89cc),
+  linked to the Retained receipts feature.
+- [Continue defining receipt recovery](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/3e5ad8ca-de80-4f4b-884d-90af317fdd88)
+  is a saved, incomplete draft ready for further authoring.
+- [Real merged Forgejo review](http://localhost:4180/workspaces/22b0e68e-750e-4bc9-9916-363644da4ebc/drafts/38e247df-28e5-4301-9b0e-d30873e1372a)
+  belongs to the separate Story review acceptance workspace. Ticket 02 performed
+  the actual PR #7 merge. Ticket 03 rechecked its retained receipt and exact Git
+  bytes at `9e85e462f59d46cccaf0303ad8959be6bc910c9a`.
+
+Manual agent-browser journeys and the opt-in Playwright test passed with real
+API, worker, database, and Forgejo services. Desktop and narrow tests each created
+and revised linked and unlinked stories, preserved human-authored Markdown,
+compared exact Git bytes, checked errors and permissions, and retained a draft.
+A delayed-webhook rollback bug was fixed in the worker and verified with a
+failing-then-passing persistence regression on a fresh disposable database.
+See [ticket 03 evidence](../.scratch/po-story-authoring/03-acceptance.md) for commands,
+revisions, screenshots, and earlier failed runs.
+
+#### Repeat the live browser check
+
+`tests/e2e/po-story.spec.ts` skips unless `PO_STORY_TEST=1`. It adds distinct stories
+and retains them. Run only that file against the demo. It requires explicit
+credentials, workspace, feature, and a read-only Git location. The default suite
+does not silently count it as passed.
+
+This invocation reads credentials without printing them. The test disables
+traces and uses the existing contributor and reviewer roles. It performs no
+database setup or cleanup:
+
+```sh
+node --input-type=module <<'NODE'
+import { spawnSync } from 'node:child_process';
+process.loadEnvFile('.env.local');
+const result = spawnSync('pnpm', ['exec', 'playwright', 'test',
+  'tests/e2e/po-story.spec.ts', '--output=/tmp/opencode/po03-repeat'], {
+  stdio: 'inherit', env: { ...process.env,
+    PO_STORY_TEST: '1', PLAYWRIGHT_BASE_URL: 'http://localhost:4180',
+    PO_STORY_WORKSPACE_ID: 'd3a6e45b-6333-448f-801f-ff940b8fb73c',
+    PO_STORY_FEATURE_ID: 'po03-retained-receipts',
+    PO_STORY_EMAIL: process.env.DEMO_PO_EMAIL,
+    PO_STORY_PASSWORD: process.env.DEMO_PO_PASSWORD,
+    PO_STORY_DENIED_EMAIL: process.env.DEMO_REVIEWER_EMAIL,
+    PO_STORY_DENIED_PASSWORD: process.env.DEMO_REVIEWER_PASSWORD,
+    PO_STORY_GIT_CONTAINER: 'concord-demo-forgejo-1',
+    PO_STORY_GIT_DIR: '/data/git/repositories/demo-provider/demo-context.git',
+  },
+});
+process.exit(result.status ?? 1);
+NODE
+```
+
+For another environment, supply its own values. Omit `PO_STORY_GIT_CONTAINER`
+to read a local Git repository instead. The test requires direct publication;
+the real review-mode evidence is recorded separately.
+
+Real AI validation is unavailable. Deterministic checks are not AI evidence.
+[Ticket 04](../.scratch/po-story-authoring/issues/04-ai-story-validation.md) remains
+open, so completion of authoring does not close the overall effort.
+
+### Earlier deployment verification
 
 API checks verified all three logins, workspace membership, private repository
 synchronization, artifact browsing, and product-contributor draft creation,

@@ -1189,7 +1189,9 @@ export async function processContextDraftPublication(db: Database, input: Contex
     if (result.path !== prepared.draft.path || result.content !== prepared.draft.renderedMarkdown) throw new Error("published_readback_mismatch");
     if (prepared.mode === "direct") {
       if (prepared.draft.artifact.type === "story") {
-        await tx.update(repositoryConnections).set({ currentRevision: result.revision, status: "current", synchronizedAt: new Date(), errorCode: null, updatedAt: new Date() }).where(eq(repositoryConnections.id, prepared.connection.id));
+        // Match the authored Git timestamp so delayed parent push webhooks cannot
+        // replace this accepted revision using the previous source timestamp.
+        await tx.update(repositoryConnections).set({ currentRevision: result.revision, sourceTimestamp: prepared.draft.publishRequestedAt!, status: "current", synchronizedAt: new Date(), errorCode: null, updatedAt: new Date() }).where(eq(repositoryConnections.id, prepared.connection.id));
         await enqueueRepositoryReindex(tx, connection!, result.revision);
       }
       await tx.insert(repositoryRevisions).values({ connectionId: prepared.connection.id, operationId: data.operationId, revision: result.revision, url: prepared.connection.url!, ref: result.branch, sourceGeneration: prepared.connection.sourceGeneration, sourceTimestamp: prepared.draft.publishRequestedAt!, synchronizedAt: new Date() }).onConflictDoNothing({ target: repositoryRevisions.operationId });

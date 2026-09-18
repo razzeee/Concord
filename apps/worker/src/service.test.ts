@@ -1938,6 +1938,25 @@ integration("workspace worker durability", () => {
     expect(await database.db.select().from(auditEvents).where(eq(auditEvents.action, "context_draft.published"))).toMatchObject([{ metadata: expect.objectContaining({ revision: publishedRevision }) }]);
   });
 
+  test("a delayed push cannot roll back a directly published story", async () => {
+    await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
+    const baseRevision = "b".repeat(40);
+    const publishedRevision = "c".repeat(40);
+    const fixture = await createForgejoDelivery({ before: "a".repeat(40), after: baseRevision, sourceTimestamp: "2026-09-03T10:00:00.000Z" });
+    await database.db.update(repositoryConnections).set({ status: "current", currentRevision: baseRevision, sourceTimestamp: new Date("2026-09-03T09:00:00.000Z") }).where(eq(repositoryConnections.id, fixture.repository.id));
+    const path = "context/product/stories/retained.md";
+    const markdown = "## Description\nRetain the outcome.\n\n## Acceptance criteria\n- Survives reload.\n";
+    const content = "---\nid: story-retained\ntype: story\ntitle: Retained\nstatus: active\nowners: [product@example.com]\ncapabilities: [product]\nrelationships: []\n---\n" + markdown;
+    const operationId = crypto.randomUUID();
+    const [draft] = await database.db.insert(contextDrafts).values({ workspaceId, connectionId: fixture.repository.id, createdByUserId: userId, path, baseRevision, baseContent: null, artifact: { id: "story-retained", type: "story", title: "Retained", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown }, renderedMarkdown: content, status: "publishing", publicationOperationId: operationId, publishRequestedAt: new Date("2026-09-03T11:00:00.000Z") }).returning();
+    await processContextDraftPublication(database.db, { workspaceId, draftId: draft!.id, operationId, requestedByUserId: userId, action: "product.use" }, "direct-story", async () => ({ revision: baseRevision, files: [] }), async () => ({ branch: `concord/drafts/${draft!.id}`, revision: publishedRevision, path, content }), encryptionKey);
+    await processForgejoWebhookDelivery(database.db, { connectionId: fixture.forgejoConnection.id, deliveryId: fixture.delivery.deliveryId }, "delayed-parent-push", async ({ ref }) => ({ revision: ref, sourceTimestamp: "2026-09-03T10:00:00.000Z" }), encryptionKey);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ currentRevision: publishedRevision }]);
+    expect(await database.db.select().from(forgejoWebhookDeliveries)).toMatchObject([{ status: "ignored" }]);
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-reindex"))).toMatchObject([{ payload: expect.objectContaining({ revision: publishedRevision }) }]);
+    expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "published", publishedRevision, publishedMarkdown: content }]);
+  });
+
   test("draft publication records a stale base without calling Git again", async () => {
     await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
     const baseRevision = "d".repeat(40);
