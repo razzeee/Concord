@@ -1,8 +1,9 @@
 # Ticket 03 acceptance
 
-Authoring acceptance verified on the retained deployment. Final parent review,
-typecheck, build, and consolidated software tests passed. Ticket 04 remains open;
-its separate readiness assessment does not establish AI acceptance.
+The source-ordering blocker is fixed, with fresh direct and Forgejo review/merge
+evidence below. Parent review of the uncommitted follow-up remains pending. Prior
+full-suite results are historical evidence, not a full-suite run of these changes.
+Ticket 04 remains open.
 
 ## Environment
 
@@ -116,7 +117,7 @@ Saved test drafts are `2e1a8c87-b7fd-4477-99ae-6a01f4553d94` and
 `desktop-eedd1623-91e6-42fb-b46f-a4fc6492371d` and
 `narrow-cb24b4a6-35a5-4dc2-8cd7-14a72bff6712`.
 
-## Workflow bug found and fixed
+## Initial workflow fix, superseded after spec review
 
 Rapid direct publication exposed a delayed Forgejo parent-push webhook replacing
 the newer accepted source revision. The browser twice showed stale after linked
@@ -127,10 +128,12 @@ attempt, `fd2fece1-d8d0-408a-8650-00a47b935582`, at
 
 The worker advanced `currentRevision` without advancing `sourceTimestamp`.
 An older push therefore passed the existing webhook freshness comparison.
-The fix stores the authored Git timestamp with the direct story revision. The
+The initial fix stores the authored Git timestamp with the direct story revision. The
 new persistence regression publishes a story, delivers its delayed parent push,
 and asserts that the accepted revision, receipt, and reindex work remain current.
-It failed with `bbbb...` instead of `cccc...` before the fix, then passed.
+It failed with `bbbb...` instead of `cccc...` before the fix, then passed. This was
+insufficient: a delayed parent with a later commit timestamp still rolls back the
+accepted revision, and a legitimate descendant can have an earlier timestamp.
 
 Only worker production code changed. The final two-project browser run needed no
 stale recovery. The test can follow one offered Rebase flow if a real concurrent
@@ -143,10 +146,10 @@ from failed attempts remains retained. Those runs are not counted as passes.
 
 ## Other publication mode and imported preservation
 
-Reuse [ticket 02's actual Forgejo browser merge](02-acceptance.md#retained-browser-acceptance),
+The initial verification reused [ticket 02's actual Forgejo browser merge](02-acceptance.md#retained-browser-acceptance),
 performed in the review workspace above, including imported metadata, unrelated
 relationships, multi-owner preservation, conflict repair, and PR #7. Ticket 03
-did not create or merge another PR. It reopened the real merged receipt with
+initially did not create or merge another PR. It reopened the real merged receipt with
 agent-browser and independently compared retained Markdown to exact Git bytes
 on 2026-09-17 at 23:44:43 UTC:
 
@@ -247,12 +250,10 @@ whose purity annotations Rollup removed, and the web bundle's 822.28 kB chunk
 exceeding Vite's 500 kB advisory threshold. All commands exited 0.
 Logs are `/tmp/opencode/concord-final-{check,build,root,workspace}.log`.
 
-Parent review compared the current issue 03 diff with `d3d9c5d`, the story spec,
-and existing worker and E2E conventions. No blocking standards or spec findings
-were identified. This was a direct review; no independent subagent review ran.
-The source timestamp now uses the same publication timestamp supplied to the Git
-publisher and stored in revision evidence. The regression asserts the accepted
-revision, ignored delayed webhook, reindex work, and publication receipt.
+The earlier review's no-blocking-findings conclusion is withdrawn. Subsequent
+parent spec review identified clock-skew rollback, stale asynchronous source
+updates, and missing fresh ticket 03 review/merge acceptance. The passing tests
+above did not cover those cases. Commit timestamps remain provenance only.
 
 Final read-only cleanup checks found no `concord_story_test_*` or
 `concord_split_*` databases, no `concord-command-test-*` buckets, and no private
@@ -265,7 +266,253 @@ healthy. Web `/health/live` on port 4180, API `/health/ready` on 14100, Forgejo
 `/api/healthz` on 13000, and MinIO `/minio/health/live` on 19000 each returned
 HTTP 200. `git diff --check` passed.
 
-## Scope remaining
+## Source reconciliation follow-up, 2026-09-18 UTC
+
+Parent spec review rejected commit-time ordering. The new regression reproduces
+a parent B dated 12:00 arriving after a direct publication C dated 11:00. It
+failed with B replacing C. Webhooks now prompt the existing RepositoryResolver
+to resolve the configured branch head. Their `after` revision and commit date do
+not decide which revision becomes authoritative.
+
+Both webhook completion and manual synchronization compare the observed source
+under a repository row lock before writing. The comparison covers revision,
+status, generation, source generation, URL/ref, credentials, pending selection,
+and update time. Provider checks precede repository writes, using provider then
+repository row-lock order. A changed observation retries through the durable
+queue and resolves the branch again. Webhook races retain their attempt count,
+audit, and pending status, then record terminal failure after three attempts.
+They do not silently consume a legitimate hint or overwrite the winner.
+
+Create, push, and delete notifications all reconcile the live selected ref. A
+delayed delete therefore cannot mark a recreated branch stale. If resolution
+fails, the existing bounded unavailable/retry path preserves the last revision.
+RepositoryResolver does not distinguish missing branches from unavailable Git,
+so a deletion hint alone no longer establishes `repository_branch_deleted`.
+The selected ref may differ from the provider's default branch.
+
+Manual synchronization also fences failed reads. A failed merge snapshot checks
+the observed repository before marking a review unavailable. Existing merge
+correlation, pending-merge redispatch, deduplication, reindexing, and audit paths
+remain covered by the selected worker tests. Signed delivery admission stays at
+the existing API boundary; this follow-up changes worker reconciliation only.
+
+### Regression chronology
+
+All worker tests below used the existing UUID-database helper on port 15432.
+Each invocation created and dropped only its own database. Times are UTC; Vitest
+printed local time two hours ahead.
+
+Command prefix: `node /tmp/opencode/concord-story-tests.mjs --filter @concord/worker test src/service.test.ts`.
+
+| Time | Selection and result |
+| --- | --- |
+| 00:03 | `-t 'clock-skewed delayed parent'`: 1 failed with B instead of C; 1 passed after live-head resolution |
+| 00:11–00:12 | `-t 'clock-skewed' --reporter=dot`: 4 failed and 1 passed before snapshot fencing; all 5 passed after it |
+| 00:13 | `-t 'delayed branch deletion' --reporter=dot`: 1 failed because no resolution occurred; 1 passed after reconciling deletion hints |
+| 00:16 | `-t 'Forgejo\|clock-skewed\|synchronization\|source races\|reordered descendant\|target push\|merge\|provisioning retry rotates\|publication waiting' --reporter=dot`: 42 passed, 89 unselected |
+| 00:26 | `-t 'selected ref rather' --reporter=dot`: 1 failed because the selected release branch was ignored; branch matching was corrected |
+| 00:28 | `-t 'Forgejo\|clock-skewed\|synchronization\|source races\|reordered descendant\|selected ref rather\|deletion\|target push\|merge\|provisioning retry rotates\|publication waiting' --reporter=dot`: 45 passed, 2 fixture failures, 88 unselected. The two new merge tests omitted a required PR URL; the fixture was corrected |
+| 00:28 | `-t 'merge snapshot cannot' --reporter=dot`: with the new snapshot-error guard temporarily removed, success-path protection passed and failure-path protection failed with `unavailable` instead of `stale`. Restoring the guard gave 2 passed, 133 unselected |
+
+The final targeted coverage totals 47 distinct passing tests across the last
+45-test result and the corrected two-test rerun. It includes six direct-story
+race cases, a reordered descendant with an older commit date, selected-ref
+reconciliation, recreated-branch deletion, bounded race exhaustion, and merge
+read-back success/failure racing a newer push. No full suite ran in this follow-up.
+
+`pnpm --filter @concord/worker check` and `git diff --check` passed. The worker-only
+Compose rebuild ran twice as the follow-up developed, using:
+
+```sh
+docker compose --env-file .env.local -p concord-demo up -d --build --no-deps --wait worker
+```
+
+That follow-up's image was `sha256:93b0854b1054ee616ff0880ef816363fa48d90a5e047886ac0ba421e4bfe8879`.
+Its image build compiled all workspace packages. Only the worker service was
+recreated. All seven services were healthy at 00:32 UTC.
+
+### Fresh retained browser and Git evidence
+
+`agent-browser` session `po03-reconcile` logged in using the existing private
+`concord-story-po` vault entry. It created a new unlinked review story and a new
+feature-linked direct story, saved/reloaded both forms, previewed exact Markdown,
+and published through the normal Product UI. It then found each canonical story
+through Product search, opened Edit draft, revised acceptance criteria, saved,
+reloaded, previewed, and published the owned revision.
+
+PRs #8 and #9 were real Forgejo pull requests created by the worker. Their merges
+used Forgejo's normal authenticated merge API with the existing private token,
+not the Forgejo web UI. Before each merge, the helper asserted that the selected
+head and current index still matched the draft's base and had not accepted its
+proposed bytes. Concord's browser receipt then changed from reviewing to
+published and showed `Merged and authoritative`. PR #9 ran after the final
+worker rebuild. No webhook, successful response, source revision, or receipt was
+fabricated in the retained environment.
+
+| Journey | Draft ID | Git revision |
+| --- | --- | --- |
+| Review creation, PR #8 | `d266069f-aecb-443b-8039-204542f3244c` | `53c90148415a1b1279c2cca492efc3f44937192c` |
+| Review revision, PR #9 | `9dd01ce9-7c1a-47ac-8788-b686dbf0389d` | `e8f92c3b6294484e237f257bef6392474d61435f` |
+| Linked direct creation | `784b4b82-d129-4645-9581-c67c5fd4c149` | `7b8da2bc04bca38d8681a608cc23e49617880dd7` |
+| Linked direct revision | `aec0b8ad-db21-4d75-a330-82407b1a7c84` | `aba87311c343b22c07e0b4e7c4ebba9e72a7f9d9` |
+
+- [Latest reviewed receipt](http://localhost:4180/workspaces/22b0e68e-750e-4bc9-9916-363644da4ebc/drafts/9dd01ce9-7c1a-47ac-8788-b686dbf0389d)
+- [Latest direct receipt](http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/aec0b8ad-db21-4d75-a330-82407b1a7c84)
+- Review artifact `story-09aab33d-f687-423b-8cf3-34804269d841`, unlinked.
+- Direct artifact `story-84f991d4-cb43-40ae-b14e-fee8cad650ab`, parent `po03-retained-receipts`.
+- Both paths are `context/product/stories/<artifact-id>.md`.
+- PR #8 merged at 00:22:02 UTC; exact read-back passed at 00:23:22.
+- PR #9 merged at 00:30:58 UTC; exact read-back passed at 00:31:30.
+- Direct creation read-back passed at 00:24:46; revision read-back at 00:26:50.
+- At 00:31, `po03-owner` used the existing owner vault and clicked the context
+  source's Synchronize button. At 00:32:30 the latest direct receipt, current
+  source, canonical index, and live Git head still agreed. The browser showed
+  Current after reload.
+
+Final byte SHA-256 values are
+`d4f26198b658aca7ffb89eaac9591d7014927d5c51c2d01e48c3a51c3be9844a`
+for the reviewed revision and
+`43f0bbea0a474084e84af21748fd4409a3b88c35c628153d5c3007ecc4b9532c`
+for the direct revision. Read-back compares exact `git show` bytes with both the
+saved Markdown and publication receipt, and checks source/index/live-head equality.
+
+The temporary credential-private helper invocation is:
+
+```sh
+node /tmp/opencode/po03-reconciliation-receipt.mjs <workspace-id> <draft-id> verify
+```
+
+The same helper's `merge` action made the two real merge requests. Screenshots
+are `/tmp/opencode/po03-reconciliation-review.png`,
+`/tmp/opencode/po03-reconciliation-review-revised.png`, and
+`/tmp/opencode/po03-reconciliation-direct.png`.
+
+Some browser waits used labels the UI does not expose and timed out; snapshots
+confirmed the actual saved or published state before continuing. The read-back
+helper initially referred to the repository DTO's revision as `currentRevision`;
+correcting it to `revision` made the source/index assertion pass. These helper
+mistakes are not counted as product failures or successful checks.
+
+Parent review and any parent-directed final checks remain pending. These changes
+are uncommitted. Ticket 04's existing parent-authored changes were preserved.
+
+## Merge authority re-review, 2026-09-18 UTC
+
+The next parent review found two P1 gaps in the reconciliation follow-up:
+
+1. A processed historical B→M push now means the selected branch was reconciled,
+   not that M was accepted. If the branch had reset to B, merge finalization still
+   allowed B as the original target and could write M back over it.
+2. A failed snapshot could preserve `stale` on its first attempt, then treat a
+   freshly observed newer head as eligible on retry and change the review to
+   `unavailable`.
+
+The worker now checks merge eligibility at preparation, error handling, and final
+receipt persistence. The selected source must be current at M, on the reviewed
+target branch and provider. Existing provider/repository/review generation and
+observed-source checks still apply. Merge receipt handling no longer writes the
+repository source or its timestamps at all. Only source reconciliation establishes
+the accepted head.
+
+An ineligible merge stays stale, skips historical snapshot reads, and retries via
+the durable queue. The third attempt records a terminal delivery failure without
+changing the source or marking the review unavailable. A later eligible merge can
+complete if a new Forgejo PR delivery arrives. Failed or ignored deliveries do not
+automatically restart when the branch becomes eligible again. A merge notification
+arriving before its push retains the existing pending-delivery and redispatch
+behavior while that delivery remains pending.
+
+### Tests and deployment
+
+All commands used owned UUID databases through `/tmp/opencode/concord-story-tests.mjs`.
+
+| UTC | Command suffix after `--filter @concord/worker test src/service.test.ts` | Result |
+| --- | --- | --- |
+| 00:42 | `-t 'historical merge push\|merge snapshot cannot' --reporter=dot` | 3 failed, 1 passed; retry changed stale to unavailable |
+| 00:42 | `-t 'historical merge push' --reporter=dot` | 2 failed; the stronger assertion explicitly observed B replaced by M |
+| 00:43 | `-t 'historical merge push\|merge snapshot cannot\|merged Forgejo review\|pending merge webhook\|exhausted merge read-back' --reporter=dot` | 10 passed after the fix |
+| 00:45 | `--reporter=dot` | All 141 tests in `service.test.ts` passed, zero skipped, 28.68 seconds |
+
+The final file run includes reset-to-target and reset-to-other before preparation
+and during snapshot read-back; successful and failed reads; all three stale retry
+attempts; later eligible completion before exhaustion and after a new PR delivery
+following exhaustion; and normal
+push-first/merge-first delivery for stories and features. The valid exhausted-read
+test now reconciles a real test push through the worker instead of fabricating a
+processed push as proof that its `after` revision is current.
+
+Worker typecheck and `git diff --check` passed. The worker-only Compose build and
+deployment passed after the tests. Its image is
+`sha256:166ebf2f7c9922c0948b9ec809871050397363d89fc63d5af468a8a3a4ab9174`.
+This was the worker service-file suite, not the repository-wide full suite.
+Parent review and the parent-directed final broad verification remain pending.
+
+### Fresh PR #10 on the corrected worker
+
+The Product browser journey found the owned review story, opened Edit draft,
+added an acceptance criterion, saved, reloaded, previewed, and published. Concord
+created a fresh real PR #10 and showed its open review receipt. Before merge,
+the helper confirmed the live source/index remained at the previous accepted
+revision and had not accepted the proposed bytes.
+
+- Workspace `22b0e68e-750e-4bc9-9916-363644da4ebc`.
+- [Draft receipt](http://localhost:4180/workspaces/22b0e68e-750e-4bc9-9916-363644da4ebc/drafts/d2bec969-e2d0-47ab-8017-c06ff3711d9a).
+- Artifact `story-09aab33d-f687-423b-8cf3-34804269d841`.
+- Target revision `e8f92c3b6294484e237f257bef6392474d61435f`.
+- Review head `76b2cfc3212089b26bad8db569971c4918b8b48b`.
+- Forgejo API merge returned HTTP 200 at `2026-09-18T00:47:46.032Z`.
+- Accepted revision `ea65ddb7eebc868d25ba64eab6729ddbe7517e6c`.
+- At `2026-09-18T00:48:50.610Z`, exact Git bytes matched saved Markdown and the
+  publication receipt. Source, canonical index, and live selected head all matched
+  that revision. SHA-256 was
+  `bcbf940adeee34888fe0654324133560d22c5c264bbb1859cd3a21b5a1e4b5e0`.
+- The reloaded browser showed `published`, `merged`, and `Merged and authoritative`.
+  Screenshot: `/tmp/opencode/po03-merge-authority-pr10.png`.
+
+The merge used the existing private Forgejo token and normal merge API. Browser
+authoring used agent-browser and the existing Product contributor session. No
+retained source was reset or fabricated for the regressions.
+The final Compose check showed all seven services healthy. HEAD remains `5cda62c`
+on the existing branch, with the follow-up uncommitted and ticket 04's parent work
+preserved.
+
+## Final corrected-code verification, 2026-09-18 UTC
+
+After the final merge-authority correction, `pnpm check` and `pnpm build` passed.
+The serialized workspace suite ran against an owned UUID database and passed all
+627 tests. Root suites passed 37 host-script tests, 15 supervisor tests, 174 setup
+Node tests and 68 distinct setup Rust tests across the default/guest selections.
+The combined software total is **921 passed**, with nine optional skips: five
+Forgejo integrations, one Penpot integration and three native Podman probes.
+Repeated guest selections and nested helper executions are not double-counted.
+
+The first root run found an intermittent fixture failure in
+`physical-handoff.test.mjs`: its recovery process published the gate directly,
+allowing the waiter to read an incomplete JSON file. The fixture now publishes
+through a private temporary file and atomic rename, matching production. The
+targeted test and the complete root suites passed after correction. The passing
+workspace run needed no retry and production behavior was unchanged by this test
+fixture fix.
+
+Commands used `/tmp/opencode/concord-po-final-checks.mjs` with `root` and
+`workspace`, wrapping `concord-story-tests.mjs` for isolated databases. Passing
+logs are `/tmp/opencode/concord-po-final-root-1789716369675.log` and
+`/tmp/opencode/concord-po-final-workspace-1789716156561.log`. Private credentials
+were read from `.env.local`, never passed as command arguments. These temporary
+logs are supplementary; the counts, commands and retained revision evidence here
+are the durable record.
+
+Independent standards/spec reviews closed the blocking reconciliation findings.
+The final documentation makes clear that failed or ignored merge deliveries do
+not automatically resume; later reconciliation needs a new eligible PR delivery,
+or the user can create a new draft from current context. No infinite-retry or
+automatic post-exhaustion recovery claim is made.
+
+All seven demo services remained healthy. The web liveness and API readiness
+endpoints returned HTTP 200. Existing Zod annotation, JavaScript bundle-size and
+experimental SQLite warnings remain. No runtime/VM qualification was attempted.
+
+## AI scope remaining
 
 The [product owner guide](../../docs/product-owner-guide.md) covers creation,
 resume, discovery, revision, preview, publication, stale work, and status terms.

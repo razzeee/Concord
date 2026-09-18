@@ -62,6 +62,11 @@ For a closed or stale review, choose **Start new draft from current context**.
 The earlier PR and receipt stay in history. An unavailable review means Concord
 cannot currently verify Forgejo; it does not mean the change merged.
 
+If merge processing exhausts its retries while the selected branch no longer
+contains that merge as its current head, the review remains stale. Moving the
+branch back does not restart a failed delivery automatically. A new Forgejo PR
+delivery can reconcile it, or you can start a new draft from current context.
+
 Retry Preview after a network error. If access is denied, the editor and cached
 preview are cleared. Ask a workspace owner to restore the appropriate role,
 then reload.

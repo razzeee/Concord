@@ -30,10 +30,13 @@ test('a waiting physical process survives coordinator interruption and execs wit
     assert.equal(initial.identity.pid, child.pid);
     // Persist the owner's identity, then lose the first coordinator before its gate write.
     await writeFile(join(root,'journal.json'), JSON.stringify(initial.identity), { mode:0o600 });
+    // Match the production atomic publication, never expose a partially written gate.
     const recovery = spawn(process.execPath, ['--input-type=module','-e', `
-      import {readFile,writeFile} from 'node:fs/promises';
+      import {readFile,writeFile,rename} from 'node:fs/promises';
       const owner=JSON.parse(await readFile(${JSON.stringify(join(root,'journal.json'))},'utf8'));
-      await writeFile(${JSON.stringify(join(root,`physical-${fixture}.json`))},JSON.stringify({version:'concord-physical-owner-v1',installationId:'${installation}',fixtureId:'${fixture}',owner}),{mode:0o600});
+      const target=${JSON.stringify(join(root,`physical-${fixture}.json`))};
+      await writeFile(target+'.pending',JSON.stringify({version:'concord-physical-owner-v1',installationId:'${installation}',fixtureId:'${fixture}',owner}),{mode:0o600,flag:'wx'});
+      await rename(target+'.pending',target);
     `], { stdio:'ignore' });
     assert.deepEqual(await once(recovery,'exit'), [0,null]);
     const completed = JSON.parse((await lines.next()).value);
