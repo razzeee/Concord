@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
+mod attestation;
 mod quota;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::PermissionsExt;
@@ -320,6 +321,8 @@ struct Control {
     artifact: Option<String>,
     offset: Option<usize>,
     configuration_digest: Option<String>,
+    challenge: Option<String>,
+    expected: Option<attestation::Expected>,
 }
 fn checksum(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -814,6 +817,8 @@ fn fence_configuration(
         || request.configuration_digest.is_some()
         || request.artifact.is_some()
         || request.offset.is_some()
+        || request.challenge.is_some()
+        || request.expected.is_some()
     {
         return None;
     }
@@ -834,18 +839,118 @@ fn fence_configuration(
 fn control_peer(uid: u32, gid: u32) -> bool {
     uid == 1001 && gid == 1001
 }
+#[derive(Default)]
+struct SetupState {
+    binding: Option<Control>,
+    report: Option<Value>,
+    fence: Option<(String, String)>,
+    configured: bool,
+}
+impl SetupState {
+    fn matches(&self, request: &Control) -> bool {
+        self.binding.as_ref().is_none_or(|binding| {
+            binding.operation == request.operation && authorized(&binding.token, &request.token)
+        })
+    }
+    fn attest(
+        &mut self,
+        request: &Control,
+        observe: impl FnOnce() -> io::Result<Value>,
+    ) -> Option<Value> {
+        if self.configured
+            || self.fence.is_some()
+            || !self.matches(request)
+            || request.version != VERSION
+            || request.action != "attest"
+            || request.operation.len() != 36
+            || !attestation::hex(&request.token)
+            || !request.challenge.as_deref().is_some_and(attestation::hex)
+            || !request
+                .configuration_digest
+                .as_deref()
+                .is_some_and(attestation::hex)
+            || request.expected.is_none()
+            || request.command.is_some()
+            || request.command_id.is_some()
+            || request.revision.is_some()
+            || request.artifact.is_some()
+            || request.offset.is_some()
+        {
+            return None;
+        }
+        if self.binding.as_ref().is_some_and(|binding| {
+            binding.challenge != request.challenge
+                || binding.configuration_digest != request.configuration_digest
+                || binding.expected != request.expected
+        }) {
+            return None;
+        }
+        let report = observe().ok()?;
+        if serde_json::to_vec(&report).ok()?.len() > 262144 {
+            return None;
+        }
+        self.binding = Some(request.clone());
+        self.report = Some(report.clone());
+        Some(report)
+    }
+    fn fence(&mut self, request: &Control, current: Option<&Execution>) -> Option<Value> {
+        if !self.matches(request) {
+            return None;
+        }
+        fence_configuration(request, current, &mut self.fence)
+    }
+    fn configure(
+        &mut self,
+        request: &Control,
+        observe: impl FnOnce(&attestation::Expected) -> io::Result<Value>,
+        launch: impl FnOnce(),
+    ) -> bool {
+        if self.configured
+            || self.fence.is_some()
+            || !self.matches(request)
+            || request.version != VERSION
+            || request.action != "configure"
+            || request.expected.is_some()
+            || request.artifact.is_some()
+            || request.offset.is_some()
+            || configuration_digest(request).ok().as_ref() != request.configuration_digest.as_ref()
+        {
+            return false;
+        }
+        let Some(binding) = &self.binding else {
+            return false;
+        };
+        if binding.challenge != request.challenge
+            || binding.configuration_digest != request.configuration_digest
+        {
+            return false;
+        }
+        let Some(expected) = binding.expected.as_ref() else {
+            return false;
+        };
+        let Ok(report) = observe(expected) else {
+            return false;
+        };
+        if self.report.as_ref() != Some(&report) {
+            return false;
+        }
+        self.configured = true;
+        launch();
+        true
+    }
+}
 fn serve() -> io::Result<()> {
     use std::os::fd::AsRawFd;
     if std::process::id() != 1 || unsafe { libc::getuid() } != 1000 {
         return Err(io::Error::other("isolated PID 1 required"));
     }
     protect()?;
-    fs::set_permissions("/workspace", fs::Permissions::from_mode(0o700))?;
     let address = SocketAddr::from_abstract_name(b"concord-command-supervisor-v1")?;
     let listener = UnixListener::bind_addr(&address)?;
     let state: Arc<Mutex<Option<Execution>>> = Arc::new(Mutex::new(None));
     let cancel = Arc::new(AtomicBool::new(false));
-    let mut unconfigured_fence = None;
+    let mut setup = SetupState::default();
+    let mut maintenance_start: Option<std::sync::mpsc::Sender<()>> = None;
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         let mut peer = unsafe { std::mem::zeroed::<libc::ucred>() };
@@ -877,27 +982,37 @@ fn serve() -> io::Result<()> {
             continue;
         }
         let mut current = state.lock().unwrap();
+        if request.action == "attest" {
+            if current.is_some() {
+                continue;
+            }
+            if let Some(report) = setup.attest(&request, || {
+                let report = attestation::observe(
+                    &request.operation,
+                    request.challenge.as_deref().unwrap(),
+                    request.configuration_digest.as_deref().unwrap(),
+                    request.expected.as_ref().unwrap(),
+                )?;
+                serde_json::to_value(report).map_err(io::Error::other)
+            }) {
+                let _ = serde_json::to_writer(&mut stream, &report);
+            }
+            continue;
+        }
         if request.action == "fence-unconfigured" {
-            if let Some(reply) =
-                fence_configuration(&request, current.as_ref(), &mut unconfigured_fence)
-            {
+            if let Some(reply) = setup.fence(&request, current.as_ref()) {
                 let _ = serde_json::to_writer(&mut stream, &reply);
             }
             continue;
         }
         if current.is_none() {
-            if unconfigured_fence.is_some()
-                || request.action != "configure"
-                || request.command.is_none()
-                || request.revision.is_none()
-                || request.command_id.is_none()
-                || request.artifact.is_some()
-                || request.offset.is_some()
-                || configuration_digest(&request).ok().as_ref()
-                    != request.configuration_digest.as_ref()
-            {
-                continue;
-            }
+            let expected = setup
+                .binding
+                .as_ref()
+                .and_then(|binding| binding.expected.clone());
+            let accepted=setup.configure(&request,|expected|{
+                serde_json::to_value(attestation::observe(&request.operation,request.challenge.as_deref().unwrap(),request.configuration_digest.as_deref().unwrap(),expected)?).map_err(io::Error::other)
+            },||{
             *current = Some(Execution {
                 request: request.clone(),
                 metadata: json!({"version":VERSION,"operation":request.operation,"configurationDigest":request.configuration_digest,"state":"running"}),
@@ -909,7 +1024,15 @@ fn serve() -> io::Result<()> {
             let shared = state.clone();
             let stop = cancel.clone();
             let configured = request.clone();
-            thread::spawn(move || execute(configured, shared, stop));
+            let mode=std::env::args().nth(1).unwrap_or_default();
+            if mode=="probe"||mode=="clean" {
+                let (start,ready)=std::sync::mpsc::channel();maintenance_start=Some(start);
+                thread::spawn(move||{if ready.recv().is_err(){return;}let expected=expected.unwrap();let result=if mode=="probe"{probe(expected.project_id,&expected)}else{clean()};shared.lock().unwrap().as_mut().unwrap().metadata=json!({"version":VERSION,"operation":configured.operation,"configurationDigest":configured.configuration_digest,"state":"terminal","success":result.is_ok()});});
+            } else {thread::spawn(move || execute(configured, shared, stop));}
+            });
+            if !accepted {
+                continue;
+            }
         }
         let execution = current.as_ref().unwrap();
         if execution.request.operation != request.operation
@@ -922,6 +1045,8 @@ fn serve() -> io::Result<()> {
                 || execution.request.revision != request.revision
                 || execution.request.command_id != request.command_id
                 || execution.request.configuration_digest != request.configuration_digest)
+            || request.action == "configure" && execution.request.challenge != request.challenge
+            || request.action == "configure" && request.expected.is_some()
         {
             continue;
         }
@@ -930,12 +1055,18 @@ fn serve() -> io::Result<()> {
                 || request.command_id.is_some()
                 || request.revision.is_some()
                 || request.configuration_digest.is_some())
+            || request.action != "configure"
+                && (request.challenge.is_some() || request.expected.is_some())
         {
             continue;
         }
         match request.action.as_str() {
             "configure" => {
-                let _ = stream.write_all(b"{\"accepted\":true}");
+                if stream.write_all(b"{\"accepted\":true}").is_ok() {
+                    if let Some(start) = maintenance_start.take() {
+                        let _ = start.send(());
+                    }
+                }
             }
             "cancel" => {
                 cancel.store(true, Ordering::SeqCst);
@@ -1052,7 +1183,26 @@ fn readonly_inputs(roots: &[&Path], mountinfo: &str) -> io::Result<()> {
     }
     Ok(())
 }
-fn probe(project: u32) -> io::Result<()> {
+fn probe(project: u32, expected: &attestation::Expected) -> io::Result<()> {
+    let paths = [
+        "/inputs/code/top",
+        "/inputs/code/nested/child",
+        "/inputs/context/top",
+        "/inputs/context/nested/child",
+    ];
+    if expected.canaries.len() != paths.len() {
+        return Err(io::Error::other("canary identities required"));
+    }
+    for path in paths {
+        let canary = expected
+            .canaries
+            .iter()
+            .find(|c| c.destination == path)
+            .ok_or_else(|| io::Error::other("canary identity missing"))?;
+        if attestation::identity(path)? != canary.identity {
+            return Err(io::Error::other("canary identity changed"));
+        }
+    }
     if std::process::id() != 1 || unsafe { libc::getuid() } != 1000 {
         return Err(io::Error::other("isolated probe required"));
     }
@@ -1400,10 +1550,9 @@ fn traceme_stop() -> io::Result<()> {
 }
 fn main() {
     let result = match std::env::args().nth(1).as_deref() {
-        Some("serve") => workspace_identity().and_then(|_| serve()),
+        Some("serve") => serve(),
         Some("control") => control(),
-        Some("clean") => workspace_identity().and_then(|_| clean()),
-        Some("probe") => workspace_identity().and_then(probe),
+        Some("clean") | Some("probe") => serve(),
         Some("security-probe") => security_probe(),
         Some("startup-canary") => startup_canary(),
         Some("startup-attack") => startup_attack(),
@@ -1770,6 +1919,89 @@ fn remove_entry(path: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn protected_setup_binds_identity_fences_attestation_and_rechecks_before_spawn() {
+        use std::cell::Cell;
+        let mut configure: Control=serde_json::from_value(json!({"version":VERSION,"action":"configure","operation":"11111111-1111-4111-8111-111111111111","token":"a".repeat(64),"challenge":"b".repeat(64),"commandId":"22222222-2222-4222-8222-222222222222","command":{"executable":"git","arguments":["status"],"workingDirectory":"."},"revision":"c".repeat(64)})).unwrap();
+        configure.configuration_digest = Some(configuration_digest(&configure).unwrap());
+        let mut attest = configure.clone();
+        attest.action = "attest".into();
+        attest.command = None;
+        attest.command_id = None;
+        attest.revision = None;
+        attest.expected=Some(serde_json::from_value(json!({"descriptorDigest":"d".repeat(64),"projectId":10001,"filesystemUuid":"33333333-3333-4333-8333-333333333333","workspace":{"device":"1","inode":"2"},"inputs":[],"mounts":[],"runtimeFilesystem":{"root":"/","device":"0:1","filesystem":"tmpfs","source":"tmpfs"},"containerId":"e".repeat(64),"canaries":[]})).unwrap());
+        let report = json!({"effectiveState":1});
+        let spawns = Cell::new(0);
+        let mut state = SetupState::default();
+        assert!(!state.configure(
+            &configure,
+            |_| Ok(report.clone()),
+            || spawns.set(spawns.get() + 1)
+        ));
+        assert!(state.attest(&attest, || Ok(report.clone())).is_some());
+        for field in ["token", "challenge", "digest", "operation", "command"] {
+            let mut wrong = configure.clone();
+            match field {
+                "token" => wrong.token = "f".repeat(64),
+                "challenge" => wrong.challenge = Some("f".repeat(64)),
+                "digest" => wrong.configuration_digest = Some("f".repeat(64)),
+                "operation" => wrong.operation = "44444444-4444-4444-8444-444444444444".into(),
+                _ => wrong
+                    .command
+                    .as_mut()
+                    .unwrap()
+                    .arguments
+                    .push("--changed".into()),
+            };
+            assert!(!state.configure(
+                &wrong,
+                |_| Ok(report.clone()),
+                || spawns.set(spawns.get() + 1)
+            ));
+        }
+        let mut changed = attest.clone();
+        changed.expected.as_mut().unwrap().workspace.inode = "9".into();
+        assert!(state.attest(&changed, || Ok(report.clone())).is_none());
+        assert!(!state.configure(
+            &configure,
+            |_| Ok(json!({"effectiveState":2})),
+            || spawns.set(spawns.get() + 1)
+        ));
+        assert!(!state.configure(
+            &configure,
+            |_| Err(io::Error::other("effective read failed")),
+            || spawns.set(spawns.get() + 1)
+        ));
+        assert_eq!(spawns.get(), 0);
+        let mut fence = attest.clone();
+        fence.action = "fence-unconfigured".into();
+        fence.challenge = None;
+        fence.configuration_digest = None;
+        fence.expected = None;
+        assert_eq!(
+            state.fence(&fence, None),
+            Some(json!({"state":"not_configured"}))
+        );
+        assert!(!state.configure(
+            &configure,
+            |_| Ok(report.clone()),
+            || spawns.set(spawns.get() + 1)
+        ));
+        assert!(state.attest(&attest, || Ok(report.clone())).is_none());
+        let mut fresh = SetupState::default();
+        assert!(fresh.attest(&attest, || Ok(report.clone())).is_some());
+        assert!(fresh.configure(
+            &configure,
+            |_| Ok(report.clone()),
+            || spawns.set(spawns.get() + 1)
+        ));
+        assert!(!fresh.configure(
+            &configure,
+            |_| Ok(report.clone()),
+            || spawns.set(spawns.get() + 1)
+        ));
+        assert_eq!(spawns.get(), 1);
+    }
     use super::*;
     use std::io::Cursor;
 

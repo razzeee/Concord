@@ -50,8 +50,9 @@ test('setup help is noninteractive and does not claim execution is ready', () =>
     encoding: 'utf8', timeout: 5_000,
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /not automatic provisioning/);
-  assert.match(result.stdout, /execution is unavailable/);
+  assert.match(result.stdout, /Planning is read-only/);
+  assert.match(result.stdout, /exact interactive confirmation/);
+  assert.match(result.stdout, /Installed, ready and physical acceptance are separate/);
   assert.doesNotMatch(result.stdout, /Stage 1/);
 });
 
@@ -60,16 +61,16 @@ test('setup rejects unknown options and noninteractive input before any stage', 
     const result = spawnSync('bash', [new URL('./setup-runner-host.sh', import.meta.url).pathname, ...args], {
       input: 'yes\nyes\nyes\n', encoding: 'utf8', timeout: 5_000,
     });
-    assert.equal(result.status, args.length === 0 ? 1 : 2, result.stderr);
+    assert.equal(result.status, args.length === 0 ? 3 : 2, result.stderr);
     assert.doesNotMatch(result.stdout, /Stage 1/);
   }
 });
 
 const options = { user: 'runner', workspaceRoot: '/pool' };
 const userPrefix = 'runuser --user runner -- /usr/bin/env -i PATH=/usr/bin:/usr/sbin:/bin:/sbin:/usr/local/bin:/usr/local/sbin LC_ALL=C LANG=C HOME=/home/runner XDG_RUNTIME_DIR=/run/user/1001 DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/1001/bus ';
-const dockerCommand = `${userPrefix}/usr/bin/docker --host unix:///run/user/1001/docker.sock info --format {{json .}}`;
-const serviceCommand = `${userPrefix}/usr/bin/systemctl --user is-active docker.service`;
-const enabledCommand = `${userPrefix}/usr/bin/systemctl --user is-enabled docker.service`;
+const dockerCommand = `${userPrefix}/usr/bin/podman --remote --url unix:///run/user/1001/podman/podman.sock info --format json`;
+const serviceCommand = `${userPrefix}/usr/bin/systemctl --user is-active podman.socket`;
+const enabledCommand = `${userPrefix}/usr/bin/systemctl --user is-enabled podman.socket`;
 const mountCommand = 'findmnt --json --mountpoint /pool --output TARGET,FSTYPE,OPTIONS';
 const quotaCommand = 'xfs_quota -x -c state -p -- /pool';
 const quotaState = `Project quota state on /pool (/dev/mapper/workspaces)
@@ -94,7 +95,7 @@ function fixture() {
     'systemctl show user@1001.service --property=Delegate --value': 'yes\n',
     [serviceCommand]: 'active\n',
     [enabledCommand]: 'enabled\n',
-    [dockerCommand]: JSON.stringify({ SecurityOptions: ['name=seccomp,profile=builtin', 'name=rootless'], CgroupDriver: 'systemd', CgroupVersion: '2' }),
+    [dockerCommand]: JSON.stringify({ version: { Version: '5.8.4' }, host: { security: { rootless: true }, cgroupManager: 'systemd', cgroupVersion: 'v2', ociRuntime: { name: 'crun', version: 'crun version 1.28\n' } } }),
     [mountCommand]: JSON.stringify({ filesystems: [{ target: '/pool', fstype: 'xfs', options: 'rw,relatime,prjquota' }] }),
     [quotaCommand]: quotaState,
   };
@@ -131,10 +132,10 @@ test('host checks reject non-Linux and unprivileged invocations before any exter
   }
 });
 
-test('systemd and Docker checks accept a lingering, delegated rootless v2 daemon', () => {
+test('systemd and Podman checks accept a lingering, delegated rootless v2 socket', () => {
   const f = fixture();
   const result = doctor.checkRunnerHost(options, f.deps);
-  for (const name of ['Linger', 'Cgroup delegation', 'User Docker service', 'Rootless Docker']) {
+  for (const name of ['Linger', 'Cgroup delegation', 'User Podman socket', 'Rootless Podman']) {
     assert.equal(result.checks.find((check) => check.name === name)?.ok, true, JSON.stringify(result));
   }
 });
@@ -145,9 +146,9 @@ test('systemd prerequisites fail closed', () => {
     ['systemctl show user@1001.service --property=ControlGroup --value', '', 'Cgroup delegation'],
     ['systemctl show user@1001.service --property=ControlGroup --value', '/../../etc', 'Cgroup delegation'],
     ['systemctl show user@1001.service --property=Delegate --value', 'no', 'Cgroup delegation'],
-    [serviceCommand, 'inactive', 'User Docker service'],
-    [enabledCommand, 'disabled', 'User Docker service'],
-    [enabledCommand, 'enabled-runtime', 'User Docker service'],
+    [serviceCommand, 'inactive', 'User Podman socket'],
+    [enabledCommand, 'disabled', 'User Podman socket'],
+    [enabledCommand, 'enabled-runtime', 'User Podman socket'],
   ]) {
     const f = fixture();
     f.responses[key] = value;
@@ -164,18 +165,20 @@ test('systemd prerequisites fail closed', () => {
   }
 });
 
-test('Docker must report rootless security, systemd driver and cgroup v2', () => {
+test('Podman must report qualified versions, rootless security and systemd cgroup v2', () => {
+  const valid = JSON.parse(fixture().responses[dockerCommand]);
   for (const value of [
-    {}, null, { SecurityOptions: ['name=notrootless'] },
-    { SecurityOptions: ['name=rootless'], CgroupDriver: 'cgroupfs', CgroupVersion: '2' },
-    { SecurityOptions: ['name=rootless'], CgroupDriver: 'systemd', CgroupVersion: '1' },
-    { SecurityOptions: 'name=rootless', CgroupDriver: 'systemd', CgroupVersion: '2' },
+    {}, null, { ...valid, version: { Version: '5.8.3' } },
+    { ...valid, host: { ...valid.host, security: { rootless: false } } },
+    { ...valid, host: { ...valid.host, cgroupManager: 'cgroupfs' } },
+    { ...valid, host: { ...valid.host, cgroupVersion: 'v1' } },
+    { ...valid, host: { ...valid.host, ociRuntime: { name: 'crun', version: 'crun version 1.27' } } },
   ]) {
     const f = fixture();
     f.responses[dockerCommand] = JSON.stringify(value);
     const result = doctor.checkRunnerHost(options, f.deps);
     assert.equal(result.ok, false);
-    assert.equal(result.checks.at(-1).name, 'Rootless Docker');
+    assert.equal(result.checks.at(-1).name, 'Rootless Podman');
   }
 });
 
@@ -190,7 +193,7 @@ test('all commands are bounded, shell-free and independent of ambient environmen
   } finally {
     process.env = previous;
   }
-  assert.ok(f.calls.some((call) => call.args.includes('unix:///run/user/1001/docker.sock')));
+  assert.ok(f.calls.some((call) => call.args.includes('unix:///run/user/1001/podman/podman.sock')));
   for (const { command, args, settings } of f.calls) {
     assert.ok(command.startsWith('/usr/bin/'));
     assert.ok(Array.isArray(args));
@@ -212,7 +215,7 @@ test('all commands are bounded, shell-free and independent of ambient environmen
   }
 });
 
-test('raw Docker errors and malformed output are never included in diagnostics', () => {
+test('raw Podman errors and malformed output are never included in diagnostics', () => {
   for (const throws of [true, false]) {
     const f = fixture();
     const run = f.deps.run;
@@ -225,7 +228,7 @@ test('raw Docker errors and malformed output are never included in diagnostics',
     };
     const result = doctor.checkRunnerHost(options, f.deps);
     assert.equal(result.ok, false);
-    assert.equal(result.checks.at(-1).name, 'Rootless Docker');
+    assert.equal(result.checks.at(-1).name, 'Rootless Podman');
     assert.doesNotMatch(JSON.stringify(result), /SECRET|private-token/);
   }
 });

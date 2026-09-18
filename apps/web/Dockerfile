@@ -1,13 +1,21 @@
-FROM node:24-alpine AS build
+ARG NODE_IMAGE=node:24-alpine
+ARG NGINX_IMAGE=nginx:1.29-alpine
+ARG PNPM_VERSION=10.33.2
+FROM ${NODE_IMAGE} AS build
+ARG PNPM_VERSION=10.33.2
 WORKDIR /app
-RUN corepack enable
+RUN npm install --global pnpm@${PNPM_VERSION}
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY apps/web ./apps/web
 COPY packages/contracts ./packages/contracts
+COPY packages/context ./packages/context
 RUN --mount=type=cache,id=concord-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
-RUN pnpm --filter @concord/contracts build && pnpm --filter @concord/web build
+RUN pnpm --filter @concord/contracts build && pnpm --filter @concord/context build && pnpm --filter @concord/web build
 
-FROM nginx:1.29-alpine
+FROM ${NGINX_IMAGE}
+RUN apk add --no-cache util-linux
 COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/apps/web/dist /usr/share/nginx/html
+RUN mkdir -p /var/cache/nginx /var/log/nginx /run && chown -R 101:101 /var/cache/nginx /var/log/nginx /run /usr/share/nginx/html
+USER 101:101
 EXPOSE 8080

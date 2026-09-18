@@ -6,6 +6,7 @@ export * from "./command-execution.js";
 export * from "./command-source-preparation.js";
 export { repositoryCredentialSchema } from "./repository-credential.js";
 export * from "./penpot.js";
+export * from "./pilot.js";
 
 export const idSchema = z.string().uuid();
 
@@ -339,9 +340,9 @@ export const applicationFileDetailSchema = applicationIndexMetadataSchema.extend
   symbols: z.array(symbolSearchResultSchema),
 }).strict();
 
-export const artifactTypeSchema = z.enum(["initiative", "feature", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"]);
+export const artifactTypeSchema = z.enum(["initiative", "feature", "story", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"]);
 export const artifactStatusSchema = z.enum(["proposed", "active", "approved", "deprecated", "superseded", "archived"]);
-export const artifactRelationshipTypeSchema = z.enum(["implements", "verified-by", "represented-by", "depends-on", "supersedes"]);
+export const artifactRelationshipTypeSchema = z.enum(["implements", "verified-by", "represented-by", "depends-on", "supersedes", "part-of"]);
 export const artifactValidationErrorSchema = z.object({ code: z.string(), field: z.string().optional(), message: z.string() }).strict();
 export const artifactLinkSchema = z.object({
   kind: z.enum(["markdown", "markdown-image", "wikilink", "embed"]),
@@ -376,6 +377,7 @@ export const indexedContextArtifactSchema = contextArtifactSchema.extend({
   relationships: z.array(indexedArtifactReferenceSchema),
 }).strict();
 export const artifactSearchFiltersSchema = z.object({
+  feature: z.string().max(200).regex(/^(?:@unlinked|[a-z0-9]+(?:-[a-z0-9]+)*)$/).optional(),
   q: z.string().max(200),
   types: z.array(artifactTypeSchema).max(20),
   statuses: z.array(artifactStatusSchema).max(20),
@@ -421,7 +423,7 @@ export const artifactNeighborhoodSchema = artifactIndexMetadataSchema.extend({
 }).strict();
 
 export const draftStatusSchema = z.enum(["draft", "publishing", "reviewing", "published", "stale", "conflicted", "abandoned"]);
-export const contextDraftPathSchema = z.string().regex(/^context\/(?:product\/(?:initiatives|features|requirements|decisions)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/);
+export const contextDraftPathSchema = z.string().regex(/^context\/(?:product\/(?:initiatives|features|stories|requirements|decisions)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/);
 export const draftArtifactInputSchema = z.object({
   id: z.string(),
   type: artifactTypeSchema,
@@ -434,9 +436,16 @@ export const draftArtifactInputSchema = z.object({
 }).strict();
 export const createContextDraftSchema = z.object({
   path: contextDraftPathSchema,
+  baseRevision: runnerCheckoutSchema.shape.revision.optional(),
+  sourceDraftId: idSchema.optional(),
+  restoreDeleted: z.boolean().optional(),
   artifact: draftArtifactInputSchema.optional(),
 }).strict();
 export const updateContextDraftSchema = draftArtifactInputSchema;
+export const createStoryDraftSchema = z.object({
+  requestId: idSchema,
+  artifact: draftArtifactInputSchema.omit({ id: true, type: true, capabilities: true }),
+}).strict();
 export const contextDraftConflictSchema = z.object({
   field: z.enum(["artifact", "id", "type", "title", "status", "owners", "capabilities", "relationships", "markdown"]),
   base: z.unknown(),
@@ -487,8 +496,9 @@ export const contextDraftPreviewSchema = z.object({
   diff: z.string(),
   errors: z.array(artifactValidationErrorSchema),
 }).strict();
+export const storyDraftCollectionSchema = z.object({ drafts: z.array(contextDraftSchema) }).strict();
 export const publishContextDraftSchema = z.object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
-export const resolveContextDraftSchema = z.object({ targetRevision: runnerCheckoutSchema.shape.revision, artifact: draftArtifactInputSchema }).strict();
+export const resolveContextDraftSchema = z.object({ targetRevision: runnerCheckoutSchema.shape.revision, artifact: draftArtifactInputSchema, restoreDeleted: z.boolean().optional() }).strict();
 export const contextDraftPublicationJobSchema = z.object({
   workspaceId: idSchema,
   draftId: idSchema,
@@ -515,6 +525,7 @@ export const contextReindexJobSchema = z.object({
 export const runnerDraftPreviewSchema = z.object({ path: contextDraftPathSchema, baseContent: z.string().max(512 * 1024).nullable(), content: z.string().max(512 * 1024) }).strict();
 export const runnerDraftPreviewResponseSchema = z.object({ diff: z.string() }).strict();
 export const runnerDraftPublicationSchema = runnerCheckoutSchema.extend({
+  advanceSource: z.boolean().optional(),
   ref: z.string().min(1),
   draftId: idSchema,
   operationId: idSchema,
@@ -645,10 +656,11 @@ export const analysisSessionEvidenceCoverageSchema = z.object({
   if (sources.length !== analysisSessionSourceKindSchema.options.length) {
     context.addIssue({ code: "custom", path: ["unavailableSources"], message: "Coverage must account for context and code sources" });
   }
-  const expectedLevel = coverage.evidenceCount === 0
-    ? "none"
-    : coverage.availableSources.length === analysisSessionSourceKindSchema.options.length ? "complete" : "partial";
-  if (coverage.level !== expectedLevel) {
+  // Available sources do not imply every relevant item was examined.
+  const validLevel = coverage.evidenceCount === 0 ? coverage.level === "none"
+    : coverage.availableSources.length > 0 && (coverage.level === "partial"
+      || (coverage.level === "complete" && coverage.availableSources.length === analysisSessionSourceKindSchema.options.length));
+  if (!validLevel) {
     context.addIssue({ code: "custom", path: ["level"], message: "Coverage level must match evidence count and source availability" });
   }
 });

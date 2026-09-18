@@ -2,8 +2,31 @@
   "name": "@concord/agents",
   "version": "0.0.0",
   "type": "module",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "scripts": { "build": "tsc -p tsconfig.json", "check": "tsc -p tsconfig.json --noEmit", "test": "vitest run" },
-  "dependencies": { "@concord/contracts": "workspace:*" },
-  "devDependencies": { "typescript": "^5.9.2", "vitest": "^3.2.4" }
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./opencode": {
+      "types": "./dist/opencode.d.ts",
+      "default": "./dist/opencode.js"
+    },
+    "./opencode-analysis": {
+      "types": "./dist/opencode-analysis.d.ts",
+      "default": "./dist/opencode-analysis.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@concord/contracts": "workspace:*",
+    "@opencode-ai/sdk": "1.18.30"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
 }

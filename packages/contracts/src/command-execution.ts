@@ -36,7 +36,7 @@ export const commandResultSchema = z.object({
   version: z.literal("command-result-v1"), executionOperationId: z.string().uuid(), commandDigest: commandDigestSchema, verificationDigest: commandDigestSchema,
   state: z.enum(["completed", "failed", "timed_out", "cancelled"]), reason: commandTerminalReasonSchema,
   exitCode: z.number().int().min(0).max(255).nullable(), signal: z.string().regex(/^SIG[A-Z0-9]+$/).max(32).nullable(),
-  limits: commandLimitsSchema, runtime: z.object({ kind: z.literal("rootless-docker"), imageDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/) }).strict(),
+  limits: commandLimitsSchema, runtime: z.object({ kind: z.enum(["rootless-docker", "rootless-podman"]), imageDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/) }).strict(),
   stdout: commandOutputSchema, stderr: commandOutputSchema, diff: commandArtifactSchema.nullable(),
   diffBytesLowerBound: z.number().int().nonnegative().optional(),
   changedFiles: z.object({ complete: z.boolean(), files: z.array(z.object({ path, previousPath: path.optional(), change: z.enum(["added", "modified", "deleted", "renamed", "mode_changed"]) }).strict()).max(commandLimits.changedFiles) }).strict(),

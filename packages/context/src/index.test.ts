@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "./index.js";
+import { createContextTargetResolver, mergeContextDraft, parseContextSnapshot, projectStoryMarkdown, updateStoryMarkdown, renderContextArtifact, validateContextDraft } from "./index.js";
 
 const canonicalPaths = {
   "context/product/initiatives/initiative.md": "initiative",
@@ -21,6 +21,100 @@ function artifact(path: string, type: string, extra = "") {
 }
 
 describe("parseContextSnapshot", () => {
+  test.each(["feature-parent", "../features/parent.md^block", "../features/parent#Heading", "parent", "Parent capability", "/context/product/features/parent.md"])("form target resolution agrees with canonical snapshot references for %s", (target) => {
+    const path = "context/product/stories/outcome.md";
+    const parentPath = "context/product/features/parent.md";
+    const parent = artifact(parentPath, "feature").replace("feature-1", "feature-parent").replace("feature title", "Parent capability");
+    const content = artifact(path, "story", `relationships:\n  - type: part-of\n    target: ${JSON.stringify(target)}\n`) + "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n";
+    const snapshot = parseContextSnapshot([{ path, content }, { path: parentPath, content: parent }], ["core", "product"]);
+    expect(snapshot.artifacts[0]!.relationships[0]!.targetPath).toBe(parentPath);
+    const resolve = createContextTargetResolver(snapshot.artifacts);
+    expect(resolve(path, target)).toBe(parentPath);
+    expect(resolve(path, "absent")).toBeNull();
+    expect(resolve(path, "../features/parent.md/")).toBeNull();
+  });
+  test("form target resolution considers non-feature identities and ambiguous names in the full snapshot", () => {
+    const resolve = createContextTargetResolver([
+      { path: "context/product/features/parent.md", id: "feature-parent", title: "Shared name" },
+      { path: "context/product/requirements/parent.md", id: "requirement-parent", title: "Shared name" },
+    ]);
+    expect(resolve("context/product/stories/outcome.md", "parent")).toBeNull();
+    expect(resolve("context/product/stories/outcome.md", "Shared name")).toBeNull();
+    expect(resolve("context/product/stories/outcome.md", "requirement-parent")).toBe("context/product/requirements/parent.md");
+  });
+  test("consecutive field changes cannot duplicate a section boundary and explicit raw repair keeps the latest buffer", () => {
+    let source = "Preamble\n\n## Description\nOld outcome\n\n## Acceptance criteria\n- Condition\n\n## Appendix\nKeep\n";
+    const original = source;
+    let latest = "";
+    for (const suffix of ["", " a", " ap", " appended"]) {
+      latest = `Outcome\n\n## Notes\nKeep${suffix}`;
+      expect(() => { source = updateStoryMarkdown(source, { description: latest, acceptanceCriteria: "- Condition" }); }).toThrow("Your input is preserved");
+      expect(source).toBe(original);
+    }
+    const repaired = updateStoryMarkdown(source, { description: latest, acceptanceCriteria: "- Condition" }, { allowSectionBreaks: true });
+    expect(repaired.split("## Notes")).toHaveLength(2);
+    expect(repaired).toContain("Keep appended");
+    expect(repaired).toContain("## Appendix\nKeep\n");
+  });
+  test("story edits retain imported source through repeated no-op and targeted round trips", () => {
+    const markdown = "Preamble\r\n\r\n## Description\r\n\r\nOriginal **outcome**.\r\n\r\n```md\r\n## Acceptance criteria\r\n```\r\n\r\n## Notes\r\nKeep ![[feature-1]] and [reference][ref].\r\n\r\n## Acceptance criteria\r\n- Observable\r\n\r\n# Appendix\r\n[ref]: https://example.com\r\n";
+    const projection = projectStoryMarkdown(markdown);
+    expect(projection.errors).toEqual([]);
+    expect(projection.acceptanceCriteria).toBe("- Observable");
+    expect(updateStoryMarkdown(markdown, projection)).toBe(markdown);
+    const updated = updateStoryMarkdown(markdown, { ...projection, acceptanceCriteria: "- Changed" });
+    expect(updated).toContain("## Notes\r\nKeep ![[feature-1]] and [reference][ref].\r\n\r\n");
+    expect(updated).toContain("# Appendix\r\n[ref]: https://example.com\r\n");
+    expect(updated.slice(0, updated.indexOf("## Acceptance criteria\r\n-"))).toContain("Original **outcome**.");
+    expect(updateStoryMarkdown(updated, projectStoryMarkdown(updated))).toBe(updated);
+    const base = "---\n# Imported\nid: story-imported\ntype: story\ntitle: Original # title note\nstatus: proposed\nowners: [one, two] # shared ownership\ncapabilities: [product, core]\nrelationships: []\ncustom: retained\n---\n" + markdown;
+    const parsed = parseContextSnapshot([{ path: "context/product/stories/imported.md", content: base }], ["core", "product"]).artifacts[0]!;
+    const rendered = renderContextArtifact(base, { id: parsed.id!, type: "story", title: parsed.title!, status: parsed.status!, owners: parsed.owners, capabilities: parsed.capabilities, relationships: [], markdown: updated });
+    expect(rendered).toContain("# shared ownership");
+    expect(rendered).toContain("# title note");
+    expect(rendered).toContain("custom: retained");
+    const relatedBase = base.replace("relationships: []", "relationships:\n  - type: depends-on # relationship comment\n    target: feature-existing\n    note: retained relationship metadata");
+    const relatedInput = { id: parsed.id!, type: "story" as const, title: parsed.title!, status: parsed.status!, owners: parsed.owners, capabilities: parsed.capabilities, relationships: [{ type: "depends-on" as const, target: "feature-existing" }], markdown: updated };
+    for (const relationships of [relatedInput.relationships, [...relatedInput.relationships, { type: "part-of" as const, target: "feature-parent" }]]) {
+      const related = renderContextArtifact(relatedBase, { ...relatedInput, relationships });
+      expect(related).toContain("# relationship comment");
+      expect(related).toContain("note: retained relationship metadata");
+    }
+    for (const ambiguous of [markdown + "\r\n## Description\r\nDuplicate", markdown.replace("## Description", "# Description"), "## Description\n```md\n## Acceptance criteria\nunfinished"] ) {
+      expect(() => updateStoryMarkdown(ambiguous, { description: "Replace", acceptanceCriteria: "Keep" })).toThrow("Repair the Markdown");
+    }
+  });
+  test("a story parent must be a valid feature in the pinned snapshot", () => {
+    const path = "context/product/stories/story.md";
+    const content = artifact(path, "story", "relationships:\n  - type: part-of\n    target: ../features/feature.md\n") + "## Description\nOutcome\n\n## Acceptance criteria\nCondition\n";
+    const featurePath = "context/product/features/feature.md";
+    const snapshot = parseContextSnapshot([{ path, content }, { path: featurePath, content: artifact(featurePath, "feature", "relationships:\n  - type: implements\n    target: absent\n") }], ["core", "product"]);
+    expect(snapshot.artifacts[0]!.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "invalid_story_parent" })]));
+  });
+  test("recognizes stories and validates their owned sections and typed feature parent", () => {
+    const path = "context/product/stories/story-1.md";
+    const feature = "context/product/features/feature.md";
+    const content = artifact(path, "story", "relationships:\n  - type: part-of\n    target: feature-1\n") + "\n## Description\nAn outcome.\n\n## Acceptance criteria\n- An observable condition.\n";
+    const files = [{ path, content }, { path: feature, content: artifact(feature, "feature") }];
+    expect(parseContextSnapshot(files, ["core", "product"]).artifacts[0]).toMatchObject({ type: "story", authoritative: true, relationships: [{ type: "part-of", targetPath: feature }] });
+    expect(parseContextSnapshot([{ path, content: content.replace("target: feature-1", "target: ../features/feature.md") }, files[1]!], ["core", "product"]).artifacts[0]!.authoritative).toBe(true);
+    expect(validateContextDraft(files, "context/product/stories/duplicate.md", content, ["core", "product"]).filter((item) => item.code === "duplicate_id")).toHaveLength(2);
+    const invalid = parseContextSnapshot([{ path, content: content.replace("## Description", "## Notes") }], ["core", "product"]).artifacts[0]!;
+    expect(invalid.errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: "description" }), expect.objectContaining({ code: "unresolved_relationship" })]));
+  });
+  test.each([
+    { target: "story-1", type: "story", duplicate: false, code: "invalid_story_parent" },
+    { target: "requirement-1", type: "requirement", duplicate: false, code: "invalid_story_parent" },
+    { target: "missing", type: "feature", duplicate: false, code: "unresolved_relationship" },
+    { target: "feature-1", type: "feature", duplicate: true, code: "duplicate_story_parent" },
+  ])("rejects invalid story parent $target duplicate=$duplicate", ({ target, type, duplicate, code }) => {
+    const path = "context/product/stories/story.md";
+    const parent = "  - type: part-of\n    target: " + target + "\n";
+    const content = artifact(path, "story", `relationships:\n${parent}${duplicate ? parent : ""}`) + "\n## Description\nOutcome\n\n## Acceptance criteria\nCondition\n";
+    const targetPath = `context/product/${type === "requirement" ? "requirements" : "features"}/target.md`;
+    const files = [{ path, content }, ...(type === "story" ? [] : [{ path: targetPath, content: artifact(targetPath, type) }])];
+    expect(parseContextSnapshot(files, ["core", "product"]).artifacts[0]!.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code })]));
+  });
   test("recognizes and validates every V1 canonical artifact type", () => {
     const files = Object.entries(canonicalPaths).map(([path, type]) => ({ path, content: artifact(path, type) }));
     const snapshot = parseContextSnapshot(files, ["core", "product", "design", "delivery"]);

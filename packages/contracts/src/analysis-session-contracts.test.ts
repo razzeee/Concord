@@ -127,6 +127,8 @@ describe("analysis session contracts", () => {
       executionProvenance,
     };
     expect(analysisSessionFindingSchema.parse(finding)).toEqual(finding);
+    expect(analysisSessionFindingSchema.safeParse({ ...finding, evidenceCoverage: { ...finding.evidenceCoverage, availableSources: ["context", "code"], unavailableSources: [] } }).success).toBe(true);
+    expect(analysisSessionFindingSchema.safeParse({ ...finding, evidenceCoverage: { ...finding.evidenceCoverage, level: "complete" } }).success).toBe(false);
     const { executionProvenance: _findingProvenance, ...findingWithoutProvenance } = finding;
     expect(analysisSessionFindingSchema.safeParse(findingWithoutProvenance).success).toBe(false);
     expect(analysisSessionFindingSchema.safeParse({

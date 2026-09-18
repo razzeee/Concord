@@ -7,8 +7,8 @@ import { join } from "node:path";
 test("production runtime is opt-in and incomplete provisioning never reaches Docker", async () => {
   const run = vi.fn(async () => { throw new Error("must not invoke Docker"); });
   const sources = { fence: async () => {}, cleanup: async () => "completed" as const };
-  expect(await createHostCommandRuntime({ root: "/unprovisioned", sources, environment: {}, run })).toBeUndefined();
-  await expect(createHostCommandRuntime({ root: "/unprovisioned", sources, environment: { RUNNER_ROOTLESS_SOCKET: "/var/run/docker.sock" }, run })).rejects.toThrow("command_runtime_configuration_invalid");
+  expect(await createHostCommandRuntime({ root: "/unprovisioned", sources, environment: {}, transport: run })).toBeUndefined();
+  await expect(createHostCommandRuntime({ root: "/unprovisioned", sources, environment: { RUNNER_ROOTLESS_SOCKET: "/var/run/docker.sock" }, transport: run })).rejects.toThrow("command_runtime_configuration_invalid");
   expect(run).not.toHaveBeenCalled();
 });
 
@@ -28,7 +28,7 @@ test("a replacement socket invalidates readiness, revalidates daemon and journal
   let inode = 1, daemon = "original", journalValid = true, ready = true;
   const invalidated = vi.fn(() => { ready = false; });
   const verifyJournal = vi.fn(async () => { if (!journalValid) throw new Error("journal replaced"); });
-  const check = createRuntimeSocketCheck({ socket: "/run/user/1234/docker.sock", uid: 1234, daemonId: "original", inspect: async () => ({ isSocket: () => true, uid: 1234, mode: 0o660, dev: 1, ino: inode, ctimeMs: inode }), identity: async () => ({ ID: daemon }), verifyJournal, invalidate: invalidated });
+  const check = createRuntimeSocketCheck({ socket: "/run/user/1234/podman/podman.sock", uid: 1234, gid:1234, inspect: async () => ({ isSocket: () => true, uid: 1234,gid:1234, mode: 0o660, dev: 1, ino: inode, ctimeMs: inode }), identity: async () => { if (daemon !== "original") throw new Error("command_daemon_changed"); }, verifyJournal, invalidate: invalidated });
   await check();
   inode = 2;
   await check(); expect(ready).toBe(false);

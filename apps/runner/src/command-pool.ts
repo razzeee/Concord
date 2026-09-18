@@ -8,11 +8,11 @@ import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
 const path = z.string().regex(/^\/[a-zA-Z0-9_./-]+$/).refine((s) => s !== "/" && s.split("/").slice(1).every((part) => part && part !== "." && part !== ".."));
 const id = z.number().int().positive().max(4294967294);
 export const commandPoolInventorySchema = z.object({
-  version: z.literal("command-pool-v1"), poolId: z.string().uuid(), daemonId: z.string().min(1).max(256), serviceUid: id, serviceGid: id,
+  version: z.literal("command-pool-v2"), poolId: z.string().uuid(), engineKind: z.literal("rootless-podman"), markerId: z.string().regex(/^[0-9a-f]{64}$/), journalId: z.string().uuid(), serviceUid: id, serviceGid: id,
   subordinateUidStart: id, subordinateGidStart: id, socket: z.string(), workspaceRoot: path, filesystemUuid: z.string().uuid(), sourceRoot: path,
   slots: z.array(z.object({ id: z.string().regex(/^slot-[0-9]{2}$/), path, projectId: id, uid: id, gid: id, bytes: z.literal(1073741824) }).strict()).min(1).max(32),
 }).strict().superRefine((value, ctx) => {
-  if (value.socket !== `/run/user/${value.serviceUid}/docker.sock` || value.sourceRoot.startsWith(`${value.workspaceRoot}/`) || value.workspaceRoot.startsWith(`${value.sourceRoot}/`) || value.workspaceRoot === value.sourceRoot || value.slots.some((s) => s.path !== `${value.workspaceRoot}/${s.id}` || s.uid !== value.subordinateUidStart + 999 || s.gid !== value.subordinateGidStart + 999) || new Set(value.slots.map((s) => s.id)).size !== value.slots.length || new Set(value.slots.map((s) => s.projectId)).size !== value.slots.length) ctx.addIssue({ code: "custom", message: "Invalid pool identity or UID mapping" });
+  if (value.socket !== `/run/user/${value.serviceUid}/podman/podman.sock` || value.sourceRoot.startsWith(`${value.workspaceRoot}/`) || value.workspaceRoot.startsWith(`${value.sourceRoot}/`) || value.workspaceRoot === value.sourceRoot || value.slots.some((s) => s.path !== `${value.workspaceRoot}/${s.id}` || s.uid !== value.subordinateUidStart + 999 || s.gid !== value.subordinateGidStart + 999) || new Set(value.slots.map((s) => s.id)).size !== value.slots.length || new Set(value.slots.map((s) => s.projectId)).size !== value.slots.length) ctx.addIssue({ code: "custom", message: "Invalid pool identity or UID mapping" });
 });
 export type CommandPoolInventory = z.infer<typeof commandPoolInventorySchema>;
 export type CommandSlot = CommandPoolInventory["slots"][number];
@@ -76,7 +76,7 @@ export async function createCommandPool(root: string, input: CommandPoolInventor
     }),
     available: async () => Boolean(db.prepare("SELECT id FROM slots WHERE state='free' AND operation IS NULL").get()),
     verify: async () => { for (const slot of inventory.slots) { const row = db.prepare("SELECT operation FROM slots WHERE id=?").get(slot.id) as { operation: string | null }; if (!row.operation) await verifySlot(slot, null, false); } },
-    lease: (operation: string, recordIntent?: (slot: CommandSlot, transaction: DatabaseSync) => void) => lock(async () => {
+    lease: (operation: string, recordIntent?: (slot: CommandSlot, transaction: DatabaseSync) => void, authorize?:()=>Promise<void>) => lock(async () => {
       if (db.prepare("SELECT operation FROM released WHERE operation=?").get(operation)) return null;
       const prior = db.prepare("SELECT id FROM slots WHERE operation=?").get(operation) as { id: string } | undefined;
       if (prior) {
@@ -86,6 +86,7 @@ export async function createCommandPool(root: string, input: CommandPoolInventor
       const row = db.prepare("SELECT id FROM slots WHERE state='free' AND operation IS NULL ORDER BY id LIMIT 1").get() as { id: string } | undefined;
       if (!row) return null;
       const slot = inventory.slots.find((s) => s.id === row.id)!;
+      await authorize?.();
       db.exec("BEGIN IMMEDIATE");
       try {
         db.prepare("UPDATE slots SET operation=?,state='leased' WHERE id=?").run(operation, row.id);

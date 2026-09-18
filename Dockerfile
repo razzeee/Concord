@@ -1,22 +1,31 @@
-FROM node:24-alpine AS build
+ARG NODE_IMAGE=node:24-alpine
+ARG PLAYWRIGHT_IMAGE=scratch
+ARG PNPM_VERSION=10.33.2
+FROM ${NODE_IMAGE} AS build
+ARG PNPM_VERSION=10.33.2
 WORKDIR /app
-RUN corepack enable
+RUN npm install --global pnpm@${PNPM_VERSION}
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY apps ./apps
 COPY packages ./packages
 COPY tests ./tests
+COPY scripts ./scripts
 RUN --mount=type=cache,id=concord-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 RUN pnpm build
 
-FROM node:24-alpine AS runtime
+FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
-RUN corepack enable
+ARG PNPM_VERSION=10.33.2
+RUN npm install --global pnpm@${PNPM_VERSION}
 COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml /app/tsconfig.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/apps ./apps
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/tests ./tests
+COPY --from=build /app/scripts ./scripts
+RUN chown -R 1000:1000 /app
+USER 1000:1000
 
 FROM runtime AS api
 EXPOSE 4100
@@ -26,7 +35,19 @@ FROM runtime AS worker
 CMD ["node", "apps/worker/dist/worker.js"]
 
 FROM runtime AS runner
-RUN apk add --no-cache git util-linux docker-cli && mkdir -p /var/lib/concord-runner && chown node:node /var/lib/concord-runner
+USER root
+RUN apk add --no-cache git util-linux && mkdir -p /var/lib/concord-runner && chown node:node /var/lib/concord-runner
 USER node
 EXPOSE 4102
 CMD ["node", "apps/runner/dist/server.js"]
+
+FROM ${PLAYWRIGHT_IMAGE} AS browser
+WORKDIR /app
+COPY --from=build /app/package.json /app/pnpm-lock.yaml /app/pnpm-workspace.yaml /app/tsconfig.json ./
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages ./packages
+COPY --from=build /app/tests ./tests
+COPY --from=build /app/scripts ./scripts
+COPY playwright.command-runtime.config.ts playwright.config.ts ./
+USER 1000:1000
+ENTRYPOINT ["node", "scripts/concord-setup/browser-entrypoint.mjs"]

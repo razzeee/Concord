@@ -1,5 +1,5 @@
-import { DatabaseSync } from "node:sqlite";
-import { mkdir, type FileHandle } from "node:fs/promises";
+import { openCommandStore } from "./command-store.js";
+import { type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
 import type { FastifyInstance } from "fastify";
 import { commandCancellationRequestSchema, commandExecutionRequestSchema, commandExecutionResponseSchema, commandNotStartedSchema, commandResultSchema, commandVerificationOutcomeSchema, digestCommandRequest, type CommandCancellationRequest, type CommandExecutionRequest, type CommandResult } from "@concord/contracts";
@@ -8,6 +8,7 @@ import { commandSourcePreparationSchema, commandSourceFailureSchema, commandSour
 import { createCommandSources, CommandSourceError, type CommandSources, type PreparedCommandSources } from "./command-sources.js";
 import { acquireCommandLock } from "./command-source-lock.js";
 import { CommandSourceDeadline } from "./command-source-deadline.js";
+import { createEngineGuard, type EngineGuard, type ExecutionIdentity } from "./command-engine-state.js";
 
 // Runtime implementations must reconcile by executionOperationId after a crash.
 // Resolving execute means artifacts and cleanup are complete, not just process exit.
@@ -30,7 +31,7 @@ export interface CommandRuntime {
   // unknown is retryable and must never be interpreted as absence of a sandbox.
   cancel(request: CommandCancellationRequest): Promise<{ state: "not_started" | "started" | "unknown" }>;
 }
-export type CommandRunnerOptions = { signingKeys: Record<string, string>; runtime?: CommandRuntime; verifyDecision?: (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>; verifyPreparation?: (decisionId: string, request: CommandPreparationVerification, signal: AbortSignal) => Promise<unknown>; sources?: Pick<CommandSources, "prepare" | "recoverExecution" | "fence" | "cleanup" | "lock">; trustedHttpOrigins?: string[]; preparationDeadline?: () => CommandSourceDeadline };
+export type CommandRunnerOptions = { signingKeys: Record<string, string>; runtime?: CommandRuntime; engineGuard?: EngineGuard; verifyDecision?: (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>; verifyPreparation?: (decisionId: string, request: CommandPreparationVerification, signal: AbortSignal) => Promise<unknown>; sources?: Pick<CommandSources, "prepare" | "recoverExecution" | "fence" | "cleanup" | "lock">; trustedHttpOrigins?: string[]; preparationDeadline?: () => CommandSourceDeadline };
 
 async function reconciliationWindow<T>(work: Promise<T>, pending: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -39,22 +40,28 @@ async function reconciliationWindow<T>(work: Promise<T>, pending: T): Promise<T>
 }
 
 export async function registerCommandRoutes(app: FastifyInstance, root: string, options?: CommandRunnerOptions) {
-  await mkdir(join(root, "command-state"), { recursive: true, mode: 0o700 });
-  const state = new DatabaseSync(join(root, "command-state", "operations.sqlite"));
-  state.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000; CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, action TEXT NOT NULL, digest TEXT NOT NULL, body TEXT NOT NULL, verification_digest TEXT, result TEXT)");
-  state.exec("CREATE TABLE IF NOT EXISTS preparation_actions (id TEXT PRIMARY KEY, execution_id TEXT NOT NULL, action TEXT NOT NULL, digest TEXT NOT NULL, binding TEXT NOT NULL, result TEXT); CREATE TABLE IF NOT EXISTS preparation_fences (execution_id TEXT PRIMARY KEY, body TEXT NOT NULL)");
+  const state = await openCommandStore(root);
   const ownedSources = options?.sources ? undefined : await createCommandSources(join(root, "command-sources"), { trustedHttpOrigins: options?.trustedHttpOrigins });
   const sources = options?.sources ?? ownedSources!;
   app.addHook("onClose", async () => ownedSources?.close());
   app.addHook("onClose", async () => { state.close(); });
   const active = new Map<string, Promise<unknown>>();
+  const engineGuard = options?.engineGuard ?? createEngineGuard(root);
+  async function admit(identity: ExecutionIdentity, nonce: string, work: () => void) {
+    const action = () => { state.prepare("INSERT INTO nonces(nonce) VALUES (?)").run(nonce); work(); };
+    await engineGuard.admit(state, identity, action);
+  }
   async function collectSourceCleanup(input: CommandResult) {
+    const execution = state.prepare("SELECT body FROM operations WHERE id=? AND action='execute'").get(input.executionOperationId) as { body: string } | undefined;
+    if (!execution) throw new Error("command_engine_operation_ineligible");
+    await engineGuard.assert(commandExecutionRequestSchema.parse(JSON.parse(execution.body)));
     if (input.cleanup !== "completed") return { ...input, sourceCleanup: input.sourceCleanup ?? "pending" as const };
     await sources.fence(input.executionOperationId);
     return { ...input, sourceCleanup: await sources.cleanup(input.executionOperationId, true) };
   }
   function runtimeReceipt(body: CommandExecutionRequest, verificationDigest: string, input: unknown) {
     const receipt = commandResultSchema.parse(input);
+    if (receipt.runtime.kind !== "rootless-podman") throw new Error("invalid_result");
     if (receipt.executionOperationId !== body.executionOperationId || receipt.commandDigest !== body.commandDigest || receipt.verificationDigest !== verificationDigest) throw new Error("invalid_result");
     for (const artifact of [receipt.stdout.artifact, receipt.stderr.artifact, receipt.diff]) if (artifact && !artifact.key.startsWith(`${body.objectPrefix}/`)) throw new Error("invalid_artifact");
     return receipt;
@@ -83,8 +90,6 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
         let auth;
         try { auth = verifyCommandSignature({ ...body, body: raw, method: request.method, route: request.url }, request.headers, options?.signingKeys ?? {}); }
         catch { return reply.code(401).send({ error: { code: "command_authentication_failed" } }); }
-        try { state.prepare("INSERT INTO nonces(nonce) VALUES (?)").run(auth.nonce); }
-        catch { return reply.code(409).send({ error: { code: "command_nonce_reused" } }); }
         const binding = { requestOperationId: body.requestOperationId, executionOperationId: body.executionOperationId, policyDecisionId: body.policyDecisionId, commandDigest: body.commandDigest, executionBodyDigest: body.executionBodyDigest, descriptorDigest: body.descriptorDigest };
         const original = state.prepare("SELECT body, digest, result FROM operations WHERE id = ? AND action = 'execute'").get(body.executionOperationId) as { body: string; digest: string; result: string | null } | undefined;
         if (original) {
@@ -92,7 +97,11 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
           if (execution.policyDecisionId !== body.policyDecisionId || execution.commandDigest !== body.commandDigest || original.digest !== body.executionBodyDigest) return reply.code(409).send({ error: { code: "command_operation_conflict" } });
         }
         if (state.prepare("SELECT id FROM operations WHERE id = ?").get(body.requestOperationId)) return reply.code(409).send({ error: { code: "command_operation_conflict" } });
-        state.prepare("INSERT OR IGNORE INTO preparation_actions(id, execution_id, action, digest, binding) VALUES (?, ?, ?, ?, ?)").run(body.requestOperationId, body.executionOperationId, action, auth.bodyDigest, JSON.stringify(binding));
+        try { await admit(binding, auth.nonce, () => {
+          const existing = state.prepare("SELECT digest,action FROM preparation_actions WHERE id=?").get(body.requestOperationId) as { digest: string; action: string } | undefined;
+          if (existing && (existing.digest !== auth.bodyDigest || existing.action !== action)) throw new Error("command_operation_conflict");
+          state.prepare("INSERT OR IGNORE INTO preparation_actions(id, execution_id, action, digest, binding) VALUES (?, ?, ?, ?, ?)").run(body.requestOperationId, body.executionOperationId, action, auth.bodyDigest, JSON.stringify(binding));
+        }); } catch { return reply.code(409).send({ error: { code: "command_operation_conflict" } }); }
         const prior = state.prepare("SELECT digest, action, result FROM preparation_actions WHERE id = ?").get(body.requestOperationId) as { digest: string; action: string; result: string | null };
         if (prior.digest !== auth.bodyDigest || prior.action !== action) return reply.code(409).send({ error: { code: "command_operation_conflict" } });
         let deliveryLock: FileHandle | undefined;
@@ -162,15 +171,30 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
         let auth: ReturnType<typeof verifyCommandSignature>;
         try { auth = verifyCommandSignature({ ...body, body: raw, method: request.method, route: request.url }, request.headers, options?.signingKeys ?? {}); }
         catch { return reply.code(401).send({ error: { code: "command_authentication_failed" } }); }
-        try { state.prepare("INSERT INTO nonces(nonce) VALUES (?)").run(auth.nonce); }
-        catch { return reply.code(409).send({ error: { code: "command_nonce_reused" } }); }
+        if (action === "execute") {
+          const prior = state.prepare("SELECT digest,action,result FROM operations WHERE id=?").get(body.requestOperationId) as { digest: string; action: string; result: string | null } | undefined;
+          if (prior?.result && prior.digest === auth.bodyDigest && prior.action === action) {
+            const terminal = commandExecutionResponseSchema.parse(JSON.parse(prior.result));
+            if (terminal.version === "command-result-v1" || terminal.version === "command-not-started-v1") {
+              try { await engineGuard.assert(body); }
+              catch {
+                try { state.prepare("INSERT INTO nonces VALUES(?)").run(auth.nonce); } catch { return reply.code(409).send({ error: { code: "command_nonce_reused" } }); }
+                return terminal;
+              }
+            }
+          }
+        }
         if (state.prepare("SELECT id FROM preparation_actions WHERE id = ?").get(body.requestOperationId)) return reply.code(409).send({ error: { code: "command_operation_conflict" } });
         if (body.version === "command-cancellation-v1") {
           const execution = state.prepare("SELECT body FROM operations WHERE id = ? AND action = 'execute'").get(body.executionOperationId) as { body: string } | undefined;
           const original = execution ? commandExecutionRequestSchema.parse(JSON.parse(execution.body)) : null;
           if (original && (original.commandDigest !== body.commandDigest || original.policyDecisionId !== body.policyDecisionId)) return reply.code(409).send({ error: { code: "command_operation_conflict" } });
         }
-        state.prepare("INSERT OR IGNORE INTO operations(id, execution_id, action, digest, body) VALUES (?, ?, ?, ?, ?)").run(body.requestOperationId, body.executionOperationId, action, auth.bodyDigest, raw);
+        try { await admit({ ...body, ...(body.version === "command-execution-v1" ? { executionBodyDigest: auth.bodyDigest } : {}) }, auth.nonce, () => {
+          const existing = state.prepare("SELECT digest,action FROM operations WHERE id=?").get(body.requestOperationId) as { digest: string; action: string } | undefined;
+          if (existing && (existing.digest !== auth.bodyDigest || existing.action !== action)) throw new Error("command_operation_conflict");
+          state.prepare("INSERT OR IGNORE INTO operations(id, execution_id, action, digest, body) VALUES (?, ?, ?, ?, ?)").run(body.requestOperationId, body.executionOperationId, action, auth.bodyDigest, raw);
+        }); } catch { return reply.code(409).send({ error: { code: "command_operation_conflict" } }); }
         const prior = state.prepare("SELECT * FROM operations WHERE id = ?").get(body.requestOperationId) as { digest: string; action: string; result: string | null; verification_digest: string | null };
         if (prior.digest !== auth.bodyDigest || prior.action !== action) return reply.code(409).send({ error: { code: "command_operation_conflict" } });
         if (body.version === "command-cancellation-v1") await sources.fence(body.executionOperationId);
@@ -214,6 +238,15 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
             return result;
           }
           if (!execution?.verification_digest) {
+            {
+              const outcome = await options?.runtime?.cancel(body).catch(() => ({ state: "unknown" as const })) ?? { state: "unknown" as const };
+              if (outcome.state === "unknown") return reply.code(503).send({ error: { code: "command_operation_unavailable" } });
+              if (outcome.state === "started") {
+                const result = { accepted: true, started: true };
+                state.prepare("UPDATE operations SET result=? WHERE id=?").run(JSON.stringify(result), body.requestOperationId);
+                return result;
+              }
+            }
             const result = { accepted: true, started: false };
             state.prepare("UPDATE operations SET result = ? WHERE id = ?").run(JSON.stringify(result), body.requestOperationId);
             await recordNotStarted(body.executionOperationId, "cancelled");
@@ -305,8 +338,7 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
               }));
               result = await collectSourceCleanup(runtimeReceipt(body, verification.verificationDigest, result));
             } else {
-              const execution = state.prepare("SELECT verification_digest FROM operations WHERE id = ? AND action = 'execute'").get(body.executionOperationId) as { verification_digest: string | null } | undefined;
-              const cancellation = execution?.verification_digest ? await options!.runtime!.cancel(body) : { state: "not_started" as const };
+              const cancellation = await options!.runtime!.cancel(body);
               if (cancellation.state !== "not_started" && cancellation.state !== "started") throw new Error("command_runtime_state_unresolved");
               const retained = state.prepare("SELECT result FROM operations WHERE id = ? AND action = 'execute'").get(body.executionOperationId) as { result: string | null } | undefined;
               const hasReceipt = Boolean(retained?.result && commandExecutionResponseSchema.parse(JSON.parse(retained.result)).version === "command-result-v1");

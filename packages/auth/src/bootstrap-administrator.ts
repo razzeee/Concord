@@ -2,7 +2,7 @@ import { hash } from "argon2";
 import { sql } from "drizzle-orm";
 import { users, type createDatabase } from "@concord/database";
 
-type Database = ReturnType<typeof createDatabase>["db"];
+type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 
 export async function bootstrapAdministrator(db: Database, email: string, password: string) {
   const normalizedEmail = email.trim().toLowerCase();

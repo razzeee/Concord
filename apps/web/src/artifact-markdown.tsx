@@ -2,6 +2,7 @@ import Markdown, { type Components } from "react-markdown";
 import { Link } from "@tanstack/react-router";
 import type { IndexedContextArtifact } from "@concord/contracts";
 import { Children, type ReactNode } from "react";
+import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
 
 function escapedLabel(label: string) {
   return label.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
@@ -36,15 +37,15 @@ function renderableMarkdown(artifact: IndexedContextArtifact) {
   return markdown + artifact.markdown.slice(cursor);
 }
 
-export function ArtifactMarkdown({ artifact, workspaceId }: { artifact: IndexedContextArtifact; workspaceId: string }) {
+export function ArtifactMarkdown({ artifact, workspaceId, revision, navigation }: { artifact: IndexedContextArtifact; workspaceId: string; revision: string; navigation?: ProductNavigationContext }) {
   const components: Components = {
     a: ({ href, children }) => {
       const concordLink = /^#concord-(wikilink|embed)-(\d+)$/.exec(href ?? "");
       let decodedHref = href;
       try { decodedHref = href ? decodeURIComponent(href) : href; } catch { /* Keep malformed links visible without navigating internally. */ }
       const link = artifact.links.find((item) => concordLink ? item.kind === concordLink[1] && item.start === Number(concordLink[2]) : item.target === decodedHref);
-       if (link?.kind === "embed") return <span className="my-2 inline-flex max-w-full flex-col gap-1 border-l-4 border-primary bg-card px-3 py-2 align-middle"><span className="font-mono text-[.62rem] tracking-[.1em] text-primary uppercase">Embedded artifact</span>{link.resolvedTargetArtifactId && link.targetPath ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: link.targetPath }} hash={fragment(link.target)}>{children}</Link> : <span>{children}</span>}<code className="overflow-wrap-anywhere font-mono text-[.65rem] text-muted-foreground">{link.resolvedTargetArtifactId ? link.targetPath : `Unresolved: ${link.target}`}</code></span>;
-       if (link?.resolvedTargetArtifactId && link.targetPath) return <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: link.targetPath }} hash={fragment(link.target)}>{children}</Link>;
+       if (link?.kind === "embed") return <span className="my-2 inline-flex max-w-full flex-col gap-1 border-l-4 border-primary bg-card px-3 py-2 align-middle"><span className="font-mono text-[.62rem] tracking-[.1em] text-primary uppercase">Embedded artifact</span>{link.resolvedTargetArtifactId && link.targetPath ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(link.targetPath, revision, navigation)} hash={fragment(link.target)}>{children}</Link> : <span>{children}</span>}<code className="overflow-wrap-anywhere font-mono text-[.65rem] text-muted-foreground">{link.resolvedTargetArtifactId ? link.targetPath : `Unresolved: ${link.target}`}</code></span>;
+       if (link?.resolvedTargetArtifactId && link.targetPath) return <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(link.targetPath, revision, navigation)} hash={fragment(link.target)}>{children}</Link>;
        if (link && unresolvedArtifactReference(link)) return <span className="inline-flex max-w-full flex-col gap-1"><span>{children}</span><code className="overflow-wrap-anywhere font-mono text-[.65rem] text-destructive">Unresolved: {link.target}</code></span>;
        return <a href={href} rel="noreferrer">{children}</a>;
      },

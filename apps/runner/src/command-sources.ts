@@ -7,6 +7,8 @@ import { DatabaseSync } from "node:sqlite";
 import { commandPreparationLimits, commandSourceDescriptorSchema, commandSourcePreparationSchema, digestCommandSourceDescriptor, type CommandSourceDescriptor, type CommandSourcePreparation, type CommandExecutionRequest } from "@concord/contracts";
 import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
 import { CommandSourceDeadline, CommandSourceError } from "./command-source-deadline.js";
+import { acquireMaintenanceOwnership, pilotMaintenanceOptions, withMaintenanceAdmission, type MaintenanceOwnership } from "@concord/commands/runtime-maintenance";
+import { readCommandPoolInventory } from "./command-pool.js";
 export { CommandSourceError } from "./command-source-deadline.js";
 
 type Source = CommandSourceDescriptor["sources"][number];
@@ -49,6 +51,36 @@ async function removeTree(path: string, signal: AbortSignal) {
 }
 
 export async function createCommandSources(inputRoot: string, options: Options = {}) {
+  if (!process.env.CONCORD_INSTALLATION_ID) return createOwnedCommandSources(inputRoot, options);
+  const sourceId = process.env.CONCORD_SOURCE_STORE_ID;
+  if (!sourceId || !/^[a-f0-9-]{36}$/.test(sourceId)) throw Error('source_store_identity_missing');
+  const sentinel = await open(join(inputRoot,'state','identity'),constants.O_RDONLY|constants.O_NOFOLLOW);
+  try {
+    const info = await sentinel.stat();
+    if (!info.isFile() || info.uid !== process.getuid!() || info.nlink !== 1 || info.mode & 0o077 || await sentinel.readFile('utf8') !== sourceId) throw Error('source_store_identity_changed');
+  } finally { await sentinel.close(); }
+  const databaseFile = await open(join(inputRoot,'state','sources.sqlite'),constants.O_RDONLY|constants.O_NOFOLLOW);
+  try {
+    const info = await databaseFile.stat();
+    if (!info.isFile() || info.uid !== process.getuid!() || info.nlink !== 1) throw Error('source_store_identity_changed');
+    const stored = new DatabaseSync(join(inputRoot,'state','sources.sqlite'),{readOnly:true});
+    try { if ((stored.prepare('SELECT value FROM source_identity WHERE id=1').get() as {value:string}|undefined)?.value !== sourceId) throw Error('source_store_identity_changed'); }
+    finally { stored.close(); }
+  } finally { await databaseFile.close(); }
+  const inventory = await readCommandPoolInventory(process.env.RUNNER_POOL_CONFIG!);
+  const maintenance = pilotMaintenanceOptions(inventory.poolId)!;
+  const owner = await acquireMaintenanceOwnership(maintenance, process.env.CONCORD_PHYSICAL_ACCEPTANCE === "1" ? "physical" : "normal");
+  try {
+    const sources = await createOwnedCommandSources(inputRoot, options, owner);
+    return {
+      ...sources,
+      prepare: (...args: Parameters<typeof sources.prepare>) => withMaintenanceAdmission(maintenance, args[0].executionOperationId, () => sources.prepare(...args)),
+      close: async () => { try { sources.close(); } finally { await owner.close(); } },
+    };
+  } catch (error) { await owner.close(); throw error; }
+}
+
+async function createOwnedCommandSources(inputRoot: string, options: Options, maintenanceOwner?: MaintenanceOwnership) {
   const limits = { ...commandPreparationLimits, ...options.limits };
   await mkdir(inputRoot, { recursive: true, mode: 0o700 });
   const root = await realpath(inputRoot);
@@ -73,7 +105,7 @@ export async function createCommandSources(inputRoot: string, options: Options =
     }
     const env: Record<string, string> = { ...environment, GIT_CONFIG_COUNT: String(Object.keys(config).length), GIT_ALLOW_PROTOCOL: settings.local ? "file" : "https:http" };
     Object.entries(config).forEach(([key, value], index) => { env[`GIT_CONFIG_KEY_${index}`] = key; env[`GIT_CONFIG_VALUE_${index}`] = value; });
-    const child = spawn("git", args, { cwd: settings.cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe", ...(settings.locks ?? []).map((file) => file.fd)] });
+    const child = spawn("git", args, { cwd: settings.cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe", ...(settings.locks ?? []).map((file) => file.fd), ...(maintenanceOwner ? [maintenanceOwner.fd] : [])] });
     let killTimer: ReturnType<typeof setTimeout> | undefined;
     let stopping = false;
     const stop = () => {

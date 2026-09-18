@@ -1,14 +1,111 @@
 # Runner host operations
 
-Concord's isolated-command design uses a systemd-managed rootless Docker user service and a separate disk-backed workspace mount. The application services remain in Compose. The rootless service does not replace or share the rootful Docker socket used to start that stack.
+Concord's isolated-command runtime uses Podman 5.8.4 with crun 1.28, a dedicated rootless systemd user socket and a separate disk-backed XFS workspace mount. The application services remain in Docker Compose. The command service does not replace or share the rootful Docker socket used to start that stack. There is no Docker execution fallback.
 
 ## Current status
 
-Command approval, signed requests, durable continuation, receipts, reviewer controls and signed source preparation are implemented. The remaining runtime software now includes an injected Docker CLI provider, durable quota-pool leases, a native supervisor/image build, protected collection, recovery/fencing, real readiness probes and an opt-in Compose override. These changes await parent review. They have not passed real rootless/XFS acceptance, and configuring keys alone still cannot enable execution.
+Command approval, signed requests, durable continuation, receipts, reviewer controls and signed source preparation are implemented. The Podman adaptation includes a bounded native Unix API client, explicit bootstrap and activation, durable execution eligibility, quota-pool leases, protected supervisor attestation/control, recovery/fencing, readiness probes and an opt-in Compose override. Software verification and independent review passed. Dedicated-host/XFS acceptance has not passed, and configuring keys alone cannot enable execution.
 
-The development host has no verified dedicated rootless service or XFS pool. No command sandbox or enforcement probe was run during implementation. Do not substitute the rootful daemon. The full repository suite and commit are reserved for the parent; issue 14 remains incomplete until real isolation and fresh-volume acceptance pass.
+The development host has no verified dedicated service or XFS pool. Disposable native API probes have verified binary exec after stdin EOF, qualified image/container inspection and the image-owned Rust control client. They are not full supervisor or quota acceptance. Do not substitute a rootful sandbox. Issue 14 remains incomplete until real isolation, fresh-volume and browser acceptance pass.
 
-The intended deployment has a one-time host provisioning step followed by normal Compose startup. The current wizard is administrator-guided, not an unattended installer. It neither chooses storage nor resolves package conflicts automatically.
+The intended deployment has a one-time host provisioning step followed by normal Compose startup. Automatic setup selects the approved dedicated-account, storage and port defaults, then requires an exact-plan confirmation.
+
+The [automatic pilot setup design](superpowers/specs/2026-09-08-automatic-concord-setup-design.md) and [execution plan](superpowers/plans/2026-09-08-automatic-concord-setup.md) define the approved deployment. The preinstalled-package software path has passed independent review and final software tests. No end-to-end host apply is qualified yet, and package-changing transactions remain blocked on the package-installation decision.
+
+### Automatic setup development
+
+The [task-11 twelve-finding review](automatic-setup-qualification.md#review-findings) now has semantic evidence/provenance validation, invocation-scoped enforcement and recovery fixes. Finding 5 remains open: private execution-disk ownership is not qualified, so VM launch is explicitly blocked. The earlier host-pipeline completion claim is withdrawn. Candidate recording is neither execution evidence nor completion; production recipes remain empty.
+
+The [four-finding re-review](automatic-setup-qualification.md#four-finding-re-review) adds complete native-observation validation, expected index-pending HTTP handling, early actor/daemon-operation stop authority, and the independent guest boot sampler/start barriers. Stop acknowledgement is not inferred from a cancelled client. Boot evidence cannot be inferred from later measurements. The sampler and FD7 receiving handoff remain physically unqualified; launch remains refused.
+
+`node scripts/concord-setup.mjs plan --format text` or `--format json` performs unprivileged discovery and emits an exact prerequisite plan. It does not read checkout `.env`, generate secrets, build, install packages, activate an idle daemon or provision storage. Missing facts and qualification produce exit code 3 and a non-executable preview. The empty `scripts/concord-setup/qualified-fedora.json` deliberately contains no invented supported recipe.
+
+The explicit `inspect` command uses the isolated Python bootstrap to copy a hash-bound native helper into a sealed anonymous executable FD. It requires a clean source record, a prepared helper and a terminal. It returns a rerendered plan containing bound filesystem, RPM and SELinux-recipe observations. Incomplete previews direct the operator to explicit inspection; the default flow never elevates implicitly. Apply binds the helper to the confirmed source root and digest; retained operations require the installed locator and root-owned snapshot.
+
+Shared signed-store and PgBoss initializers bootstrap without listeners, including all three Penpot queues. Operator-side tools perform Docker, database and provider operations. Runtime tools use the dedicated UID and its Podman socket. Activation uses the runtime-finalized inventory digest and requests fresh observations while holding the cutover lock. Fresh evidence includes every normal writer and `command-transport`; populated history or started writers prevent fresh activation.
+
+Maintenance closes ingress, captures and drains admitted work, then stops the recorded normal writers. The native publisher shares the runtime's state schema and checks generation, fixture scope, host PID/start time/PID namespace, UID/GID, groups, capabilities, seccomp and SELinux domain before releasing the physical driver. Physical execution preserves PID identity through `execve`. Cleanup and owner termination precede restoration; the runner must report real capabilities before normal ingress resumes. A live physical owner is never replaced by timeout.
+
+Fixtures reserve operation and workspace identities before effects. Browser workspaces use normal transactional provisioning and audit/outbox records. Credentials are generated once into protected files, with an operator-readable vault under `credentials/`; checkout `.env` is not used. Physical Vitest and browser Playwright run in scoped non-root containers. Completed report identity, checksum and exit evidence support resume without rerunning tests. New acceptance invocations cannot reuse installation acceptance receipts.
+
+An empty package transaction is executable when every qualified package is already installed. The native helper checks the live RPM prestate and required NEVRAs, records a no-op receipt and performs no package mutation or staging. A nonempty transaction reports `package_installation_decision_required` before staging. Stock DNF replay cannot satisfy the approved same-lock prestate/resolve/commit contract; using native librpm also changes DNF bookkeeping and requires a specific user decision. No native RPM installer has been enabled.
+
+Boot services reopen the recorded backing inode and XFS UUID, recover loop bindings and attach mounts through descriptors. A native mount/socket-identity monitor gates the dedicated user manager and stops owned services when a binding changes. Service-control receipts are published before normal startup. Resume starts verified infrastructure before database inspection and restores the runner before application services. Docker project, volume and network ownership checks precede creation. A scoped SELinux controller policy provides socket access without disabling labeling; the dedicated socket uses mode `0600`. File publication records completed temporary identities before rename. Resume preserves inode birth/content checks while refreshing transient mount observations and charging only pending storage allocations.
+
+Native artifact RPCs derive publications and retain their own image-build receipt. Native host checks cover account/subordinate ownership, SELinux enforcing, linger, cgroup delegation, XFS identity, project limits and slot ownership. Dropped-service-UID checks cover effective Podman configuration/process, enabled socket, qualified API/image, private storage access and recursive-readonly canaries before activation. Installed/start verification also checks pool, both activation checkpoints, PostgreSQL cluster/database/installation identity and required queue schema. No Node interpreter runs as root.
+
+Final software verification passed 756 tests: 37 host-script, 15 supervisor, 81 setup Node, 51 native setup-helper and 572 workspace tests. Nine optional tests skipped: five live Forgejo, one live Penpot and three native Podman probes. PostgreSQL/bootstrap/maintenance/onboarding and real MinIO IAM tests ran. Their temporary test services and owned data were cleaned; existing containers were restored to their prior stopped state. The MinIO test build does not qualify the deployment image. Typechecking, builds, isolation/browser driver checks, both native formatting and Clippy checks, and whitespace checks passed. Formatting was corrected after the first final check, then the helper's 51 tests and Clippy passed again.
+
+All reported independent-review findings have been rechecked and closed. Authorized Fedora qualification remains required. The tests do not establish an actual Docker deployment, enforced XFS/SELinux workload, systemd boot/restart, privileged coordinator crash cycle, OCI build or live browser pass. No host apply or privileged changes ran. Nonempty package installation still requires the recorded package-lock decision; `qualified-fedora.json` remains empty and plans therefore remain non-executable.
+
+#### Latest five P1 findings
+
+Native paths are under `tools/concord-setup-host/src/`; script paths are under `scripts/concord-setup/`.
+
+| # | Implementation | Regression evidence |
+|---|---|---|
+| 1 | `trusted-inspection.mjs` requires the assessor healthcheck to be exactly disabled. Executable, missing and unknown healthcheck configurations cannot enter the nondispatch exception. | `project-census.test.mjs` covers CMD, CMD-SHELL, missing and extra-field healthchecks. |
+| 2 | `deployment-stage.mjs::dockerFor` supplies the required reservation/completion callbacks to the actual outer Docker session. | `deployment-budget.test.mjs` uses the production constructor, reads a real archive, verifies reserve/load/complete ordering, and prevents dispatch on a deficit. |
+| 3 | `installed.rs`, `lifecycle.rs`, `pilot-service.mjs` split cold startup into local/resource/image checks, owned infrastructure startup, live database validation, then writers. Public installed verification retains its database checks. | `cold-boot.test.mjs` exercises the production inspectors/service controller; native boot-sequence tests prevent writers after database failure. |
+| 4 | `host_files.rs` records a checksum with the pending inode and can recover its original document from the exact recorded temporary or published inode. `host_driver.rs` revalidates that document before completing publication. | Native tests stop before the final file receipt, on both sides of rename, preserve original epoch/bytes, and reject identical bytes on an unrecorded inode. |
+| 5 | `emergency.rs`, `replacement.rs`, lifecycle/service controllers and admission gates use durable stop generations independent of the transaction lock. Stop processes present verified actors individually and reports missing/changed actors. Replacement intent precedes creation; identity publication precedes starts; stop checks bracket starts and follow publication. | `emergency-race.test.mjs` uses a stale manifest, replacement barriers and real processes. Native tests prove transaction-lock independence and generation-bound clearing; admission and coordinator tests block normal reopening and stale approvals. |
+
+Emergency state lives in the root-owned `maintenance/emergency/` directory. Creating a `stop-N` intent closes admission even if the writer is interrupted before returning. Clearing uses a separate atomic `clear-N` record under the emergency lock. Neither maintenance transitions nor service-control replacement clears this condition.
+
+The stop path reads only protected installation identity before raising the gate, then reloads the transaction journal and enumerates actors from that fresh snapshot. The focused native barrier regression covers actor publication/start/postcheck between identity read and gate publication, and another publication between the gate and snapshot read. Both actors are enumerated, later startup is blocked, the transaction lock stays held by the coordinator, and the stop path leaves journal bytes unchanged. That regression, the existing lock-handoff and stop-generation tests, Clippy and whitespace checks passed in the final focused follow-up.
+
+Recovery requires `resume --clear-stop N` and the confirmation phrase containing that same generation. Resume restores and revalidates owned resources, reconciles recorded replacements, starts only infrastructure for the matching recovery generation, checks the live database, then conditionally clears N. A newer stop invalidates the clear. Ordinary resume does not clear an emergency automatically. Actual systemd, Docker and mount-loss qualification remains pending.
+
+<a id="latest-ten-finding-re-review"></a>
+
+#### Previous ten-finding re-review
+
+Native paths below are under `tools/concord-setup-host/src/`; script paths are under `scripts/concord-setup/` unless stated otherwise.
+
+| # | Implementation | Targeted evidence |
+|---|---|---|
+| 1 | `artifacts.rs`, `host_driver.rs`, `trusted-inspection.mjs`: archive validated runtime requests; account for every Compose-project container; validate a nondispatch assessor's image, command, user, environment, mounts, security settings and declared launch name. Keep its full identity/configuration/state record separate from normal writers. Mutating resume can retire only bound, stopped assessors. | `project-census.test.mjs` rejects unknown services, hidden one-off API writers, extra mounts, altered commands/environment and concurrent or stale active assessors. Actual Docker deployment qualification remains pending. |
+| 2 | `trusted-inspection.mjs`, `scripts/check-command-runtime-config.mjs`, `preflight.rs`: the installed inspector uses manifest-bound source scripts and Node built-ins. Application-only imports are lazy; runtime inspection no longer loads application `dist` or packages. Required source dependencies are checked by the native manifest validator. | `snapshot-inspection.test.mjs` executes the CLI outside the checkout without `dist` or `node_modules`. `trusted-inspection.test.mjs` loads that stripped code tree against real SQLite stores and checkpoints. |
+| 3 | `lifecycle.rs`: the pre-manager fixtures action verifies only its local canary/bind identities. Full installed/service verification runs at the later guard/start gates. | Native unit/identity regressions pass. The actual systemd boot graph remains a host qualification check. |
+| 4 | `artifacts.rs::read_revalidated`, `host_driver.rs`, `installed.rs`, `operator-effects.mjs`: revalidate retained observations independently while preserving original bytes, epoch, timestamp and PostgreSQL read metadata. A completed fresh stage can supersede its prior read-only attempts; unresolved write intents still block verification. | Native filesystem test preserves exact published bytes across advancing read metadata and rejects changed database authority. Superseded-read tests exclude activation, cleanup and write-budget intents. |
+| 5 | `trusted-inspection.mjs`, `artifacts.rs`, `application-tool.mjs`, `operator-effects.mjs`: non-fresh inspection binds cluster ID, database OID/name and installation/plan/source identity. It checks required columns, pg-boss schema 39 and required queues without hashing user data. Resume's identity action now compares the retained identity. | `postgres-inspection.test.mjs` uses a fresh PostgreSQL database, verifies the real application identity action, accepts additional user work and rejects database/queue drift. |
+| 6 | `space.rs`, `dialogue.rs`, `host_driver.rs`, `images.mjs`, `build-task.mjs`, `docker-session.mjs`: native per-write reservation checks precede builds, exports, retained copies, Docker imports and pulls. The builder has a bidirectional reservation channel; completed steps release their budget and retries reserve writes again. Actual physical-filesystem identities and shared capacity are checked. | Native budget arithmetic and a real subprocess denial-before-write test pass; Docker import/pull tests prove refusal before dispatch. Build journals retain exported-archive checkpoints. |
+| 7 | `owned-launch.mjs`, `docker-launch.mjs`, `retained-acceptance.mjs`, `maintenance.rs`: persist physical launch intent, create a stopped container, bind full identity before start, and persist the waiting owner before PostgreSQL changes phase. Resume reconciles only that recorded actor and owner. | Six real child-process crash-point tests; `maintenance-split.test.mjs` commits a PostgreSQL physical owner, interrupts publication, rejects a different owner and releases only the same waiting process. |
+| 8 | `lifecycle.rs::stop_recorded`, `pilot-service.mjs`: emergency stop reads the atomic retained snapshot without acquiring the transaction write lock. Extra containers cannot prevent stopping the verified recorded services; they are not included in the stop request. | Native test stops a real child while another transaction lock remains held. Service-control tests retain identity checks and prove unrelated IDs are not stopped. |
+| 9 | `owned-launch.mjs`, `docker-launch.mjs`, `retained-acceptance.mjs`: browser launch identity precedes start and report validation. Resume waits for or inspects the same container and validates its report instead of refusing every existing report. Transport configuration is recreated only while drained, and changed service IDs are published before startup. | Real process crash-point tests plus retained report/publication regressions pass. Actual Playwright/container qualification remains pending. |
+| 10 | `fixtures.rs`, `fixture-storage.mjs`, `operator-effects.mjs`, fixture contracts and the isolation driver: derive a separate fixture credential and create a dedicated MinIO IAM user with a named policy. Permit only Get/Put on the exact 64 predeclared workspace/session/command/execution prefixes and the exact shared readiness-probe key. Revoke the matching user and policy after owned cleanup. | Real MinIO tests cover lost create/revoke responses, unchanged credentials, all 64 paths, and denial of other data, bucket listing, object deletion, self-escalation and revoking another account. Unrelated data and a sentinel account remain usable. |
+
+Qualification now requires `writeBudgets` entries for every key returned by `images.mjs::requiredWriteSteps`. Each entry declares a measured byte count and `build` or `application` storage role; role totals must equal `buildBytes` and `applicationBytes`. The helper charges all pending entries sharing a physical filesystem, preserves source/application headroom, and checks each write target's filesystem. No measurements have been invented for the empty recipe.
+
+Fixture-management actors have their own durable launch records and complete configuration checks. Their management requests and credentials are protected files, never command arguments or public journal values. A failed idempotent management request can be revalidated by a new management attempt using the same credential; physical and browser workloads are not rerun by that path. Dedicated IAM users avoid MinIO's root-parent service-account administration privileges and inline-policy size limit. Named policies retain the original exact per-operation paths; the manifest records those prefixes and the exact shared probe key.
+
+#### Independent-review checklist
+
+Native paths below are under `tools/concord-setup-host/src/`; setup script/test paths are under `scripts/concord-setup/` unless noted. "Native tests" means the matching Rust module's tests. The checklist records implementation and available evidence, not independent-review approval.
+
+| # | Implementation | Evidence and remaining qualification boundary |
+|---|---|---|
+| 1 | `main.rs`, `bootstrap.mjs`, `elevation.mjs`, `coordinator.mjs`: elevation binds the complete request, including operation and verification level. | `bootstrap.test.mjs` runs the native binary with a substituted mutation request; coordinator/elevation tests pass. |
+| 2 | `host_driver.rs`, `artifacts.rs`, `trusted-inspection.mjs`: generic publication fallback removed; derive pool, runtime request, control, assessment, activation and deployment text; inspect actual stores, daemon, images and volume bindings. PostgreSQL checks bind installation/plan/source and database identity. | Native substitution tests, actual SQLite/checkpoint tests, and `postgres-inspection.test.mjs` against fresh PostgreSQL pass. Actual Docker daemon deployment remains a host qualification check. |
+| 3 | `accounts.rs`, `discover.mjs`, `plan.mjs`: reserve passwd primary GIDs, including orphan groups. | Native orphan-GID/bidirectional tests and `plan.test.mjs` pass. |
+| 4 | `preflight.rs`: parse the qualification bytes captured during manifest verification; no second file reopen. | Code inspected; native source-byte substitution/identity tests pass. No privileged qualification-file race experiment claimed. |
+| 5 | `scripts/concord-setup.mjs`: incomplete default preview directs the operator to explicit inspection. | Discovery/coordinator tests pass; no automatic privileged inspection is invoked. |
+| 6 | `host_driver.rs::secret_reply`, `providers.mjs`: absence is a successful typed reply. | `dialogue.rs` runs a real subprocess exchange that reads an absent secret, makes a subsequent publication request and completes. |
+| 7 | `runtime-tool.mjs`, `operator-effects.mjs`, `apps/runner/src/command-bootstrap.ts`: each intermediate stage verifies its own checkpoint; bootstrap also checks its identity file. | `trusted-inspection.test.mjs` verifies real marker-recorded SQLite state before finalization; operator-stage tests pass. |
+| 8 | `artifacts.rs::prerequisites`, `driver.rs`, `host_driver.rs`, `trusted-inspection.mjs`: split native/service preflight, effective Podman service drop-in, pre-activation prerequisites and activation-aware pre-start checks. | `scripts/check-command-runtime-config.test.mjs` exercises effective service environment, process/PID drift and split checks. Actual Fedora account/quota/systemd integration remains unqualified. |
+| 9 | `deployment-stage.mjs`, `operator-effects.mjs`: initial ready stage and its resume verify runner-only readiness. | `operator-effects.test.mjs` rejects application restoration during runner-only verification. |
+| 10 | `lifecycle.rs`: guard requires, follows and binds to the socket gate. | Native unit/source binding tests pass; real boot ordering remains unqualified. |
+| 11 | `installed.rs`, `artifacts.rs`, `trusted-inspection.mjs`, `runtime-tool.mjs`: live images/control, pool digest, runtime checkpoint and finalized signed checkpoint checks. | Real SQLite tests reject runtime/signed checkpoint changes and identity drift. Actual Docker deployment remains unqualified. |
+| 12 | `retained-acceptance.mjs` and `tests/e2e/command-runtime.acceptance.ts`: internal Forgejo repository origin is separate from the browser URL. | Fixture/provider tests pass; live desktop/narrow acceptance remains unqualified. |
+| 13 | `Dockerfile`, `apps/web/Dockerfile`: PNPM ARG declared inside each consuming build stage. | `build-arguments.test.mjs` evaluates argument scope in the actual Dockerfiles. No image build was run. |
+| 14 | `transaction.rs::handoff`, `driver.rs`, `lifecycle.rs`: coordinator/lifecycle transaction locks, release around manager waits, reacquire and reload even after failure. | Native child-process test obtains the released lock, writes the real journal, and proves the resumed coordinator retains that write after an injected manager failure. |
+| 15 | `apps/worker/src/service.ts`: draining queue/operation predicate precedes ordering and LIMIT. | `apps/worker/src/outbox-drain.test.ts` dispatches admitted work behind 25 unrelated rows in fresh PostgreSQL, then proves unrelated work stays undispatched. |
+| 16 | `maintenance-controller.mjs`: close web ingress first; retain transport until admitted work settles. | `transport-drain.test.mjs` completes an actual in-flight HTTP request before transport shutdown. |
+| 17 | `driver.rs::resume_physical_owner`: check boot/process lineage, republish the waiting owner's gate, release transaction lock while waiting, reload on return; no replacement-owner takeover. | Native live-process gate test rejects changed start time; `physical-handoff.test.mjs` resumes a waiting process from persisted identity and proves PID/start/namespace survive `execve`. Full privileged coordinator crash cycle remains unqualified. |
+| 18 | `fixtures.rs`, `acceptance-fixture.mjs`, `retained-acceptance.mjs`, `physical-entrypoint.mjs`, `service-config.mjs`: protected minimal physical S3 role, readonly secret mount, project network and post-handshake credential load. | Physical subprocess and scoped MinIO tests pass. Actual Docker/workload network enforcement remains unqualified. |
+| 19 | `service-entrypoint.mjs`, `tests/fixtures/command-runner-proxy.mjs`: explicitly start transport after ownership acquisition. | `service-entrypoint.test.mjs` starts a real subprocess listener, checks HTTP health, and verifies ownership release on close and startup refusal on ownership failure. |
+
+The early six boundaries remain in place: approved helper digest/root binding; BTIME-backed durable identity; bidirectional host/subordinate allocation exclusion; effective NSS primary-only membership; rejection of numeric subordinate aliases; and independently verified empty RPM transactions with nonempty transactions blocked before staging. Their native/bootstrap regressions pass. This does not qualify the deferred nonempty package protocol.
 
 ## Guided setup
 
@@ -20,15 +117,15 @@ bash scripts/setup-runner-host.sh
 
 Have an administrator terminal available. The wizard has five stages:
 
-1. Install compatible rootless Docker launch tools and host utilities using the distribution's supported packages. Preserve the existing Docker daemon and Compose stack.
+1. Install qualified Podman 5.8.4, crun 1.28 and host utilities using the distribution's supported packages. Preserve the existing Docker daemon and Compose stack.
 2. Choose a dedicated non-root service account with a home directory and non-overlapping subordinate UID/GID ranges of at least 65,536 IDs each. Do not use an everyday login or grant membership in the `docker` group.
-3. Configure lingering and cgroup delegation for that account, then install and enable Docker as its systemd user service. The wizard prints commands with the chosen identity and asks for approval before presenting service changes.
+3. Configure lingering and cgroup delegation for that account, controlled defaults and a restricted `podman.socket`. An idle API process is normal. The wizard prints commands with the chosen identity and asks for approval before presenting service changes.
 4. Select an existing dedicated XFS mount with project-quota accounting and enforcement enabled. Provisioning that mount is an administrator action. The wizard never formats devices, allocates images, edits mount configuration, or changes filesystem ownership.
 5. Review and approve the read-only diagnostic command. No `.env`, readiness marker, or Compose override is generated.
 
 Values stay in memory and must be entered again on a later run. Declining a confirmation stops the wizard. It does not undo changes the administrator has already made in another terminal.
 
-The current development host has Moby installed without rootless launch tooling. Do not blindly install a conflicting Docker CE package set or follow instructions that disable the rootful daemon. Select a compatible package source first.
+Do not replace Moby/Docker packages or disable the application daemon to enable command execution. The dedicated rootless Podman account is separate from the existing development login and its store.
 
 ## Diagnostics
 
@@ -42,7 +139,7 @@ node scripts/check-runner-host.mjs \
 
 These are example values, not paths or accounts created by the wizard. The wizard invokes an absolute Node.js path through sudo if Node.js is installed through a user-level version manager.
 
-The check verifies Linux/root access, required tools, account identity, subordinate ID ranges assigned to that account, lingering, delegated controllers, a persistently enabled and active user Docker service, rootless Docker with systemd/cgroup v2, and a canonical XFS mount with project-quota accounting and enforcement. It uses an explicit Unix socket rather than ambient Docker context settings. Commands have timeouts and bounded output; raw command errors are suppressed.
+The check verifies Linux/root access, required tools, account identity, subordinate ID ranges, lingering, delegated controllers, a persistently enabled and active Podman socket, rootless Podman 5.8.4/crun 1.28 with systemd/cgroup v2, and a canonical XFS mount with project-quota accounting and enforcement. It uses an explicit Unix socket rather than ambient connections. Commands have timeouts and bounded output; raw errors are suppressed.
 
 Exit status `0` means these prerequisites passed, `1` means an inspection failed, and `2` means invalid arguments. The diagnostic stops at the first failure. It does not create containers, write host configuration, invoke sudo, or alter quotas.
 
@@ -72,18 +169,20 @@ Create `/etc/concord/runner-pool.json` and its parent directories as root-owned,
 
 The reference preflight requires one contiguous subordinate UID range and one contiguous subordinate GID range, each at least 65536 IDs, starting at the inventory's declared values. It verifies service-user access to the inventory, writable private/source storage and search access to the pool parent. This avoids accepting root-readable paths that the dedicated service cannot use. `xfs_io` must be installed on the inspection host for read-only project/inheritance queries.
 
-This one-slot example is illustrative. Replace its daemon ID, filesystem UUID and service/range identities with inspected values. The reference deployment normally provisions four slots, `slot-01` through `slot-04`, with projects 10001 through 10004. Inventories may explicitly contain 1-32 slots.
+This one-slot example is illustrative. Replace its marker ID and journal UUID with explicit bootstrap results, and its filesystem/service/range identities with inspected values. Never rewrite an existing inventory digest to accept a replacement store. The reference deployment normally provisions four slots, `slot-01` through `slot-04`, with projects 10001 through 10004. Inventories may explicitly contain 1-32 slots.
 
 ```json
 {
-  "version": "command-pool-v1",
+  "version": "command-pool-v2",
   "poolId": "11111111-1111-4111-8111-111111111111",
-  "daemonId": "REPLACE_WITH_ROOTLESS_DAEMON_ID",
+  "engineKind": "rootless-podman",
+  "markerId": "REPLACE_WITH_FULL_BOOTSTRAPPED_CONTAINER_ID",
+  "journalId": "REPLACE_WITH_BOOTSTRAPPED_JOURNAL_UUID",
   "serviceUid": 1234,
   "serviceGid": 1234,
   "subordinateUidStart": 100000,
   "subordinateGidStart": 100000,
-  "socket": "/run/user/1234/docker.sock",
+  "socket": "/run/user/1234/podman/podman.sock",
   "workspaceRoot": "/srv/concord-workspaces",
   "filesystemUuid": "22222222-2222-4222-8222-222222222222",
   "sourceRoot": "/srv/concord-runner/command-sources",
@@ -100,14 +199,14 @@ This one-slot example is illustrative. Replace its daemon ID, filesystem UUID an
 
 Private runner storage and `command-sources` must be owned by the service identity and inaccessible to unrelated users. Keep the same physical private storage and inventory for every runner instance using this pool. Source staging retains the existing layout and atomic-publication rules. Unknown nonempty unleased slots are refused, not treated as disposable host data.
 
-Build and publish `apps/runner/supervisor/Dockerfile` through trusted CI or the dedicated rootless builder. Its Node and Rust bases are digest-pinned and Cargo dependencies are locked. Install the published `repository@sha256:<manifest digest>` reference in the dedicated daemon before enabling execution. A locally built image's config ID is not a substitute for its repository manifest digest. The provider uses `--pull never`; command launch cannot install tools or fetch images.
+Build and publish `apps/runner/supervisor/Dockerfile` through trusted CI or the dedicated rootless builder. Its Node and Rust bases are digest-pinned and Cargo dependencies are locked. Install `repository@sha256:<manifest digest>` in the dedicated store before enabling execution. A config ID is not a substitute for the repository manifest digest. Required image labels are `concord.supervisor=command-supervisor-v1` and `concord.attestation=command-attestation-v2`; declared volumes are forbidden. The v2 capability requires protected setup for clean/probe modes as well as workloads. Older images are rejected before allocation. The native client never calls a pull endpoint.
 
 Configure the runner override with these values plus the existing independent signing/verification and S3 credentials:
 
 ```dotenv
 RUNNER_SERVICE_UID=1234
 RUNNER_SERVICE_GID=1234
-RUNNER_ROOTLESS_SOCKET=/run/user/1234/docker.sock
+RUNNER_ROOTLESS_SOCKET=/run/user/1234/podman/podman.sock
 RUNNER_POOL_CONFIG=/etc/concord/runner-pool.json
 RUNNER_CHECKOUT_ROOT=/srv/concord-runner
 RUNNER_SOURCE_ROOT=/srv/concord-runner/command-sources
@@ -115,7 +214,83 @@ RUNNER_WORKSPACE_ROOT=/srv/concord-workspaces
 RUNNER_COMMAND_IMAGE=registry.example/concord-command@sha256:REPLACE_WITH_PUBLISHED_MANIFEST_DIGEST
 ```
 
-Use `docker compose -f compose.yaml -f compose.runner-rootless.yaml ...` only after provisioning. The normal Compose stack can still serve repository operations without the override. Missing configuration reports `runtime_not_provisioned`; configured but probing, unhealthy, exhausted or quarantined capacity reports `runtime_unavailable`. `/health` remains independent.
+Use `docker compose -f compose.yaml -f compose.runner-rootless.yaml ...` only after provisioning and explicit activation below. The normal Compose stack can still serve repository operations without the override. Missing configuration reports `runtime_not_provisioned`; configured but probing, unhealthy, exhausted or quarantined capacity reports `runtime_unavailable`. `/health` remains independent.
+
+### Controlled Podman service
+
+These are operator-authored configuration instructions, not changes applied by Concord. Install the exact checked template `scripts/runner-podman-containers.conf` at `/etc/concord/podman-containers.conf`. Create a root-owned, empty `/etc/concord/podman-hooks` directory and an empty dedicated-user `$HOME/.config/containers/mounts.conf`. Protect each file and its ancestors from subordinate workload UIDs and group/world writes. The empty mounts override suppresses subscription defaults; FIPS injection is separate and must still be rejected by effective mount validation. Do not use the probe's hidden `--default-mounts-file` flag in production.
+
+The dedicated user's `podman.service` drop-in must select the checked configuration:
+
+```ini
+[Service]
+Environment=
+Environment=CONTAINERS_CONF=/etc/concord/podman-containers.conf
+EnvironmentFile=
+PassEnvironment=
+PAMName=
+UnsetEnvironment=
+UnsetEnvironment=CONTAINERS_CONF_OVERRIDE CONTAINERS_CONF_MODULES CONTAINERS_STORAGE_CONF CONTAINERS_REGISTRIES_CONF CONTAINERS_REGISTRIES_CONF_DIR CONTAINERS_POLICY CONTAINERS_MOUNTS_CONF CONTAINERS_HELPER_BINARY_DIR CONTAINER_HOST CONTAINER_CONNECTION STORAGE_DRIVER STORAGE_OPTS XDG_CONFIG_HOME XDG_CONFIG_DIRS
+ExecStart=
+ExecStart=/usr/bin/podman system service
+ExecStartPre=
+ExecStartPost=
+```
+
+Use the explicit `/usr/bin/podman system service` command above with distribution socket activation. Preflight rejects alternate command flags and pre/post commands. Verify effective unit configuration, not merely the presence of the drop-in. `podman.socket` must listen only at `/run/user/<serviceUid>/podman/podman.sock` with restricted owner/group access. Do not add TCP listeners, default mounts, hooks, devices or environment injection. Preserve SELinux/seccomp and provide service-visible canaries with correct labels. Never relabel unrelated paths or disable labeling to make startup succeed.
+
+Preflight checks `EnvironmentFiles`, `PassEnvironment`, `PAMName`, unconditional `UnsetEnvironment` entries, the user manager's environment, and the running API process environment when present. It rechecks after API activation and rejects removal of the required `CONTAINERS_CONF`. The actual `HOME` and `XDG_RUNTIME_DIR` must match the dedicated account. The qualified runroot is `/run/user/<serviceUid>/containers`; alternate runroots are not silently accepted. The template declares the qualified default capability set so native inspect can prove the complete drop set. Every sandbox still explicitly drops all capabilities. Null capability arrays are accepted only with that complete drop proof, matching Podman 5.8.4's nullable OCI slices. Disabling or additional security options fail before start.
+
+For a running API, preflight also reads the bounded NUL-delimited `/proc/<pid>/cmdline`, verifies `/proc/<pid>/exe` against the installed `/usr/bin/podman` inode, and checks the exact `/usr/bin/podman system service` invocation. PID starttime, executable identity, arguments and `MainPID` must remain stable across the environment inspection. A corrected unit followed only by `daemon-reload` does not qualify an old process still running different flags; the operator must restart it before retrying preflight.
+
+### Bootstrap and activation
+
+Build packages before running `scripts/command-runtime-cutover.mjs`. None of these operator commands runs at normal startup. Bootstrap needs a new `command-runtime` directory under the retained private root, plus a root-owned JSON request containing `poolId`, `serviceUid`, `serviceGid` and the pinned `image`. Run it as the dedicated service identity with an explicit root:
+
+```sh
+node scripts/command-runtime-cutover.mjs bootstrap \
+  --root /srv/concord-runner --request /etc/concord/bootstrap-request.json
+```
+
+Bootstrap persists and flushes the journal identity before creating only the stopped, mount-free pool marker. It does not start a container, probe quotas or enable work. Repeating it reconciles that exact marker after a lost response; ambiguous absence or conflicting identity stays unavailable. The administrator records the returned full marker ID and journal UUID in `command-pool-v2` inventory, then runs `finalize-pool --root /srv/concord-runner --inventory /etc/concord/runner-pool.json`. This still does not activate execution.
+
+Before activation, stop API mutations and worker/outbox/source reconciliation dispatch, settle all transports, drain old command work using the old deployment, and stop the old runner. Keep them stopped through both assessments and finalization. Preserve signed state, nonces, fences and source storage. Keep the old runtime journal separately for assessment; never pass it as the new Podman runtime directory. Do not reset databases, cancel all jobs, delete old journals or change inventory hashes to manufacture an empty deployment.
+
+The root-owned evidence file uses `version=command-cutover-quiescence-v2`. Bare stopped flags, arbitrary queue digests and a `neverDispatched` ID list are no longer accepted. Supply these identified records:
+
+- `deployment`: `id`, canonical private `root`, `legacyRuntime` path or null, PostgreSQL `database`, `databaseOid`, `systemIdentifier`, and host `bootId`. The tool checks these against live PostgreSQL and the host boot ID. The operator database role needs read access to `pg_control_system()`.
+- `writers`: every API, worker, runner and transport-proxy instance. Docker entries identify `kind=docker`, full container `id`, explicit application Docker `context`, Compose `project` and `service`, `role`, immutable `imageId` and `stoppedGeneration` equal to the inspected `FinishedAt`. The tool checks stopped state, no restart policy, labels and image, and lists project writer containers to detect omitted replicas. This Docker access is read-only inspection of the application stack, not a command execution backend.
+- Systemd writer entries identify `kind=systemd`, service-unit `id`, `role`, `stoppedGeneration` from `InactiveEnterTimestampMonotonic`, `fragmentPath`, `workingDirectory`, and `execStartDigest` of the inspected `ExecStart` property using the assessor's canonical SHA-256 digest. The tool requires loaded, inactive, disabled units with no pending job or triggers, `MainPID=0`, control-group killing and an empty remaining cgroup. A masked unit whose original executable identity is unavailable is not treated as sufficient evidence.
+- `transports`: a UUID `epoch`, `settledAt` timestamp, exact `ownerIds` matching all identified writers/proxies, and an empty `pending` list. This remains an administrator attestation of complete transport ownership and settlement; it is checked against the current stopped writer generations rather than accepted as a boolean.
+- `legacyEngine`: `kind=rootless-docker`, an identified `inspectionId` and `inspectedAt`, `journalId`, `inventoryDigest`, and the inspected `containers` and `retainedMounts` arrays. Both arrays must be empty. The journal/inventory values must match the preserved old runtime when one exists. Obtain this evidence from the old deployment, not by adding a Docker backend to the new runner.
+- `queuedAdmissions`: explicitly reviewed candidate records with `executionId`, `authorityDigest`, `outboxDigest` and `queueDigest`. The read-only assessment emits `queuedCandidates` for review. Each admission must match current authority, its exact undispatched execute outbox row, and the live queue snapshot; missing or inconsistent evidence blocks activation.
+
+Every assessment reads the actual `pgboss.job` table, including pending, active and terminal command jobs. Outbox-only, queue-only and source-action identities are not ignored. Missing execution authority blocks cutover, except positively identified non-executable denial continuations, which are tracked separately. A null outbox timestamp or an empty queue alone is insufficient. Keep all writers stopped while reviewing and finalizing these records.
+
+From the operator environment with `DATABASE_URL` selecting the existing deployment, run:
+
+```sh
+node scripts/command-runtime-cutover.mjs assess \
+  --root /srv/concord-runner --legacy-runtime /srv/concord-legacy-runtime \
+  --evidence /etc/concord/cutover-quiescence.json
+```
+
+Assessment uses read-only PostgreSQL and SQLite transactions, including committed WAL state. It emits hashes/classifications rather than tokens, credentials or command output. Missing/inconsistent stores, unresolved delivery/intent, retained leases/mounts and source cleanup block activation. Omit `--legacy-runtime` only for a positively established deployment without historical identities; populated history then fails closed. Existing signed/source stores must still be assessed. An empty runtime directory is never evidence that PostgreSQL or the signed store is empty.
+
+The administrator reviews the exact emitted assessment and authors the root-owned activation JSON matching `engineActivationSchema`: activation/store UUIDs, journal/pool UUIDs, marker ID, service UID/GID, `engineKind=rootless-podman`, inventory digest and assessment digest, with `version=command-engine-activation-v1`. Finalization requires both approved files:
+
+```sh
+node scripts/command-runtime-cutover.mjs activate \
+  --root /srv/concord-runner --legacy-runtime /srv/concord-legacy-runtime \
+  --inventory /etc/concord/runner-pool.json \
+  --evidence /etc/concord/cutover-quiescence.json \
+  --assessment /etc/concord/cutover-assessment.json \
+  --activation /etc/concord/command-activation.json
+```
+
+The final live database/queue/writer/transport and inventory/marker recheck runs inside the exclusive bootstrap/cutover lock, before any activation write. The tool then prepares signed-store ledger rows, publishes the matching runtime checkpoint and finalizes signed activation last. Interrupted/mismatched checkpoints remain non-ready. Resume only with the same identities and unchanged assessment, never by replacing state. New engine eligibility does not remove any existing cancellation/failure fence or replace PostgreSQL authority. Historical Docker receipts remain readable unchanged; old identities cannot execute, prepare, cancel or clean through Podman. Resume writers only after normal readiness succeeds. A live engine switch or automatic rollback is unsupported.
+
+Adopting a trusted replacement socket still invalidates allocation readiness. The runtime revalidates socket/store identity and readiness under the pool lock before committing a lease or create intent, then checks readiness again after its last pre-create identity validation. Recovery remains permitted through a validated replacement while readiness is false. If readiness is lost after intent but before dispatch, the durable pre-dispatch failure is recovered without rerunning that operation.
 
 Readiness verifies the daemon, image, inventory, paths, S3 write/readback and real resource enforcement. The native supervisor checks XFS filesystem UUID and inherited project identity through directory-fd ioctls before accessing workspace contents. No block device is exposed for UUID lookup. Probes exercise CPU throttling, memory OOM, PID denial, namespace restrictions and synchronized multi-file quota exhaustion beyond 512 MiB with bounded memory. Initial probing has a ten-minute budget; checks refresh every 30 seconds and expire after 60 seconds. Cleanup uses a 30-second scrub and a separate enforcement reprobe bounded to 180 seconds. Slot verification holds a slot lock, not the global pool lock for its duration.
 
@@ -123,7 +298,9 @@ Readiness verifies the daemon, image, inventory, paths, S3 write/readback and re
 
 Before enabling runtime or acceptance, an administrator must provide `RUNNER_SOURCE_ROOT/readiness-probe` with `top` and `nested/child` regular files containing exactly `concord-readonly-probe-v1` followed by a newline. Both files must have mode `0666`; both containing directories need public read/search permission such as `0755`. Keep the source-root parent private to the service identity. `nested` must be a real, originally writable mount, such as a dedicated bind mount with its own canary. A plain subdirectory is insufficient. Mount provisioning is an administrator action; Concord never creates this mount.
 
-The runner mounts that fixture at both `/inputs/code` and `/inputs/context` using the exact recursive read-only policy used for commands. The native probe requires read-only nested mount records and `EROFS` from opening each canary for writing, without truncating or modifying it. This distinguishes actual enforcement from directory permissions or requested Docker flags. Missing fixtures, wrong permissions or absent nested mounts fail readiness.
+The runner mounts that fixture at both `/inputs/code` and `/inputs/context` using native `type=none` with `rbind,rprivate,rro`. Inspect's `RW` boolean is not an effective permission check. The native probe requires read-only nested mount records and `EROFS` from opening each canary for writing, without truncating or modifying it. The persistent service must see the real nested fixture in its own mount namespace; a separate disposable test namespace is not deployment evidence. Missing fixtures, wrong permissions or absent nested mounts fail readiness.
+
+The runner captures the exact leased directory and every input submount before create, including filesystem root, source, device, inode and parentage. Protected attestation compares that complete set, not merely read-only flags. Canary file identities are passed through the same protected exchange and checked before probing. Provision fixture mounts before starting both the service and runner; differing mount views fail closed. The qualified pseudo-filesystem policy requires restricted proc/sys mounts and the measured crun mask set. Its managed `.containerenv` and empty-directory masks are tied to the verified runroot filesystem, not arbitrary read-only files at those destinations. Missing masks or extra mounts reject setup. Clean/probe containers report protected terminal status and stay alive until verified removal; they no longer perform maintenance immediately on start.
 
 The host must also permit unprivileged tracing of a process's own trusted Git children. The supervisor uses Linux `PTRACE_GET_SYSCALL_INFO` to obtain disk-error errno directly, including errors during clone, init and hashing. It does not grant `CAP_SYS_PTRACE`, trace workload commands, or classify text printed by Git as quota evidence. The startup Git smoke check fails if this observer is unavailable. Existing PID-1 dumpability and separate control UID protect the supervisor/client from workload tracing.
 
@@ -145,9 +322,9 @@ Fresh `execute` receives the credential-free execution request, verification dig
 
 Pool ownership and creation intent commit together in `command-runtime/runtime.sqlite`. The runtime retains original verification, image, command/body/descriptor bindings, configuration digest, artifact metadata and cleanup retry state. A private identity file and a stopped daemon identity container detect lost or replacement journals. SQLite and `flock` protect multiple processes, while the sweep resumes due collection after restart. Quarantine is retained after five cleanup failures, with five-minute reclamation retries that cannot turn the sealed failure into success or rerun the command.
 
-Definitive pre-allocation Docker rejection is recorded separately from transport uncertainty and reclaimed as a setup failure. Timeout, signal, EOF or an unrecognized failure cannot establish absence. Every attempted recovery advances its durable poll time, so uncertain creates cannot starve other operations. Artifact attempts are reserved separately before I/O, three per artifact with ten-second spacing; failed polling cannot consume those attempts or authorize acknowledgement/removal of an unread running sandbox.
+Proven pre-transmission rejection is recorded separately from transport uncertainty and reclaimed as a setup failure. The native adapter has no remote create-error rejection allowlist: even HTTP 500 can follow allocation. Timeout, EOF, malformed replies or unrecognized errors cannot establish absence. Every attempted recovery advances its durable poll time, so uncertain creates cannot starve other operations. Artifact attempts are reserved separately before I/O, three per artifact with ten-second spacing; failed polling cannot consume those attempts or authorize acknowledgement/removal of an unread running sandbox.
 
-After a crash before configuration delivery, `fence-unconfigured` atomically prevents a late delivery from launching the workload. It never initializes or runs the command. A configured sandbox instead follows ordinary cancellation or collection. This path preserves the distinction between an existing sandbox and an operation proven never to have allocated one.
+Before configure, the UID-1001 control path binds operation/token, fresh challenge, intended configuration digest and expected input/project identities. Image-owned code returns bounded actual mount/resource/security evidence. The runner checks it against its private intent; the supervisor rechecks effective state on configure. Missing, mismatched or changed evidence cannot launch work. Attestation is still unconfigured state. After a crash, `fence-unconfigured` prevents late configuration; a configured sandbox follows ordinary cancellation/collection. An existing unconfigured container is not a never-allocated operation.
 
 Once cleanup is authorized, retries do not send ordinary cancellation again. This includes an unconfigured sandbox whose first removal failed and a runner restarted between authorization and removal. The cleanup budget and original receipt remain durable. A visible replacement socket is adopted only after its persistent daemon and journal identities are verified; readiness is invalidated and reprobed. Incorrect daemon/journal replacements remain unavailable. The reference Compose deployment binds the socket file, so an operator must follow the recreation procedure below to make a replaced inode visible.
 
@@ -216,13 +393,13 @@ This is an operator-run recovery prerequisite, not an automatic remount feature.
 
 ## Runtime verification
 
-Run `pnpm test:command-supervisor` for local native tests, and the runner package tests for Docker/pool/runtime injection. `pnpm exec tsc -p tests/isolation/tsconfig.json` checks the real-test driver without executing it. These gates do not need privileged operations.
+Run `pnpm test:command-supervisor` for local native tests, and targeted runner tests for Podman/pool/runtime injection. `pnpm exec tsc -p tests/isolation/tsconfig.json` checks the real-test driver without executing it. For approved local transport qualification, build the musl supervisor with Cargo, then run `CONCORD_PODMAN_NATIVE_TEST=1 pnpm --filter @concord/runner exec vitest run src/command-podman.native.test.ts --maxWorkers=1 --no-file-parallelism`. That test requires the documented existing Node 22 image, starts only a transient API process, builds/removes its own temporary image without pulling, and is not the mandatory physical suite.
 
 `pnpm test:isolation` is a separate fail-closed gate, not part of ordinary unit-test selection. It requires all runtime/S3 settings and `RUNNER_ISOLATION_POOL_ID` equal to the UUID of an administrator-designated test pool. It fails during setup when prerequisites are missing; there is no skip switch or fake runtime fallback. It creates only operation-owned fixtures and reclaims leases through runtime cleanup. Do not point it at a production pool.
 
 `pnpm test:acceptance` first runs the read-only `scripts/check-command-runtime-config.mjs` preflight, requiring built runner modules and administrator inspection access. It calls the existing host diagnostic and checks the actual daemon/image, subordinate ranges, per-slot hard quotas/inheritance, private-path ownership and recursive fixture. It never invokes sudo or changes services/quotas. A failed check exits before registering application-volume cleanup. On a provisioned host it selects the rootless override, creates the private result bucket, and runs isolation inside the runner service under the dedicated UID. Then `playwright.command-runtime.config.ts` runs mandatory desktop/narrow approval through managed Forgejo sources and the production signed runner path, before the other browser cases. The separate `COMMAND_UI_TEST` unavailable-runtime regressions retain their original expectations. Rootless daemon state, its identity marker, the XFS pool and private bind-mounted runtime storage are never teardown targets.
 
-The current implementation was checked with injected runtime tests, real local supervisor processes and targeted PostgreSQL/MinIO/API/worker regressions. Independent review exposed lifecycle, readiness and acceptance gaps, with subsequent regressions recorded in issue 14 and the runtime plan. The supervisor cross-builds for musl. Its OCI image has not been built or launched in a rootless daemon here. Physical security/resource cases and the new real browser flow are implemented but remain unverified until administrator provisioning is available. No full-suite or commit is claimed by this delegated task; both remain with the parent.
+The native transport and temporary image/control probes do not exercise a real XFS-backed supervisor workload. Physical security/resource cases and the browser flow remain unverified until administrator provisioning is available. No XFS backing-file size or location is selected here. No full-suite or commit is claimed by this delegated task; both remain with the parent.
 
 The acceptance script also selects `compose.command-acceptance.yaml`. Its transport-only fixture holds one selected signed execution delivery after PostgreSQL start, forwards real cancellation unchanged, and releases the original bytes after cancellation has won. It creates no fake runner result and changes no production adapter. `ACCEPTANCE_PROXY_TOKEN` is generated by the acceptance script, and the control port binds only to `127.0.0.1` at `COMMAND_PROXY_PORT`, default 4103. The browser test verifies the signed cancellation response and native SSE `Last-Event-ID` replay of missed durable events on desktop and narrow layouts. These no-sandbox cancellation semantics complement the separate physical running-process cancellation tests. The unavailable-runtime browser suite keeps its existing selection and assertions.
 
@@ -230,6 +407,6 @@ The physical retained-supervisor attack test uses an explicit workload barrier r
 
 ## References
 
-- [Docker rootless installation](https://docs.docker.com/engine/security/rootless/)
-- [Systemd user services and rootless resource limits](https://docs.docker.com/engine/security/rootless/tips/)
-- [Daemon-side bind-mount paths](https://docs.docker.com/engine/storage/bind-mounts/#considerations-and-constraints)
+- [Podman API service and socket activation](https://docs.podman.io/en/latest/markdown/podman-system-service.1.html)
+- [Approved Podman design](superpowers/specs/2026-09-08-podman-command-runtime-design.md)
+- [Implementation plan and version-qualified evidence](superpowers/plans/2026-09-08-podman-command-runtime.md)

@@ -4,6 +4,7 @@ import { commandVerificationOutcomeSchema } from "@concord/contracts";
 import { join } from "node:path";
 import { createCommandSources } from "./command-sources.js";
 import { createHostCommandRuntime, unavailableCommandRuntime } from "./command-host-runtime.js";
+import { createEngineGuard } from "./command-engine-state.js";
 
 const token = process.env.RUNNER_TOKEN;
 if (!token) throw new Error("RUNNER_TOKEN is required");
@@ -19,7 +20,7 @@ const app = await createRunnerApp({
   checkoutRoot,
   allowLocalRepositories: process.env.RUNNER_ALLOW_LOCAL_REPOSITORIES === "true",
   commands: {
-    trustedHttpOrigins, sources, runtime: hostRuntime,
+    trustedHttpOrigins, sources, runtime: hostRuntime, engineGuard: createEngineGuard(checkoutRoot),
     signingKeys: commandSigningKeys(process.env.RUNNER_SIGNING_KEY ? { keyId: process.env.RUNNER_SIGNING_KEY_ID ?? "v1", key: process.env.RUNNER_SIGNING_KEY } : undefined, process.env.RUNNER_SIGNING_KEYS_JSON),
     ...(process.env.RUNNER_VERIFICATION_TOKEN && process.env.INTERNAL_API_URL ? {
       verifyPreparation: async (decisionId, request, signal) => {

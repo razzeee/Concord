@@ -9,6 +9,7 @@ FROM node:24-alpine@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a
 RUN apk add --no-cache git && npm install --global pnpm@10.33.2 && mkdir /workspace /inputs && printf 'command-supervisor-v1\n' > /usr/local/share/concord-supervisor-isolation
 COPY --from=supervisor-build /build/target/release/concord-supervisor /usr/local/bin/concord-supervisor
 LABEL concord.supervisor=command-supervisor-v1
+LABEL concord.attestation=command-attestation-v2
 USER 1000:1000
 ENTRYPOINT ["/usr/local/bin/concord-supervisor"]
 CMD ["serve"]
