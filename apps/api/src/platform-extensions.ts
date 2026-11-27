@@ -71,6 +71,7 @@ import {
   getOrOpenInteractiveSession,
   readWorktreeDiff,
   removeSessionWorktree,
+  syncThreadToAgentsView,
 } from "./interactive-workbench.js";
 import { createConfiguredModels, createPiDurableDriver, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
@@ -2476,10 +2477,23 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
 
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-    const [view, diff] = await Promise.all([
+    const [view, diff, [profileRow]] = await Promise.all([
       handle.snapshot(),
       readWorktreeDiff(thread.worktreePath, thread.baseBranch),
+      db.select({ provider: workspaceAgentProfiles.provider, model: workspaceAgentProfiles.model })
+        .from(workspaceAgentProfiles)
+        .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
+        .limit(1),
     ]);
+    syncThreadToAgentsView({
+      workspaceId: ctx.workspaceId,
+      threadId: thread.id,
+      title: thread.title,
+      worktreePath: thread.worktreePath,
+      provider: profileRow?.provider ?? "openai-compatible",
+      model: profileRow?.model ?? "default",
+      view,
+    });
 
     return {
       thread: {
@@ -2526,8 +2540,24 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       } catch { /* client disconnected */ }
     };
 
+    const [profileRow] = await db.select({ provider: workspaceAgentProfiles.provider, model: workspaceAgentProfiles.model })
+      .from(workspaceAgentProfiles)
+      .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
+      .limit(1);
+
     const unsubscribe = await handle.subscribe((view) => {
       sendEvent("update", view);
+      if (!view.busy) {
+        syncThreadToAgentsView({
+          workspaceId: ctx.workspaceId,
+          threadId: thread.id,
+          title: thread.title,
+          worktreePath: thread.worktreePath,
+          provider: profileRow?.provider ?? "openai-compatible",
+          model: profileRow?.model ?? "default",
+          view,
+        });
+      }
     });
 
     const heartbeat = setInterval(() => {

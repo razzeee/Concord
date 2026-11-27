@@ -29,7 +29,7 @@ USER 1000:1000
 
 FROM runtime AS api
 USER root
-RUN apk add --no-cache git && mkdir -p /var/lib/concord-worktrees && chown 1000:1000 /var/lib/concord-worktrees
+RUN apk add --no-cache git && mkdir -p /var/lib/concord-worktrees/agentsview-pi && chown -R 1000:1000 /var/lib/concord-worktrees
 USER 1000:1000
 EXPOSE 4100
 CMD ["sh", "-c", "node packages/database/dist/migrate.js && node apps/api/dist/server.js"]

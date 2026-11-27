@@ -35,6 +35,7 @@ import { Field, FieldGroup, FieldLabel } from "./components/ui/field.js";
 import { Input } from "./components/ui/input.js";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.js";
 import { Separator } from "./components/ui/separator.js";
+import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs.js";
 import { Textarea } from "./components/ui/textarea.js";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -230,13 +231,13 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
         <div>
           <h1 className={pageTitle}>Agent workbench</h1>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={workbenchTab === "interactive" ? "default" : "outline"} onClick={() => setWorkbenchTab("interactive")}>
-            Interactive coding
-          </Button>
-          <Button size="sm" variant={workbenchTab === "sessions" ? "default" : "outline"} onClick={() => setWorkbenchTab("sessions")}>
-            Analysis sessions
-          </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Tabs value={workbenchTab} onValueChange={(v) => setWorkbenchTab(v as "interactive" | "sessions")}>
+            <TabsList>
+              <TabsTrigger value="interactive">Interactive coding</TabsTrigger>
+              <TabsTrigger value="sessions">Analysis sessions</TabsTrigger>
+            </TabsList>
+          </Tabs>
           <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
             Start new session
           </Link>
@@ -1121,6 +1122,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
 export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
   const [searchQuery, setSearchQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
+  const agentsViewUrl = `http://${typeof window !== "undefined" ? window.location.hostname || "localhost" : "localhost"}:8090`;
   const analyticsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "agentsview", "analytics"],
     queryFn: () => api<AgentsViewAnalytics>(`/api/workspaces/${workspaceId}/agentsview/analytics`),
@@ -1150,11 +1152,30 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
         <div>
           <h1 className={pageTitle}>AgentsView</h1>
         </div>
-        <Button variant="outline" onClick={() => void downloadExport()}>
-          Export as JSON
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <a href={agentsViewUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-sm bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">
+            Open AgentsView ↗
+          </a>
+          <Button size="sm" variant="outline" onClick={() => void downloadExport()}>
+            Export as JSON
+          </Button>
+        </div>
       </div>
       <Separator />
+
+      <Card className="mt-6">
+        <CardHeader className="pb-4">
+          <CardTitle className="font-heading text-2xl">AgentsView live archive</CardTitle>
+          <CardDescription>
+            Real <code className="font-mono">agentsview.io</code> server running at <code className="font-mono">{agentsViewUrl}</code>, watching Concord&apos;s Pi Durable sessions (<code className="font-mono">PI_DIR</code>) for full-text search, activity heatmaps, token/cost tracking, and tool analytics.
+          </CardDescription>
+          <CardAction>
+            <a href={agentsViewUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
+              Open dashboard ↗
+            </a>
+          </CardAction>
+        </CardHeader>
+      </Card>
 
       {data ? (
         <div className="mt-8 space-y-8">

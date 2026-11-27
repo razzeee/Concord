@@ -1,12 +1,64 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  AlertCircleIcon,
+  ArrowUpIcon,
+  GitBranchIcon,
+  GitMergeIcon,
+  GitPullRequestIcon,
+  PlusIcon,
+  RefreshCwIcon,
+  SquareIcon,
+  TerminalIcon,
+  WrenchIcon,
+} from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockTitle,
+} from "@/components/ui/code-block";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupButton,
+  InputGroupText,
+  InputGroupTextarea,
+} from "@/components/ui/input-group";
+import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
+import { Message, MessageContent, MessageHeader } from "@/components/ui/message";
+import {
+  MessageScroller,
+  MessageScrollerButton,
+  MessageScrollerContent,
+  MessageScrollerItem,
+  MessageScrollerProvider,
+  MessageScrollerViewport,
+} from "@/components/ui/message-scroller";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Trace,
+  TraceCollapsible,
+  TraceCollapsibleContent,
+  TraceCollapsibleTrigger,
+  TraceDescription,
+  TraceIcon,
+  TraceLine,
+  TraceTitle,
+} from "@/components/ui/trace";
 import { FormattedMessage } from "@/formatted-message";
+import { cn } from "@/lib/utils";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
@@ -55,6 +107,30 @@ type ThreadDetailResponse = {
   };
 };
 
+type GroupedTurn =
+  | { kind: "user"; item: NormalizedTranscriptItem }
+  | { kind: "assistant"; item: NormalizedTranscriptItem }
+  | { kind: "trace"; id: string; items: NormalizedTranscriptItem[] };
+
+function groupTranscriptItems(items: NormalizedTranscriptItem[]): GroupedTurn[] {
+  const groups: GroupedTurn[] = [];
+  for (const item of items) {
+    if (item.kind === "tool_call" || item.kind === "tool_result") {
+      const prev = groups[groups.length - 1];
+      if (prev && prev.kind === "trace") {
+        prev.items.push(item);
+      } else {
+        groups.push({ kind: "trace", id: `trace-${item.id}`, items: [item] });
+      }
+    } else if (item.kind === "user") {
+      groups.push({ kind: "user", item });
+    } else {
+      groups.push({ kind: "assistant", item });
+    }
+  }
+  return groups;
+}
+
 function browserForgejoUrl(url: string): string {
   return url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`);
 }
@@ -79,7 +155,6 @@ export function InteractiveWorkbenchPanel({
   const [liveView, setLiveView] = useState<InteractiveThreadView | null>(null);
   const [mergeNotice, setMergeNotice] = useState<string | null>(null);
   const [pushNotice, setPushNotice] = useState<string | null>(null);
-  const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const threadsKey = ["workspaces", workspaceId, "workbench", "threads"] as const;
   const threadsQuery = useQuery({
@@ -125,10 +200,7 @@ export function InteractiveWorkbenchPanel({
   const view = liveView ?? detailQuery.data?.view ?? null;
   const thread = detailQuery.data?.thread ?? threads.find((t) => t.id === activeId) ?? null;
   const diff = detailQuery.data?.diff ?? null;
-
-  useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-  }, [view?.items.length, view?.streamingText.length]);
+  const groupedTurns = groupTranscriptItems(view?.items ?? []);
 
   const createThread = useMutation({
     mutationFn: () => api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
@@ -211,60 +283,75 @@ export function InteractiveWorkbenchPanel({
   });
 
   return (
-    <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)_340px]">
+    <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)_360px]">
       {/* Left rail: interactive worktree threads */}
-      <aside className="min-w-0 space-y-3" aria-label="Interactive threads">
+      <aside className="flex min-w-0 flex-col gap-3" aria-label="Interactive threads">
         {canEdit ? (
           <Button className="w-full" size="sm" onClick={() => setShowNewForm((s) => !s)}>
-            {showNewForm ? "Cancel" : "+ New coding thread"}
+            <PlusIcon data-icon="inline-start" />
+            {showNewForm ? "Cancel" : "New coding thread"}
           </Button>
         ) : null}
 
         {showNewForm ? (
           <Card>
-            <CardContent className="space-y-3 pt-4">
-              <Input
-                placeholder="Thread title (optional)"
-                value={newTitle}
-                onChange={(e) => setNewTitle(e.target.value)}
-              />
-              <Textarea
-                rows={4}
-                placeholder="Describe what to build or change in an isolated git worktree..."
-                value={newPrompt}
-                onChange={(e) => setNewPrompt(e.target.value)}
-              />
-              {createThread.isError ? (
-                <p className="text-xs text-destructive">{createThread.error.message}</p>
-              ) : null}
-              <Button
-                size="sm"
-                className="w-full"
-                disabled={!newPrompt.trim() || createThread.isPending}
-                onClick={() => createThread.mutate()}
-              >
-                {createThread.isPending ? "Creating worktree & starting..." : "Start thread"}
-              </Button>
+            <CardContent className="pt-4">
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="new-thread-title">Title (optional)</FieldLabel>
+                  <Input
+                    id="new-thread-title"
+                    placeholder="e.g. Todo card UI"
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="new-thread-prompt">Prompt</FieldLabel>
+                  <Textarea
+                    id="new-thread-prompt"
+                    rows={4}
+                    placeholder="Describe what to build or change in an isolated git worktree..."
+                    value={newPrompt}
+                    onChange={(e) => setNewPrompt(e.target.value)}
+                  />
+                </Field>
+                {createThread.isError ? (
+                  <Alert variant="destructive">
+                    <AlertDescription>{createThread.error.message}</AlertDescription>
+                  </Alert>
+                ) : null}
+                <Button
+                  size="sm"
+                  className="w-full"
+                  disabled={!newPrompt.trim() || createThread.isPending}
+                  onClick={() => createThread.mutate()}
+                >
+                  {createThread.isPending ? <Spinner data-icon="inline-start" /> : null}
+                  {createThread.isPending ? "Creating worktree..." : "Start thread"}
+                </Button>
+              </FieldGroup>
             </CardContent>
           </Card>
         ) : null}
 
-        <div className="space-y-2">
+        <div className="flex flex-col gap-2">
           {threads.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setSelectedId(t.id)}
-              className={`w-full rounded-sm border p-3 text-left transition-colors ${
-                t.id === activeId ? "border-primary bg-card" : "border-border hover:bg-card/60"
-              }`}
+              className={cn(
+                "w-full rounded-md border p-3 text-left transition-colors",
+                t.id === activeId ? "border-primary bg-card" : "border-border hover:bg-card/60",
+              )}
             >
               <div className="flex items-center justify-between gap-2">
                 <Badge variant={t.status === "merged" ? "outline" : "default"} className="capitalize">
                   {t.status}
                 </Badge>
                 {t.pullRequestNumber ? (
-                  <span className="font-mono text-[.65rem] text-primary">PR #{t.pullRequestNumber}</span>
+                  <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
                 ) : null}
               </div>
               <p className="mt-2 line-clamp-2 text-sm font-medium">{t.title}</p>
@@ -272,20 +359,24 @@ export function InteractiveWorkbenchPanel({
             </button>
           ))}
           {threads.length === 0 ? (
-            <p className="rounded-sm border border-dashed p-4 text-xs text-muted-foreground">
-              No interactive coding threads yet. Click <strong>+ New coding thread</strong> or open a story and click <strong>Open interactive implementation</strong>.
-            </p>
+            <Empty className="border">
+              <EmptyHeader>
+                <EmptyTitle>No coding threads yet</EmptyTitle>
+                <EmptyDescription>Start a thread here or open a Story and click Open interactive implementation.</EmptyDescription>
+              </EmptyHeader>
+            </Empty>
           ) : null}
         </div>
       </aside>
 
-      {/* Center pane: live streaming Pi Durable conversation + steering composer */}
+      {/* Center pane: shadcn MessageScroller + Message + Bubble + Trace + InputGroup */}
       <div className="min-w-0">
         {thread ? (
-          <Card className="flex min-h-[640px] flex-col">
-            <CardHeader className="border-b pb-4">
+          <Card className="flex h-[700px] flex-col">
+            <CardHeader className="shrink-0 border-b pb-4">
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <code className="rounded bg-muted px-1.5 py-0.5 font-mono">{thread.branch}</code>
+                <GitBranchIcon className="size-3.5" />
+                <code className="font-mono">{thread.branch}</code>
                 <span>→</span>
                 <code className="font-mono">{thread.baseBranch}</code>
                 {thread.storyPath ? <span className="truncate font-mono">· {thread.storyPath}</span> : null}
@@ -293,15 +384,17 @@ export function InteractiveWorkbenchPanel({
               <CardTitle className="font-heading text-2xl">{thread.title}</CardTitle>
               <CardAction className="flex flex-wrap items-center gap-2">
                 <Badge variant={view?.busy ? "default" : "outline"}>
-                  {view?.busy ? "Running..." : thread.status === "merged" ? "Merged" : "Idle"}
+                  {view?.busy ? "Running" : thread.status === "merged" ? "Merged" : "Idle"}
                 </Badge>
                 {view?.busy && canEdit ? (
                   <Button size="sm" variant="destructive" disabled={abortRun.isPending} onClick={() => abortRun.mutate()}>
+                    <SquareIcon data-icon="inline-start" />
                     Stop
                   </Button>
                 ) : null}
                 {canEdit && thread.status === "active" ? (
                   <Button size="sm" variant="outline" disabled={pushPr.isPending} onClick={() => pushPr.mutate()}>
+                    {pushPr.isPending ? <Spinner data-icon="inline-start" /> : <GitPullRequestIcon data-icon="inline-start" />}
                     {pushPr.isPending ? "Pushing..." : thread.pullRequestNumber ? "Push to PR" : "Commit & Push PR"}
                   </Button>
                 ) : null}
@@ -321,185 +414,263 @@ export function InteractiveWorkbenchPanel({
                     disabled={mergePr.isPending}
                     onClick={() => mergePr.mutate(thread.pullRequestNumber!)}
                   >
+                    {mergePr.isPending ? <Spinner data-icon="inline-start" /> : <GitMergeIcon data-icon="inline-start" />}
                     {mergePr.isPending ? "Merging..." : "Merge PR + Context"}
                   </Button>
                 ) : null}
               </CardAction>
             </CardHeader>
 
-            <CardContent className="flex flex-1 flex-col gap-4 pt-4">
+            <CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-4">
               {pushNotice ? (
-                <Alert><AlertTitle>Branch pushed</AlertTitle><AlertDescription>{pushNotice}</AlertDescription></Alert>
+                <Alert className="shrink-0"><AlertTitle>Branch pushed</AlertTitle><AlertDescription>{pushNotice}</AlertDescription></Alert>
               ) : null}
               {mergeNotice ? (
-                <Alert><AlertTitle>Merged in tandem</AlertTitle><AlertDescription>{mergeNotice}</AlertDescription></Alert>
+                <Alert className="shrink-0"><AlertTitle>Merged in tandem</AlertTitle><AlertDescription>{mergeNotice}</AlertDescription></Alert>
               ) : null}
               {pushPr.isError ? (
-                <Alert variant="destructive"><AlertTitle>Push failed</AlertTitle><AlertDescription>{pushPr.error.message}</AlertDescription></Alert>
+                <Alert variant="destructive" className="shrink-0"><AlertTitle>Push failed</AlertTitle><AlertDescription>{pushPr.error.message}</AlertDescription></Alert>
               ) : null}
               {mergePr.isError ? (
-                <Alert variant="destructive"><AlertTitle>Merge failed</AlertTitle><AlertDescription>{mergePr.error.message}</AlertDescription></Alert>
+                <Alert variant="destructive" className="shrink-0"><AlertTitle>Merge failed</AlertTitle><AlertDescription>{mergePr.error.message}</AlertDescription></Alert>
               ) : null}
               {view?.runFailure ? (
-                <Alert variant="destructive">
+                <Alert variant="destructive" className="shrink-0">
                   <AlertTitle>Run ended: {view.runFailure.reason}</AlertTitle>
                   {view.runFailure.detail ? <AlertDescription>{view.runFailure.detail}</AlertDescription> : null}
                 </Alert>
               ) : null}
 
-              <div className="flex-1 space-y-3 overflow-y-auto pr-1" style={{ maxHeight: "540px" }}>
-                {(view?.items ?? []).map((item) => {
-                  if (item.kind === "user") {
-                    return (
-                      <div key={item.id} className="rounded-sm border border-primary/30 bg-primary/5 p-3 text-sm">
-                        <p className="mb-1 font-mono text-[.65rem] uppercase text-primary">You</p>
-                        <FormattedMessage text={item.text} />
-                      </div>
-                    );
-                  }
-                  if (item.kind === "tool_call") {
-                    return (
-                      <details key={item.id} className="rounded-sm border bg-muted/40 px-3 py-2 text-xs">
-                        <summary className="cursor-pointer font-mono text-muted-foreground">
-                          Tool call: <span className="font-semibold text-foreground">{item.toolName}</span>
-                        </summary>
-                        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[.7rem]">
-                          {item.text}
-                        </pre>
-                      </details>
-                    );
-                  }
-                  if (item.kind === "tool_result") {
-                    return (
-                      <details key={item.id} className={`rounded-sm border px-3 py-2 text-xs ${item.isError ? "border-destructive/50 bg-destructive/5" : "bg-background"}`}>
-                        <summary className="cursor-pointer font-mono text-muted-foreground">
-                          Tool result ({item.toolName}){item.isError ? " — error" : ""}
-                        </summary>
-                        <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all font-mono text-[.7rem]">
-                          {item.text || "(empty output)"}
-                        </pre>
-                      </details>
-                    );
-                  }
-                  return (
-                    <div key={item.id} className="rounded-sm border bg-background p-3 text-sm">
-                      <p className="mb-1 font-mono text-[.65rem] uppercase text-muted-foreground">Agent</p>
-                      <FormattedMessage text={item.text} />
-                    </div>
-                  );
-                })}
+              <div className="min-h-0 flex-1">
+                <MessageScrollerProvider autoScroll>
+                  <MessageScroller>
+                    <MessageScrollerViewport className="pr-2">
+                      <MessageScrollerContent className="gap-4 pb-4">
+                        {groupedTurns.map((turn) => {
+                          if (turn.kind === "user") {
+                            return (
+                              <MessageScrollerItem key={turn.item.id} messageId={turn.item.id} scrollAnchor>
+                                <Message align="end">
+                                  <MessageContent>
+                                    <MessageHeader>You</MessageHeader>
+                                    <Bubble variant="default" align="end">
+                                      <BubbleContent>
+                                        <FormattedMessage text={turn.item.text} />
+                                      </BubbleContent>
+                                    </Bubble>
+                                  </MessageContent>
+                                </Message>
+                              </MessageScrollerItem>
+                            );
+                          }
 
-                {view?.activeTools.map((tool) => (
-                  <div key={tool.id} className="rounded-sm border border-primary/40 bg-muted/40 p-3 text-xs">
-                    <p className="font-mono font-medium text-primary">Running tool: {tool.name} ({tool.status})...</p>
-                    {tool.output ? (
-                      <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap break-all font-mono text-[.7rem]">
-                        {tool.output}
-                      </pre>
-                    ) : null}
-                  </div>
-                ))}
+                          if (turn.kind === "trace") {
+                            return (
+                              <MessageScrollerItem key={turn.id} messageId={turn.id}>
+                                <Trace>
+                                  {turn.items.map((step) => {
+                                    const isBash = step.toolName === "bash";
+                                    const Icon = isBash ? TerminalIcon : WrenchIcon;
+                                    const label = step.kind === "tool_call"
+                                      ? `Called ${step.toolName ?? "tool"}`
+                                      : step.isError
+                                        ? `Failed ${step.toolName ?? "tool"}`
+                                        : `Result from ${step.toolName ?? "tool"}`;
+                                    return (
+                                      <TraceCollapsible key={step.id}>
+                                        <TraceCollapsibleTrigger>
+                                          <TraceLine status={step.isError ? "error" : undefined}>
+                                            <TraceIcon>
+                                              {step.isError ? <AlertCircleIcon /> : <Icon />}
+                                            </TraceIcon>
+                                            <TraceTitle>{label}</TraceTitle>
+                                          </TraceLine>
+                                        </TraceCollapsibleTrigger>
+                                        <TraceCollapsibleContent>
+                                          <CodeBlock size="sm" variant={step.isError ? "destructive" : "default"}>
+                                            <CodeBlockActions>
+                                              <CodeBlockCopyButton value={step.text} />
+                                            </CodeBlockActions>
+                                            <CodeBlockContent wrap>{step.text || "(empty output)"}</CodeBlockContent>
+                                          </CodeBlock>
+                                        </TraceCollapsibleContent>
+                                      </TraceCollapsible>
+                                    );
+                                  })}
+                                </Trace>
+                              </MessageScrollerItem>
+                            );
+                          }
 
-                {view?.streamingText ? (
-                  <div className="rounded-sm border border-primary/40 bg-background p-3 text-sm">
-                    <p className="mb-1 font-mono text-[.65rem] uppercase text-primary">Agent (streaming...)</p>
-                    <FormattedMessage text={view.streamingText} />
-                  </div>
-                ) : view?.busy && (view.activeTools.length === 0) ? (
-                  <p role="status" className="font-mono text-xs text-muted-foreground">Thinking...</p>
-                ) : null}
+                          return (
+                            <MessageScrollerItem key={turn.item.id} messageId={turn.item.id}>
+                              <Message align="start">
+                                <MessageContent>
+                                  <MessageHeader>Agent</MessageHeader>
+                                  <Bubble variant="muted" align="start">
+                                    <BubbleContent>
+                                      <FormattedMessage text={turn.item.text} />
+                                    </BubbleContent>
+                                  </Bubble>
+                                </MessageContent>
+                              </Message>
+                            </MessageScrollerItem>
+                          );
+                        })}
 
-                <div ref={bottomRef} />
+                        {view?.activeTools.length ? (
+                          <MessageScrollerItem messageId="active-tools">
+                            <Trace>
+                              {view.activeTools.map((tool) => (
+                                tool.output ? (
+                                  <TraceCollapsible key={tool.id} defaultOpen>
+                                    <TraceCollapsibleTrigger>
+                                      <TraceLine status="running">
+                                        <TraceIcon><TerminalIcon /></TraceIcon>
+                                        <TraceTitle>Running {tool.name}</TraceTitle>
+                                        <TraceDescription>{tool.status}</TraceDescription>
+                                      </TraceLine>
+                                    </TraceCollapsibleTrigger>
+                                    <TraceCollapsibleContent>
+                                      <CodeBlock size="sm">
+                                        <CodeBlockContent wrap>{tool.output}</CodeBlockContent>
+                                      </CodeBlock>
+                                    </TraceCollapsibleContent>
+                                  </TraceCollapsible>
+                                ) : (
+                                  <TraceLine key={tool.id} status="running">
+                                    <TraceIcon><WrenchIcon /></TraceIcon>
+                                    <TraceTitle>Running {tool.name}</TraceTitle>
+                                    <TraceDescription>{tool.status}</TraceDescription>
+                                  </TraceLine>
+                                )
+                              ))}
+                            </Trace>
+                          </MessageScrollerItem>
+                        ) : null}
+
+                        {view?.streamingText ? (
+                          <MessageScrollerItem messageId="streaming-reply">
+                            <Message align="start">
+                              <MessageContent>
+                                <MessageHeader>Agent</MessageHeader>
+                                <Bubble variant="outline" align="start">
+                                  <BubbleContent>
+                                    <FormattedMessage text={view.streamingText} />
+                                  </BubbleContent>
+                                </Bubble>
+                              </MessageContent>
+                            </Message>
+                          </MessageScrollerItem>
+                        ) : view?.busy && view.activeTools.length === 0 ? (
+                          <MessageScrollerItem messageId="thinking-marker">
+                            <Marker>
+                              <MarkerIcon><Spinner /></MarkerIcon>
+                              <MarkerContent className="shimmer">Thinking…</MarkerContent>
+                            </Marker>
+                          </MessageScrollerItem>
+                        ) : null}
+                      </MessageScrollerContent>
+                    </MessageScrollerViewport>
+                    <MessageScrollerButton />
+                  </MessageScroller>
+                </MessageScrollerProvider>
               </div>
 
               {canEdit && thread.status === "active" ? (
-                <div className="space-y-2 border-t pt-3">
-                  <Textarea
-                    rows={3}
-                    placeholder={view?.busy ? "Steer the agent mid-run or queue a follow-up prompt..." : "Send a follow-up instruction to iterate on this worktree..."}
-                    value={composer}
-                    onChange={(e) => setComposer(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
-                        e.preventDefault();
-                        sendMessage.mutate({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" });
-                      }
-                    }}
-                  />
-                  {sendMessage.isError ? (
-                    <p className="text-xs text-destructive">{sendMessage.error.message}</p>
-                  ) : null}
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-[.68rem] text-muted-foreground">
-                      {view?.queuedInputs ? `${view.queuedInputs} queued` : "Enter to send · Shift+Enter for newline"}
-                    </span>
-                    <div className="flex gap-2">
-                      {view?.busy ? (
-                        <>
-                          <Button
+                <div className="shrink-0">
+                  <InputGroup>
+                    <InputGroupTextarea
+                      rows={3}
+                      placeholder={view?.busy ? "Steer the agent mid-run or queue a follow-up prompt..." : "Send a follow-up instruction to iterate on this worktree..."}
+                      value={composer}
+                      onChange={(e) => setComposer(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
+                          e.preventDefault();
+                          sendMessage.mutate({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" });
+                        }
+                      }}
+                    />
+                    <InputGroupAddon align="block-end" className="justify-between">
+                      <InputGroupText className="font-mono text-[.68rem]">
+                        {view?.queuedInputs ? `${view.queuedInputs} queued` : "Enter to send · Shift+Enter for newline"}
+                      </InputGroupText>
+                      <div className="flex items-center gap-2">
+                        {view?.busy ? (
+                          <>
+                            <InputGroupButton
+                              variant="default"
+                              size="sm"
+                              disabled={!composer.trim() || sendMessage.isPending}
+                              onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "steer" })}
+                            >
+                              Steer now
+                            </InputGroupButton>
+                            <InputGroupButton
+                              variant="outline"
+                              size="sm"
+                              disabled={!composer.trim() || sendMessage.isPending}
+                              onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "follow-up" })}
+                            >
+                              Queue follow-up
+                            </InputGroupButton>
+                          </>
+                        ) : (
+                          <InputGroupButton
+                            variant="default"
                             size="sm"
-                            disabled={!composer.trim() || sendMessage.isPending}
-                            onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "steer" })}
-                          >
-                            Steer now
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="outline"
                             disabled={!composer.trim() || sendMessage.isPending}
                             onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "follow-up" })}
                           >
-                            Queue follow-up
-                          </Button>
-                        </>
-                      ) : (
-                        <Button
-                          size="sm"
-                          disabled={!composer.trim() || sendMessage.isPending}
-                          onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "follow-up" })}
-                        >
-                          {sendMessage.isPending ? "Sending..." : "Send"}
-                        </Button>
-                      )}
-                    </div>
-                  </div>
+                            {sendMessage.isPending ? <Spinner data-icon="inline-start" /> : <ArrowUpIcon data-icon="inline-start" />}
+                            {sendMessage.isPending ? "Sending..." : "Send"}
+                          </InputGroupButton>
+                        )}
+                      </div>
+                    </InputGroupAddon>
+                  </InputGroup>
+                  {sendMessage.isError ? (
+                    <p className="mt-1.5 text-xs text-destructive">{sendMessage.error.message}</p>
+                  ) : null}
                 </div>
               ) : null}
             </CardContent>
           </Card>
         ) : (
-          <Card>
-            <CardHeader>
-              <CardTitle className="font-heading text-2xl">Interactive coding workbench</CardTitle>
-              <CardDescription>
+          <Empty className="border py-20">
+            <EmptyHeader>
+              <EmptyTitle>Interactive coding workbench</EmptyTitle>
+              <EmptyDescription>
                 Start a thread in an isolated git worktree to watch the agent read, edit, and run commands live—steer it mid-run, inspect the diff, push a PR, and merge code + context in tandem.
-              </CardDescription>
-            </CardHeader>
-          </Card>
+              </EmptyDescription>
+            </EmptyHeader>
+          </Empty>
         )}
       </div>
 
-      {/* Right pane: live worktree diff */}
-      <aside className="min-w-0 space-y-4" aria-label="Worktree diff">
+      {/* Right pane: live worktree diff with shadcn CodeBlock */}
+      <aside className="flex min-w-0 flex-col gap-4" aria-label="Worktree diff">
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="font-heading text-xl">
               Worktree diff ({diff?.changedFiles.length ?? 0})
             </CardTitle>
             <CardDescription>
-              Live file changes inside this thread's isolated git worktree.
+              Live file changes inside this thread&apos;s isolated git worktree.
             </CardDescription>
             {activeId ? (
               <CardAction>
                 <Button size="sm" variant="ghost" onClick={() => void detailQuery.refetch()}>
+                  <RefreshCwIcon data-icon="inline-start" />
                   Refresh
                 </Button>
               </CardAction>
             ) : null}
           </CardHeader>
-          <CardContent className="space-y-3 text-xs">
+          <CardContent className="flex flex-col gap-3 text-xs">
             {diff?.changedFiles.length ? (
-              <ul className="space-y-1 font-mono">
+              <ul className="flex flex-col gap-1.5 font-mono">
                 {diff.changedFiles.map((f, idx) => (
                   <li key={idx} className="flex items-center gap-2 truncate">
                     <Badge variant="outline" className="w-7 justify-center px-1 text-[.6rem]">{f.status}</Badge>
@@ -511,24 +682,17 @@ export function InteractiveWorkbenchPanel({
               <p className="text-muted-foreground">No file edits yet.</p>
             )}
             {diff?.diff ? (
-              <pre className="max-h-[460px] overflow-auto rounded-sm border bg-background p-2.5 font-mono text-[.68rem] leading-relaxed">
-                {diff.diff.split("\n").map((line, i) => (
-                  <div
-                    key={i}
-                    className={
-                      line.startsWith("+") && !line.startsWith("+++")
-                        ? "bg-emerald-500/10 text-emerald-400"
-                        : line.startsWith("-") && !line.startsWith("---")
-                          ? "bg-rose-500/10 text-rose-400"
-                          : line.startsWith("@@") || line.startsWith("diff --git")
-                            ? "font-semibold text-primary"
-                            : "text-muted-foreground"
-                    }
-                  >
-                    {line}
-                  </div>
-                ))}
-              </pre>
+              <CodeBlock size="sm">
+                <CodeBlockHeader>
+                  <CodeBlockTitle>git diff</CodeBlockTitle>
+                  <CodeBlockActions>
+                    <CodeBlockCopyButton value={diff.diff} />
+                  </CodeBlockActions>
+                </CodeBlockHeader>
+                <CodeBlockContent className="max-h-[480px]" lineNumbers>
+                  {diff.diff}
+                </CodeBlockContent>
+              </CodeBlock>
             ) : null}
           </CardContent>
         </Card>

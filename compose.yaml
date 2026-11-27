@@ -160,6 +160,18 @@ services:
       timeout: 3s
       retries: 20
 
+  agentsview:
+    image: ghcr.io/kenn-io/agentsview:latest
+    command: ["serve", "--host", "0.0.0.0", "--port", "8080", "--no-browser", "--public-url", "http://localhost:${AGENTSVIEW_PORT:-8090}"]
+    environment:
+      AGENTSVIEW_DATA_DIR: /data
+      PI_DIR: /agents/worktrees/agentsview-pi
+    ports:
+      - "${AGENTSVIEW_PORT:-8090}:8080"
+    volumes:
+      - agentsview-data:/data
+      - worktree-data:/agents/worktrees:ro
+
   penpot-postgres:
     image: postgres:15-alpine
     profiles: ["penpot"]
@@ -240,5 +252,6 @@ volumes:
   forgejo-data:
   runner-cache:
   worktree-data:
+  agentsview-data:
   penpot-db:
   penpot-assets:

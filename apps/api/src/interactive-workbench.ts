@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { openInteractivePiSession, type InteractiveSessionHandle } from "@concord/agents/interactive";
+import { openInteractivePiSession, type InteractiveSessionHandle, type InteractiveThreadView } from "@concord/agents/interactive";
 
 const execFileAsync = promisify(execFile);
 
@@ -209,4 +209,96 @@ export async function closeInteractiveSession(threadId: string): Promise<void> {
     const handle = await existing;
     await handle.close();
   } catch { /* ignore */ }
+}
+
+/** Mirrors a Concord interactive thread into AgentsView's native Pi JSONL format under <worktreeRoot>/agentsview-pi/<workspaceId>/<threadId>.jsonl. */
+export function syncThreadToAgentsView(input: {
+  workspaceId: string;
+  threadId: string;
+  title: string;
+  worktreePath: string;
+  provider: string;
+  model: string;
+  view: InteractiveThreadView;
+}): void {
+  try {
+    const root = resolveWorktreeRoot();
+    const dir = join(root, "agentsview-pi", input.workspaceId);
+    mkdirSync(dir, { recursive: true });
+    const now = new Date().toISOString();
+    const lines: string[] = [
+      JSON.stringify({
+        type: "session",
+        version: 3,
+        id: input.threadId,
+        timestamp: input.view.items[0]?.timestamp ?? now,
+        cwd: input.worktreePath,
+        name: input.title,
+      }),
+      JSON.stringify({
+        type: "model_change",
+        id: `${input.threadId}-model`,
+        timestamp: input.view.items[0]?.timestamp ?? now,
+        provider: input.provider,
+        modelId: input.model,
+      }),
+    ];
+    let parentId: string | null = `${input.threadId}-model`;
+    for (const item of input.view.items) {
+      const ts = item.timestamp ?? now;
+      if (item.kind === "user") {
+        lines.push(JSON.stringify({
+          type: "message",
+          id: item.id,
+          parentId,
+          timestamp: ts,
+          message: { role: "user", content: [{ type: "text", text: item.text }] },
+        }));
+      } else if (item.kind === "assistant") {
+        lines.push(JSON.stringify({
+          type: "message",
+          id: item.id,
+          parentId,
+          timestamp: ts,
+          message: {
+            role: "assistant",
+            provider: input.provider,
+            model: input.model,
+            content: [{ type: "text", text: item.text }],
+          },
+        }));
+      } else if (item.kind === "tool_call") {
+        let parsedArgs: unknown = {};
+        try { parsedArgs = JSON.parse(item.text); } catch { parsedArgs = { raw: item.text }; }
+        lines.push(JSON.stringify({
+          type: "message",
+          id: item.id,
+          parentId,
+          timestamp: ts,
+          message: {
+            role: "assistant",
+            provider: input.provider,
+            model: input.model,
+            content: [{ type: "toolCall", id: item.toolCallId ?? item.id, name: item.toolName ?? "tool", arguments: parsedArgs }],
+          },
+        }));
+      } else if (item.kind === "tool_result") {
+        lines.push(JSON.stringify({
+          type: "message",
+          id: item.id,
+          parentId,
+          timestamp: ts,
+          message: {
+            role: "toolResult",
+            toolCallId: item.toolCallId ?? item.id,
+            toolName: item.toolName ?? "tool",
+            isError: Boolean(item.isError),
+            content: [{ type: "text", text: item.text }],
+          },
+        }));
+      }
+      parentId = item.id;
+    }
+    writeFileSync(join(dir, `${input.threadId}.jsonl`), `${lines.join("\n")}\n`, "utf8");
+  } catch { /* non-fatal */ }
 }
