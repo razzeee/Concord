@@ -60,6 +60,55 @@ function browserForgejoUrl(url: string): string {
   return url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`);
 }
 
+function splitInstruction(text: string): { headline: string; details: string } {
+  const lines = text.split(/\r?\n/);
+  const firstIdx = lines.findIndex((line) => line.trim().length > 0);
+  if (firstIdx === -1) return { headline: text, details: "" };
+  const headline = lines[firstIdx]!.trim();
+  const details = lines.slice(firstIdx + 1).join("\n").trim();
+  return { headline, details };
+}
+
+function FormattedMessage({ text, className = "" }: { text: string; className?: string }) {
+  const lines = text.split(/\r?\n/);
+  const blocks: Array<{ kind: "paragraph"; lines: string[] } | { kind: "list"; items: string[] }> = [];
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const bulletMatch = /^[-*•]\s+(.*)$/.exec(trimmed);
+    if (bulletMatch) {
+      const last = blocks[blocks.length - 1];
+      if (last && last.kind === "list") {
+        last.items.push(bulletMatch[1]!);
+      } else {
+        blocks.push({ kind: "list", items: [bulletMatch[1]!] });
+      }
+    } else {
+      const last = blocks[blocks.length - 1];
+      if (last && last.kind === "paragraph") {
+        last.lines.push(trimmed);
+      } else {
+        blocks.push({ kind: "paragraph", lines: [trimmed] });
+      }
+    }
+  }
+  return (
+    <div className={`space-y-2 wrap-anywhere leading-relaxed ${className}`}>
+      {blocks.map((block, idx) =>
+        block.kind === "list" ? (
+          <ul key={idx} className="list-disc space-y-1.5 pl-5">
+            {block.items.map((item, itemIdx) => (
+              <li key={itemIdx} className="whitespace-pre-wrap">{item}</li>
+            ))}
+          </ul>
+        ) : (
+          <p key={idx} className="whitespace-pre-wrap">{block.lines.join("\n")}</p>
+        ),
+      )}
+    </div>
+  );
+}
+
 const eyebrow = "text-sm font-medium text-muted-foreground";
 const pageTitle = "font-heading text-[clamp(2.25rem,3.6vw,3.25rem)] leading-[1.05] font-medium tracking-[-.02em]";
 const pagePad = "min-w-0 px-[clamp(1.25rem,5vw,4.5rem)] pt-[clamp(2rem,4vw,3.5rem)] pb-24";
@@ -258,7 +307,7 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                   </Badge>
                   <span className="font-mono text-[.62rem] text-muted-foreground">{new Date(session.createdAt).toLocaleTimeString()}</span>
                 </div>
-                <p className="mt-2 line-clamp-2 text-sm font-medium">{session.instruction}</p>
+                <p className="mt-2 line-clamp-2 text-sm font-medium">{splitInstruction(session.instruction).headline}</p>
                 <p className="mt-1 truncate font-mono text-[.65rem] text-muted-foreground">
                   {session.executionProvenance.agent}, {session.executionProvenance.model}
                 </p>
@@ -272,11 +321,14 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
 
         {/* Center pane: live execution stream */}
         <div className="min-w-0 space-y-4">
-          {selectedSession ? (
+          {selectedSession ? (() => {
+            const { headline, details } = splitInstruction(selectedSession.instruction);
+            return (
             <Card>
               <CardHeader className="border-b">
                 <p className={eyebrow}>{selectedSession.executionProvenance.agent}, {selectedSession.executionProvenance.model}</p>
-                <CardTitle className="font-heading text-2xl">{selectedSession.instruction}</CardTitle>
+                <CardTitle className="font-heading text-2xl">{headline}</CardTitle>
+                {details ? <FormattedMessage text={details} className="mt-2 text-sm text-muted-foreground" /> : null}
                 <CardAction className="flex items-center gap-2">
                   <Badge variant={statusVariant(selectedSession.status)} >
                     {selectedSession.status.replaceAll("_", " ")}
@@ -330,13 +382,17 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                         <span>#{event.sequence} {event.type}</span>
                         <span>{new Date(event.createdAt).toLocaleTimeString()}</span>
                       </div>
-                      <p className="mt-1.5 whitespace-pre-wrap text-sm">
-                        {"message" in event && typeof event.message === "string"
-                          ? event.message
-                          : "finding" in event
-                            ? `${event.finding.title}: ${event.finding.summary}`
-                            : JSON.stringify(event)}
-                      </p>
+                      <div className="mt-1.5 text-sm">
+                        <FormattedMessage
+                          text={
+                            "message" in event && typeof event.message === "string"
+                              ? event.message
+                              : "finding" in event
+                                ? `${event.finding.title}\n${event.finding.summary}`
+                                : JSON.stringify(event)
+                          }
+                        />
+                      </div>
                     </li>
                   ))}
                 </ol>
@@ -346,14 +402,15 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                     {detailQuery.data.findings.map((finding) => (
                       <div key={finding.id} className="rounded-sm border-l-2 border-primary bg-background p-3">
                         <p className="font-medium">{finding.title}</p>
-                        <p className="mt-1 text-xs text-muted-foreground">{finding.summary}</p>
+                        <FormattedMessage text={finding.summary} className="mt-1.5 text-xs text-muted-foreground" />
                       </div>
                     ))}
                   </div>
                 ) : null}
               </CardContent>
             </Card>
-          ) : (
+            );
+          })() : (
             <Card>
               <CardHeader>
                 <CardTitle className="font-heading text-2xl">Select or start a session</CardTitle>
