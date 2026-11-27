@@ -389,18 +389,19 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
   const groupLabel = "mt-2 mb-0.5 basis-full px-2.5 text-xs font-medium text-muted-foreground sm:mt-6 sm:mb-1 sm:px-3";
   return <main className="grid min-h-[calc(100dvh-3.5rem)] min-w-0 grid-cols-1 sm:grid-cols-[15rem_minmax(0,1fr)]"><aside className="min-w-0 border-b bg-sidebar px-4 py-4 sm:border-r sm:border-b-0 sm:px-4 sm:py-6"><div className="sm:sticky sm:top-6"><Link to="/" className="px-3 text-sm text-muted-foreground no-underline hover:text-foreground">← All workspaces</Link><p className="mt-3 truncate px-3 font-heading text-xl font-medium tracking-[-.01em]" title={workspace?.name}>{workspace?.name ?? "\u00a0"}</p><nav aria-label="Workspace" className="mt-3 flex min-w-0 flex-wrap gap-x-0.5 gap-y-1 sm:mt-6 sm:flex-col sm:flex-nowrap sm:gap-0.5">
     <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Overview</Link>
+    <p className={groupLabel}>Define</p>
     {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} className={navLink("product")}>Stories</Link> : null}
     {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>Design</Link> : null}
-    {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
-    <p className={groupLabel}>Repository tools</p>
     <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>Artifacts</Link>
+    <p className={groupLabel}>Build &amp; review</p>
     <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
-    {workspace?.actions.some((action) => action === "engineering.use" || action === "reviews.manage") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Analysis sessions</Link> : null}
     <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={navLink("workbench")}>Agent workbench</Link>
+    {workspace?.actions.some((action) => action === "engineering.use" || action === "reviews.manage") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Analysis sessions</Link> : null}
+    {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
     <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} className={navLink("agentsview")}>AgentsView</Link>
-    <p className={groupLabel}>Workspace settings</p>
-    <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className={navLink("agents")}>Agents &amp; MCP</Link>
+    <p className={groupLabel}>Settings</p>
     <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Connected sources</Link>
+    <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className={navLink("agents")}>Agents &amp; MCP</Link>
     {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={navLink("members")}>Members</Link> : null}
   </nav></div></aside>{children}</main>;
 }
