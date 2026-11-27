@@ -324,7 +324,7 @@ function WorkspacePage() {
     const source = new EventSource(`/api/workspaces/${workspaceId}/events`, { withCredentials: true });
     const receive = (message: MessageEvent<string>) => {
       const event = JSON.parse(message.data) as Event;
-      setEvents((current) => current.some((item) => item.id === event.id) ? current : [...current, event].toSorted((a, b) => a.id - b.id));
+      setEvents((current) => current.some((item) => item.id === event.id) ? current : [...current, event].toSorted((a, b) => b.id - a.id));
     };
     source.addEventListener("workspace.created", receive as EventListener);
     source.addEventListener("workspace.provisioning_started", receive as EventListener);
@@ -530,7 +530,7 @@ function AnalysisSessionPage() {
 function mergeAnalysisEvents(current: AnalysisSessionEvent[], incoming: AnalysisSessionEvent[]) {
   const byId = new Map(current.map((event) => [event.id, event]));
   for (const event of incoming) byId.set(event.id, event);
-  return [...byId.values()].toSorted((left, right) => left.sequence - right.sequence || left.id - right.id);
+  return [...byId.values()].toSorted((left, right) => right.sequence - left.sequence || right.id - left.id);
 }
 
 function ReceiptRow({ term, value, accent = false }: { term: string; value: string; accent?: boolean }) {

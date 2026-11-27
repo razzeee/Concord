@@ -181,7 +181,7 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
     const map = new Map<number, AnalysisSessionEvent>();
     for (const e of detailQuery.data?.events ?? []) map.set(e.sequence, e);
     for (const e of liveEvents) map.set(e.sequence, e);
-    return [...map.values()].sort((a, b) => a.sequence - b.sequence);
+    return [...map.values()].sort((a, b) => b.sequence - a.sequence);
   })();
 
   const displayedReviews = (reviewsQuery.data?.length ? reviewsQuery.data : allReviewsQuery.data) ?? [];
