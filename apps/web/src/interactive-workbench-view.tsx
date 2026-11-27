@@ -1,16 +1,17 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding } from "@concord/contracts";
+import { Link } from "@tanstack/react-router";
+import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection } from "@concord/contracts";
 import {
   AlertCircleIcon,
   ArrowUpIcon,
+  BookOpenIcon,
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
   GitPullRequestIcon,
   Minimize2Icon,
   PlayIcon,
-  PlusIcon,
   RefreshCwIcon,
   SquareIcon,
   TerminalIcon,
@@ -19,7 +20,7 @@ import {
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   CodeBlock,
@@ -30,8 +31,6 @@ import {
   CodeBlockTitle,
 } from "@/components/ui/code-block";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Input } from "@/components/ui/input";
 import {
   InputGroup,
   InputGroupAddon,
@@ -50,7 +49,6 @@ import {
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Trace,
   TraceCollapsible,
@@ -160,13 +158,17 @@ export function InteractiveWorkbenchPanel({
         ? { kind: "analysis", id: initialSessionId }
         : null,
   );
-  const [showNewForm, setShowNewForm] = useState(false);
-  const [newTitle, setNewTitle] = useState("");
-  const [newPrompt, setNewPrompt] = useState("");
   const [composer, setComposer] = useState("");
   const [liveView, setLiveView] = useState<InteractiveThreadView | null>(null);
   const [mergeNotice, setMergeNotice] = useState<string | null>(null);
   const [pushNotice, setPushNotice] = useState<string | null>(null);
+  const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
+
+  const storiesQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "workbench", "stories"],
+    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?type=story`),
+    retry: false,
+  });
 
   const threadsKey = ["workspaces", workspaceId, "workbench", "threads"] as const;
   const threadsQuery = useQuery({
@@ -248,22 +250,40 @@ export function InteractiveWorkbenchPanel({
   const diff = detailQuery.data?.diff ?? null;
   const groupedTurns = groupTranscriptItems(view?.items ?? []);
 
-  const createThread = useMutation({
-    mutationFn: () => api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
-      method: "POST",
-      body: JSON.stringify({
-        ...(newTitle.trim() ? { title: newTitle.trim() } : {}),
-        prompt: newPrompt.trim(),
-      }),
-    }),
-    onSuccess: async (res) => {
-      setNewTitle("");
-      setNewPrompt("");
-      setShowNewForm(false);
-      await client.invalidateQueries({ queryKey: threadsKey });
-      setSelectedId(res.id);
+  const startForStory = useMutation({
+    mutationFn: (story: { id: string; path: string; title: string }) => {
+      setStartingStoryId(story.id);
+      return api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: `Implement: ${story.title}`,
+          storyArtifactId: story.id,
+          storyPath: story.path,
+          prompt: `Implement the product story "${story.title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
+        }),
+      });
     },
+    onSuccess: async (res) => {
+      await client.invalidateQueries({ queryKey: threadsKey });
+      setSelection({ kind: "thread", id: res.id });
+    },
+    onSettled: () => setStartingStoryId(null),
   });
+
+  const stories = storiesQuery.data?.artifacts ?? [];
+  const storyGroups = stories.map((story) => {
+    const storyThreads = threads.filter(
+      (t) => (story.id && t.storyArtifactId === story.id) || t.storyPath === story.path,
+    );
+    const storySessions = analysisSessions.filter(
+      (s) => s.origin.kind === "artifact" && story.id && s.origin.artifactId === story.id,
+    );
+    return { story, threads: storyThreads, sessions: storySessions };
+  });
+  const groupedThreadIds = new Set(storyGroups.flatMap((g) => g.threads.map((t) => t.id)));
+  const groupedSessionIds = new Set(storyGroups.flatMap((g) => g.sessions.map((s) => s.id)));
+  const ungroupedThreads = threads.filter((t) => !groupedThreadIds.has(t.id));
+  const ungroupedSessions = analysisSessions.filter((s) => !groupedSessionIds.has(s.id));
 
   const sendMessage = useMutation({
     mutationFn: ({ content, mode }: { content: string; mode: "steer" | "follow-up" }) =>
@@ -359,109 +379,145 @@ export function InteractiveWorkbenchPanel({
           : "lg:grid-cols-[260px_minmax(0,1fr)]",
       )}
     >
-      {/* Left rail: interactive worktree threads */}
-      <aside className="flex min-w-0 flex-col gap-3" aria-label="Interactive threads">
-        {canEdit ? (
-          <Button className="w-full" size="sm" onClick={() => setShowNewForm((s) => !s)}>
-            <PlusIcon data-icon="inline-start" />
-            {showNewForm ? "Cancel" : "New coding thread"}
-          </Button>
+      {/* Left rail: work grouped by story */}
+      <aside className="flex min-w-0 flex-col gap-4" aria-label="Stories and threads">
+        {startForStory.isError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{startForStory.error.message}</AlertDescription>
+          </Alert>
         ) : null}
 
-        {showNewForm ? (
-          <Card>
-            <CardContent className="pt-4">
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="new-thread-title">Title (optional)</FieldLabel>
-                  <Input
-                    id="new-thread-title"
-                    placeholder="e.g. Todo card UI"
-                    value={newTitle}
-                    onChange={(e) => setNewTitle(e.target.value)}
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="new-thread-prompt">Prompt</FieldLabel>
-                  <Textarea
-                    id="new-thread-prompt"
-                    rows={4}
-                    placeholder="Describe what to build or change in an isolated git worktree..."
-                    value={newPrompt}
-                    onChange={(e) => setNewPrompt(e.target.value)}
-                  />
-                </Field>
-                {createThread.isError ? (
-                  <Alert variant="destructive">
-                    <AlertDescription>{createThread.error.message}</AlertDescription>
-                  </Alert>
-                ) : null}
+        {storyGroups.map(({ story, threads: sThreads, sessions: sSessions }) => (
+          <div key={story.path} className="flex flex-col gap-2">
+            <div className="flex items-center justify-between gap-2 px-1">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <BookOpenIcon className="size-3.5 shrink-0 text-primary" />
+                <span className="truncate text-xs font-semibold text-foreground" title={story.title ?? story.path}>
+                  {story.title ?? story.path}
+                </span>
+              </div>
+              {canEdit && story.id ? (
                 <Button
                   size="sm"
-                  className="w-full"
-                  disabled={!newPrompt.trim() || createThread.isPending}
-                  onClick={() => createThread.mutate()}
+                  variant="ghost"
+                  className="h-6 px-2 text-[.7rem]"
+                  disabled={startForStory.isPending}
+                  onClick={() => startForStory.mutate({ id: story.id!, path: story.path, title: story.title ?? story.path })}
                 >
-                  {createThread.isPending ? <Spinner data-icon="inline-start" /> : null}
-                  {createThread.isPending ? "Creating worktree..." : "Start thread"}
+                  {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+                  Code
                 </Button>
-              </FieldGroup>
-            </CardContent>
-          </Card>
+              ) : null}
+            </div>
+
+            {sThreads.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSelection({ kind: "thread", id: t.id })}
+                className={cn(
+                  "w-full rounded-md border p-2.5 text-left transition-colors",
+                  activeId === t.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant={t.status === "merged" ? "outline" : "default"} className="capitalize">
+                    {t.status}
+                  </Badge>
+                  {t.pullRequestNumber ? (
+                    <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
+                  ) : null}
+                </div>
+                <p className="mt-1.5 truncate font-mono text-[.68rem] text-muted-foreground">{t.branch}</p>
+              </button>
+            ))}
+
+            {sSessions.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSelection({ kind: "analysis", id: s.id })}
+                className={cn(
+                  "w-full rounded-md border p-2.5 text-left transition-colors",
+                  activeAnalysisId === s.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant="outline">Analysis</Badge>
+                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="text-[.65rem] capitalize">
+                    {s.status.replaceAll("_", " ")}
+                  </Badge>
+                </div>
+                <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{splitInstruction(s.instruction).headline}</p>
+              </button>
+            ))}
+
+            {sThreads.length === 0 && sSessions.length === 0 ? (
+              <p className="rounded-md border border-dashed px-2.5 py-2 text-xs text-muted-foreground">
+                No agent runs yet.
+              </p>
+            ) : null}
+          </div>
+        ))}
+
+        {ungroupedThreads.length > 0 || ungroupedSessions.length > 0 ? (
+          <div className="flex flex-col gap-2 border-t pt-3">
+            <span className="px-1 text-xs font-medium text-muted-foreground">Other sessions</span>
+            {ungroupedThreads.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setSelection({ kind: "thread", id: t.id })}
+                className={cn(
+                  "w-full rounded-md border p-2.5 text-left transition-colors",
+                  activeId === t.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant={t.status === "merged" ? "outline" : "default"} className="capitalize">
+                    {t.status}
+                  </Badge>
+                  {t.pullRequestNumber ? (
+                    <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
+                  ) : null}
+                </div>
+                <p className="mt-1.5 line-clamp-2 text-xs font-medium">{t.title}</p>
+                <p className="mt-0.5 truncate font-mono text-[.65rem] text-muted-foreground">{t.branch}</p>
+              </button>
+            ))}
+            {ungroupedSessions.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setSelection({ kind: "analysis", id: s.id })}
+                className={cn(
+                  "w-full rounded-md border p-2.5 text-left transition-colors",
+                  activeAnalysisId === s.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
+                )}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant="outline">Analysis</Badge>
+                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="text-[.65rem] capitalize">
+                    {s.status.replaceAll("_", " ")}
+                  </Badge>
+                </div>
+                <p className="mt-1.5 line-clamp-2 text-xs font-medium">{splitInstruction(s.instruction).headline}</p>
+              </button>
+            ))}
+          </div>
         ) : null}
 
-        <div className="flex flex-col gap-2">
-          {threads.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSelection({ kind: "thread", id: t.id })}
-              className={cn(
-                "w-full rounded-md border p-3 text-left transition-colors",
-                activeId === t.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-              )}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <Badge variant={t.status === "merged" ? "outline" : "default"} className="capitalize">
-                  {t.status}
-                </Badge>
-                {t.pullRequestNumber ? (
-                  <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
-                ) : null}
-              </div>
-              <p className="mt-2 line-clamp-2 text-sm font-medium">{t.title}</p>
-              <p className="mt-1 truncate font-mono text-[.65rem] text-muted-foreground">{t.branch}</p>
-            </button>
-          ))}
-          {analysisSessions.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => setSelection({ kind: "analysis", id: s.id })}
-              className={cn(
-                "w-full rounded-md border p-3 text-left transition-colors",
-                activeAnalysisId === s.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-              )}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <Badge variant="outline" className="capitalize">Analysis</Badge>
-                <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="text-[.65rem] capitalize">
-                  {s.status.replaceAll("_", " ")}
-                </Badge>
-              </div>
-              <p className="mt-2 line-clamp-2 text-sm font-medium">{splitInstruction(s.instruction).headline}</p>
-              <p className="mt-1 truncate font-mono text-[.65rem] text-muted-foreground">{s.executionProvenance.model}</p>
-            </button>
-          ))}
-          {threads.length === 0 && analysisSessions.length === 0 ? (
-            <Empty className="border">
-              <EmptyHeader>
-                <EmptyTitle>No threads yet</EmptyTitle>
-                <EmptyDescription>Start a thread here or open a Story and click Open interactive implementation.</EmptyDescription>
-              </EmptyHeader>
-            </Empty>
-          ) : null}
-        </div>
+        {storyGroups.length === 0 && ungroupedThreads.length === 0 && ungroupedSessions.length === 0 ? (
+          <Empty className="border">
+            <EmptyHeader>
+              <EmptyTitle>No stories yet</EmptyTitle>
+              <EmptyDescription>Write a story first, then start coding from it here.</EmptyDescription>
+            </EmptyHeader>
+            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className={buttonVariants({ size: "sm" })}>
+              Go to Stories
+            </Link>
+          </Empty>
+        ) : null}
       </aside>
 
       {/* Center pane: shadcn MessageScroller + Message + Bubble + Trace + InputGroup */}

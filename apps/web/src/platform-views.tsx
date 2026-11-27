@@ -1172,6 +1172,11 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
   const [mergeResult, setMergeResult] = useState<string | null>(null);
+  const storiesQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "delivery", "stories"],
+    queryFn: () => api<{ artifacts: Array<{ id: string | null; path: string; title: string | null; status: string | null }> }>(`/api/workspaces/${workspaceId}/artifacts?type=story`),
+    retry: false,
+  });
   const prsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "pull-requests"],
     queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
@@ -1218,16 +1223,62 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
   });
   const prs = prsQuery.data?.pullRequests ?? [];
   const reviews = reviewsQuery.data ?? [];
+  const stories = storiesQuery.data?.artifacts ?? [];
+  const prGroups = stories
+    .map((story) => ({
+      story,
+      prs: prs.filter(
+        (pr) =>
+          pr.body.includes(story.path)
+          || (story.id ? pr.headRef.toLowerCase().includes(story.id.slice(0, 16).toLowerCase()) : false),
+      ),
+    }))
+    .filter((g) => g.prs.length > 0);
+  const groupedPrNumbers = new Set(prGroups.flatMap((g) => g.prs.map((p) => p.number)));
+  const ungroupedPrs = prs.filter((pr) => !groupedPrNumbers.has(pr.number));
+
+  const renderPrRow = (pr: WorkspacePullRequest) => (
+    <div key={pr.number} className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-3 text-sm">
+      <div className="min-w-0">
+        <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
+          #{pr.number} {pr.title}
+        </a>
+        <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        {pr.state === "open" ? (
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={reviewPrMutation.isPending}
+              onClick={() => reviewPrMutation.mutate(pr.number)}
+            >
+              {reviewingPr === pr.number ? "Reviewing..." : "Review PR"}
+            </Button>
+            <Button
+              size="sm"
+              disabled={mergePrMutation.isPending}
+              onClick={() => mergePrMutation.mutate(pr.number)}
+            >
+              {mergingPr === pr.number ? "Merging..." : "Merge PR and update story"}
+            </Button>
+          </>
+        ) : null}
+        <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
+      </div>
+    </div>
+  );
 
   return (
     <div className="mt-8 grid grid-cols-1 gap-8 xl:grid-cols-2">
       <Card>
         <CardHeader>
-          <CardTitle className="text-base font-semibold tracking-tight">Pull requests ({prs.length})</CardTitle>
+          <CardTitle className="text-base font-semibold tracking-tight">Pull requests by story ({prs.length})</CardTitle>
           <CardDescription>
             {prsQuery.data?.repositoryFullName
               ? `Forgejo repository: ${prsQuery.data.repositoryFullName}`
-              : "Connect a Forgejo application repository in Connected sources to track pull requests."}
+              : "Connect a Forgejo application repository in Sources to track pull requests."}
           </CardDescription>
           {prsQuery.data?.repositoryUrl ? (
             <CardAction>
@@ -1237,7 +1288,7 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
             </CardAction>
           ) : null}
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="flex flex-col gap-5">
           {mergeResult ? (
             <Alert><AlertTitle>PR merged in tandem</AlertTitle><AlertDescription>{mergeResult}</AlertDescription></Alert>
           ) : null}
@@ -1247,39 +1298,24 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
           {reviewPrMutation.isError ? (
             <Alert variant="destructive"><AlertTitle>RevEngine review failed</AlertTitle><AlertDescription>{reviewPrMutation.error.message}</AlertDescription></Alert>
           ) : null}
-          {prs.map((pr) => (
-            <div key={pr.number} className="flex flex-wrap items-start justify-between gap-3 rounded-sm border p-3 text-sm">
-              <div className="min-w-0">
-                <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                  #{pr.number} {pr.title}
-                </a>
-                <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
+          {prGroups.map(({ story, prs: storyPrs }) => (
+            <div key={story.path} className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">{story.title ?? story.path}</span>
+                {story.status ? <Badge variant="secondary" className="capitalize">{story.status}</Badge> : null}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {pr.state === "open" ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={reviewPrMutation.isPending}
-                      onClick={() => reviewPrMutation.mutate(pr.number)}
-                    >
-                      {reviewingPr === pr.number ? "Reviewing..." : "Run RevEngine"}
-                    </Button>
-                    <Button
-                      size="sm"
-                      disabled={mergePrMutation.isPending}
-                      onClick={() => mergePrMutation.mutate(pr.number)}
-                    >
-                      {mergingPr === pr.number ? "Merging..." : "Merge PR and update story"}
-                    </Button>
-                  </>
-                ) : null}
-                <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
+              <div className="flex flex-col gap-2">
+                {storyPrs.map(renderPrRow)}
               </div>
             </div>
           ))}
-          {prs.length === 0 ? <p className="text-sm text-muted-foreground">No pull requests found yet. Open a story and click Create implementation PR.</p> : null}
+          {ungroupedPrs.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              {prGroups.length > 0 ? <span className="text-xs font-medium text-muted-foreground">Other pull requests</span> : null}
+              {ungroupedPrs.map(renderPrRow)}
+            </div>
+          ) : null}
+          {prs.length === 0 ? <p className="text-sm text-muted-foreground">No pull requests yet. Open a story and start coding in a worktree.</p> : null}
         </CardContent>
       </Card>
 
