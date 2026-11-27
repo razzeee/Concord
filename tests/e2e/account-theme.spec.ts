@@ -118,7 +118,7 @@ test("a refreshed session applies an account preference changed in another sessi
     expect((await refreshed).ok()).toBe(true);
     await expect(page.getByRole("button", { name: "Use dark theme" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("html")).toHaveClass(/dark/);
-    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(16, 24, 30)");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(20, 20, 21)");
   } finally {
     await other.dispose();
   }

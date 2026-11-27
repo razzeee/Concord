@@ -21,7 +21,7 @@ export function createThemeController(root: ThemeRoot, matchMedia: (query: strin
     root.classList.toggle("dark", dark);
     root.dataset.themePreference = preference;
     root.style.colorScheme = dark ? "dark" : "light";
-    if (themeColor) themeColor.content = dark ? "#10181e" : "#edf0f2";
+    if (themeColor) themeColor.content = dark ? "#141415" : "#f7f7f6";
   };
   const handleSystemChange = () => { if (preference === "system") render(); };
   darkScheme.addEventListener("change", handleSystemChange);

@@ -45,7 +45,7 @@ describe("account theme controller", () => {
     harness.changeSystem(false);
     expect(harness.isDark()).toBe(true);
     expect(harness.root.style.colorScheme).toBe("dark");
-    expect(harness.themeColor.content).toBe("#10181e");
+    expect(harness.themeColor.content).toBe("#141415");
   });
 
   test("applies the operating-system theme immediately", () => {

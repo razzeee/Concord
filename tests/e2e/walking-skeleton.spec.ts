@@ -17,7 +17,7 @@ test("account theme persists, follows the system, and resets on sign-out", async
 
   await page.goto("/login");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(237, 240, 242)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 247, 246)");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -26,8 +26,8 @@ test("account theme persists, follows the system, and resets on sign-out", async
   await dark.click();
   await expect(dark).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveClass(/dark/);
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(16, 24, 30)");
-  await expect(page.locator("#theme-color")).toHaveAttribute("content", "#10181e");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(20, 20, 21)");
+  await expect(page.locator("#theme-color")).toHaveAttribute("content", "#141415");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme-at-bootstrap", "dark");
   await expect(page.locator("html")).toHaveAttribute("data-theme-at-content", "dark");
@@ -49,7 +49,7 @@ test("account theme persists, follows the system, and resets on sign-out", async
   await light.click();
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).not.toHaveClass(/dark/);
-  await expect(page.locator("#theme-color")).toHaveAttribute("content", "#edf0f2");
+  await expect(page.locator("#theme-color")).toHaveAttribute("content", "#f7f7f6");
 
   await dark.click();
   await page.emulateMedia({ colorScheme: "light" });
@@ -237,7 +237,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(incoming.getByText("implements", { exact: true })).toBeVisible();
   await expect(incoming.getByText("wikilink backlink", { exact: true })).toBeVisible();
   await expect(incoming.getByRole("link", { name: "the checkout requirement" })).toBeVisible();
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(16, 24, 30)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(20, 20, 21)");
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
   await page.getByRole("link", { name: "Members" }).click();

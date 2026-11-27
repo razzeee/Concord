@@ -26,7 +26,9 @@ import { Separator } from "./components/ui/separator.js";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
-const eyebrow = "font-mono text-[.7rem] tracking-[.12em] uppercase text-muted-foreground";
+const eyebrow = "text-sm font-medium text-muted-foreground";
+const pageTitle = "font-heading text-[clamp(2.25rem,3.6vw,3.25rem)] leading-[1.05] font-medium tracking-[-.02em]";
+const pagePad = "min-w-0 px-[clamp(1.25rem,5vw,4.5rem)] pt-[clamp(2rem,4vw,3.5rem)] pb-24";
 
 function severityVariant(severity: RevEngineFinding["severity"]) {
   if (severity === "critical" || severity === "high") return "destructive" as const;
@@ -140,11 +142,10 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
   const canReview = workspace?.actions.some((a) => a === "reviews.manage" || a === "engineering.use") ?? false;
 
   return (
-    <section className="min-w-0 px-[clamp(1rem,3vw,2.5rem)] py-8">
+    <section className={pagePad}>
       <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
         <div>
-          <p className={`${eyebrow} mb-2`}>Live execution &amp; RevEngine comments</p>
-          <h1 className="font-heading text-4xl font-medium tracking-tight">Agent workbench</h1>
+          <h1 className={pageTitle}>Agent workbench</h1>
         </div>
         <div className="flex flex-wrap gap-2">
           <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="inline-flex h-9 items-center rounded-sm border px-3 text-sm hover:bg-accent">
@@ -176,14 +177,14 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                 className={`w-full rounded-sm border p-3 text-left transition-colors ${activeSessionId === session.id ? "border-primary bg-card" : "border-border bg-transparent hover:bg-card"}`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <Badge variant={statusVariant(session.status)} className="rounded-sm font-mono text-[.62rem] uppercase">
+                  <Badge variant={statusVariant(session.status)} >
                     {session.status.replaceAll("_", " ")}
                   </Badge>
                   <span className="font-mono text-[.62rem] text-muted-foreground">{new Date(session.createdAt).toLocaleTimeString()}</span>
                 </div>
                 <p className="mt-2 line-clamp-2 text-sm font-medium">{session.instruction}</p>
                 <p className="mt-1 truncate font-mono text-[.65rem] text-muted-foreground">
-                  {session.executionProvenance.agent} · {session.executionProvenance.model}
+                  {session.executionProvenance.agent}, {session.executionProvenance.model}
                 </p>
               </button>
             ))}
@@ -196,12 +197,12 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
         {/* Center pane: live execution stream */}
         <div className="min-w-0 space-y-4">
           {selectedSession ? (
-            <Card className="rounded-sm border-0 border-t-4 border-t-primary">
+            <Card>
               <CardHeader className="border-b">
-                <p className={eyebrow}>Session {selectedSession.id.slice(0, 8)} · {selectedSession.executionProvenance.agent} / {selectedSession.executionProvenance.model}</p>
+                <p className={eyebrow}>{selectedSession.executionProvenance.agent}, {selectedSession.executionProvenance.model}</p>
                 <CardTitle className="font-heading text-2xl">{selectedSession.instruction}</CardTitle>
                 <CardAction className="flex items-center gap-2">
-                  <Badge variant={statusVariant(selectedSession.status)} className="rounded-sm font-mono text-[.65rem] uppercase">
+                  <Badge variant={statusVariant(selectedSession.status)} >
                     {selectedSession.status.replaceAll("_", " ")}
                   </Badge>
                   {["queued", "running", "waiting_for_approval"].includes(selectedSession.status) ? (
@@ -210,7 +211,7 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                     </Button>
                   ) : null}
                   <Link to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: selectedSession.id }} className="text-xs underline">
-                    Full detail →
+                    Open session
                   </Link>
                 </CardAction>
               </CardHeader>
@@ -219,7 +220,7 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                   <div className="mb-5 space-y-2">
                     <h2 className={eyebrow}>Waiting command approvals</h2>
                     {detailQuery.data.commands.filter((c) => c.status === "waiting_for_approval").map((cmd) => (
-                      <div key={cmd.id} className="rounded-sm border border-amber-500/60 bg-amber-500/10 p-3 text-xs">
+                      <div key={cmd.id} className="rounded-sm border border-warning/50 bg-warning/10 p-3 text-xs">
                         <p className="font-mono font-semibold">{cmd.request.command.executable} {cmd.request.command.arguments.join(" ")}</p>
                         <p className="mt-1 text-muted-foreground">Status: waiting for second-user review</p>
                         {workspace?.actions.includes("reviews.manage") ? (
@@ -240,8 +241,8 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                 <ol className="space-y-3">
                   {mergedEvents.map((event) => (
                     <li key={event.sequence} className="rounded-sm border bg-background p-3 text-sm">
-                      <div className="flex items-center justify-between gap-2 font-mono text-[.65rem] text-muted-foreground uppercase">
-                        <span>#{event.sequence} · {event.type}</span>
+                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                        <span>#{event.sequence} {event.type}</span>
                         <span>{new Date(event.createdAt).toLocaleTimeString()}</span>
                       </div>
                       <p className="mt-1.5 whitespace-pre-wrap text-sm">
@@ -268,10 +269,10 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
               </CardContent>
             </Card>
           ) : (
-            <Card className="rounded-sm">
+            <Card>
               <CardHeader>
                 <CardTitle className="font-heading text-2xl">Select or start a session</CardTitle>
-                <CardDescription>Watch Pi Durable agents stream turns, tool calls, approvals, and findings in real time.</CardDescription>
+                <CardDescription>Pick a session on the left to follow its steps, approvals and findings live.</CardDescription>
               </CardHeader>
             </Card>
           )}
@@ -280,7 +281,7 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
         {/* Right inspector: pinned sources & RevEngine inline comments */}
         <aside className="min-w-0 space-y-4" aria-label="RevEngine comments and pinned revisions">
           {selectedSession ? (
-            <Card className="rounded-sm">
+            <Card>
               <CardHeader className="pb-3">
                 <p className={eyebrow}>Pinned revisions</p>
                 <CardTitle className="font-heading text-xl">Immutable inputs</CardTitle>
@@ -298,18 +299,17 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
             </Card>
           ) : null}
 
-          <Card className="rounded-sm border-t-4 border-t-amber-500/70">
+          <Card>
             <CardHeader className="pb-3">
-              <p className={eyebrow}>RevEngine code review</p>
-              <CardTitle className="font-heading text-xl">Inline review comments</CardTitle>
-              <CardDescription>Read-only multi-pass findings anchored to changed files &amp; lines.</CardDescription>
+                            <CardTitle className="font-heading text-xl">Inline review comments</CardTitle>
+              <CardDescription>Findings from automated code review, attached to the changed lines.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
               {displayedReviews.map((review) => (
                 <div key={review.id} className="space-y-3 border-b pb-4 last:border-b-0">
                   <div className="rounded-sm bg-muted/60 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Badge variant="outline" className="rounded-sm font-mono text-[.6rem] uppercase">{review.mode} mode</Badge>
+                      <Badge variant="outline" >{review.mode} mode</Badge>
                       <code className="font-mono text-[.62rem] text-muted-foreground">{review.headRevision.slice(0, 8)}</code>
                     </div>
                     <p className="mt-2 text-xs font-semibold">{review.mergeAdvice}</p>
@@ -340,8 +340,8 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                   {review.findings.map((finding) => (
                     <div key={finding.id} className="rounded-sm border p-3 text-xs">
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <Badge variant={severityVariant(finding.severity)} className="rounded-sm font-mono text-[.6rem] uppercase">{finding.severity}</Badge>
-                        <Badge variant="outline" className="rounded-sm font-mono text-[.6rem] uppercase">{finding.decision}</Badge>
+                        <Badge variant={severityVariant(finding.severity)} >{finding.severity}</Badge>
+                        <Badge variant="outline" >{finding.decision}</Badge>
                       </div>
                       <p className="mt-1.5 font-mono text-[.68rem] text-primary">
                         {finding.filePath}:{finding.startLine}-{finding.endLine}
@@ -363,7 +363,7 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                 </div>
               ))}
               {displayedReviews.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No RevEngine reviews recorded yet for this workspace.</p>
+                <p className="text-xs text-muted-foreground">No reviews yet.</p>
               ) : null}
             </CardContent>
           </Card>
@@ -420,17 +420,16 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
   const mcpUrl = `${window.location.origin}/api/workspaces/${workspaceId}/mcp`;
 
   return (
-    <section className="min-w-0 px-[clamp(1.2rem,5vw,5rem)] py-[clamp(2rem,5vw,4rem)]">
-      <p className={`${eyebrow} mb-3`}>AI execution &amp; external tools</p>
-      <h1 className="pb-5 font-heading text-4xl font-medium tracking-tight sm:text-5xl">Agents &amp; MCP</h1>
+    <section className={pagePad}>
+      <h1 className={`${pageTitle} pb-6`}>Agents &amp; MCP</h1>
       <Separator />
 
       <div className="mt-8 grid grid-cols-1 gap-8 xl:grid-cols-2">
         {/* Add agent profile */}
-        <Card className="rounded-sm border-0 border-t-4 border-t-primary">
+        <Card>
           <CardHeader>
             <CardTitle className="font-heading text-2xl">Add AI agent profile</CardTitle>
-            <CardDescription>Configure a shared workspace bot (owners) or your own private personal agent. API keys are encrypted at rest and never displayed again.</CardDescription>
+            <CardDescription>Owners can add a shared workspace bot. Anyone can add a personal agent only they can use. Keys are encrypted and never shown again.</CardDescription>
           </CardHeader>
           <CardContent>
             <form
@@ -478,11 +477,11 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
                   </Field>
                 </div>
                 <Field>
-                  <FieldLabel htmlFor="agent-base-url">Custom Base URL (optional)</FieldLabel>
+                  <FieldLabel htmlFor="agent-base-url">Base URL, optional</FieldLabel>
                   <Input id="agent-base-url" name="baseUrl" type="url" placeholder="https://openrouter.ai/api/v1" />
                 </Field>
                 <Field>
-                  <FieldLabel htmlFor="agent-credential">API Key / Token (encrypted at rest)</FieldLabel>
+                  <FieldLabel htmlFor="agent-credential">API key</FieldLabel>
                   <Input id="agent-credential" name="credential" type="password" placeholder="sk-..." />
                 </Field>
                 {createAgent.isError ? (
@@ -497,15 +496,14 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
         </Card>
 
         {/* Concord MCP Server card */}
-        <Card className="rounded-sm">
+        <Card>
           <CardHeader>
-            <p className={eyebrow}>Model Context Protocol</p>
-            <CardTitle className="font-heading text-2xl">Workspace MCP server</CardTitle>
-            <CardDescription>Connect external coding agents to this workspace's pinned context, code index, sessions, and RevEngine reviews.</CardDescription>
+                        <CardTitle className="font-heading text-2xl">Workspace MCP server</CardTitle>
+            <CardDescription>Lets external coding agents read this workspace's documents, code, sessions and reviews.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="rounded-sm border bg-muted/40 p-3">
-              <p className="font-mono text-[.65rem] text-muted-foreground uppercase">Streamable HTTP Endpoint</p>
+              <p className="text-xs font-medium text-muted-foreground">Endpoint URL</p>
               <code className="mt-1 block break-all font-mono text-xs text-primary">{mcpUrl}</code>
             </div>
             <div>
@@ -530,10 +528,10 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
           <h2 className="border-b pb-2 font-heading text-2xl">Workspace bot agents ({bots.length})</h2>
           <div className="mt-4 space-y-3">
             {bots.map((agent) => (
-              <Card key={agent.id} className="rounded-sm">
+              <Card key={agent.id} >
                 <CardHeader className="pb-2">
                   <CardTitle className="text-base">{agent.name}</CardTitle>
-                  <CardDescription className="font-mono text-xs">{agent.provider} · {agent.model}</CardDescription>
+                  <CardDescription className="font-mono text-xs">{agent.provider}, {agent.model}</CardDescription>
                   <CardAction className="flex items-center gap-2">
                     <Badge variant={agent.enabled ? "default" : "outline"}>{agent.enabled ? "Enabled" : "Disabled"}</Badge>
                     {agent.hasCredential ? <Badge variant="outline">Key set</Badge> : null}
@@ -557,10 +555,10 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
           <h2 className="border-b pb-2 font-heading text-2xl">My personal agents ({personal.length})</h2>
           <div className="mt-4 space-y-3">
             {personal.map((agent) => (
-              <Card key={agent.id} className="rounded-sm">
+              <Card key={agent.id} >
                 <CardHeader className="pb-2">
                   <CardTitle className="text-base">{agent.name}</CardTitle>
-                  <CardDescription className="font-mono text-xs">{agent.provider} · {agent.model}</CardDescription>
+                  <CardDescription className="font-mono text-xs">{agent.provider}, {agent.model}</CardDescription>
                   <CardAction className="flex items-center gap-2">
                     <Badge variant={agent.enabled ? "default" : "outline"}>{agent.enabled ? "Enabled" : "Disabled"}</Badge>
                     {agent.hasCredential ? <Badge variant="outline">Key set</Badge> : null}
@@ -604,14 +602,13 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
   const data = analyticsQuery.data;
 
   return (
-    <section className="min-w-0 px-[clamp(1.2rem,5vw,5rem)] py-[clamp(2rem,5vw,4rem)]">
+    <section className={pagePad}>
       <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
         <div>
-          <p className={`${eyebrow} mb-2`}>Session intelligence &amp; behavior improvement</p>
-          <h1 className="font-heading text-4xl font-medium tracking-tight sm:text-5xl">AgentsView</h1>
+          <h1 className={pageTitle}>AgentsView</h1>
         </div>
         <Button variant="outline" onClick={() => void downloadExport()}>
-          Export sanitized JSON archive
+          Export as JSON
         </Button>
       </div>
       <Separator />
@@ -625,9 +622,9 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
               ["Commands approved / denied", `${data.totals.commandsApproved} / ${data.totals.commandsDenied}`],
               ["RevEngine open / fixed", `${data.totals.revEngineOpenFindings} / ${data.totals.revEngineFixedFindings}`],
             ].map(([label, value]) => (
-              <Card key={String(label)} className="rounded-sm">
+              <Card key={String(label)} >
                 <CardHeader className="pb-2">
-                  <CardDescription className="font-mono text-[.68rem] uppercase">{label}</CardDescription>
+                  <CardDescription >{label}</CardDescription>
                   <CardTitle className="font-heading text-3xl">{value}</CardTitle>
                 </CardHeader>
               </Card>
@@ -635,7 +632,7 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card className="rounded-sm">
+            <Card>
               <CardHeader>
                 <CardTitle className="font-heading text-2xl">Outcomes by agent &amp; model</CardTitle>
               </CardHeader>
@@ -646,22 +643,22 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
                       <div key={`${row.agent}:${row.provider}:${row.model}`} className="flex items-center justify-between border-b pb-2 last:border-b-0">
                         <div>
                           <p className="font-medium">{row.agent}</p>
-                          <p className="font-mono text-xs text-muted-foreground">{row.provider} · {row.model}</p>
+                          <p className="font-mono text-xs text-muted-foreground">{row.provider}, {row.model}</p>
                         </div>
                         <span className="font-mono text-xs">{row.completed}/{row.sessions} ok ({row.failed} failed)</span>
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">Run analysis sessions to populate model effectiveness metrics.</p>
+                  <p className="text-sm text-muted-foreground">Results by agent and model appear after the first analysis session.</p>
                 )}
               </CardContent>
             </Card>
 
-            <Card className="rounded-sm">
+            <Card>
               <CardHeader>
                 <CardTitle className="font-heading text-2xl">Behavior hotspots</CardTitle>
-                <CardDescription>Repeated failures, denied commands, and unresolved high-severity RevEngine findings.</CardDescription>
+                <CardDescription>Repeated failures, denied commands and open high-severity review findings.</CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
                 {data.hotspots.map((hotspot) => (

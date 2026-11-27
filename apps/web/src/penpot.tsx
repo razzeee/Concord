@@ -19,8 +19,8 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
   const connection = useQuery({ queryKey: [base], queryFn: () => request<{ connection: PenpotConnection | null }>(base), refetchInterval: 10_000 });
   const sources = useQuery({ queryKey: [base, "sources"], queryFn: () => request<{ sources: PenpotSource[] }>(`${base}/sources`), refetchInterval: 10_000 });
   return <div className="mt-8 flex min-w-0 flex-col gap-8 wrap-anywhere">
-    <Card className="min-w-0 rounded-sm border-0 border-t-4 border-t-primary bg-card">
-      <CardHeader><CardTitle><h2 className="font-heading text-3xl">Penpot connection</h2></CardTitle><CardDescription>Imported design evidence. Product context remains in your context repository.</CardDescription></CardHeader>
+    <Card className="min-w-0 bg-card">
+      <CardHeader><CardTitle><h2 className="font-heading text-3xl">Penpot connection</h2></CardTitle><CardDescription>Designs imported from Penpot.</CardDescription></CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-5">
         {connection.isPending ? <p role="status">Loading Penpot connection...</p> : null}
         {connection.isError ? <Failure title="Could not load Penpot connection" retry={() => void connection.refetch()} /> : null}
@@ -32,7 +32,7 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
     </Card>
     <section aria-labelledby="penpot-sources-heading" className="flex min-w-0 flex-col gap-5">
       <h2 id="penpot-sources-heading" className="font-heading text-2xl">Design sources</h2>
-      <p className="text-sm text-muted-foreground">Synchronization retains prior snapshots for evidence. Stale sources may have newer changes; unavailable or failed sources still retain earlier imports.</p>
+      <p className="text-sm text-muted-foreground">Earlier imports are kept when a sync fails or a file changes.</p>
       {sources.isPending ? <p role="status">Loading design sources...</p> : null}
       {sources.isError ? <Failure title="Could not load design sources" retry={() => void sources.refetch()} /> : null}
       {sources.data?.sources.length === 0 ? <Empty><EmptyHeader><EmptyTitle>No design sources</EmptyTitle><EmptyDescription>An owner can add a Penpot file UUID after connecting an instance.</EmptyDescription></EmptyHeader></Empty> : null}
@@ -58,7 +58,7 @@ function ConnectionControls({ base, connection, request }: { base: string; conne
     if (busy) return;
     setMessage(""); setError("");
     const credentials = savePenpotConnectionSchema.safeParse({ baseUrl, token });
-    if ((action === "test" || action === "save") && !credentials.success) { setError("Enter an HTTP(S) instance URL without credentials, query or fragment, and an access token."); return; }
+    if ((action === "test" || action === "save") && !credentials.success) { setError("Enter an http(s) URL without credentials or query, and an access token."); return; }
     if (action === "add" && !addPenpotSourceSchema.safeParse({ fileId }).success) { setError("Enter a valid Penpot file UUID."); return; }
     setBusy(action);
     if (action === "save" || action === "webhook") setCallback("");
@@ -88,7 +88,7 @@ function ConnectionControls({ base, connection, request }: { base: string; conne
       <FieldGroup>
         <Field><FieldLabel htmlFor="penpot-url">Instance URL</FieldLabel><Input id="penpot-url" type="url" required maxLength={2048} value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); setMessage(""); }} disabled={Boolean(busy)} placeholder="https://design.example" /></Field>
         <Field><FieldLabel htmlFor="penpot-token">Access token</FieldLabel><Input id="penpot-token" type="password" autoComplete="off" required maxLength={4096} value={token} onChange={(event) => { setToken(event.target.value); setMessage(""); }} disabled={Boolean(busy)} /></Field>
-        <p className="text-sm text-muted-foreground">Tokens are stored encrypted on the server and never shown again. Enter a token to test or replace the connection.</p>
+        <p className="text-sm text-muted-foreground">Tokens are encrypted and never shown again. Enter one to test or replace the connection.</p>
         <div className="flex flex-wrap gap-3"><Button type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void act("test")}>{busy === "test" ? "Testing..." : "Test connection"}</Button><Button type="submit" disabled={Boolean(busy)}>{busy === "save" ? "Saving..." : "Save connection"}</Button></div>
       </FieldGroup>
     </form>
@@ -130,7 +130,7 @@ function Source({ base, source, owner, request }: { base: string; source: Penpot
       {snapshots.isPending ? <p role="status">Loading snapshots...</p> : null}
       {snapshots.isError ? <Failure title="Could not load snapshots" retry={() => void snapshots.refetch()} /> : null}
       {snapshots.data?.snapshots.length === 0 ? <p className="text-sm text-muted-foreground">No snapshots imported yet.</p> : null}
-      {snapshots.data?.snapshots.map((snapshot) => <details key={snapshot.id} className="min-w-0 border-t pt-4"><summary className="cursor-pointer text-sm">{revisionLabel(snapshot.sourceRevision)}{snapshot.id === source.currentSnapshotId ? " / Current snapshot" : " / Prior snapshot"} / {new Date(snapshot.createdAt).toLocaleString()}</summary><dl className="my-4 grid min-w-0 gap-3 text-xs">{[["Snapshot ID", snapshot.id], ["External snapshot ID", snapshot.externalSnapshotId ?? "Live file import"], ["Checksum", snapshot.checksum]].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-mono">{value}</dd></div>)}</dl><SourceLink url={snapshot.sourceUrl}>Open snapshot source in Penpot</SourceLink><ul className="mt-4 flex min-w-0 flex-col gap-4">{snapshot.objects.map((object, index) => <li key={`${object.kind}-${object.id}-${index}`} className="border-l-2 border-primary pl-3"><Badge variant="outline">{object.kind}</Badge><p className="mt-2"><SourceLink url={object.sourceUrl}>{object.name}</SourceLink></p><p className="font-mono text-xs">ID: {object.id}</p>{object.pageId ? <p className="font-mono text-xs">Page: {object.pageId}</p> : null}</li>)}</ul>{snapshot.objects.length === 0 ? <p>No supported objects in this snapshot.</p> : null}</details>)}
+      {snapshots.data?.snapshots.map((snapshot) => <details key={snapshot.id} className="min-w-0 border-t pt-4"><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline text-sm">{revisionLabel(snapshot.sourceRevision)}{snapshot.id === source.currentSnapshotId ? " / Current snapshot" : " / Prior snapshot"} / {new Date(snapshot.createdAt).toLocaleString()}</summary><dl className="my-4 grid min-w-0 gap-3 text-xs">{[["Snapshot ID", snapshot.id], ["External snapshot ID", snapshot.externalSnapshotId ?? "Live file import"], ["Checksum", snapshot.checksum]].map(([label, value]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-mono">{value}</dd></div>)}</dl><SourceLink url={snapshot.sourceUrl}>Open snapshot source in Penpot</SourceLink><ul className="mt-4 flex min-w-0 flex-col gap-4">{snapshot.objects.map((object, index) => <li key={`${object.kind}-${object.id}-${index}`} className="border-l-2 border-primary pl-3"><Badge variant="outline">{object.kind}</Badge><p className="mt-2"><SourceLink url={object.sourceUrl}>{object.name}</SourceLink></p><p className="font-mono text-xs">ID: {object.id}</p>{object.pageId ? <p className="font-mono text-xs">Page: {object.pageId}</p> : null}</li>)}</ul>{snapshot.objects.length === 0 ? <p>No supported objects in this snapshot.</p> : null}</details>)}
     </CardContent>
   </Card>;
 }
