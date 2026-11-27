@@ -190,6 +190,13 @@
       "when": 1795791032982,
       "tag": "0026_striped_millenium_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1795799645794,
+      "tag": "0027_aberrant_silver_centurion",
+      "breakpoints": true
     }
   ]
 }

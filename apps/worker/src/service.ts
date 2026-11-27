@@ -206,7 +206,9 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
       return null;
     }
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = data.action === "engineering.use" ? decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], "engineering.use") : { outcome: "deny", reason: "role_forbidden" } as const;
+    const decision = (data.action === "engineering.use" || data.action === "product.use")
+      ? decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action)
+      : { outcome: "deny", reason: "role_forbidden" } as const;
     if (decision.outcome !== "allow") {
       const failure = { code: "analysis_access_denied", message: "Analysis access denied", retryable: false };
       await tx.update(analysisSessionAttempts).set({ status: "failed", jobId, errorCode: failure.code, errorMessage: failure.message, errorRetryable: failure.retryable, completedAt: now, updatedAt: now }).where(eq(analysisSessionAttempts.id, attempt.id));

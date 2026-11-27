@@ -236,5 +236,58 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     });
     expect(mcpRecord.statusCode).toBe(200);
     expect(JSON.parse(mcpRecord.json().result.content[0].text).findingsCount).toBe(1);
+
+    // AgentsView transcript search finds the MCP-started session
+    const searchRes = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/agentsview/search?q=Review+via+MCP`,
+      headers: { cookie: engineerCookie },
+    });
+    expect(searchRes.statusCode).toBe(200);
+    expect(searchRes.json().length).toBeGreaterThanOrEqual(1);
+    expect(searchRes.json()[0].sessionId).toBe(started.sessionId);
+
+    // MCP personal Bearer token: create, authenticate without cookie, block cross-workspace, revoke
+    const createTok = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/mcp/tokens`,
+      headers: { cookie: engineerCookie },
+      payload: { name: "CLI token" },
+    });
+    expect(createTok.statusCode).toBe(201);
+    const { token: tokMeta, secret: tokSecret } = createTok.json();
+    expect(tokSecret.startsWith("concord_mcp_")).toBe(true);
+
+    const mcpBearer = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/mcp`,
+      headers: { authorization: `Bearer ${tokSecret}` },
+      payload: { jsonrpc: "2.0", id: 7, method: "tools/list", params: {} },
+    });
+    expect(mcpBearer.statusCode).toBe(200);
+    expect(mcpBearer.json().result.tools.length).toBe(9);
+
+    const mcpBearerOtherWs = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${otherWorkspaceId}/mcp`,
+      headers: { authorization: `Bearer ${tokSecret}` },
+      payload: { jsonrpc: "2.0", id: 8, method: "tools/list", params: {} },
+    });
+    expect(mcpBearerOtherWs.statusCode).toBe(401);
+
+    const revokeTok = await app.inject({
+      method: "DELETE",
+      url: `/api/workspaces/${workspaceId}/mcp/tokens/${tokMeta.id}`,
+      headers: { cookie: engineerCookie },
+    });
+    expect(revokeTok.statusCode).toBe(204);
+
+    const mcpBearerAfterRevoke = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/mcp`,
+      headers: { authorization: `Bearer ${tokSecret}` },
+      payload: { jsonrpc: "2.0", id: 9, method: "tools/list", params: {} },
+    });
+    expect(mcpBearerAfterRevoke.statusCode).toBe(401);
   });
 });

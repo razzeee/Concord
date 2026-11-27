@@ -1,14 +1,19 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { and, asc, desc, eq, ilike, or } from "drizzle-orm";
+import { createHash, randomBytes } from "node:crypto";
+import { and, asc, desc, eq, ilike, isNull, or } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import {
   agentProfileSchema,
   agentsViewAnalyticsSchema,
+  agentsViewSearchHitSchema,
   createAgentProfileSchema,
+  createdMcpTokenSchema,
+  createMcpTokenSchema,
   createRevEngineReviewSchema,
   decideRevEngineFindingSchema,
   idSchema,
+  mcpTokenSchema,
   revEngineFindingSchema,
   revEngineReviewSchema,
   updateAgentProfileSchema,
@@ -29,14 +34,17 @@ import {
   indexedContextArtifacts,
   indexedContextRelationships,
   jobOutbox,
+  mcpTokens,
   penpotConnections,
   penpotSources,
   repositoryConnections,
   revEngineFindings,
   revEngineReviews,
+  users,
   workspaceAgentProfiles,
 } from "@concord/database";
-import { encryptRepositoryCredential } from "@concord/git";
+import { createConfiguredModels, createPiDurableDriver, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
+import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -88,14 +96,44 @@ function publicRevEngineFinding(row: typeof revEngineFindings.$inferSelect) {
   });
 }
 
+function publicMcpToken(row: typeof mcpTokens.$inferSelect) {
+  return mcpTokenSchema.parse({
+    id: row.id,
+    workspaceId: row.workspaceId,
+    userId: row.userId,
+    name: row.name,
+    tokenPrefix: row.tokenPrefix,
+    lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
+    revokedAt: row.revokedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+  });
+}
+
 export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Database, options: PlatformExtensionOptions) {
-  async function requireWorkspaceMember(request: FastifyRequest, reply: FastifyReply) {
-    const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+  async function requireWorkspaceMember(request: FastifyRequest, reply: FastifyReply, allowBearerMcp = false) {
+    const workspaceId = idSchema.parse((request.params as { workspaceId: string }).workspaceId);
+    let user = await getSessionUser(db, request.cookies[sessionCookieName]);
+    if (!user && allowBearerMcp) {
+      const authHeader = request.headers.authorization;
+      if (typeof authHeader === "string" && authHeader.startsWith("Bearer concord_mcp_")) {
+        const raw = authHeader.slice("Bearer ".length).trim();
+        const tokenHash = createHash("sha256").update(raw).digest("hex");
+        const [tokenRow] = await db.select().from(mcpTokens)
+          .where(and(eq(mcpTokens.tokenHash, tokenHash), eq(mcpTokens.workspaceId, workspaceId), isNull(mcpTokens.revokedAt)))
+          .limit(1);
+        if (tokenRow) {
+          const [foundUser] = await db.select().from(users).where(eq(users.id, tokenRow.userId)).limit(1);
+          if (foundUser) {
+            await db.update(mcpTokens).set({ lastUsedAt: new Date() }).where(eq(mcpTokens.id, tokenRow.id));
+            user = foundUser;
+          }
+        }
+      }
+    }
     if (!user) {
       await reply.code(401).send({ error: { code: "unauthorized", message: "Sign in to continue", requestId: request.id } });
       return null;
     }
-    const workspaceId = idSchema.parse((request.params as { workspaceId: string }).workspaceId);
     const access = await loadWorkspaceAccess(db, user.id, workspaceId);
     if (!access) throw new ExtensionHttpError(404, "not_found", "Workspace was not found");
     return { user, workspaceId, access };
@@ -395,6 +433,182 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return publicRevEngineFinding(updated);
   });
 
+  app.post("/api/workspaces/:workspaceId/rev-engine/run", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canRun = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow";
+    if (!canRun) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot run RevEngine reviews");
+
+    const body = (request.body ?? {}) as { analysisSessionId?: string; mode?: "human" | "agent"; agentProfileId?: string; pullRequestNumber?: number };
+    const mode = body.mode === "agent" ? "agent" : "human";
+    const sessionId = body.analysisSessionId ? idSchema.parse(body.analysisSessionId) : null;
+    const requestedProfileId = body.agentProfileId ? idSchema.parse(body.agentProfileId) : null;
+
+    // Resolve an enabled workspace bot or personal agent profile
+    const profiles = await db.select().from(workspaceAgentProfiles)
+      .where(and(
+        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+        eq(workspaceAgentProfiles.enabled, true),
+        or(
+          eq(workspaceAgentProfiles.scope, "workspace_bot"),
+          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
+        ),
+      ));
+    const profile = requestedProfileId ? profiles.find(p => p.id === requestedProfileId) : profiles[0];
+    if (!profile) {
+      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP before running RevEngine.");
+    }
+
+    const [appRun, ctxRun, priorFindings] = await Promise.all([
+      latestApplicationRun(ctx.workspaceId),
+      latestContextRun(ctx.workspaceId),
+      db.select().from(revEngineFindings).where(eq(revEngineFindings.workspaceId, ctx.workspaceId)).limit(50),
+    ]);
+    const codeFiles = appRun
+      ? await db.select({ path: indexedApplicationFiles.path, content: indexedApplicationFiles.content })
+        .from(indexedApplicationFiles)
+        .where(eq(indexedApplicationFiles.runId, appRun.id))
+        .limit(12)
+      : [];
+    const contextArtifacts = ctxRun
+      ? await db.select({ path: indexedContextArtifacts.path, title: indexedContextArtifacts.title, type: indexedContextArtifacts.type })
+        .from(indexedContextArtifacts)
+        .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true)))
+        .limit(20)
+      : [];
+
+    const headRevision = appRun?.revision ?? "0".repeat(40);
+    const baseRevision = ctxRun?.revision ?? headRevision;
+    const decidedList = priorFindings.filter(f => f.decision !== "open").map(f => ({
+      filePath: f.filePath,
+      startLine: f.startLine,
+      title: f.title,
+      decision: f.decision,
+      note: f.decisionNote,
+    }));
+
+    const apiKey = profile.encryptedCredential
+      ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
+      : null;
+    const models = await createConfiguredModels({
+      provider: profile.provider,
+      model: profile.model,
+      baseUrl: profile.baseUrl,
+      apiKey,
+    });
+
+    let storedTurn: PiDurableTurn | undefined;
+    const memoryJournal: PiDurableJournal = {
+      async read() { return storedTurn ? structuredClone(storedTurn) : undefined; },
+      async initialize(v) { if (!storedTurn) storedTurn = structuredClone(v); return structuredClone(storedTurn); },
+      async replace(expected, v) { if (!storedTurn || storedTurn.version !== expected) return false; storedTurn = structuredClone(v); return true; },
+    };
+
+    const driver = createPiDurableDriver({ models, journal: memoryJournal });
+    const promptPayload = JSON.stringify({
+      mode,
+      contextArtifacts,
+      priorDecisionsDoNotRepeat: decidedList,
+      codeFiles: codeFiles.map(f => ({ path: f.path, content: f.content.slice(0, 4000) })),
+    });
+    const instruction = [
+      `You are RevEngine running in ${mode} mode (read-only multi-pass code review).`,
+      "Step 1: Review the supplied code against the canonical product context and engineering correctness.",
+      "Step 2: Verify each finding against the actual code and drop any unsupported or previously decided finding.",
+      "Step 3: Rank remaining findings by severity and emit merge advice.",
+      'Return ONLY valid JSON: {"mergeAdvice":"...","summary":"...","findings":[{"filePath":"...","startLine":1,"endLine":1,"severity":"low|medium|high|critical","verifiersConfirmed":2,"title":"...","body":"..."}]}.',
+      promptPayload,
+    ].join("\n\n");
+
+    await driver.prepare({
+      workspaceId: ctx.workspaceId,
+      sessionId: sessionId ?? crypto.randomUUID(),
+      operationId: crypto.randomUUID(),
+      runtimeId: crypto.randomUUID(),
+      directory: "/workspace",
+      providerID: profile.provider,
+      modelID: profile.model,
+      agent: "rev-engine",
+      instruction,
+      inputHash: createHash("sha256").update(promptPayload).digest("hex"),
+      permissions: [{ permission: "*", pattern: "*", action: "deny" }],
+    });
+    const result = await driver.advance();
+    if (result.phase !== "completed" || !result.output?.text) {
+      throw new ExtensionHttpError(502, "rev_engine_failed", `RevEngine could not complete (${result.errorCode ?? result.phase})`);
+    }
+    const rawJson = result.output.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    const parsedOut = createRevEngineReviewSchema.parse({
+      ...(JSON.parse(rawJson) as Record<string, unknown>),
+      analysisSessionId: sessionId,
+      mode,
+      baseRevision,
+      headRevision,
+      pullRequestNumber: body.pullRequestNumber ?? null,
+      model: `${profile.provider}/${profile.model}`,
+      verifierModel: `${profile.provider}/${profile.model}`,
+    });
+
+    const created = await db.transaction(async (tx) => {
+      const [review] = await tx.insert(revEngineReviews).values({
+        workspaceId: ctx.workspaceId,
+        analysisSessionId: parsedOut.analysisSessionId ?? null,
+        mode: parsedOut.mode,
+        baseRevision: parsedOut.baseRevision,
+        headRevision: parsedOut.headRevision,
+        pullRequestNumber: parsedOut.pullRequestNumber ?? null,
+        mergeAdvice: parsedOut.mergeAdvice,
+        summary: parsedOut.summary,
+        model: parsedOut.model,
+        verifierModel: parsedOut.verifierModel ?? null,
+        status: "completed",
+        createdByUserId: ctx.user.id,
+      }).returning();
+      const insertedFindings = parsedOut.findings.length
+        ? await tx.insert(revEngineFindings).values(parsedOut.findings.map(item => ({
+          workspaceId: ctx.workspaceId,
+          reviewId: review!.id,
+          filePath: item.filePath,
+          startLine: item.startLine,
+          endLine: Math.max(item.endLine, item.startLine),
+          severity: item.severity,
+          verifiersConfirmed: item.verifiersConfirmed,
+          title: item.title,
+          body: item.body,
+        }))).returning()
+        : [];
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "rev_engine.review_executed",
+        targetType: "rev_engine_review",
+        targetId: review!.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { mode, profileId: profile.id, findingsCount: insertedFindings.length },
+      });
+      return { review: review!, findings: insertedFindings };
+    });
+
+    return reply.code(201).send(revEngineReviewSchema.parse({
+      id: created.review.id,
+      workspaceId: created.review.workspaceId,
+      analysisSessionId: created.review.analysisSessionId,
+      mode: created.review.mode,
+      baseRevision: created.review.baseRevision,
+      headRevision: created.review.headRevision,
+      pullRequestNumber: created.review.pullRequestNumber,
+      mergeAdvice: created.review.mergeAdvice,
+      summary: created.review.summary,
+      model: created.review.model,
+      verifierModel: created.review.verifierModel,
+      status: created.review.status,
+      findings: created.findings.map(publicRevEngineFinding),
+      createdAt: created.review.createdAt.toISOString(),
+    }));
+  });
+
   // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
 
   app.get("/api/workspaces/:workspaceId/agentsview/analytics", async (request, reply) => {
@@ -515,7 +729,132 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     };
   });
 
-  // ==================== 4. CONCORD MCP SERVER (ISSUE 26) ====================
+  app.get("/api/workspaces/:workspaceId/agentsview/search", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const rawQ = String((request.query as { q?: string }).q ?? "").trim().toLowerCase();
+    if (!rawQ) return [];
+    const [sessions, events, findings] = await Promise.all([
+      db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, ctx.workspaceId)).orderBy(desc(analysisSessions.createdAt)).limit(100),
+      db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.workspaceId, ctx.workspaceId)).orderBy(desc(analysisSessionEvents.createdAt)).limit(500),
+      db.select().from(analysisSessionFindings).where(eq(analysisSessionFindings.workspaceId, ctx.workspaceId)).orderBy(desc(analysisSessionFindings.createdAt)).limit(200),
+    ]);
+    const sessionById = new Map(sessions.map(s => [s.id, s]));
+    const hits: Array<ReturnType<typeof agentsViewSearchHitSchema.parse>> = [];
+
+    for (const s of sessions) {
+      if (s.instruction.toLowerCase().includes(rawQ)) {
+        hits.push(agentsViewSearchHitSchema.parse({
+          sessionId: s.id,
+          status: s.status,
+          source: "instruction",
+          sequence: null,
+          snippet: s.instruction.slice(0, 240),
+          agent: s.executionProvenance.agent,
+          model: s.executionProvenance.model,
+          createdAt: s.createdAt.toISOString(),
+        }));
+      }
+    }
+    for (const f of findings) {
+      const text = `${f.title}: ${f.summary}`;
+      const s = sessionById.get(f.analysisSessionId);
+      if (s && text.toLowerCase().includes(rawQ)) {
+        hits.push(agentsViewSearchHitSchema.parse({
+          sessionId: s.id,
+          status: s.status,
+          source: "finding",
+          sequence: null,
+          snippet: text.slice(0, 240),
+          agent: s.executionProvenance.agent,
+          model: s.executionProvenance.model,
+          createdAt: f.createdAt.toISOString(),
+        }));
+      }
+    }
+    for (const e of events) {
+      const s = sessionById.get(e.analysisSessionId);
+      const serialized = JSON.stringify(e.payload);
+      if (s && serialized.toLowerCase().includes(rawQ)) {
+        const msg = "message" in e.payload && typeof e.payload.message === "string" ? e.payload.message : serialized;
+        hits.push(agentsViewSearchHitSchema.parse({
+          sessionId: s.id,
+          status: s.status,
+          source: "event",
+          sequence: e.sequence,
+          snippet: msg.slice(0, 240),
+          agent: s.executionProvenance.agent,
+          model: s.executionProvenance.model,
+          createdAt: e.createdAt.toISOString(),
+        }));
+      }
+    }
+    return hits.slice(0, 50);
+  });
+
+  // ==================== 4. WORKSPACE MCP TOKENS & MCP SERVER (ISSUE 26) ====================
+
+  app.get("/api/workspaces/:workspaceId/mcp/tokens", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const rows = await db.select().from(mcpTokens)
+      .where(and(eq(mcpTokens.workspaceId, ctx.workspaceId), eq(mcpTokens.userId, ctx.user.id)))
+      .orderBy(desc(mcpTokens.createdAt));
+    return rows.map(publicMcpToken);
+  });
+
+  app.post("/api/workspaces/:workspaceId/mcp/tokens", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const input = createMcpTokenSchema.parse(request.body);
+    const secret = `concord_mcp_${randomBytes(24).toString("hex")}`;
+    const tokenPrefix = secret.slice(0, 18);
+    const tokenHash = createHash("sha256").update(secret).digest("hex");
+    const created = await db.transaction(async (tx) => {
+      const [row] = await tx.insert(mcpTokens).values({
+        workspaceId: ctx.workspaceId,
+        userId: ctx.user.id,
+        name: input.name,
+        tokenPrefix,
+        tokenHash,
+      }).returning();
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "mcp.token_created",
+        targetType: "mcp_token",
+        targetId: row!.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { name: row!.name, tokenPrefix },
+      });
+      return row!;
+    });
+    return reply.code(201).send(createdMcpTokenSchema.parse({ token: publicMcpToken(created), secret }));
+  });
+
+  app.delete("/api/workspaces/:workspaceId/mcp/tokens/:tokenId", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const tokenId = idSchema.parse((request.params as { tokenId: string }).tokenId);
+    const [existing] = await db.select().from(mcpTokens)
+      .where(and(eq(mcpTokens.id, tokenId), eq(mcpTokens.workspaceId, ctx.workspaceId), eq(mcpTokens.userId, ctx.user.id)))
+      .limit(1);
+    if (!existing) throw new ExtensionHttpError(404, "not_found", "MCP token was not found");
+    await db.transaction(async (tx) => {
+      await tx.update(mcpTokens).set({ revokedAt: new Date() }).where(eq(mcpTokens.id, existing.id));
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "mcp.token_revoked",
+        targetType: "mcp_token",
+        targetId: existing.id,
+        requestId: request.id,
+        outcome: "succeeded",
+      });
+    });
+    return reply.code(204).send();
+  });
 
   const mcpTools = [
     {
@@ -641,7 +980,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   }
 
   app.post("/api/workspaces/:workspaceId/mcp", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
+    const ctx = await requireWorkspaceMember(request, reply, true);
     if (!ctx) return;
     const rpc = request.body as { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
     if (!rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {

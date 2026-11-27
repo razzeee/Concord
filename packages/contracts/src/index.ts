@@ -1044,3 +1044,39 @@ export type RevEngineReview = z.infer<typeof revEngineReviewSchema>;
 export type CreateRevEngineReview = z.infer<typeof createRevEngineReviewSchema>;
 export type DecideRevEngineFinding = z.infer<typeof decideRevEngineFindingSchema>;
 export type AgentsViewAnalytics = z.infer<typeof agentsViewAnalyticsSchema>;
+
+// Workspace-scoped MCP Personal Access Tokens (Issue 26)
+export const mcpTokenSchema = z.object({
+  id: idSchema,
+  workspaceId: idSchema,
+  userId: idSchema,
+  name: z.string().trim().min(1).max(120),
+  tokenPrefix: z.string().min(8).max(24),
+  lastUsedAt: z.string().datetime().nullable(),
+  revokedAt: z.string().datetime().nullable(),
+  createdAt: z.string().datetime(),
+}).strict();
+export const createMcpTokenSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+}).strict();
+export const createdMcpTokenSchema = z.object({
+  token: mcpTokenSchema,
+  secret: z.string().min(20),
+}).strict();
+
+// AgentsView Transcript Search (Issue 30)
+export const agentsViewSearchHitSchema = z.object({
+  sessionId: idSchema,
+  status: analysisSessionLifecycleSchema,
+  source: z.enum(["instruction", "event", "finding"]),
+  sequence: z.number().int().positive().nullable(),
+  snippet: z.string(),
+  agent: z.string(),
+  model: z.string(),
+  createdAt: z.string().datetime(),
+}).strict();
+
+export type McpToken = z.infer<typeof mcpTokenSchema>;
+export type CreateMcpToken = z.infer<typeof createMcpTokenSchema>;
+export type CreatedMcpToken = z.infer<typeof createdMcpTokenSchema>;
+export type AgentsViewSearchHit = z.infer<typeof agentsViewSearchHitSchema>;

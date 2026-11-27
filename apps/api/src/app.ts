@@ -1723,7 +1723,18 @@ async function createOwnedApp(options: AppOptions) {
     const input = createAnalysisSessionRequestSchema.parse(request.body);
     const session = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:analysis-sessions`}))`);
-      const access = await authorizeWorkspace(tx, user.id, workspaceId, "engineering.use");
+      let authorizedAction: "engineering.use" | "product.use" = "engineering.use";
+      let access: Awaited<ReturnType<typeof authorizeWorkspace>>;
+      try {
+        access = await authorizeWorkspace(tx, user.id, workspaceId, "engineering.use");
+      } catch (err) {
+        if (input.origin.kind === "artifact" && err instanceof HttpError && err.errorCode === "role_forbidden") {
+          access = await authorizeWorkspace(tx, user.id, workspaceId, "product.use");
+          authorizedAction = "product.use";
+        } else {
+          throw err;
+        }
+      }
       if (input.capabilities.some((capability) => !(access.capabilities as Capability[]).includes(capability))) {
         throw new HttpError(400, "capability_disabled", "A requested analysis capability is disabled for this workspace");
       }
@@ -1763,7 +1774,7 @@ async function createOwnedApp(options: AppOptions) {
       if (!attempt) throw new Error("Analysis attempt was not created");
       await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: created.id, attemptId: attempt.id, sequence: 1, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis queued" } });
       await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.created", targetType: "analysis_session", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { capabilities: input.capabilities, origin: input.origin, ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}) } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId, analysisSessionId: created.id, attemptId: attempt.id, attemptNumber: 1, operationId, requestedByUserId: user.id, action: "engineering.use", ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}) } });
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId, analysisSessionId: created.id, attemptId: attempt.id, attemptNumber: 1, operationId, requestedByUserId: user.id, action: authorizedAction, ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}) } });
       return created;
     });
     return reply.code(202).send({ session: await publicAnalysisSession(session) });

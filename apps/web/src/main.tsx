@@ -847,7 +847,7 @@ function ArtifactPage() {
     {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
     {detail.isError && revision ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ ...navigation, path }}>Open current artifact</Link> : null}
     {detail.data && artifact ? <>
-      <div className="flex flex-wrap items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{artifact.type?.replaceAll("-", " ") ?? "Invalid artifact"}</p><h1 className={`${pageTitle} pb-8`}>{artifact.title ?? "Invalid artifact"}</h1></div>{(artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status)) && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? <StartDraftButton workspaceId={workspaceId} path={artifact.path} baseRevision={detail.data.indexedRevision} /> : null}</div><Separator />
+      <div className="flex flex-wrap items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{artifact.type?.replaceAll("-", " ") ?? "Invalid artifact"}</p><h1 className={`${pageTitle} pb-8`}>{artifact.title ?? "Invalid artifact"}</h1></div><div className="flex flex-wrap items-end gap-3">{artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.some((a) => a === "product.use" || a === "engineering.use") ? <ValidateArtifactButton workspaceId={workspaceId} artifactId={artifact.id} title={artifact.title ?? artifact.path} capabilities={workspace.capabilities} /> : null}{(artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status)) && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? <StartDraftButton workspaceId={workspaceId} path={artifact.path} baseRevision={detail.data.indexedRevision} /> : null}</div></div><Separator />
       <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} />
       {artifact.type === "story" ? <StoryFeatureLink artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} /> : null}
       {!artifact.authoritative ? <Alert variant="destructive" className="my-8 rounded-sm border-l-4"><AlertTitle className="font-heading text-2xl">Not authoritative</AlertTitle><AlertDescription><p>Fix these validation errors in the context repository before relying on this artifact.</p><ul className="mt-3 flex list-disc flex-col gap-2 pl-5">{artifact.errors.map((item, index) => <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : null}
@@ -896,6 +896,24 @@ function RelatedContext({ workspaceId, depth, onDepthChange, neighborhood, navig
 function StartDraftButton({ workspaceId, path, baseRevision }: { workspaceId: string; path: string; baseRevision?: string }) {
   const start = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({ path, baseRevision }) }), onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: productSearch(router.state.location.search) }) });
   return <div className="flex flex-col items-end gap-2"><Button disabled={start.isPending} onClick={() => start.mutate()}>{start.isPending ? "Starting..." : "Edit draft"}</Button>{start.isError ? <small className="text-destructive">{start.error.message}</small> : null}</div>;
+}
+
+function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities }: { workspaceId: string; artifactId: string; title: string; capabilities: Capability[] }) {
+  const agents = useQuery({ queryKey: ["workspaces", workspaceId, "agents"], queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`) });
+  const preferredAgent = (agents.data ?? []).find((a) => a.enabled);
+  const validate = useMutation({
+    mutationFn: () => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions`, {
+      method: "POST",
+      body: JSON.stringify({
+        origin: { kind: "artifact", artifactId },
+        instruction: `Validate "${title}" for feasibility, acceptance criteria gaps, affected code, and risks against pinned sources.`,
+        capabilities,
+        ...(preferredAgent ? { agentProfileId: preferredAgent.id } : {}),
+      }),
+    }),
+    onSuccess: ({ session }) => router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } }),
+  });
+  return <div className="flex flex-col items-end gap-2"><Button variant="outline" disabled={validate.isPending} onClick={() => validate.mutate()}>{validate.isPending ? "Validating..." : "Validate with AI"}</Button>{validate.isError ? <small className="text-destructive">{validate.error.message}</small> : null}</div>;
 }
 
 function artifactInput(data: FormData): DraftArtifactInput {

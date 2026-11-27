@@ -945,3 +945,18 @@ export const revEngineFindings = pgTable("rev_engine_findings", {
   check("rev_engine_finding_lines_valid", sql`${table.startLine} > 0 and ${table.endLine} >= ${table.startLine} and ${table.verifiersConfirmed} >= 0`),
   check("rev_engine_finding_severity_decision_valid", sql`${table.severity} in ('low', 'medium', 'high', 'critical') and ${table.decision} in ('open', 'fixed', 'dismissed')`),
 ]);
+
+export const mcpTokens = pgTable("mcp_tokens", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  tokenPrefix: text("token_prefix").notNull(),
+  tokenHash: text("token_hash").notNull().unique(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("mcp_token_workspace_user_idx").on(table.workspaceId, table.userId),
+  check("mcp_token_hash_valid", sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`),
+]);

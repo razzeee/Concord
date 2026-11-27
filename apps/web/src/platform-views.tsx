@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import type {
   AgentProfile,
   AgentsViewAnalytics,
+  AgentsViewSearchHit,
   AnalysisSession,
   AnalysisSessionEvent,
   AnalysisSessionFinding,
@@ -11,6 +12,8 @@ import type {
   CommandReceipt,
   CreateAgentProfile,
   CreateAnalysisSessionRequest,
+  CreatedMcpToken,
+  McpToken,
   RevEngineFinding,
   RevEngineReview,
   Workspace,
@@ -79,6 +82,29 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
   const allReviewsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", "all"],
     queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews`),
+  });
+
+  const agentsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "agents"],
+    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+
+  const [revMode, setRevMode] = useState<"human" | "agent">("human");
+  const runRevEngine = useMutation({
+    mutationFn: () => {
+      const enabledAgent = (agentsQuery.data ?? []).find((a) => a.enabled);
+      return api<RevEngineReview>(`/api/workspaces/${workspaceId}/rev-engine/run`, {
+        method: "POST",
+        body: JSON.stringify({
+          mode: revMode,
+          ...(activeSessionId ? { analysisSessionId: activeSessionId } : {}),
+          ...(enabledAgent ? { agentProfileId: enabledAgent.id } : {}),
+        }),
+      });
+    },
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+    },
   });
 
   useEffect(() => {
@@ -301,10 +327,22 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
 
           <Card>
             <CardHeader className="pb-3">
-                            <CardTitle className="font-heading text-xl">Inline review comments</CardTitle>
+              <CardTitle className="font-heading text-xl">Inline review comments</CardTitle>
               <CardDescription>Findings from automated code review, attached to the changed lines.</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
+              {canReview ? (
+                <div className="flex flex-wrap items-center gap-2 border-b pb-3">
+                  <NativeSelect value={revMode} onChange={(e) => setRevMode(e.target.value as "human" | "agent")} className="w-32">
+                    <NativeSelectOption value="human">Human mode</NativeSelectOption>
+                    <NativeSelectOption value="agent">Agent mode</NativeSelectOption>
+                  </NativeSelect>
+                  <Button size="sm" variant="outline" disabled={runRevEngine.isPending} onClick={() => runRevEngine.mutate()}>
+                    {runRevEngine.isPending ? "Running RevEngine..." : "Run RevEngine review"}
+                  </Button>
+                  {runRevEngine.isError ? <p className="w-full text-xs text-destructive">{runRevEngine.error.message}</p> : null}
+                </div>
+              ) : null}
               {displayedReviews.map((review) => (
                 <div key={review.id} className="space-y-3 border-b pb-4 last:border-b-0">
                   <div className="rounded-sm bg-muted/60 p-3">
@@ -379,10 +417,27 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
   const client = useQueryClient();
   const [scope, setScope] = useState<"workspace_bot" | "user_agent">("user_agent");
   const [mcpStatus, setMcpStatus] = useState<string | null>(null);
+  const [newTokenSecret, setNewTokenSecret] = useState<string | null>(null);
   const agentsKey = ["workspaces", workspaceId, "agents"] as const;
+  const mcpTokensKey = ["workspaces", workspaceId, "mcp", "tokens"] as const;
   const agentsQuery = useQuery({
     queryKey: agentsKey,
     queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+  const mcpTokensQuery = useQuery({
+    queryKey: mcpTokensKey,
+    queryFn: () => api<McpToken[]>(`/api/workspaces/${workspaceId}/mcp/tokens`),
+  });
+  const createMcpToken = useMutation({
+    mutationFn: (name: string) => api<CreatedMcpToken>(`/api/workspaces/${workspaceId}/mcp/tokens`, { method: "POST", body: JSON.stringify({ name }) }),
+    onSuccess: async (created) => {
+      setNewTokenSecret(created.secret);
+      await client.invalidateQueries({ queryKey: mcpTokensKey });
+    },
+  });
+  const revokeMcpToken = useMutation({
+    mutationFn: (tokenId: string) => api(`/api/workspaces/${workspaceId}/mcp/tokens/${tokenId}`, { method: "DELETE" }),
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: mcpTokensKey }); },
   });
 
   const createAgent = useMutation({
@@ -518,6 +573,48 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
               <Button variant="outline" size="sm" onClick={() => void testMcp()}>Test MCP handshake</Button>
               {mcpStatus ? <span className="font-mono text-xs text-muted-foreground">{mcpStatus}</span> : null}
             </div>
+            <Separator />
+            <div className="space-y-3">
+              <p className={eyebrow}>Personal MCP Bearer Tokens</p>
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget;
+                  const name = String(new FormData(form).get("tokenName") ?? "").trim();
+                  if (name) createMcpToken.mutate(name, { onSuccess: () => form.reset() });
+                }}
+              >
+                <Input name="tokenName" placeholder="Claude Code / Codex laptop" required />
+                <Button type="submit" size="sm" disabled={createMcpToken.isPending}>
+                  {createMcpToken.isPending ? "Creating..." : "Create token"}
+                </Button>
+              </form>
+              {newTokenSecret ? (
+                <Alert>
+                  <AlertTitle>Copy this MCP token now (shown once)</AlertTitle>
+                  <AlertDescription>
+                    <code className="mt-1 block break-all font-mono text-xs">{newTokenSecret}</code>
+                    <p className="mt-2 text-xs text-muted-foreground">Send as <code>Authorization: Bearer {newTokenSecret.slice(0, 18)}…</code> to the endpoint above.</p>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+              <div className="space-y-1.5">
+                {(mcpTokensQuery.data ?? []).map((tok) => (
+                  <div key={tok.id} className="flex items-center justify-between gap-2 rounded-sm border px-3 py-2 text-xs">
+                    <div>
+                      <span className="font-medium">{tok.name}</span>
+                      <span className="ml-2 font-mono text-muted-foreground">{tok.tokenPrefix}…</span>
+                    </div>
+                    {tok.revokedAt ? (
+                      <Badge variant="outline">Revoked</Badge>
+                    ) : (
+                      <Button size="sm" variant="ghost" onClick={() => revokeMcpToken.mutate(tok.id)}>Revoke</Button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
           </CardContent>
         </Card>
       </div>
@@ -583,9 +680,16 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
 // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
 
 export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
+  const [searchQuery, setSearchQuery] = useState("");
+  const [submittedQuery, setSubmittedQuery] = useState("");
   const analyticsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "agentsview", "analytics"],
     queryFn: () => api<AgentsViewAnalytics>(`/api/workspaces/${workspaceId}/agentsview/analytics`),
+  });
+  const searchResults = useQuery({
+    queryKey: ["workspaces", workspaceId, "agentsview", "search", submittedQuery],
+    queryFn: () => api<AgentsViewSearchHit[]>(`/api/workspaces/${workspaceId}/agentsview/search?q=${encodeURIComponent(submittedQuery)}`),
+    enabled: submittedQuery.length > 0,
   });
 
   const downloadExport = async () => {
@@ -682,6 +786,46 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
               </CardContent>
             </Card>
           </div>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="font-heading text-2xl">Search session transcripts</CardTitle>
+              <CardDescription>Search instructions, streamed events, and findings across this workspace with direct citations.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <form
+                className="flex gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSubmittedQuery(searchQuery.trim());
+                }}
+              >
+                <Input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search transcripts, errors, tool calls, or findings..." />
+                <Button type="submit" variant="outline">Search</Button>
+              </form>
+              {submittedQuery ? (
+                <div className="space-y-2">
+                  {(searchResults.data ?? []).map((hit, idx) => (
+                    <div key={`${hit.sessionId}-${hit.source}-${hit.sequence ?? idx}`} className="rounded-sm border p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Badge variant="outline">{hit.source}</Badge>
+                          <span className="font-mono text-muted-foreground">{hit.agent} · {hit.model}</span>
+                        </div>
+                        <Link to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: hit.sessionId }} className="font-mono text-primary underline">
+                          Session {hit.sessionId.slice(0, 8)} →
+                        </Link>
+                      </div>
+                      <p className="mt-1.5 text-sm">{hit.snippet}</p>
+                    </div>
+                  ))}
+                  {!searchResults.isPending && (searchResults.data?.length ?? 0) === 0 ? (
+                    <p className="text-sm text-muted-foreground">No matching transcript entries found for "{submittedQuery}".</p>
+                  ) : null}
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
         </div>
       ) : null}
     </section>
