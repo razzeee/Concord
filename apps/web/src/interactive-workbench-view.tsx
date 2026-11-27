@@ -307,7 +307,14 @@ export function InteractiveWorkbenchPanel({
   });
 
   return (
-    <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[260px_minmax(0,1fr)_360px]">
+    <div
+      className={cn(
+        "mt-6 grid grid-cols-1 gap-6",
+        thread
+          ? "lg:grid-cols-[240px_minmax(0,1fr)] 2xl:grid-cols-[240px_minmax(0,1fr)_340px]"
+          : "lg:grid-cols-[260px_minmax(0,1fr)]",
+      )}
+    >
       {/* Left rail: interactive worktree threads */}
       <aside className="flex min-w-0 flex-col gap-3" aria-label="Interactive threads">
         {canEdit ? (
@@ -694,7 +701,8 @@ export function InteractiveWorkbenchPanel({
       </div>
 
       {/* Right pane: live worktree diff with shadcn CodeBlock */}
-      <aside className="flex min-w-0 flex-col gap-4" aria-label="Worktree diff">
+      {thread ? (
+      <aside className="flex min-w-0 flex-col gap-4 lg:col-span-2 2xl:col-span-1" aria-label="Worktree diff">
         <Card>
           <CardHeader className="pb-3">
             <CardTitle className="font-heading text-xl">
@@ -741,6 +749,7 @@ export function InteractiveWorkbenchPanel({
           </CardContent>
         </Card>
       </aside>
+      ) : null}
     </div>
   );
 }
