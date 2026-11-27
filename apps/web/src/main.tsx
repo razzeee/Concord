@@ -980,28 +980,32 @@ function CodePage() {
     query.set("scope", search.scope);
     search.symbolKind.forEach((kind) => query.append("symbolKind", kind));
     return api<CodeSearchCollection>(`/api/workspaces/${workspaceId}/code?${query}`);
-  }, refetchInterval: (query) => query.state.data?.indexStatus === "current" ? false : 2_000 });
+  }, refetchInterval: (query) => query.state.status === "error" || query.state.data?.indexStatus === "current" ? false : 2_000 });
   const hasFilters = Boolean(search.q || search.scope !== "all" || search.symbolKind.length);
   const notIndexed = code.isError && code.error instanceof ApiError && code.error.code === "application_not_indexed";
-  return <WorkspaceShell workspace={workspace} active="code"><section className={pagePad}>
+  return <WorkspaceShell workspace={workspace} active="code"><section className={`${pagePad} mx-auto max-w-6xl`}>
     <PageHeading>Code</PageHeading>
-    <form className="border-b py-6" aria-label="Search and filter code" onSubmit={(event) => {
+    <form className="border-b py-5" aria-label="Search and filter code" onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: String(data.get("q") ?? "").trim(), scope: codeSearchScopeSchema.safeParse(data.get("scope")).data ?? "all", symbolKind: normalizedEnumValues(selectedKinds, applicationSymbolKinds) } });
     }}>
-      <FieldGroup key={JSON.stringify(search)} className="grid grid-cols-1 items-end gap-4 max-[420px]:[&_[data-slot=native-select-wrapper]]:w-full max-[420px]:[&_button]:w-full md:grid-cols-2 xl:grid-cols-[minmax(240px,1.5fr)_minmax(140px,.6fr)_auto_auto]">
-        <Field><FieldLabel htmlFor="code-search">Search code</FieldLabel><Input id="code-search" name="q" type="search" defaultValue={search.q} maxLength={200} placeholder="Path, source, or symbol" /></Field>
-        <Field><FieldLabel htmlFor="code-scope">Scope</FieldLabel><NativeSelect id="code-scope" name="scope" defaultValue={search.scope} className="w-full">{codeScopes.map((scope) => <NativeSelectOption key={scope} value={scope}>{scope[0]?.toUpperCase()}{scope.slice(1)}</NativeSelectOption>)}</NativeSelect></Field>
-        <Field>
-          <FieldLabel>Symbol kinds</FieldLabel>
-          <ToggleGroup multiple variant="outline" size="sm" value={selectedKinds} onValueChange={setSelectedKinds}>
-            {applicationSymbolKinds.map((kind) => (
-              <ToggleGroupItem key={kind} value={kind}>{kind.replace("_", " ")}</ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        </Field>
-        <div className="flex flex-wrap gap-2"><Button type="submit">Apply</Button>{hasFilters ? <Button type="button" variant="outline" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: "", scope: "all", symbolKind: [] } })}>Clear</Button> : null}</div>
+      <FieldGroup key={JSON.stringify(search)} className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_12rem]">
+          <Field><FieldLabel htmlFor="code-search">Search code</FieldLabel><Input id="code-search" name="q" type="search" defaultValue={search.q} maxLength={200} placeholder="Path, source, or symbol" /></Field>
+          <Field><FieldLabel htmlFor="code-scope">Scope</FieldLabel><NativeSelect id="code-scope" name="scope" defaultValue={search.scope} className="w-full">{codeScopes.map((scope) => <NativeSelectOption key={scope} value={scope}>{scope[0]?.toUpperCase()}{scope.slice(1)}</NativeSelectOption>)}</NativeSelect></Field>
+        </div>
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <Field className="min-w-0 flex-1">
+            <FieldLabel>Symbol kinds</FieldLabel>
+            <ToggleGroup multiple variant="outline" size="sm" value={selectedKinds} onValueChange={setSelectedKinds} className="flex-wrap justify-start">
+              {applicationSymbolKinds.map((kind) => (
+                <ToggleGroupItem key={kind} value={kind}>{kind.replace("_", " ")}</ToggleGroupItem>
+              ))}
+            </ToggleGroup>
+          </Field>
+          <div className="flex shrink-0 flex-wrap gap-2"><Button type="submit" size="sm">Apply</Button>{hasFilters ? <Button type="button" size="sm" variant="outline" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: "", scope: "all", symbolKind: [] } })}>Clear</Button> : null}</div>
+        </div>
       </FieldGroup>
     </form>
     {notIndexed ? (
