@@ -1781,6 +1781,66 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return reply.code(200).send({ deleted: true, path: safePath });
   });
 
+  // ==================== 2E. LIST FORGEJO PULL REQUESTS ====================
+
+  app.get("/api/workspaces/:workspaceId/pull-requests", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const [codeRepo] = await db.select().from(repositoryConnections)
+      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
+      .limit(1);
+    if (!codeRepo || !codeRepo.forgejoConnectionId || !codeRepo.fullName) {
+      return { repositoryFullName: null, repositoryUrl: null, pullRequests: [] };
+    }
+    const [forgejo] = await db.select().from(forgejoConnections)
+      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!forgejo) {
+      return { repositoryFullName: codeRepo.fullName, repositoryUrl: codeRepo.url, pullRequests: [] };
+    }
+    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
+    const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+    try {
+      const res = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls?state=all&limit=30`, {
+        headers: { Authorization: `token ${forgejoToken}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!res.ok) {
+        return { repositoryFullName: codeRepo.fullName, repositoryUrl: `${forgejoBase}/${codeRepo.fullName}`, pullRequests: [] };
+      }
+      const raw = (await res.json()) as Array<{
+        number: number;
+        title: string;
+        body?: string;
+        state: string;
+        merged?: boolean;
+        html_url?: string;
+        head?: { ref?: string; sha?: string };
+        base?: { ref?: string };
+        created_at?: string;
+        updated_at?: string;
+      }>;
+      return {
+        repositoryFullName: codeRepo.fullName,
+        repositoryUrl: `${forgejoBase}/${codeRepo.fullName}`,
+        pullRequests: raw.map((pr) => ({
+          number: pr.number,
+          title: pr.title,
+          body: pr.body ?? "",
+          state: pr.merged ? "merged" : pr.state,
+          headRef: pr.head?.ref ?? "",
+          headSha: pr.head?.sha ?? null,
+          baseRef: pr.base?.ref ?? "main",
+          url: pr.html_url || `${forgejoBase}/${codeRepo.fullName}/pulls/${pr.number}`,
+          createdAt: pr.created_at ?? new Date().toISOString(),
+          updatedAt: pr.updated_at ?? pr.created_at ?? new Date().toISOString(),
+        })),
+      };
+    } catch {
+      return { repositoryFullName: codeRepo.fullName, repositoryUrl: `${forgejoBase}/${codeRepo.fullName}`, pullRequests: [] };
+    }
+  });
+
   // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
 
   app.get("/api/workspaces/:workspaceId/agentsview/analytics", async (request, reply) => {

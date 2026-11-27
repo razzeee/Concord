@@ -11,7 +11,7 @@ import Markdown from "react-markdown";
 import { projectStoryMarkdown } from "@concord/context/story";
 import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
 import { PenpotArea, PenpotSettingsCard } from "@/penpot";
-import { AgentWorkbenchView, AgentsViewAnalyticsView, DraftAiReviewCard, ImplementStoryCard, WorkspaceAgentsView } from "@/platform-views";
+import { AgentWorkbenchView, AgentsViewAnalyticsView, DeliveryHubView, DraftAiReviewCard, ImplementStoryCard, WorkspaceAgentsView } from "@/platform-views";
 import { CommandReceiptCard } from "@/command-receipts";
 import type { CommandReceipt } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -1195,7 +1195,7 @@ function ModulePage() {
       <PageHeading>{module === "product" ? "Stories" : `${module[0]?.toUpperCase()}${module.slice(1)}`}</PageHeading>
       {module === "product" ? availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <ProductStories key={workspaceId} workspaceId={workspaceId} /> : <p role="status">Checking Product access...</p> : module === "design" ? <>
         {workspaces.isError ? <><ErrorAlert message={workspaces.error.message} /><Button onClick={() => void workspaces.refetch()}>Retry</Button></> : workspaces.isPending ? <p role="status" className="mt-6">Checking workspace access...</p> : workspace?.capabilities.includes("design") ? <PenpotArea key={`${workspaceId}-${workspace.role}`} workspace={workspace} request={api} /> : <Alert className="mt-6"><AlertTitle>Design unavailable</AlertTitle><AlertDescription>Design is not enabled or this workspace is not accessible.</AlertDescription></Alert>}
-      </> : <div className="mt-6">{availability.isError ? <ErrorAlert message={availability.error.message} /> : <Empty className="rounded-none border-y py-16"><EmptyHeader><EmptyTitle className={sectionTitle}>Nothing here yet</EmptyTitle><EmptyDescription>{availability.data ? "Delivery tools for this workspace will appear here." : "Checking workspace access..."}</EmptyDescription></EmptyHeader></Empty>}</div>}
+      </> : <div className="mt-6">{availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <DeliveryHubView workspaceId={workspaceId} api={api} /> : <p role="status">Checking workspace access...</p>}</div>}
     </section>
   </WorkspaceShell>;
 }

@@ -37,6 +37,29 @@ import { Textarea } from "./components/ui/textarea.js";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
+type WorkspacePullRequest = {
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  headRef: string;
+  headSha: string | null;
+  baseRef: string;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+type WorkspacePullRequestList = {
+  repositoryFullName: string | null;
+  repositoryUrl: string | null;
+  pullRequests: WorkspacePullRequest[];
+};
+
+function browserForgejoUrl(url: string): string {
+  return url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`);
+}
+
 const eyebrow = "text-sm font-medium text-muted-foreground";
 const pageTitle = "font-heading text-[clamp(2.25rem,3.6vw,3.25rem)] leading-[1.05] font-medium tracking-[-.02em]";
 const pagePad = "min-w-0 px-[clamp(1.25rem,5vw,4.5rem)] pt-[clamp(2rem,4vw,3.5rem)] pb-24";
@@ -94,6 +117,12 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
   const allReviewsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", "all"],
     queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews`),
+  });
+
+  const prsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "pull-requests"],
+    queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
+    refetchInterval: 15_000,
   });
 
   const agentsQuery = useQuery({
@@ -357,6 +386,34 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
 
           <Card>
             <CardHeader className="pb-3">
+              <CardTitle className="font-heading text-xl">Pull requests</CardTitle>
+              <CardDescription>Open and merged pull requests in the application repository.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-2.5 text-xs">
+              {(prsQuery.data?.pullRequests ?? []).slice(0, 8).map((pr) => (
+                <div key={pr.number} className="flex items-start justify-between gap-2 border-b pb-2.5 last:border-b-0">
+                  <div className="min-w-0">
+                    <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
+                      #{pr.number} {pr.title} ↗
+                    </a>
+                    <p className="mt-0.5 truncate font-mono text-[.65rem] text-muted-foreground">{pr.headRef} → {pr.baseRef}</p>
+                  </div>
+                  <Badge variant={pr.state === "open" ? "default" : "outline"} className="shrink-0 capitalize">{pr.state}</Badge>
+                </div>
+              ))}
+              {(prsQuery.data?.pullRequests.length ?? 0) === 0 ? (
+                <p className="text-muted-foreground">No pull requests yet.</p>
+              ) : null}
+              {prsQuery.data?.repositoryUrl ? (
+                <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)} target="_blank" rel="noreferrer" className="inline-block pt-1 text-xs text-primary underline">
+                  View all PRs in Forgejo ↗
+                </a>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
               <CardTitle className="font-heading text-xl">Inline review comments</CardTitle>
               <CardDescription>Findings from automated code review, attached to the changed lines.</CardDescription>
             </CardHeader>
@@ -377,7 +434,14 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                 <div key={review.id} className="space-y-3 border-b pb-4 last:border-b-0">
                   <div className="rounded-sm bg-muted/60 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Badge variant="outline" >{review.mode} mode</Badge>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline" >{review.mode} mode</Badge>
+                        {review.pullRequestNumber && prsQuery.data?.repositoryUrl ? (
+                          <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls/${review.pullRequestNumber}`)} target="_blank" rel="noreferrer" className="font-mono text-xs text-primary underline">
+                            PR #{review.pullRequestNumber} ↗
+                          </a>
+                        ) : null}
+                      </div>
                       <code className="font-mono text-[.62rem] text-muted-foreground">{review.headRevision.slice(0, 8)}</code>
                     </div>
                     <p className="mt-2 text-xs font-semibold">{review.mergeAdvice}</p>
@@ -1281,11 +1345,16 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
 // ==================== 5. IN-APP STORY IMPLEMENTATION (BRANCH + FORGEJO PR) ====================
 
 export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }: { workspaceId: string; artifactId: string; path: string; title: string; api: ApiFn }) {
+  const client = useQueryClient();
   const [selectedAgentId, setSelectedAgentId] = useState("");
   const [extraInstruction, setExtraInstruction] = useState("");
   const agentsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "agents"],
     queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+  const prsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "pull-requests"],
+    queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
   });
   const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
   const implementMutation = useMutation({
@@ -1298,8 +1367,15 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
         ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
       }),
     }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "pull-requests"] });
+    },
   });
   const result = implementMutation.data;
+  const relatedPrs = (prsQuery.data?.pullRequests ?? []).filter(
+    (pr) => pr.body.includes(path) || pr.headRef.includes(artifactId.slice(0, 16).toLowerCase()),
+  );
+  const displayPrs = relatedPrs.length > 0 ? relatedPrs : (prsQuery.data?.pullRequests ?? []).slice(0, 5);
 
   return (
     <Card className="mt-8">
@@ -1358,7 +1434,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
               </ul>
             </div>
             <a
-              href={result.pullRequestUrl.replace("http://forgejo:3000", "http://localhost:3000")}
+              href={browserForgejoUrl(result.pullRequestUrl)}
               target="_blank"
               rel="noreferrer"
               className="inline-block text-sm text-primary underline"
@@ -1367,7 +1443,112 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
             </a>
           </div>
         ) : null}
+
+        {displayPrs.length > 0 ? (
+          <div className="space-y-2 border-t pt-4 text-xs">
+            <p className={eyebrow}>{relatedPrs.length > 0 ? "Linked pull requests" : "Recent repository pull requests"}</p>
+            {displayPrs.map((pr) => (
+              <div key={pr.number} className="flex flex-wrap items-center justify-between gap-2 rounded-sm border px-3 py-2">
+                <div className="min-w-0">
+                  <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
+                    PR #{pr.number}: {pr.title} ↗
+                  </a>
+                  <p className="font-mono text-[.65rem] text-muted-foreground">{pr.headRef} → {pr.baseRef}</p>
+                </div>
+                <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </CardContent>
     </Card>
+  );
+}
+
+// ==================== 6. DELIVERY HUB (PRS & REVENGINE REVIEWS) ====================
+
+export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
+  const prsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "pull-requests"],
+    queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
+    refetchInterval: 15_000,
+  });
+  const reviewsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", "all"],
+    queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews`),
+  });
+  const prs = prsQuery.data?.pullRequests ?? [];
+  const reviews = reviewsQuery.data ?? [];
+
+  return (
+    <div className="mt-8 grid grid-cols-1 gap-8 xl:grid-cols-2">
+      <Card>
+        <CardHeader>
+          <CardTitle className="font-heading text-2xl">Pull requests ({prs.length})</CardTitle>
+          <CardDescription>
+            {prsQuery.data?.repositoryFullName
+              ? `Forgejo repository: ${prsQuery.data.repositoryFullName}`
+              : "Connect a Forgejo application repository in Connected sources to track pull requests."}
+          </CardDescription>
+          {prsQuery.data?.repositoryUrl ? (
+            <CardAction>
+              <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)} target="_blank" rel="noreferrer" className="text-sm text-primary underline">
+                Open Forgejo ↗
+              </a>
+            </CardAction>
+          ) : null}
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {prs.map((pr) => (
+            <div key={pr.number} className="flex flex-wrap items-start justify-between gap-3 rounded-sm border p-3 text-sm">
+              <div className="min-w-0">
+                <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
+                  #{pr.number} {pr.title} ↗
+                </a>
+                <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} → {pr.baseRef}</p>
+              </div>
+              <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
+            </div>
+          ))}
+          {prs.length === 0 ? <p className="text-sm text-muted-foreground">No pull requests found yet. Open a story and click Create implementation PR.</p> : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="font-heading text-2xl">RevEngine reviews ({reviews.length})</CardTitle>
+          <CardDescription>Automated code review summaries, merge advice, and open finding counts.</CardDescription>
+          <CardAction>
+            <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className="text-sm text-primary underline">
+              Open workbench →
+            </Link>
+          </CardAction>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {reviews.map((review) => {
+            const openCount = review.findings.filter((f) => f.decision === "open").length;
+            const fixedCount = review.findings.filter((f) => f.decision === "fixed").length;
+            return (
+              <div key={review.id} className="rounded-sm border p-3 text-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Badge variant="outline">{review.mode} mode</Badge>
+                    {review.pullRequestNumber && prsQuery.data?.repositoryUrl ? (
+                      <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls/${review.pullRequestNumber}`)} target="_blank" rel="noreferrer" className="font-mono text-xs text-primary underline">
+                        PR #{review.pullRequestNumber} ↗
+                      </a>
+                    ) : null}
+                  </div>
+                  <span className="font-mono text-xs text-muted-foreground">{openCount} open · {fixedCount} fixed</span>
+                </div>
+                <p className="mt-2 font-medium">{review.mergeAdvice}</p>
+                <p className="mt-1 text-xs text-muted-foreground">{review.summary}</p>
+              </div>
+            );
+          })}
+          {reviews.length === 0 ? <p className="text-sm text-muted-foreground">No RevEngine reviews recorded yet.</p> : null}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
