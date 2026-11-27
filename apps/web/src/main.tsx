@@ -727,6 +727,8 @@ function CodePage() {
   const { workspaceId } = codeRoute.useParams();
   const search = codeRoute.useSearch();
   const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const [selectedKinds, setSelectedKinds] = useState<string[]>(search.symbolKind);
+  useEffect(() => setSelectedKinds(search.symbolKind), [search.symbolKind]);
   const code = useQuery({ queryKey: ["workspaces", workspaceId, "code", search.q, search.scope, search.symbolKind], queryFn: () => {
     const query = new URLSearchParams();
     if (search.q) query.set("q", search.q);
@@ -735,21 +737,39 @@ function CodePage() {
     return api<CodeSearchCollection>(`/api/workspaces/${workspaceId}/code?${query}`);
   }, refetchInterval: (query) => query.state.data?.indexStatus === "current" ? false : 2_000 });
   const hasFilters = Boolean(search.q || search.scope !== "all" || search.symbolKind.length);
+  const notIndexed = code.isError && code.error instanceof ApiError && code.error.code === "application_not_indexed";
   return <WorkspaceShell workspace={workspace} active="code"><section className={pagePad}>
     <PageHeading>Code</PageHeading>
     <form className="border-b py-6" aria-label="Search and filter code" onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
-      void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: String(data.get("q") ?? "").trim(), scope: codeSearchScopeSchema.safeParse(data.get("scope")).data ?? "all", symbolKind: normalizedEnumValues(data.getAll("symbolKind"), applicationSymbolKinds) } });
+      void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: String(data.get("q") ?? "").trim(), scope: codeSearchScopeSchema.safeParse(data.get("scope")).data ?? "all", symbolKind: normalizedEnumValues(selectedKinds, applicationSymbolKinds) } });
     }}>
-      <FieldGroup key={JSON.stringify(search)} className="grid grid-cols-1 items-start gap-4 max-[420px]:[&_[data-slot=native-select-wrapper]]:w-full max-[420px]:[&_button]:w-full md:grid-cols-2 xl:grid-cols-[minmax(240px,1.5fr)_minmax(140px,.6fr)_minmax(220px,1fr)_auto]">
+      <FieldGroup key={JSON.stringify(search)} className="grid grid-cols-1 items-end gap-4 max-[420px]:[&_[data-slot=native-select-wrapper]]:w-full max-[420px]:[&_button]:w-full md:grid-cols-2 xl:grid-cols-[minmax(240px,1.5fr)_minmax(140px,.6fr)_auto_auto]">
         <Field><FieldLabel htmlFor="code-search">Search code</FieldLabel><Input id="code-search" name="q" type="search" defaultValue={search.q} maxLength={200} placeholder="Path, source, or symbol" /></Field>
         <Field><FieldLabel htmlFor="code-scope">Scope</FieldLabel><NativeSelect id="code-scope" name="scope" defaultValue={search.scope} className="w-full">{codeScopes.map((scope) => <NativeSelectOption key={scope} value={scope}>{scope[0]?.toUpperCase()}{scope.slice(1)}</NativeSelectOption>)}</NativeSelect></Field>
-        <Field><FieldLabel htmlFor="code-symbol-kinds">Symbol kinds</FieldLabel><NativeSelect id="code-symbol-kinds" name="symbolKind" multiple defaultValue={search.symbolKind} className="w-full">{applicationSymbolKinds.map((kind) => <NativeSelectOption key={kind} value={kind}>{kind.replace("_", " ")}</NativeSelectOption>)}</NativeSelect></Field>
-        <div className="flex flex-wrap gap-2 self-end"><Button type="submit">Apply</Button>{hasFilters ? <Button type="button" variant="outline" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: "", scope: "all", symbolKind: [] } })}>Clear</Button> : null}</div>
+        <Field>
+          <FieldLabel>Symbol kinds</FieldLabel>
+          <ToggleGroup multiple variant="outline" size="sm" value={selectedKinds} onValueChange={setSelectedKinds}>
+            {applicationSymbolKinds.map((kind) => (
+              <ToggleGroupItem key={kind} value={kind}>{kind.replace("_", " ")}</ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        </Field>
+        <div className="flex flex-wrap gap-2"><Button type="submit">Apply</Button>{hasFilters ? <Button type="button" variant="outline" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: "", scope: "all", symbolKind: [] } })}>Clear</Button> : null}</div>
       </FieldGroup>
     </form>
-    {code.isError ? <div className="mt-6"><RequestErrorAlert error={code.error} /></div> : null}
+    {notIndexed ? (
+      <Empty className="mt-8 border py-14">
+        <EmptyHeader>
+          <EmptyTitle>No application repository indexed yet</EmptyTitle>
+          <EmptyDescription>Connect a primary application repository in Connected sources (or wait a moment if indexing just started) to search files and symbols here.</EmptyDescription>
+        </EmptyHeader>
+        <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={buttonVariants({ size: "sm" })}>
+          Open Connected sources
+        </Link>
+      </Empty>
+    ) : code.isError ? <div className="mt-6"><RequestErrorAlert error={code.error} /></div> : null}
     {code.isPending ? <p role="status" className="mt-6 text-sm text-muted-foreground">Loading application index...</p> : null}
     {code.data ? <><SourceNotice sourceStatus={code.data.sourceStatus} errorCode={code.data.sourceErrorCode} indexedRevision={code.data.indexedRevision} sourceRevision={code.data.sourceRevision} indexStatus={code.data.indexStatus} subject="application" /><RepositoryProvenance data={code.data} />
       <section className="mt-10" aria-labelledby="file-results-heading"><div className={ledgerHead}><h2 id="file-results-heading" className={sectionTitle}>Files</h2><span className={ledgerCount}>{code.data.files.length < code.data.fileMatchCount ? `${code.data.files.length} of ${code.data.fileMatchCount}` : code.data.files.length} results</span></div>{code.data.files.length ? <ul>{code.data.files.map((file) => <li key={file.path} className="border-b"><Link to="/workspaces/$workspaceId/code/file" params={{ workspaceId }} search={codeFileSearch(file)} className="grid min-w-0 grid-cols-1 gap-2 px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><span className="wrap-anywhere font-heading text-xl">{file.path}</span><span className="font-mono text-[.67rem] text-muted-foreground">{file.language ?? "text"}, {file.byteCount} bytes</span></Link></li>)}</ul> : <p className="py-8 text-sm text-muted-foreground">No files match these filters.</p>}</section>
