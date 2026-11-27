@@ -158,8 +158,83 @@ services:
       timeout: 3s
       retries: 20
 
+  penpot-postgres:
+    image: postgres:15-alpine
+    profiles: ["penpot"]
+    environment:
+      POSTGRES_DB: penpot
+      POSTGRES_USER: penpot
+      POSTGRES_PASSWORD: ${PENPOT_DB_PASSWORD:-concord-penpot-local}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U penpot -d penpot"]
+      interval: 2s
+      timeout: 3s
+      retries: 40
+    volumes:
+      - penpot-db:/var/lib/postgresql/data
+
+  penpot-redis:
+    image: redis:7-alpine
+    profiles: ["penpot"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  penpot-backend:
+    image: penpotapp/backend:2.17.2
+    profiles: ["penpot"]
+    environment:
+      PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
+      PENPOT_SECRET_KEY: ${PENPOT_SECRET_KEY:-concord-penpot-local-secret-change-me}
+      PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-email-verification disable-secure-session-cookies disable-telemetry
+      PENPOT_DATABASE_URI: postgresql://penpot-postgres/penpot
+      PENPOT_DATABASE_USERNAME: penpot
+      PENPOT_DATABASE_PASSWORD: ${PENPOT_DB_PASSWORD:-concord-penpot-local}
+      PENPOT_REDIS_URI: redis://penpot-redis/0
+      PENPOT_OBJECTS_STORAGE_BACKEND: fs
+      PENPOT_OBJECTS_STORAGE_FS_DIRECTORY: /opt/data/assets
+      PENPOT_SSRF_ALLOWED_HOSTS: api
+    depends_on:
+      penpot-postgres:
+        condition: service_healthy
+      penpot-redis:
+        condition: service_healthy
+    volumes:
+      - penpot-assets:/opt/data/assets
+
+  penpot-exporter:
+    image: penpotapp/exporter:2.17.2
+    profiles: ["penpot"]
+    environment:
+      PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
+      PENPOT_INTERNAL_URI: http://penpot-frontend:8080
+      PENPOT_SECRET_KEY: ${PENPOT_SECRET_KEY:-concord-penpot-local-secret-change-me}
+      PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-email-verification disable-secure-session-cookies disable-telemetry
+      PENPOT_REDIS_URI: redis://penpot-redis/0
+    depends_on:
+      penpot-redis:
+        condition: service_healthy
+
+  penpot-frontend:
+    image: penpotapp/frontend:2.17.2
+    profiles: ["penpot"]
+    environment:
+      PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
+      PENPOT_FLAGS: enable-registration enable-login-with-password enable-access-tokens enable-webhooks disable-email-verification disable-secure-session-cookies disable-telemetry
+    ports:
+      - "${PENPOT_PORT:-9090}:8080"
+    depends_on:
+      - penpot-backend
+      - penpot-exporter
+    volumes:
+      - penpot-assets:/opt/data/assets
+
 volumes:
   postgres-data:
   minio-data:
   forgejo-data:
   runner-cache:
+  penpot-db:
+  penpot-assets:
