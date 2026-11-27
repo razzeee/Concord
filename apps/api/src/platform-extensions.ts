@@ -51,14 +51,18 @@ import {
   jobOutbox,
   mcpTokens,
   penpotConnections,
+  penpotSnapshots,
   penpotSources,
   repositoryConnections,
   revEngineFindings,
   revEngineReviews,
+  storyDesignLinks,
   users,
   workspaceAgentProfiles,
   workspaceAgentSkills,
 } from "@concord/database";
+import type { PenpotObject } from "@concord/penpot";
+import { loadWorkspaceDesignContext } from "./design-context.js";
 import { createConfiguredModels, createPiDurableDriver, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
@@ -1110,26 +1114,109 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP before running RevEngine.");
     }
 
-    const [appRun, ctxRun, priorFindings] = await Promise.all([
+    const [appRun, ctxRun, priorFindings, designContext] = await Promise.all([
       latestApplicationRun(ctx.workspaceId),
       latestContextRun(ctx.workspaceId),
       db.select().from(revEngineFindings).where(eq(revEngineFindings.workspaceId, ctx.workspaceId)).limit(50),
+      loadWorkspaceDesignContext(db, ctx.workspaceId),
     ]);
-    const codeFiles = appRun
+    let codeFiles = appRun
       ? await db.select({ path: indexedApplicationFiles.path, content: indexedApplicationFiles.content })
         .from(indexedApplicationFiles)
         .where(eq(indexedApplicationFiles.runId, appRun.id))
         .limit(12)
       : [];
     const contextArtifacts = ctxRun
-      ? await db.select({ path: indexedContextArtifacts.path, title: indexedContextArtifacts.title, type: indexedContextArtifacts.type })
+      ? await db.select({
+          path: indexedContextArtifacts.path,
+          title: indexedContextArtifacts.title,
+          type: indexedContextArtifacts.type,
+          status: indexedContextArtifacts.status,
+          markdown: indexedContextArtifacts.markdown,
+        })
         .from(indexedContextArtifacts)
         .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true)))
         .limit(20)
       : [];
 
-    const headRevision = appRun?.revision ?? "0".repeat(40);
-    const baseRevision = ctxRun?.revision ?? headRevision;
+    let headRevision = appRun?.revision ?? "0".repeat(40);
+    let baseRevision = ctxRun?.revision ?? headRevision;
+    let pullRequestInfo: { number: number; title: string; headRef: string; baseRef: string; body: string } | null = null;
+    let prChangedFiles: Array<{ path: string; status: string; additions: number; deletions: number; patch: string }> = [];
+
+    if (typeof body.pullRequestNumber === "number" && Number.isInteger(body.pullRequestNumber) && body.pullRequestNumber > 0) {
+      const [codeRepo] = await db.select().from(repositoryConnections)
+        .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
+        .limit(1);
+      if (codeRepo?.forgejoConnectionId && codeRepo.fullName) {
+        const [forgejo] = await db.select().from(forgejoConnections)
+          .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+          .limit(1);
+        if (forgejo) {
+          const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
+          const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+          const headers = { Authorization: `token ${forgejoToken}`, Accept: "application/json" };
+          const [prRes, filesRes] = await Promise.all([
+            fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${body.pullRequestNumber}`, { headers, signal: AbortSignal.timeout(10_000) }),
+            fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${body.pullRequestNumber}/files?limit=25`, { headers, signal: AbortSignal.timeout(10_000) }),
+          ]);
+          if (prRes.ok) {
+            const prJson = (await prRes.json()) as {
+              number: number;
+              title: string;
+              body?: string;
+              head?: { ref?: string; sha?: string };
+              base?: { ref?: string; sha?: string };
+            };
+            if (prJson.head?.sha) headRevision = prJson.head.sha;
+            if (prJson.base?.sha) baseRevision = prJson.base.sha;
+            pullRequestInfo = {
+              number: prJson.number,
+              title: prJson.title,
+              headRef: prJson.head?.ref ?? "",
+              baseRef: prJson.base?.ref ?? "main",
+              body: (prJson.body ?? "").slice(0, 2000),
+            };
+          }
+          if (filesRes.ok) {
+            const rawFiles = (await filesRes.json()) as Array<{
+              filename?: string;
+              status?: string;
+              additions?: number;
+              deletions?: number;
+              patch?: string;
+            }>;
+            prChangedFiles = rawFiles.slice(0, 15).map((f) => ({
+              path: f.filename ?? "unknown",
+              status: f.status ?? "modified",
+              additions: f.additions ?? 0,
+              deletions: f.deletions ?? 0,
+              patch: (f.patch ?? "").slice(0, 4000),
+            }));
+            // Fetch full contents of changed files on the PR head so the reviewer sees full context
+            if (pullRequestInfo && prChangedFiles.length > 0) {
+              const fetched: Array<{ path: string; content: string }> = [];
+              for (const cf of prChangedFiles.slice(0, 10)) {
+                if (cf.status === "deleted") continue;
+                const encoded = cf.path.split("/").map(encodeURIComponent).join("/");
+                const contentRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encoded}?ref=${encodeURIComponent(headRevision)}`, {
+                  headers,
+                  signal: AbortSignal.timeout(8_000),
+                }).catch(() => null);
+                if (contentRes?.ok) {
+                  const contentJson = (await contentRes.json()) as { content?: string; encoding?: string };
+                  if (contentJson.content && contentJson.encoding === "base64") {
+                    fetched.push({ path: cf.path, content: Buffer.from(contentJson.content, "base64").toString("utf8") });
+                  }
+                }
+              }
+              if (fetched.length > 0) codeFiles = fetched;
+            }
+          }
+        }
+      }
+    }
+
     const decidedList = priorFindings.filter(f => f.decision !== "open").map(f => ({
       filePath: f.filePath,
       startLine: f.startLine,
@@ -1158,7 +1245,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const driver = createPiDurableDriver({ models, journal: memoryJournal });
     const promptPayload = JSON.stringify({
       mode,
-      contextArtifacts,
+      pullRequest: pullRequestInfo,
+      prChangedFiles,
+      contextArtifacts: contextArtifacts.map((a) => ({
+        path: a.path,
+        title: a.title,
+        type: a.type,
+        status: a.status,
+        markdown: a.markdown.slice(0, 2500),
+      })),
+      designBriefs: designContext.briefs,
       priorDecisionsDoNotRepeat: decidedList,
       codeFiles: codeFiles.map(f => ({ path: f.path, content: f.content.slice(0, 4000) })),
     });
@@ -1166,7 +1262,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const instruction = [
       `You are RevEngine running in ${mode} mode (read-only multi-pass code review).`,
       ...(reviewSkills ? [reviewSkills] : []),
-      "Step 1: Review the supplied code against the canonical product context and engineering correctness.",
+      ...(designContext.promptBlock ? [designContext.promptBlock] : []),
+      "Step 1: Review the supplied code (and PR diff if present) against the canonical product stories, Penpot designs, and engineering correctness.",
       "Step 2: Verify each finding against the actual code and drop any unsupported or previously decided finding.",
       "Step 3: Rank remaining findings by severity and emit merge advice.",
       'Return ONLY valid JSON: {"mergeAdvice":"...","summary":"...","findings":[{"filePath":"...","startLine":1,"endLine":1,"severity":"low|medium|high|critical","verifiersConfirmed":2,"title":"...","body":"..."}]}.',
@@ -1334,6 +1431,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       async replace(expected, v) { if (!storedTurn || storedTurn.version !== expected) return false; storedTurn = structuredClone(v); return true; },
     };
 
+    const designContext = await loadWorkspaceDesignContext(db, ctx.workspaceId, { storyArtifactId: draft.artifact.id });
     const driver = createPiDurableDriver({ models, journal: memoryJournal });
     const promptData = JSON.stringify({
       draft: {
@@ -1345,6 +1443,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         markdown: draft.artifact.markdown,
       },
       existingContextArtifacts: contextArtifacts,
+      designBriefs: designContext.briefs,
       applicationCodeSnapshot: {
         revision: appRun?.revision ?? null,
         files: codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) })),
@@ -1353,9 +1452,10 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
     const poSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "po"));
     const instruction = [
-      "You are reviewing a saved Product Story draft against the workspace's canonical context and application source code.",
+      "You are reviewing a saved Product Story draft against the workspace's canonical context, Penpot designs, and application source code.",
       ...(poSkills ? [poSkills] : []),
-      "Evaluate technical feasibility, acceptance-criteria completeness, edge cases, conflicts with existing features/requirements, and affected codebase files.",
+      ...(designContext.promptBlock ? [designContext.promptBlock] : []),
+      "Evaluate technical feasibility, acceptance-criteria completeness, alignment with Penpot boards/copy/states, edge cases, conflicts with existing features/requirements, and affected codebase files.",
       "Only cite file paths that actually appear in applicationCodeSnapshot.files. If no code is indexed, say so explicitly.",
       'Return ONLY valid JSON: {"feasibility":"ready|needs_clarification|high_risk","summary":"...","affectedFiles":[{"path":"...","reason":"..."}],"recommendations":[{"area":"acceptance_criteria|scope|architecture|edge_case|clarity","title":"...","detail":"..."}],"questions":["..."]}.',
       promptData,
@@ -1518,11 +1618,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       async initialize(v) { if (!storedTurn) storedTurn = structuredClone(v); return structuredClone(storedTurn); },
       async replace(expected, v) { if (!storedTurn || storedTurn.version !== expected) return false; storedTurn = structuredClone(v); return true; },
     };
+    const designContext = await loadWorkspaceDesignContext(db, ctx.workspaceId, { storyArtifactId: targetArtifact?.stableId ?? undefined });
     const driver = createPiDurableDriver({ models, journal: memoryJournal });
     const promptData = JSON.stringify({
       story: targetArtifact
         ? { id: targetArtifact.stableId, title: targetArtifact.title, type: targetArtifact.type, path: targetArtifact.path, markdown: targetArtifact.markdown }
         : null,
+      designBriefs: designContext.briefs,
       additionalInstruction: input.instruction ?? null,
       repository: { fullName: codeRepo.fullName, baseBranch: codeRepo.ref, revision: appRun?.revision ?? codeRepo.currentRevision },
       codeFiles: codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 4000) })),
@@ -1531,7 +1633,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const instruction = [
       "You are implementing a product story on a dedicated branch of the application repository.",
       ...(implSkills ? [implSkills] : []),
-      "Propose clean, minimal, complete file changes to implement the story cleanly and idiomatically.",
+      ...(designContext.promptBlock ? [designContext.promptBlock] : []),
+      "Propose clean, minimal, complete file changes to implement the story cleanly and idiomatically. Match any linked or workspace Penpot design boards (layout, labels, text copy, and colors).",
       "If the repository is empty or only contains a starter README, scaffold a clean, working starter implementation (for example HTML/CSS/JS or TypeScript/Node files) rather than returning zero files.",
       "Format your response using these exact XML tags (do NOT wrap code in JSON strings):",
       "<summary>Short summary of what was implemented</summary>",
@@ -1646,6 +1749,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       }
     }
 
+    const designFooter = designContext.briefs.length > 0
+      ? `Penpot snapshots: ${designContext.briefs.map((b) => `${b.sourceName} (\`${b.snapshotId.slice(0, 8)}\`)`).join(", ")}`
+      : null;
     const prTitle = (typeof plan.pullRequestTitle === "string" && plan.pullRequestTitle.trim()) || commitMessage;
     const prBody = [
       (typeof plan.pullRequestBody === "string" && plan.pullRequestBody.trim()) || (plan.summary ?? ""),
@@ -1655,6 +1761,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       targetArtifact ? `Story: \`${targetArtifact.path}\`` : null,
       ctxRun?.revision ? `Context revision: \`${ctxRun.revision}\`` : null,
       appRun?.revision ? `Code revision: \`${appRun.revision}\`` : null,
+      designFooter,
     ].filter((line): line is string => line !== null).join("\n");
 
     const prRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls`, {
@@ -1839,6 +1946,156 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     } catch {
       return { repositoryFullName: codeRepo.fullName, repositoryUrl: `${forgejoBase}/${codeRepo.fullName}`, pullRequests: [] };
     }
+  });
+
+  // ==================== 2F. STORY <-> PENPOT DESIGN LINKS ====================
+
+  app.get("/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const { storyArtifactId } = request.params as { storyArtifactId: string };
+
+    const [links, sources] = await Promise.all([
+      db.select().from(storyDesignLinks).where(and(
+        eq(storyDesignLinks.workspaceId, ctx.workspaceId),
+        eq(storyDesignLinks.storyArtifactId, storyArtifactId),
+      )),
+      db.select({
+        sourceId: penpotSources.id,
+        sourceName: penpotSources.name,
+        fileId: penpotSources.fileId,
+        currentSnapshotId: penpotSources.currentSnapshotId,
+      })
+        .from(penpotSources)
+        .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
+        .where(eq(penpotConnections.workspaceId, ctx.workspaceId)),
+    ]);
+
+    const currentSnapshotBySource = new Map<string, string | null>();
+    const availableObjects: Array<{
+      penpotSourceId: string;
+      sourceName: string;
+      penpotObjectId: string;
+      objectKind: "file" | "board" | "flow" | "component";
+      objectName: string;
+      sourceUrl: string;
+      currentSnapshotId: string;
+    }> = [];
+
+    for (const src of sources) {
+      currentSnapshotBySource.set(src.sourceId, src.currentSnapshotId);
+      if (!src.currentSnapshotId) continue;
+      const [snap] = await db.select({ id: penpotSnapshots.id, objects: penpotSnapshots.objects })
+        .from(penpotSnapshots)
+        .where(eq(penpotSnapshots.id, src.currentSnapshotId))
+        .limit(1);
+      if (!snap) continue;
+      for (const obj of ((snap.objects as PenpotObject[] | null) ?? [])) {
+        availableObjects.push({
+          penpotSourceId: src.sourceId,
+          sourceName: src.sourceName,
+          penpotObjectId: obj.id,
+          objectKind: obj.kind,
+          objectName: obj.name,
+          sourceUrl: obj.sourceUrl,
+          currentSnapshotId: snap.id,
+        });
+      }
+    }
+
+    return {
+      links: links.map((link) => {
+        const currentSnapshotId = currentSnapshotBySource.get(link.penpotSourceId) ?? null;
+        return {
+          id: link.id,
+          storyArtifactId: link.storyArtifactId,
+          penpotSourceId: link.penpotSourceId,
+          penpotObjectId: link.penpotObjectId,
+          objectKind: link.objectKind,
+          objectName: link.objectName,
+          sourceUrl: link.sourceUrl,
+          pinnedSnapshotId: link.pinnedSnapshotId,
+          currentSnapshotId,
+          stale: Boolean(currentSnapshotId && link.pinnedSnapshotId && currentSnapshotId !== link.pinnedSnapshotId),
+          createdAt: link.createdAt.toISOString(),
+          updatedAt: link.updatedAt.toISOString(),
+        };
+      }),
+      availableObjects,
+    };
+  });
+
+  app.post("/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot link designs to stories");
+    }
+    const { storyArtifactId } = request.params as { storyArtifactId: string };
+    const body = (request.body ?? {}) as { penpotSourceId?: string; penpotObjectId?: string };
+    const penpotSourceId = idSchema.parse(body.penpotSourceId);
+    const penpotObjectId = typeof body.penpotObjectId === "string" && body.penpotObjectId.trim() ? body.penpotObjectId.trim() : null;
+    if (!penpotObjectId) throw new ExtensionHttpError(400, "invalid_request", "penpotObjectId is required");
+
+    const [src] = await db.select({
+      sourceId: penpotSources.id,
+      currentSnapshotId: penpotSources.currentSnapshotId,
+    })
+      .from(penpotSources)
+      .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
+      .where(and(eq(penpotSources.id, penpotSourceId), eq(penpotConnections.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!src || !src.currentSnapshotId) {
+      throw new ExtensionHttpError(404, "penpot_source_not_found", "Penpot source or snapshot not found in this workspace");
+    }
+
+    const [snap] = await db.select().from(penpotSnapshots).where(eq(penpotSnapshots.id, src.currentSnapshotId)).limit(1);
+    const matched = ((snap?.objects as PenpotObject[] | null) ?? []).find((o) => o.id === penpotObjectId);
+    if (!matched) {
+      throw new ExtensionHttpError(404, "penpot_object_not_found", "Penpot board or object not found in the current snapshot");
+    }
+
+    const now = new Date();
+    const [saved] = await db.insert(storyDesignLinks).values({
+      workspaceId: ctx.workspaceId,
+      storyArtifactId,
+      penpotSourceId: src.sourceId,
+      penpotObjectId: matched.id,
+      objectKind: matched.kind,
+      objectName: matched.name,
+      sourceUrl: matched.sourceUrl,
+      pinnedSnapshotId: src.currentSnapshotId,
+      createdByUserId: ctx.user.id,
+      createdAt: now,
+      updatedAt: now,
+    }).onConflictDoUpdate({
+      target: [storyDesignLinks.workspaceId, storyDesignLinks.storyArtifactId, storyDesignLinks.penpotSourceId, storyDesignLinks.penpotObjectId],
+      set: {
+        objectKind: matched.kind,
+        objectName: matched.name,
+        sourceUrl: matched.sourceUrl,
+        pinnedSnapshotId: src.currentSnapshotId,
+        updatedAt: now,
+      },
+    }).returning();
+
+    return reply.code(201).send(saved);
+  });
+
+  app.delete("/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links/:linkId", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot unlink designs from stories");
+    }
+    const { storyArtifactId, linkId } = request.params as { storyArtifactId: string; linkId: string };
+    const parsedLinkId = idSchema.parse(linkId);
+    await db.delete(storyDesignLinks).where(and(
+      eq(storyDesignLinks.id, parsedLinkId),
+      eq(storyDesignLinks.workspaceId, ctx.workspaceId),
+      eq(storyDesignLinks.storyArtifactId, storyArtifactId),
+    ));
+    return { deleted: true };
   });
 
   // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================

@@ -1372,14 +1372,23 @@ async function createOwnedApp(options: AppOptions) {
       }
       const source = await contextSource(user.id, workspaceId, "product.use");
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`story-create:${workspaceId}`}))`);
+      const baseSlug = input.artifact.title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 64) || "story";
       let id: string;
       let path: string;
       let collision: boolean;
+      let suffix = 0;
       do {
         id = `story-${randomUUID()}`;
-        path = `context/product/stories/${id}.md`;
+        path = suffix === 0
+          ? `context/product/stories/${baseSlug}.md`
+          : `context/product/stories/${baseSlug}-${suffix + 1}.md`;
         const [reserved] = await tx.select({ id: contextDrafts.id }).from(contextDrafts).where(and(eq(contextDrafts.workspaceId, workspaceId), eq(contextDrafts.path, path))).limit(1);
         collision = Boolean(reserved) || source.files.some((file) => file.path === path) || source.artifacts.some((artifact) => artifact.id === id);
+        suffix += 1;
       } while (collision);
       const artifact: DraftArtifactInput = { ...input.artifact, id, type: "story", capabilities: ["product"] };
       const renderedMarkdown = renderContextArtifact("", artifact);
@@ -1752,6 +1761,18 @@ async function createOwnedApp(options: AppOptions) {
         }
         resolvedProfileId = profile.id;
         executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: profile.provider, model: profile.model };
+      } else {
+        const candidates = await tx.select().from(workspaceAgentProfiles)
+          .where(and(eq(workspaceAgentProfiles.workspaceId, workspaceId), eq(workspaceAgentProfiles.enabled, true)));
+        const eligible = candidates
+          .filter((p) => (p.scope === "workspace_bot" || p.ownerUserId === user.id)
+            && input.capabilities.every((capability) => (p.allowedCapabilities as Capability[]).includes(capability)))
+          .sort((a, b) => (a.scope === "workspace_bot" ? -1 : 1) - (b.scope === "workspace_bot" ? -1 : 1));
+        const defaultProfile = eligible[0];
+        if (defaultProfile) {
+          resolvedProfileId = defaultProfile.id;
+          executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: defaultProfile.provider, model: defaultProfile.model };
+        }
       }
       const operationId = crypto.randomUUID();
       const [created] = await tx.insert(analysisSessions).values({

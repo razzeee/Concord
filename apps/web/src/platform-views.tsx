@@ -132,13 +132,16 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
   });
 
   const [revMode, setRevMode] = useState<"human" | "agent">("human");
+  const [revPrNumber, setRevPrNumber] = useState<string>("");
   const runRevEngine = useMutation({
     mutationFn: () => {
       const enabledAgent = (agentsQuery.data ?? []).find((a) => a.enabled);
+      const parsedPr = revPrNumber ? Number(revPrNumber) : undefined;
       return api<RevEngineReview>(`/api/workspaces/${workspaceId}/rev-engine/run`, {
         method: "POST",
         body: JSON.stringify({
           mode: revMode,
+          ...(parsedPr && Number.isInteger(parsedPr) ? { pullRequestNumber: parsedPr } : {}),
           ...(activeSessionId ? { analysisSessionId: activeSessionId } : {}),
           ...(enabledAgent ? { agentProfileId: enabledAgent.id } : {}),
         }),
@@ -433,6 +436,12 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                     <NativeSelectOption value="human">Human mode</NativeSelectOption>
                     <NativeSelectOption value="agent">Agent mode</NativeSelectOption>
                   </NativeSelect>
+                  <NativeSelect value={revPrNumber} onChange={(e) => setRevPrNumber(e.target.value)} className="w-44">
+                    <NativeSelectOption value="">Default branch</NativeSelectOption>
+                    {(prsQuery.data?.pullRequests ?? []).map((pr) => (
+                      <NativeSelectOption key={pr.number} value={String(pr.number)}>PR #{pr.number}: {pr.title}</NativeSelectOption>
+                    ))}
+                  </NativeSelect>
                   <Button size="sm" variant="outline" disabled={runRevEngine.isPending} onClick={() => runRevEngine.mutate()}>
                     {runRevEngine.isPending ? "Running RevEngine..." : "Run RevEngine review"}
                   </Button>
@@ -467,10 +476,12 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                             `Address open RevEngine findings on head ${review.headRevision.slice(0, 12)}:`,
                             ...openItems.map((f) => `- [${f.severity}] ${f.filePath}:${f.startLine}-${f.endLine} — ${f.title}: ${f.body}`),
                           ].join("\n");
+                          const enabledAgent = (agentsQuery.data ?? []).find((a) => a.enabled);
                           startFollowUp.mutate({
                             origin: { kind: "task", taskId: `rev-engine-${review.id.slice(0, 8)}` },
                             instruction: prompt,
                             capabilities: (workspace?.capabilities ?? ["core"]) as Capability[],
+                            ...(enabledAgent ? { agentProfileId: enabledAgent.id } : {}),
                           });
                         }}
                       >
@@ -1474,9 +1485,190 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
   );
 }
 
-// ==================== 6. DELIVERY HUB (PRS & REVENGINE REVIEWS) ====================
+// ==================== 6. STORY <-> PENPOT DESIGN LINKS ====================
+
+type StoryDesignLinkItem = {
+  id: string;
+  storyArtifactId: string;
+  penpotSourceId: string;
+  penpotObjectId: string;
+  objectKind: "file" | "board" | "flow" | "component";
+  objectName: string;
+  sourceUrl: string;
+  pinnedSnapshotId: string | null;
+  currentSnapshotId: string | null;
+  stale: boolean;
+};
+
+type AvailablePenpotObject = {
+  penpotSourceId: string;
+  sourceName: string;
+  penpotObjectId: string;
+  objectKind: "file" | "board" | "flow" | "component";
+  objectName: string;
+  sourceUrl: string;
+  currentSnapshotId: string;
+};
+
+function browserPenpotUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname === "penpot-frontend" && parsed.port === "8080") {
+      parsed.hostname = window.location.hostname || "localhost";
+      parsed.port = "9090";
+      return parsed.toString().replace(/\/$/, "");
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function StoryDesignLinksCard({
+  workspaceId,
+  storyArtifactId,
+  canEdit,
+  api,
+}: {
+  workspaceId: string;
+  storyArtifactId: string;
+  canEdit: boolean;
+  api: ApiFn;
+}) {
+  const client = useQueryClient();
+  const [selectedKey, setSelectedKey] = useState("");
+  const queryKey = ["workspaces", workspaceId, "stories", storyArtifactId, "design-links"] as const;
+  const linksQuery = useQuery({
+    queryKey,
+    queryFn: () => api<{ links: StoryDesignLinkItem[]; availableObjects: AvailablePenpotObject[] }>(
+      `/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links`,
+    ),
+  });
+
+  const linkMutation = useMutation({
+    mutationFn: ({ penpotSourceId, penpotObjectId }: { penpotSourceId: string; penpotObjectId: string }) =>
+      api(`/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links`, {
+        method: "POST",
+        body: JSON.stringify({ penpotSourceId, penpotObjectId }),
+      }),
+    onSuccess: async () => {
+      setSelectedKey("");
+      await client.invalidateQueries({ queryKey });
+    },
+  });
+
+  const unlinkMutation = useMutation({
+    mutationFn: (linkId: string) =>
+      api(`/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links/${linkId}`, {
+        method: "DELETE",
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey });
+    },
+  });
+
+  const links = linksQuery.data?.links ?? [];
+  const available = linksQuery.data?.availableObjects ?? [];
+  const linkedIds = new Set(links.map((l) => `${l.penpotSourceId}:${l.penpotObjectId}`));
+  const unlinked = available.filter((obj) => !linkedIds.has(`${obj.penpotSourceId}:${obj.penpotObjectId}`));
+
+  if (available.length === 0 && links.length === 0) return null;
+
+  return (
+    <Card className="mt-8 bg-card">
+      <CardHeader className="border-b pb-4">
+        <CardTitle className="font-heading text-2xl">Linked Penpot designs</CardTitle>
+        <CardDescription>
+          Attach Penpot boards or components to this story. Linked boards are pinned to a snapshot and automatically included in AI reviews, analysis sessions, and implementation PRs.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4 pt-5">
+        {links.length > 0 ? (
+          <div className="space-y-2.5">
+            {links.map((link) => (
+              <div key={link.id} className="flex flex-wrap items-center justify-between gap-3 rounded-sm border p-3 text-sm">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="capitalize">{link.objectKind}</Badge>
+                    <a href={browserPenpotUrl(link.sourceUrl)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
+                      {link.objectName} ↗
+                    </a>
+                    {link.stale ? <Badge variant="destructive">Design updated since pinned</Badge> : null}
+                  </div>
+                  <p className="mt-1 font-mono text-xs text-muted-foreground">
+                    Pinned snapshot: {link.pinnedSnapshotId?.slice(0, 8) ?? "latest"}
+                  </p>
+                </div>
+                {canEdit ? (
+                  <div className="flex items-center gap-2">
+                    {link.stale ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={linkMutation.isPending}
+                        onClick={() => linkMutation.mutate({ penpotSourceId: link.penpotSourceId, penpotObjectId: link.penpotObjectId })}
+                      >
+                        Re-pin latest
+                      </Button>
+                    ) : null}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={unlinkMutation.isPending}
+                      onClick={() => unlinkMutation.mutate(link.id)}
+                    >
+                      Unlink
+                    </Button>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">No Penpot boards explicitly linked yet (workspace Penpot boards are still provided as general design context).</p>
+        )}
+
+        {canEdit && unlinked.length > 0 ? (
+          <div className="flex flex-wrap items-end gap-3 border-t pt-4">
+            <Field className="min-w-60 flex-1">
+              <FieldLabel htmlFor="story-penpot-select">Attach Penpot board or component</FieldLabel>
+              <NativeSelect
+                id="story-penpot-select"
+                value={selectedKey}
+                onChange={(e) => setSelectedKey(e.target.value)}
+              >
+                <NativeSelectOption value="">Select a Penpot object...</NativeSelectOption>
+                {unlinked.map((obj) => (
+                  <NativeSelectOption key={`${obj.penpotSourceId}:${obj.penpotObjectId}`} value={`${obj.penpotSourceId}:${obj.penpotObjectId}`}>
+                    [{obj.objectKind}] {obj.objectName} ({obj.sourceName})
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+            </Field>
+            <Button
+              size="sm"
+              disabled={!selectedKey || linkMutation.isPending}
+              onClick={() => {
+                const [penpotSourceId, penpotObjectId] = selectedKey.split(":");
+                if (penpotSourceId && penpotObjectId) {
+                  linkMutation.mutate({ penpotSourceId, penpotObjectId });
+                }
+              }}
+            >
+              {linkMutation.isPending ? "Linking..." : "Link design"}
+            </Button>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ==================== 7. DELIVERY HUB (PRS & REVENGINE REVIEWS) ====================
 
 export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
+  const client = useQueryClient();
+  const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const prsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "pull-requests"],
     queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
@@ -1485,6 +1677,19 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
   const reviewsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", "all"],
     queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews`),
+  });
+  const reviewPrMutation = useMutation({
+    mutationFn: (pullRequestNumber: number) => {
+      setReviewingPr(pullRequestNumber);
+      return api<RevEngineReview>(`/api/workspaces/${workspaceId}/rev-engine/run`, {
+        method: "POST",
+        body: JSON.stringify({ mode: "human", pullRequestNumber }),
+      });
+    },
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+    },
+    onSettled: () => setReviewingPr(null),
   });
   const prs = prsQuery.data?.pullRequests ?? [];
   const reviews = reviewsQuery.data ?? [];
@@ -1508,6 +1713,9 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
           ) : null}
         </CardHeader>
         <CardContent className="space-y-3">
+          {reviewPrMutation.isError ? (
+            <Alert variant="destructive"><AlertTitle>RevEngine review failed</AlertTitle><AlertDescription>{reviewPrMutation.error.message}</AlertDescription></Alert>
+          ) : null}
           {prs.map((pr) => (
             <div key={pr.number} className="flex flex-wrap items-start justify-between gap-3 rounded-sm border p-3 text-sm">
               <div className="min-w-0">
@@ -1516,7 +1724,19 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
                 </a>
                 <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} → {pr.baseRef}</p>
               </div>
-              <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
+              <div className="flex items-center gap-2">
+                {pr.state === "open" ? (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={reviewPrMutation.isPending}
+                    onClick={() => reviewPrMutation.mutate(pr.number)}
+                  >
+                    {reviewingPr === pr.number ? "Reviewing..." : "Run RevEngine"}
+                  </Button>
+                ) : null}
+                <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
+              </div>
             </div>
           ))}
           {prs.length === 0 ? <p className="text-sm text-muted-foreground">No pull requests found yet. Open a story and click Create implementation PR.</p> : null}

@@ -208,3 +208,219 @@ export function createPenpotProvider(baseUrl: string, token: string, fetchImplem
     },
   };
 }
+
+export interface PenpotBoardElementBrief {
+  id: string;
+  type: string;
+  name: string;
+  width?: number;
+  height?: number;
+  fills?: string[];
+  text?: string;
+}
+
+export interface PenpotBoardBrief {
+  id: string;
+  name: string;
+  pageId: string;
+  pageName: string;
+  width: number;
+  height: number;
+  fills: string[];
+  texts: string[];
+  elements: PenpotBoardElementBrief[];
+  sourceUrl?: string;
+  linked: boolean;
+}
+
+export interface PenpotDesignBrief {
+  sourceName: string;
+  fileId: string;
+  snapshotId: string;
+  revision: string;
+  boards: PenpotBoardBrief[];
+  components: Array<{ id: string; name: string; sourceUrl?: string }>;
+  palette: string[];
+}
+
+function extractTextFromContent(node: unknown, out: string[], depth = 0): void {
+  if (depth > 32 || !node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const item of node) extractTextFromContent(item, out, depth + 1);
+    return;
+  }
+  const obj = node as Record<string, unknown>;
+  if (typeof obj.text === "string" && obj.text.trim()) {
+    out.push(obj.text.trim());
+  }
+  if (Array.isArray(obj.children)) {
+    for (const child of obj.children) extractTextFromContent(child, out, depth + 1);
+  }
+}
+
+function extractFillColors(rawFills: unknown): string[] {
+  if (!Array.isArray(rawFills)) return [];
+  const colors: string[] = [];
+  for (const fill of rawFills) {
+    if (!fill || typeof fill !== "object") continue;
+    const f = fill as Record<string, unknown>;
+    const color = typeof f.fillColor === "string" ? f.fillColor : typeof f["fill-color"] === "string" ? f["fill-color"] : null;
+    if (color && !colors.includes(color.toLowerCase())) colors.push(color.toLowerCase());
+  }
+  return colors;
+}
+
+/** Extracts a compact, LLM-friendly design brief (boards, layout elements, text copy, and color palette) from a retained Penpot snapshot document. */
+export function extractPenpotDesignBrief(input: {
+  sourceName: string;
+  fileId: string;
+  snapshotId: string;
+  revision: string;
+  objects?: PenpotObject[];
+  document?: Record<string, unknown> | null;
+  preferredObjectIds?: string[];
+}): PenpotDesignBrief {
+  const preferred = new Set(input.preferredObjectIds ?? []);
+  const urlById = new Map<string, string>();
+  for (const obj of input.objects ?? []) urlById.set(obj.id, obj.sourceUrl);
+
+  const boards: PenpotBoardBrief[] = [];
+  const components: Array<{ id: string; name: string; sourceUrl?: string }> = [];
+  const paletteSet = new Set<string>();
+
+  for (const obj of input.objects ?? []) {
+    if (obj.kind === "component") {
+      components.push({ id: obj.id, name: obj.name, sourceUrl: obj.sourceUrl });
+    }
+  }
+
+  const doc = input.document;
+  const data = doc && typeof doc.data === "object" && doc.data !== null ? (doc.data as Record<string, unknown>) : doc;
+  const pagesIndex = data && typeof data.pagesIndex === "object" && data.pagesIndex !== null
+    ? (data.pagesIndex as Record<string, Record<string, unknown>>)
+    : data && typeof data["pages-index"] === "object" && data["pages-index"] !== null
+      ? (data["pages-index"] as Record<string, Record<string, unknown>>)
+      : null;
+
+  if (pagesIndex) {
+    for (const [pageId, page] of Object.entries(pagesIndex)) {
+      const pageName = typeof page.name === "string" ? page.name : "Page";
+      const pageObjects = (page.objects && typeof page.objects === "object" ? page.objects : {}) as Record<string, Record<string, unknown>>;
+      const childrenByParent = new Map<string, Array<{ id: string; raw: Record<string, unknown> }>>();
+      for (const [objId, raw] of Object.entries(pageObjects)) {
+        if (objId === zero) continue;
+        const parentId = typeof raw.parentId === "string" ? raw.parentId : typeof raw["parent-id"] === "string" ? raw["parent-id"] : zero;
+        const list = childrenByParent.get(parentId) ?? [];
+        list.push({ id: objId, raw });
+        childrenByParent.set(parentId, list);
+      }
+
+      const topFrames = (childrenByParent.get(zero) ?? []).filter(({ raw }) => raw.type === "frame");
+      for (const { id: boardId, raw: boardRaw } of topFrames) {
+        const boardName = typeof boardRaw.name === "string" ? boardRaw.name : "Board";
+        const boardFills = extractFillColors(boardRaw.fills);
+        for (const c of boardFills) paletteSet.add(c);
+        const texts: string[] = [];
+        const elements: PenpotBoardElementBrief[] = [];
+
+        const walk = (parentId: string, depth: number) => {
+          if (depth > 8 || elements.length >= 40) return;
+          for (const { id: childId, raw: child } of childrenByParent.get(parentId) ?? []) {
+            const type = typeof child.type === "string" ? child.type : "shape";
+            const name = typeof child.name === "string" ? child.name : type;
+            const fills = extractFillColors(child.fills);
+            for (const c of fills) paletteSet.add(c);
+            const nodeTexts: string[] = [];
+            if (child.content) extractTextFromContent(child.content, nodeTexts);
+            const joinedText = nodeTexts.join(" ").trim();
+            if (joinedText) texts.push(joinedText);
+            elements.push({
+              id: childId,
+              type,
+              name,
+              ...(typeof child.width === "number" ? { width: Math.round(child.width) } : {}),
+              ...(typeof child.height === "number" ? { height: Math.round(child.height) } : {}),
+              ...(fills.length ? { fills } : {}),
+              ...(joinedText ? { text: joinedText } : {}),
+            });
+            walk(childId, depth + 1);
+          }
+        };
+        walk(boardId, 0);
+
+        boards.push({
+          id: boardId,
+          name: boardName,
+          pageId,
+          pageName,
+          width: typeof boardRaw.width === "number" ? Math.round(boardRaw.width) : 0,
+          height: typeof boardRaw.height === "number" ? Math.round(boardRaw.height) : 0,
+          fills: boardFills,
+          texts,
+          elements,
+          sourceUrl: urlById.get(boardId),
+          linked: preferred.has(boardId) || preferred.has(pageId),
+        });
+      }
+    }
+  } else if (input.objects) {
+    for (const obj of input.objects) {
+      if (obj.kind === "board") {
+        boards.push({
+          id: obj.id,
+          name: obj.name,
+          pageId: obj.pageId ?? "",
+          pageName: "Page",
+          width: 0,
+          height: 0,
+          fills: [],
+          texts: [],
+          elements: [],
+          sourceUrl: obj.sourceUrl,
+          linked: preferred.has(obj.id) || (obj.pageId ? preferred.has(obj.pageId) : false),
+        });
+      }
+    }
+  }
+
+  boards.sort((a, b) => Number(b.linked) - Number(a.linked) || a.name.localeCompare(b.name));
+  return {
+    sourceName: input.sourceName,
+    fileId: input.fileId,
+    snapshotId: input.snapshotId,
+    revision: input.revision,
+    boards,
+    components,
+    palette: [...paletteSet],
+  };
+}
+
+export function formatDesignBriefsForPrompt(briefs: PenpotDesignBrief[]): string {
+  if (briefs.length === 0) return "";
+  const sections = briefs.map((brief) => {
+    const lines: string[] = [
+      `Design file: ${brief.sourceName} (snapshot ${brief.snapshotId.slice(0, 8)}, rev ${brief.revision})`,
+    ];
+    if (brief.palette.length > 0) lines.push(`Colors: ${brief.palette.join(", ")}`);
+    for (const board of brief.boards.slice(0, 12)) {
+      const dims = board.width && board.height ? ` (${board.width}x${board.height})` : "";
+      const tag = board.linked ? "[LINKED TO STORY] " : "";
+      lines.push(`- ${tag}Board "${board.name}" on ${board.pageName}${dims}${board.fills.length ? ` bg=${board.fills.join("/")}` : ""}`);
+      if (board.texts.length > 0) lines.push(`  Text copy: ${board.texts.map((t) => JSON.stringify(t)).join(", ")}`);
+      if (board.elements.length > 0) {
+        const summary = board.elements.slice(0, 15).map((el) => {
+          const elDims = el.width && el.height ? ` ${el.width}x${el.height}` : "";
+          const elFill = el.fills?.length ? ` ${el.fills.join("/")}` : "";
+          const elText = el.text ? ` "${el.text}"` : "";
+          return `${el.type}:${el.name}${elDims}${elFill}${elText}`;
+        });
+        lines.push(`  Elements: ${summary.join("; ")}`);
+      }
+    }
+    if (brief.components.length > 0) {
+      lines.push(`Components: ${brief.components.slice(0, 15).map((c) => c.name).join(", ")}`);
+    }
+    return lines.join("\n");
+  });
+  return `Linked & Workspace Penpot Designs:\n${sections.join("\n\n")}`;
+}

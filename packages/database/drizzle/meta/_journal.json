@@ -211,6 +211,13 @@
       "when": 1795806916132,
       "tag": "0029_sweet_korg",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1795816700432,
+      "tag": "0030_numerous_shooting_star",
+      "breakpoints": true
     }
   ]
 }

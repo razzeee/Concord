@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createPenpotProvider, PenpotError } from "./index.js";
+import { createPenpotProvider, extractPenpotDesignBrief, formatDesignBriefsForPrompt, PenpotError } from "./index.js";
 import { fileFixture, historyFixture, ids } from "./fixtures.js";
 
 describe("Penpot provider", () => {
@@ -232,5 +232,68 @@ describe("Penpot provider", () => {
       headers: { Authorization: "Token private-pat", Accept: "application/json", "Content-Type": "application/json", "X-Client": "concord" },
       body: "{}",
     });
+  });
+
+  it("extracts boards, child elements, text copy, and palette into a prompt-ready design brief", () => {
+    const brief = extractPenpotDesignBrief({
+      sourceName: "test2 Starter Design",
+      fileId: ids.file,
+      snapshotId: ids.snapshot,
+      revision: "[3,1]",
+      preferredObjectIds: ["board-1"],
+      document: {
+        data: {
+          pagesIndex: {
+            "page-1": {
+              name: "Page 1",
+              objects: {
+                "00000000-0000-0000-0000-000000000000": { type: "frame", name: "Root Frame" },
+                "board-1": {
+                  type: "frame",
+                  name: "Todo card",
+                  parentId: "00000000-0000-0000-0000-000000000000",
+                  width: 207,
+                  height: 139,
+                  fills: [{ fillColor: "#FFFFFF", fillOpacity: 1 }],
+                },
+                "rect-1": {
+                  type: "rect",
+                  name: "Header bar",
+                  parentId: "board-1",
+                  width: 47,
+                  height: 14,
+                  fills: [{ fillColor: "#143aae", fillOpacity: 1 }],
+                },
+                "text-1": {
+                  type: "text",
+                  name: "Task 1",
+                  parentId: "board-1",
+                  width: 26,
+                  height: 12,
+                  content: {
+                    type: "root",
+                    children: [{ type: "paragraph-set", children: [{ type: "paragraph", children: [{ text: "Task 1" }] }] }],
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    expect(brief.boards).toHaveLength(1);
+    expect(brief.boards[0]).toMatchObject({
+      id: "board-1",
+      name: "Todo card",
+      width: 207,
+      height: 139,
+      linked: true,
+      texts: ["Task 1"],
+    });
+    expect(brief.palette).toEqual(["#ffffff", "#143aae"]);
+    const prompt = formatDesignBriefsForPrompt([brief]);
+    expect(prompt).toContain('[LINKED TO STORY] Board "Todo card"');
+    expect(prompt).toContain('"Task 1"');
+    expect(prompt).toContain("#143aae");
   });
 });

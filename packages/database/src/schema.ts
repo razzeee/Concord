@@ -980,3 +980,21 @@ export const workspaceAgentSkills = pgTable("workspace_agent_skills", {
 }, (table) => [
   index("workspace_agent_skill_workspace_idx").on(table.workspaceId, table.enabled),
 ]);
+
+export const storyDesignLinks = pgTable("story_design_links", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  storyArtifactId: text("story_artifact_id").notNull(),
+  penpotSourceId: uuid("penpot_source_id").notNull().references(() => penpotSources.id, { onDelete: "cascade" }),
+  penpotObjectId: text("penpot_object_id").notNull(),
+  objectKind: text("object_kind").$type<"file" | "board" | "flow" | "component">().notNull(),
+  objectName: text("object_name").notNull(),
+  sourceUrl: text("source_url").notNull(),
+  pinnedSnapshotId: uuid("pinned_snapshot_id").references(() => penpotSnapshots.id, { onDelete: "set null" }),
+  createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("story_design_link_unique").on(table.workspaceId, table.storyArtifactId, table.penpotSourceId, table.penpotObjectId),
+  index("story_design_link_story_idx").on(table.workspaceId, table.storyArtifactId),
+]);

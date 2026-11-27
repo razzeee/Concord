@@ -4,6 +4,7 @@ import { commandJobSchema, commandLimits, commandRequestSchema, commandResultSch
 import { commandExecutions, commandSourceTargets } from "@concord/database";
 import { processCommandExecution, processCommandCancellation, processCommandSourceReconciliation, type CommandRunnerClient } from "./commands.js";
 import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
+import { loadWorkerDesignPromptBlock } from "./design-context.js";
 import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
 import { reconcileStaleCommands } from "@concord/commands/execution";
@@ -233,6 +234,14 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
     return { agentInput, executionProvenance, invalidProvenance: queued && !provenanceResult.success };
   });
   if (!prepared) return;
+  const storyOriginId = prepared.agentInput.origin.kind === "artifact" ? prepared.agentInput.origin.reference : undefined;
+  const designBlock = await loadWorkerDesignPromptBlock(db, data.workspaceId, storyOriginId).catch(() => "");
+  if (designBlock) {
+    prepared.agentInput.task = {
+      ...prepared.agentInput.task,
+      instruction: `${prepared.agentInput.task.instruction}\n\n${designBlock}`,
+    };
+  }
   const abortController = new AbortController();
 
   const withActiveAttempt = async <T>(callback: (tx: Transaction, session: typeof analysisSessions.$inferSelect, attempt: typeof analysisSessionAttempts.$inferSelect) => Promise<T>): Promise<T | undefined> => db.transaction(async (tx) => {
