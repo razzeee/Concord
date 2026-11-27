@@ -14,6 +14,7 @@ import type {
   CreateAnalysisSessionRequest,
   CreatedMcpToken,
   DiscoveredAgentModels,
+  DraftAiReviewResponse,
   McpToken,
   RevEngineFinding,
   RevEngineReview,
@@ -890,5 +891,114 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
         </div>
       ) : null}
     </section>
+  );
+}
+
+// ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
+
+export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }: { workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn }) {
+  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const agentsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "agents"],
+    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
+  const reviewMutation = useMutation({
+    mutationFn: () => api<DraftAiReviewResponse>(`/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`, {
+      method: "POST",
+      body: JSON.stringify(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
+    }),
+  });
+  const result = reviewMutation.data;
+  const isStale = Boolean(result && result.draftUpdatedAt !== draftUpdatedAt);
+
+  return (
+    <Card className="mt-6">
+      <CardHeader className="pb-3">
+        <CardTitle className="font-heading text-xl">AI story review</CardTitle>
+        <CardDescription>Review your saved draft against the workspace's codebase and existing product context for feasibility and recommendations.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {enabledAgents.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <NativeSelect value={selectedAgentId} onChange={(e) => setSelectedAgentId(e.target.value)} className="min-w-[200px] flex-1">
+              <NativeSelectOption value="">Default workspace agent ({enabledAgents[0]!.name})</NativeSelectOption>
+              {enabledAgents.map((a) => (
+                <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.provider}/{a.model})</NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <Button type="button" variant="outline" disabled={reviewMutation.isPending} onClick={() => reviewMutation.mutate()}>
+              {reviewMutation.isPending ? "Reviewing draft..." : "Review with AI"}
+            </Button>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            No enabled AI agent configured yet. Add a workspace bot or personal agent in{" "}
+            <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="text-primary underline">Agents &amp; MCP</Link>.
+          </p>
+        )}
+
+        {reviewMutation.isError ? (
+          <Alert variant="destructive"><AlertTitle>Review failed</AlertTitle><AlertDescription>{reviewMutation.error.message}</AlertDescription></Alert>
+        ) : null}
+
+        {result ? (
+          <div className="space-y-4 border-t pt-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Badge variant={result.feasibility === "high_risk" ? "destructive" : result.feasibility === "ready" ? "default" : "outline"}>
+                {result.feasibility.replaceAll("_", " ")}
+              </Badge>
+              <span className="font-mono text-xs text-muted-foreground">
+                {result.provider}/{result.model}
+                {result.codeRevision ? ` · code ${result.codeRevision.slice(0, 8)}` : " · no code indexed"}
+              </span>
+            </div>
+            {isStale ? (
+              <p className="text-xs text-muted-foreground">This draft was saved again after this review ran. Re-run to review the latest version.</p>
+            ) : null}
+            <p className="leading-relaxed">{result.summary}</p>
+
+            {result.recommendations.length > 0 ? (
+              <div className="space-y-2">
+                <p className={eyebrow}>Recommendations ({result.recommendations.length})</p>
+                {result.recommendations.map((rec, i) => (
+                  <div key={i} className="rounded-sm border p-3 text-xs">
+                    <div className="flex items-center gap-2">
+                      <Badge variant="outline">{rec.area.replaceAll("_", " ")}</Badge>
+                      <span className="font-medium text-sm">{rec.title}</span>
+                    </div>
+                    <p className="mt-1.5 text-muted-foreground">{rec.detail}</p>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {result.affectedFiles.length > 0 ? (
+              <div className="space-y-1.5">
+                <p className={eyebrow}>Affected repo files</p>
+                <ul className="space-y-1 text-xs">
+                  {result.affectedFiles.map((f, i) => (
+                    <li key={i} className="rounded-sm bg-muted/50 px-2.5 py-1.5">
+                      <code className="font-mono text-primary">{f.path}</code> — <span className="text-muted-foreground">{f.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
+            {result.questions.length > 0 ? (
+              <div className="space-y-1">
+                <p className={eyebrow}>Open questions</p>
+                <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
+                  {result.questions.map((q, i) => <li key={i}>{q}</li>)}
+                </ul>
+              </div>
+            ) : null}
+
+            <p className="text-[.7rem] text-muted-foreground">Advisory review only — your draft is not modified automatically.</p>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
   );
 }

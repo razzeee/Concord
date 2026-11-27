@@ -1096,3 +1096,30 @@ export type McpToken = z.infer<typeof mcpTokenSchema>;
 export type CreateMcpToken = z.infer<typeof createMcpTokenSchema>;
 export type CreatedMcpToken = z.infer<typeof createdMcpTokenSchema>;
 export type AgentsViewSearchHit = z.infer<typeof agentsViewSearchHitSchema>;
+
+// Story Draft AI Review with Repo Context
+export const draftAiReviewRequestSchema = z.object({
+  agentProfileId: idSchema.optional(),
+}).strict();
+export const draftAiReviewResponseSchema = z.object({
+  draftId: idSchema,
+  draftUpdatedAt: z.string().datetime(),
+  provider: z.string(),
+  model: z.string(),
+  contextRevision: z.string().nullable(),
+  codeRevision: z.string().nullable(),
+  feasibility: z.enum(["ready", "needs_clarification", "high_risk"]),
+  summary: z.string(),
+  affectedFiles: z.array(z.object({
+    path: z.string(),
+    reason: z.string(),
+  }).strict()),
+  recommendations: z.array(z.object({
+    area: z.string(),
+    title: z.string(),
+    detail: z.string(),
+  }).strict()),
+  questions: z.array(z.string()),
+}).strict();
+export type DraftAiReviewRequest = z.infer<typeof draftAiReviewRequestSchema>;
+export type DraftAiReviewResponse = z.infer<typeof draftAiReviewResponseSchema>;

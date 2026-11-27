@@ -14,6 +14,8 @@ import {
   decideRevEngineFindingSchema,
   discoverAgentModelsSchema,
   discoveredAgentModelsSchema,
+  draftAiReviewRequestSchema,
+  draftAiReviewResponseSchema,
   idSchema,
   mcpTokenSchema,
   revEngineFindingSchema,
@@ -30,6 +32,7 @@ import {
   applicationIndexRuns,
   commandRequests,
   commandReviews,
+  contextDrafts,
   contextIndexRuns,
   createDatabase,
   indexedApplicationFiles,
@@ -715,6 +718,152 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       findings: created.findings.map(publicRevEngineFinding),
       createdAt: created.review.createdAt.toISOString(),
     }));
+  });
+
+  // ==================== 2B. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
+
+  app.post("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canReview = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow";
+    if (!canReview) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot request AI draft review");
+
+    const draftId = idSchema.parse((request.params as { draftId: string }).draftId);
+    const input = draftAiReviewRequestSchema.parse(request.body ?? {});
+
+    const [draft] = await db.select().from(contextDrafts)
+      .where(and(eq(contextDrafts.id, draftId), eq(contextDrafts.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!draft) throw new ExtensionHttpError(404, "not_found", "Draft was not found");
+
+    const profiles = await db.select().from(workspaceAgentProfiles)
+      .where(and(
+        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+        eq(workspaceAgentProfiles.enabled, true),
+        or(
+          eq(workspaceAgentProfiles.scope, "workspace_bot"),
+          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
+        ),
+      ));
+    const profile = input.agentProfileId ? profiles.find(p => p.id === input.agentProfileId) : profiles[0];
+    if (!profile) {
+      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP to run AI story review.");
+    }
+
+    const [appRun, ctxRun] = await Promise.all([
+      latestApplicationRun(ctx.workspaceId),
+      latestContextRun(ctx.workspaceId),
+    ]);
+    const codeFiles = appRun
+      ? await db.select({ path: indexedApplicationFiles.path, language: indexedApplicationFiles.language, content: indexedApplicationFiles.content })
+        .from(indexedApplicationFiles)
+        .where(eq(indexedApplicationFiles.runId, appRun.id))
+        .limit(15)
+      : [];
+    const contextArtifacts = ctxRun
+      ? await db.select({ path: indexedContextArtifacts.path, stableId: indexedContextArtifacts.stableId, type: indexedContextArtifacts.type, title: indexedContextArtifacts.title, status: indexedContextArtifacts.status })
+        .from(indexedContextArtifacts)
+        .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true)))
+        .limit(25)
+      : [];
+
+    const apiKey = profile.encryptedCredential
+      ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
+      : null;
+    const models = await createConfiguredModels({
+      provider: profile.provider,
+      model: profile.model,
+      baseUrl: profile.baseUrl,
+      apiKey,
+    });
+
+    let storedTurn: PiDurableTurn | undefined;
+    const memoryJournal: PiDurableJournal = {
+      async read() { return storedTurn ? structuredClone(storedTurn) : undefined; },
+      async initialize(v) { if (!storedTurn) storedTurn = structuredClone(v); return structuredClone(storedTurn); },
+      async replace(expected, v) { if (!storedTurn || storedTurn.version !== expected) return false; storedTurn = structuredClone(v); return true; },
+    };
+
+    const driver = createPiDurableDriver({ models, journal: memoryJournal });
+    const promptData = JSON.stringify({
+      draft: {
+        path: draft.path,
+        baseRevision: draft.baseRevision,
+        title: draft.artifact.title,
+        type: draft.artifact.type,
+        status: draft.artifact.status,
+        markdown: draft.artifact.markdown,
+      },
+      existingContextArtifacts: contextArtifacts,
+      applicationCodeSnapshot: {
+        revision: appRun?.revision ?? null,
+        files: codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) })),
+      },
+    });
+
+    const instruction = [
+      "You are reviewing a saved Product Story draft against the workspace's canonical context and application source code.",
+      "Evaluate technical feasibility, acceptance-criteria completeness, edge cases, conflicts with existing features/requirements, and affected codebase files.",
+      "Only cite file paths that actually appear in applicationCodeSnapshot.files. If no code is indexed, say so explicitly.",
+      'Return ONLY valid JSON: {"feasibility":"ready|needs_clarification|high_risk","summary":"...","affectedFiles":[{"path":"...","reason":"..."}],"recommendations":[{"area":"acceptance_criteria|scope|architecture|edge_case|clarity","title":"...","detail":"..."}],"questions":["..."]}.',
+      promptData,
+    ].join("\n\n");
+
+    await driver.prepare({
+      workspaceId: ctx.workspaceId,
+      sessionId: crypto.randomUUID(),
+      operationId: crypto.randomUUID(),
+      runtimeId: crypto.randomUUID(),
+      directory: "/workspace",
+      providerID: profile.provider,
+      modelID: profile.model,
+      agent: "story-reviewer",
+      instruction,
+      inputHash: createHash("sha256").update(promptData).digest("hex"),
+      permissions: [{ permission: "*", pattern: "*", action: "deny" }],
+    });
+
+    const turn = await driver.advance();
+    if (turn.phase !== "completed" || !turn.output?.text) {
+      throw new ExtensionHttpError(502, "ai_review_failed", `AI story review could not complete (${turn.errorCode ?? turn.phase})`);
+    }
+    const rawJson = turn.output.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    let parsedBody: Record<string, unknown>;
+    try {
+      parsedBody = JSON.parse(rawJson) as Record<string, unknown>;
+    } catch {
+      throw new ExtensionHttpError(502, "ai_review_invalid_json", "The model did not return valid JSON for the story review");
+    }
+
+    const response = draftAiReviewResponseSchema.parse({
+      draftId: draft.id,
+      draftUpdatedAt: draft.updatedAt.toISOString(),
+      provider: profile.provider,
+      model: profile.model,
+      contextRevision: ctxRun?.revision ?? null,
+      codeRevision: appRun?.revision ?? null,
+      feasibility: parsedBody.feasibility ?? "needs_clarification",
+      summary: typeof parsedBody.summary === "string" ? parsedBody.summary : "Review completed.",
+      affectedFiles: Array.isArray(parsedBody.affectedFiles) ? parsedBody.affectedFiles : [],
+      recommendations: Array.isArray(parsedBody.recommendations) ? parsedBody.recommendations : [],
+      questions: Array.isArray(parsedBody.questions) ? parsedBody.questions : [],
+    });
+
+    await db.transaction(async (tx) => {
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "context_draft.ai_reviewed",
+        targetType: "context_draft",
+        targetId: draft.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { profileId: profile.id, provider: profile.provider, model: profile.model, feasibility: response.feasibility },
+      });
+    });
+
+    return response;
   });
 
   // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
