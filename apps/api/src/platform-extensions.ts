@@ -12,6 +12,8 @@ import {
   createMcpTokenSchema,
   createRevEngineReviewSchema,
   decideRevEngineFindingSchema,
+  discoverAgentModelsSchema,
+  discoveredAgentModelsSchema,
   idSchema,
   mcpTokenSchema,
   revEngineFindingSchema,
@@ -140,6 +142,112 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   }
 
   // ==================== 1. WORKSPACE BOT & USER-SPECIFIC AGENTS (ISSUE 27) ====================
+
+  app.post("/api/workspaces/:workspaceId/agents/discover", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canUse = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canUse) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot discover agent models");
+
+    const input = discoverAgentModelsSchema.parse(request.body ?? {});
+    const rawProvider = input.provider?.trim().toLowerCase() ?? "";
+    const defaultUrlByProvider: Record<string, string> = {
+      anthropic: "https://api.anthropic.com",
+      openrouter: "https://openrouter.ai/api/v1",
+      openai: "https://api.openai.com/v1",
+      ollama: "http://host.docker.internal:11434/v1",
+    };
+    const resolvedUrlStr = input.baseUrl?.trim() || defaultUrlByProvider[rawProvider] || "https://api.openai.com/v1";
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(resolvedUrlStr);
+    } catch {
+      throw new ExtensionHttpError(400, "invalid_endpoint", "Endpoint URL must be a valid HTTP or HTTPS URL");
+    }
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      throw new ExtensionHttpError(400, "invalid_endpoint", "Endpoint URL must use http or https");
+    }
+
+    const host = parsedUrl.hostname.toLowerCase();
+    const detectedProvider = rawProvider
+      || (host.includes("anthropic.com") ? "anthropic"
+        : host.includes("openrouter.ai") ? "openrouter"
+        : host.includes("openai.com") ? "openai"
+        : parsedUrl.port === "11434" || host.includes("ollama") ? "ollama"
+        : "openai-compatible");
+
+    const cleanBase = resolvedUrlStr.replace(/\/+$/, "");
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (detectedProvider === "anthropic") {
+      if (input.credential) headers["x-api-key"] = input.credential;
+      headers["anthropic-version"] = "2023-06-01";
+    } else if (input.credential) {
+      headers.Authorization = `Bearer ${input.credential}`;
+    }
+
+    const candidates = detectedProvider === "anthropic"
+      ? [cleanBase.endsWith("/v1") ? `${cleanBase}/models` : `${cleanBase}/v1/models`]
+      : [
+          `${cleanBase}/models`,
+          ...(cleanBase.endsWith("/v1") ? [] : [`${cleanBase}/v1/models`]),
+          ...(detectedProvider === "ollama" ? [`${parsedUrl.origin}/api/tags`] : []),
+        ];
+
+    let discovered: Array<{ id: string; name: string }> = [];
+    let effectiveBaseUrl = cleanBase;
+    let lastError = "Endpoint did not return a model list";
+
+    for (const candidateUrl of candidates) {
+      try {
+        const res = await fetch(candidateUrl, { method: "GET", headers, signal: AbortSignal.timeout(10_000) });
+        if (!res.ok) {
+          lastError = `Endpoint returned HTTP ${res.status}`;
+          continue;
+        }
+        const json = (await res.json()) as { data?: Array<{ id?: string; display_name?: string; name?: string }>; models?: Array<{ name?: string; model?: string; id?: string }> };
+        if (Array.isArray(json.data)) {
+          discovered = json.data
+            .filter((item): item is { id: string; display_name?: string; name?: string } => typeof item?.id === "string" && item.id.trim().length > 0)
+            .map((item) => ({ id: item.id.trim(), name: (item.display_name || item.name || item.id).trim() }));
+          if (candidateUrl.endsWith("/v1/models") && detectedProvider !== "anthropic" && !cleanBase.endsWith("/v1")) {
+            effectiveBaseUrl = `${cleanBase}/v1`;
+          }
+          break;
+        }
+        if (Array.isArray(json.models)) {
+          discovered = json.models
+            .map((item) => {
+              const id = (item.id || item.model || item.name || "").trim();
+              return id ? { id, name: (item.name || id).trim() } : null;
+            })
+            .filter((item): item is { id: string; name: string } => item !== null);
+          if (candidateUrl.endsWith("/api/tags")) {
+            effectiveBaseUrl = `${parsedUrl.origin}/v1`;
+          }
+          break;
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : "Failed to reach endpoint";
+      }
+    }
+
+    if (discovered.length === 0) {
+      throw new ExtensionHttpError(502, "model_discovery_failed", `Could not discover models from ${cleanBase}: ${lastError}`);
+    }
+
+    const unique = new Map<string, { id: string; name: string }>();
+    for (const m of discovered) {
+      if (!unique.has(m.id)) unique.set(m.id, m);
+    }
+    const sorted = [...unique.values()].sort((a, b) => a.id.localeCompare(b.id)).slice(0, 500);
+    return discoveredAgentModelsSchema.parse({
+      provider: detectedProvider,
+      baseUrl: effectiveBaseUrl,
+      models: sorted,
+    });
+  });
 
   app.get("/api/workspaces/:workspaceId/agents", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);

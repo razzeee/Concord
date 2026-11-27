@@ -13,6 +13,7 @@ import type {
   CreateAgentProfile,
   CreateAnalysisSessionRequest,
   CreatedMcpToken,
+  DiscoveredAgentModels,
   McpToken,
   RevEngineFinding,
   RevEngineReview,
@@ -418,11 +419,33 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
   const [scope, setScope] = useState<"workspace_bot" | "user_agent">("user_agent");
   const [mcpStatus, setMcpStatus] = useState<string | null>(null);
   const [newTokenSecret, setNewTokenSecret] = useState<string | null>(null);
+  const [endpointUrl, setEndpointUrl] = useState("https://openrouter.ai/api/v1");
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [providerInput, setProviderInput] = useState("");
+  const [modelInput, setModelInput] = useState("");
+  const [discoveredModels, setDiscoveredModels] = useState<Array<{ id: string; name: string }>>([]);
   const agentsKey = ["workspaces", workspaceId, "agents"] as const;
   const mcpTokensKey = ["workspaces", workspaceId, "mcp", "tokens"] as const;
   const agentsQuery = useQuery({
     queryKey: agentsKey,
     queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+  const discoverModels = useMutation({
+    mutationFn: () => api<DiscoveredAgentModels>(`/api/workspaces/${workspaceId}/agents/discover`, {
+      method: "POST",
+      body: JSON.stringify({
+        baseUrl: endpointUrl.trim() || null,
+        credential: apiKeyInput.trim() || null,
+      }),
+    }),
+    onSuccess: (res) => {
+      setProviderInput(res.provider);
+      setEndpointUrl(res.baseUrl);
+      setDiscoveredModels(res.models);
+      if (res.models.length > 0 && !res.models.some((m) => m.id === modelInput)) {
+        setModelInput(res.models[0]!.id);
+      }
+    },
   });
   const mcpTokensQuery = useQuery({
     queryKey: mcpTokensKey,
@@ -492,20 +515,27 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
                 event.preventDefault();
                 const form = event.currentTarget;
                 const data = new FormData(form);
-                const cred = String(data.get("credential") ?? "").trim();
-                const baseUrl = String(data.get("baseUrl") ?? "").trim();
+                const cred = apiKeyInput.trim();
+                const baseUrl = endpointUrl.trim();
+                const resolvedProvider = providerInput.trim() || "openai-compatible";
+                const resolvedModel = modelInput.trim();
                 createAgent.mutate(
                   {
                     scope,
                     name: String(data.get("name")),
-                    provider: String(data.get("provider")),
-                    model: String(data.get("model")),
+                    provider: resolvedProvider,
+                    model: resolvedModel,
                     ...(baseUrl ? { baseUrl } : {}),
                     ...(cred ? { credential: cred } : {}),
                     enabled: true,
                     allowedCapabilities: (workspace?.capabilities ?? ["core"]) as Capability[],
                   },
-                  { onSuccess: () => form.reset() },
+                  {
+                    onSuccess: () => {
+                      form.reset();
+                      setApiKeyInput("");
+                    },
+                  },
                 );
               }}
             >
@@ -521,24 +551,55 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
                   <FieldLabel htmlFor="agent-name">Name</FieldLabel>
                   <Input id="agent-name" name="name" placeholder={scope === "workspace_bot" ? "Concord Workspace Bot" : "My Coding Agent"} required />
                 </Field>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="agent-provider">Provider</FieldLabel>
-                    <Input id="agent-provider" name="provider" placeholder="anthropic" required />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="agent-model">Model</FieldLabel>
-                    <Input id="agent-model" name="model" placeholder="claude-sonnet-4-5" required />
-                  </Field>
-                </div>
                 <Field>
-                  <FieldLabel htmlFor="agent-base-url">Base URL, optional</FieldLabel>
-                  <Input id="agent-base-url" name="baseUrl" type="url" placeholder="https://openrouter.ai/api/v1" />
+                  <FieldLabel htmlFor="agent-base-url">Endpoint URL</FieldLabel>
+                  <Input id="agent-base-url" name="baseUrl" type="url" value={endpointUrl} onChange={(e) => setEndpointUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" required />
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {[
+                      ["OpenRouter", "https://openrouter.ai/api/v1"],
+                      ["OpenAI", "https://api.openai.com/v1"],
+                      ["Anthropic", "https://api.anthropic.com"],
+                      ["Ollama", "http://host.docker.internal:11434/v1"],
+                    ].map(([label, url]) => (
+                      <Button key={label} type="button" size="sm" variant="outline" onClick={() => setEndpointUrl(url!)}>
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="agent-credential">API key</FieldLabel>
-                  <Input id="agent-credential" name="credential" type="password" placeholder="sk-..." />
+                  <Input id="agent-credential" name="credential" type="password" value={apiKeyInput} onChange={(e) => setApiKeyInput(e.target.value)} placeholder="sk-... (optional for local endpoints)" />
                 </Field>
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button type="button" variant="outline" size="sm" disabled={discoverModels.isPending || !endpointUrl.trim()} onClick={() => discoverModels.mutate()}>
+                    {discoverModels.isPending ? "Discovering..." : "Discover provider & models"}
+                  </Button>
+                  {discoveredModels.length > 0 ? (
+                    <span className="font-mono text-xs text-muted-foreground">Detected {providerInput} · {discoveredModels.length} models</span>
+                  ) : null}
+                </div>
+                {discoverModels.isError ? (
+                  <Alert variant="destructive"><AlertTitle>Discovery failed</AlertTitle><AlertDescription>{discoverModels.error.message}</AlertDescription></Alert>
+                ) : null}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="agent-provider">Provider (auto-detected)</FieldLabel>
+                    <Input id="agent-provider" name="provider" value={providerInput} onChange={(e) => setProviderInput(e.target.value)} placeholder="Discover or enter provider" required />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="agent-model">Model</FieldLabel>
+                    {discoveredModels.length > 0 ? (
+                      <NativeSelect id="agent-model" value={modelInput} onChange={(e) => setModelInput(e.target.value)}>
+                        {discoveredModels.map((m) => (
+                          <NativeSelectOption key={m.id} value={m.id}>{m.name === m.id ? m.id : `${m.name} (${m.id})`}</NativeSelectOption>
+                        ))}
+                      </NativeSelect>
+                    ) : (
+                      <Input id="agent-model" name="model" value={modelInput} onChange={(e) => setModelInput(e.target.value)} placeholder="Discover or enter model ID" required />
+                    )}
+                  </Field>
+                </div>
                 {createAgent.isError ? (
                   <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription>{createAgent.error.message}</AlertDescription></Alert>
                 ) : null}

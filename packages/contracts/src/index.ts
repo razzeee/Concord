@@ -1036,6 +1036,22 @@ export type AgentProfileScope = z.infer<typeof agentProfileScopeSchema>;
 export type AgentProfile = z.infer<typeof agentProfileSchema>;
 export type CreateAgentProfile = z.infer<typeof createAgentProfileSchema>;
 export type UpdateAgentProfile = z.infer<typeof updateAgentProfileSchema>;
+
+export const discoverAgentModelsSchema = z.object({
+  baseUrl: z.string().url().max(500).nullable().optional(),
+  provider: z.string().trim().min(1).max(80).nullable().optional(),
+  credential: z.string().min(1).max(4096).nullable().optional(),
+}).strict();
+export const discoveredAgentModelsSchema = z.object({
+  provider: z.string().trim().min(1).max(80),
+  baseUrl: z.string().url().max(500),
+  models: z.array(z.object({
+    id: z.string().min(1).max(200),
+    name: z.string().min(1).max(200),
+  }).strict()),
+}).strict();
+export type DiscoverAgentModels = z.infer<typeof discoverAgentModelsSchema>;
+export type DiscoveredAgentModels = z.infer<typeof discoveredAgentModelsSchema>;
 export type RevEngineMode = z.infer<typeof revEngineModeSchema>;
 export type RevEngineSeverity = z.infer<typeof revEngineSeveritySchema>;
 export type RevEngineFindingDecision = z.infer<typeof revEngineFindingDecisionSchema>;

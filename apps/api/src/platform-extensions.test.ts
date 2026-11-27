@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
@@ -289,5 +290,41 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       payload: { jsonrpc: "2.0", id: 9, method: "tools/list", params: {} },
     });
     expect(mcpBearerAfterRevoke.statusCode).toBe(401);
+  });
+
+  test("auto-discovers provider and models from an OpenAI-compatible endpoint", async () => {
+    let seenAuth = "";
+    const mockServer = createServer((req, res) => {
+      seenAuth = String(req.headers.authorization ?? "");
+      if (req.url === "/v1/models") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ data: [{ id: "model-b", name: "Model B" }, { id: "model-a" }] }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
+    const port = (mockServer.address() as { port: number }).port;
+    try {
+      const res = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/agents/discover`,
+        headers: { cookie: engineerCookie },
+        payload: { baseUrl: `http://127.0.0.1:${port}`, credential: "sk-discover-test" },
+      });
+      expect(res.statusCode).toBe(200);
+      expect(seenAuth).toBe("Bearer sk-discover-test");
+      expect(res.json()).toEqual({
+        provider: "openai-compatible",
+        baseUrl: `http://127.0.0.1:${port}/v1`,
+        models: [
+          { id: "model-a", name: "model-a" },
+          { id: "model-b", name: "Model B" },
+        ],
+      });
+    } finally {
+      mockServer.close();
+    }
   });
 });
