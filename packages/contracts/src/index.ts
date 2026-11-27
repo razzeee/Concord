@@ -688,6 +688,7 @@ export const createAnalysisSessionRequestSchema = z.object({
   origin: analysisSessionOriginSchema,
   instruction: z.string().trim().min(1).max(20_000),
   capabilities: capabilitiesSchema,
+  agentProfileId: idSchema.optional(),
 }).strict();
 export const cancelAnalysisSessionRequestSchema = z.object({
   reason: z.string().trim().min(1).max(1_000).optional(),
@@ -736,6 +737,7 @@ export const analysisSessionJobSchema = z.object({
   operationId: idSchema,
   requestedByUserId: idSchema,
   action: z.enum(["product.use", "design.use", "delivery.use", "engineering.use"]),
+  agentProfileId: idSchema.optional(),
 }).strict();
 const analysisSessionEventEnvelopeShape = {
   id: z.coerce.number().int().positive(),

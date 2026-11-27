@@ -11,7 +11,7 @@ import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
 import { addWorkspaceMemberSchema, analysisSessionEvidenceDetailSchema, analysisSessionEvidenceQuerySchema, analysisSessionEventSchema, analysisSessionFindingSchema, analysisSessionResponseSchema, applicationFileDetailSchema, applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, cancelAnalysisSessionRequestSchema, capabilitySchema, changeWorkspaceMemberRoleSchema, codeSearchCollectionSchema, codeSearchScopeSchema, contextDraftPreviewSchema, contextDraftSchema, createAnalysisSessionRequestSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, retryAnalysisSessionRequestSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type AnalysisSessionEvent, type AnalysisSessionFinding, type AnalysisSessionPinnedSource, type AnalysisSessionSourceKind, type ApplicationSymbolKind, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type CodeSearchFilters, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
 import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
-import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
+import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceAgentProfiles, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
@@ -1727,6 +1727,21 @@ async function createOwnedApp(options: AppOptions) {
       if (input.capabilities.some((capability) => !(access.capabilities as Capability[]).includes(capability))) {
         throw new HttpError(400, "capability_disabled", "A requested analysis capability is disabled for this workspace");
       }
+      let executionProvenance = deterministicFakeExecutionProvenance;
+      let resolvedProfileId: string | undefined;
+      if (input.agentProfileId) {
+        const [profile] = await tx.select().from(workspaceAgentProfiles)
+          .where(and(eq(workspaceAgentProfiles.id, input.agentProfileId), eq(workspaceAgentProfiles.workspaceId, workspaceId)))
+          .limit(1);
+        if (!profile || !profile.enabled || (profile.scope === "user_agent" && profile.ownerUserId !== user.id)) {
+          throw new HttpError(404, "agent_profile_not_found", "Selected agent profile is unavailable");
+        }
+        if (input.capabilities.some((capability) => !(profile.allowedCapabilities as Capability[]).includes(capability))) {
+          throw new HttpError(403, "agent_capability_forbidden", "Selected agent profile does not permit one of the requested capabilities");
+        }
+        resolvedProfileId = profile.id;
+        executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: profile.provider, model: profile.model };
+      }
       const operationId = crypto.randomUUID();
       const [created] = await tx.insert(analysisSessions).values({
         workspaceId,
@@ -1736,7 +1751,7 @@ async function createOwnedApp(options: AppOptions) {
         instruction: input.instruction,
         capabilities: input.capabilities,
         attemptCount: 1,
-        executionProvenance: deterministicFakeExecutionProvenance,
+        executionProvenance,
       }).returning();
       if (!created) throw new Error("Analysis session was not created");
       const pinnedSources = [
@@ -1747,8 +1762,8 @@ async function createOwnedApp(options: AppOptions) {
       const [attempt] = await tx.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: created.id, attemptNumber: 1, operationId }).returning();
       if (!attempt) throw new Error("Analysis attempt was not created");
       await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: created.id, attemptId: attempt.id, sequence: 1, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis queued" } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.created", targetType: "analysis_session", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { capabilities: input.capabilities, origin: input.origin } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId, analysisSessionId: created.id, attemptId: attempt.id, attemptNumber: 1, operationId, requestedByUserId: user.id, action: "engineering.use" } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.created", targetType: "analysis_session", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { capabilities: input.capabilities, origin: input.origin, ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}) } });
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId, analysisSessionId: created.id, attemptId: attempt.id, attemptNumber: 1, operationId, requestedByUserId: user.id, action: "engineering.use", ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}) } });
       return created;
     });
     return reply.code(202).send({ session: await publicAnalysisSession(session) });

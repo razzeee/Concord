@@ -1,8 +1,55 @@
 import { createHash, randomBytes } from "node:crypto";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
-import { contentText, createModels, type Models } from "@earendil-works/pi-ai";
-export { createModels };
+import { contentText, createModels, createProvider, envApiKeyAuth, InMemoryCredentialStore, type Models } from "@earendil-works/pi-ai";
+import * as anthropicApi from "@earendil-works/pi-ai/api/anthropic-messages";
+import * as openaiCompletionsApi from "@earendil-works/pi-ai/api/openai-completions";
 import { createRegistry, Harness, MemoryStorage, type RegistryReader, type Storage, type ToolRegistration } from "@earendil-works/pi-durable";
+export { createModels };
+
+export async function createConfiguredModels(config: {
+  provider: string;
+  model: string;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+}): Promise<Models> {
+  const isAnthropic = config.provider.toLowerCase() === "anthropic";
+  const defaultBaseUrl = isAnthropic
+    ? "https://api.anthropic.com"
+    : config.provider.toLowerCase() === "openrouter"
+      ? "https://openrouter.ai/api/v1"
+      : "https://api.openai.com/v1";
+  const baseUrl = config.baseUrl ?? defaultBaseUrl;
+  const api = isAnthropic ? "anthropic-messages" as const : "openai-completions" as const;
+  const streams = isAnthropic ? anthropicApi : openaiCompletionsApi;
+
+  const credentials = new InMemoryCredentialStore();
+  if (config.apiKey) {
+    await credentials.modify(config.provider, async () => ({ type: "api_key", key: config.apiKey! }));
+  }
+  const models = createModels({ credentials });
+  const provider = createProvider({
+    id: config.provider,
+    baseUrl,
+    auth: config.apiKey
+      ? { apiKey: envApiKeyAuth(config.provider, []) }
+      : { apiKey: { name: config.provider, async resolve() { return { auth: {} }; } } },
+    api: { [api]: streams },
+    models: [{
+      id: config.model,
+      name: config.model,
+      api,
+      provider: config.provider,
+      baseUrl,
+      reasoning: false,
+      input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 128_000,
+      maxTokens: 8_192,
+    }],
+  });
+  models.setProvider(provider);
+  return models;
+}
 
 export const piDurableVersion = "1.6.1";
 

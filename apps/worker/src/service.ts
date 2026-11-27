@@ -3,6 +3,7 @@ import { expireCommandReview, recordCommandRequest } from "@concord/commands";
 import { commandJobSchema, commandLimits, commandRequestSchema, commandResultSchema, commandSchema, commandTerminalStatusSchema, type CommandJob } from "@concord/contracts";
 import { commandExecutions, commandSourceTargets } from "@concord/database";
 import { processCommandExecution, processCommandCancellation, processCommandSourceReconciliation, type CommandRunnerClient } from "./commands.js";
+import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
 import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
 import { reconcileStaleCommands } from "@concord/commands/execution";
@@ -1711,7 +1712,11 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
   });
   await boss.work<AnalysisSessionJob>("analysis-session", async (jobs) => {
     const job = jobs[0];
-    if (job) await processAnalysisSession(db, job.data, job.id, repositoryOptions?.analysisAdapter);
+    if (!job) return;
+    const resolvedAdapter = job.data.agentProfileId && repositoryOptions?.encryptionKey
+      ? await resolvePiDurableAdapter(db, job.data, repositoryOptions.encryptionKey)
+      : null;
+    await processAnalysisSession(db, job.data, job.id, resolvedAdapter ?? repositoryOptions?.analysisAdapter);
   });
   await sweepCommandSourceReconciliation(db);
   await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false);

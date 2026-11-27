@@ -1,0 +1,73 @@
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import type { AnalysisSessionJob } from "@concord/contracts";
+import type { AgentAnalysisAdapter } from "@concord/agents";
+import { createConfiguredModels, createPiDurableDriver } from "@concord/agents/pi-durable";
+import { createPiDurableAnalysisAdapter } from "@concord/agents/pi-durable-analysis";
+import { createDatabase, workspaceAgentProfiles } from "@concord/database";
+import { decryptRepositoryCredential } from "@concord/git";
+import { createPiDurableJournal } from "./pi-durable-journal.js";
+
+type Database = ReturnType<typeof createDatabase>["db"];
+
+/** Resolves an enabled workspace bot or user-specific agent profile into a live
+ * Pi Durable analysis adapter backed by PostgreSQL checkpoints. */
+export async function resolvePiDurableAdapter(
+  db: Database,
+  job: AnalysisSessionJob,
+  encryptionKey: string,
+): Promise<AgentAnalysisAdapter | null> {
+  if (!job.agentProfileId) return null;
+  const [profile] = await db.select().from(workspaceAgentProfiles)
+    .where(and(eq(workspaceAgentProfiles.id, job.agentProfileId), eq(workspaceAgentProfiles.workspaceId, job.workspaceId)))
+    .limit(1);
+  if (!profile || !profile.enabled) return null;
+  if (profile.scope === "user_agent" && profile.ownerUserId !== job.requestedByUserId) return null;
+
+  const apiKey = profile.encryptedCredential
+    ? decryptRepositoryCredential(profile.encryptedCredential, encryptionKey).token
+    : null;
+  const models = await createConfiguredModels({
+    provider: profile.provider,
+    model: profile.model,
+    baseUrl: profile.baseUrl,
+    apiKey,
+  });
+
+  const journal = createPiDurableJournal(db, {
+    workspaceId: job.workspaceId,
+    sessionId: job.analysisSessionId,
+    operationId: job.operationId,
+  });
+
+  const driver = createPiDurableDriver({
+    models,
+    journal,
+    authorize: async () => {
+      const [current] = await db.select({ enabled: workspaceAgentProfiles.enabled, scope: workspaceAgentProfiles.scope, ownerUserId: workspaceAgentProfiles.ownerUserId })
+        .from(workspaceAgentProfiles)
+        .where(and(eq(workspaceAgentProfiles.id, profile.id), eq(workspaceAgentProfiles.workspaceId, job.workspaceId)))
+        .limit(1);
+      if (!current || !current.enabled || (current.scope === "user_agent" && current.ownerUserId !== job.requestedByUserId)) {
+        throw new Error("agent_profile_revoked");
+      }
+    },
+  });
+
+  return createPiDurableAnalysisAdapter({
+    providerID: profile.provider,
+    modelID: profile.model,
+    bind: async () => ({
+      driver,
+      retainForReconciliation: async () => {},
+      request: {
+        workspaceId: job.workspaceId,
+        operationId: job.operationId,
+        runtimeId: randomUUID(),
+        directory: "/workspace",
+        agent: profile.scope === "workspace_bot" ? `bot:${profile.name}` : `user:${profile.name}`,
+        permissions: [{ permission: "*", pattern: "*", action: "deny" }],
+      },
+    }),
+  });
+}
