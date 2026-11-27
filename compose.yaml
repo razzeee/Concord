@@ -230,6 +230,7 @@ services:
       - penpot-exporter
     volumes:
       - penpot-assets:/opt/data/assets
+      - ./scripts/penpot-security-headers.conf:/etc/nginx/nginx-security-headers.conf:ro
 
 volumes:
   postgres-data:
