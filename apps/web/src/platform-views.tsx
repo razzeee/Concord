@@ -80,6 +80,10 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
     queryKey: ["workspaces", workspaceId, "analysis-sessions", activeSessionId],
     queryFn: () => api<{ session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[]; commands: CommandReceipt[] }>(`/api/workspaces/${workspaceId}/analysis-sessions/${activeSessionId}`),
     enabled: Boolean(activeSessionId),
+    refetchInterval: (query) => {
+      const status = query.state.data?.session.status;
+      return status && ["queued", "running", "waiting_for_approval"].includes(status) ? 2000 : false;
+    },
   });
 
   const reviewsQuery = useQuery({
@@ -147,11 +151,20 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
     },
   });
 
+  const [pendingReviewCmd, setPendingReviewCmd] = useState<{ commandId: string; action: "approve" | "deny" } | null>(null);
+  const [submittedReviewCmd, setSubmittedReviewCmd] = useState<{ commandId: string; action: "approve" | "deny" } | null>(null);
+
   const reviewCommand = useMutation({
-    mutationFn: ({ sessionId, commandId, action }: { sessionId: string; commandId: string; action: "approve" | "deny" }) =>
-      api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify({ note: `${action}d from Agent workbench` }) }),
-    onSuccess: async () => {
+    mutationFn: ({ sessionId, commandId, action }: { sessionId: string; commandId: string; action: "approve" | "deny" }) => {
+      setPendingReviewCmd({ commandId, action });
+      return api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify({ note: `${action}d from Agent workbench` }) });
+    },
+    onSuccess: async (_data, vars) => {
+      setSubmittedReviewCmd({ commandId: vars.commandId, action: vars.action });
       await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"] });
+    },
+    onSettled: () => {
+      setPendingReviewCmd(null);
     },
   });
 
@@ -258,17 +271,26 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                         <p className="font-mono font-semibold">{cmd.request.command.executable} {cmd.request.command.arguments.join(" ")}</p>
                         <p className="mt-1 text-muted-foreground">Status: waiting for second-user review</p>
                         {workspace?.actions.includes("reviews.manage") ? (
-                          <div className="mt-2.5 flex gap-2">
-                            <Button size="sm" disabled={reviewCommand.isPending} onClick={() => reviewCommand.mutate({ sessionId: selectedSession.id, commandId: cmd.id, action: "approve" })}>
-                              Approve command
-                            </Button>
-                            <Button size="sm" variant="destructive" disabled={reviewCommand.isPending} onClick={() => reviewCommand.mutate({ sessionId: selectedSession.id, commandId: cmd.id, action: "deny" })}>
-                              Deny command
-                            </Button>
-                          </div>
+                          submittedReviewCmd?.commandId === cmd.id ? (
+                            <p role="status" className="mt-2 font-mono text-xs text-primary">
+                              {submittedReviewCmd.action === "approve" ? "Approval recorded — waiting for worker..." : "Denial recorded — resuming session..."}
+                            </p>
+                          ) : (
+                            <div className="mt-2.5 flex gap-2">
+                              <Button size="sm" disabled={reviewCommand.isPending} onClick={() => reviewCommand.mutate({ sessionId: selectedSession.id, commandId: cmd.id, action: "approve" })}>
+                                {pendingReviewCmd?.commandId === cmd.id && pendingReviewCmd.action === "approve" ? "Approving..." : "Approve command"}
+                              </Button>
+                              <Button size="sm" variant="destructive" disabled={reviewCommand.isPending} onClick={() => reviewCommand.mutate({ sessionId: selectedSession.id, commandId: cmd.id, action: "deny" })}>
+                                {pendingReviewCmd?.commandId === cmd.id && pendingReviewCmd.action === "deny" ? "Denying..." : "Deny command"}
+                              </Button>
+                            </div>
+                          )
                         ) : null}
                       </div>
                     ))}
+                    {reviewCommand.isError ? (
+                      <Alert variant="destructive"><AlertTitle>Review not recorded</AlertTitle><AlertDescription>{reviewCommand.error.message}</AlertDescription></Alert>
+                    ) : null}
                   </div>
                 ) : null}
                 <h2 className={`${eyebrow} mb-3`}>Live event stream ({mergedEvents.length})</h2>

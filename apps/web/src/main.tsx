@@ -473,7 +473,14 @@ function AnalysisSessionPage() {
   const client = useQueryClient();
   const account = useQuery(sessionQuery());
   const detailKey = ["workspaces", workspaceId, "analysis-sessions", sessionId] as const;
-  const detail = useQuery({ queryKey: detailKey, queryFn: () => api<AnalysisSessionDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`) });
+  const detail = useQuery({
+    queryKey: detailKey,
+    queryFn: () => api<AnalysisSessionDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`),
+    refetchInterval: (query) => {
+      const status = query.state.data?.session.status;
+      return status && ["queued", "running", "waiting_for_approval"].includes(status) ? 2_000 : false;
+    },
+  });
   const [events, setEvents] = useState<AnalysisSessionEvent[]>([]);
   useEffect(() => setEvents([]), [sessionId]);
   useEffect(() => {
