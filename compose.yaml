@@ -168,6 +168,7 @@ services:
     command: ["serve", "--host", "0.0.0.0", "--port", "8080", "--no-browser", "--public-url", "http://localhost:${AGENTSVIEW_PORT:-8090}"]
     environment:
       AGENTSVIEW_DATA_DIR: /data
+      AGENTSVIEW_AUTH_TOKEN: ${AGENTSVIEW_AUTH_TOKEN:-concord-agentsview-local}
       PI_DIR: /agents/worktrees/agentsview-pi
     expose:
       - "8080"
