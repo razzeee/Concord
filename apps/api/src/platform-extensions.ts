@@ -1154,12 +1154,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ? (await db.select().from(indexedContextArtifacts)
           .where(and(
             eq(indexedContextArtifacts.runId, ctxRun.id),
-            input.artifactId
-              ? eq(indexedContextArtifacts.stableId, input.artifactId)
-              : eq(indexedContextArtifacts.path, input.path!),
+            or(
+              ...(input.artifactId ? [eq(indexedContextArtifacts.stableId, input.artifactId)] : []),
+              ...(input.path ? [eq(indexedContextArtifacts.path, input.path)] : []),
+            ),
           ))
           .limit(1))[0]
       : undefined;
+    if ((input.artifactId || input.path) && !targetArtifact) {
+      throw new ExtensionHttpError(404, "story_not_found", "Could not find the requested story in the current context index. Wait for indexing to finish and try again.");
+    }
     const codeFiles = appRun
       ? await db.select({ path: indexedApplicationFiles.path, language: indexedApplicationFiles.language, content: indexedApplicationFiles.content })
         .from(indexedApplicationFiles)
@@ -1186,7 +1190,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const driver = createPiDurableDriver({ models, journal: memoryJournal });
     const promptData = JSON.stringify({
       story: targetArtifact
-        ? { id: targetArtifact.stableId, title: targetArtifact.title, type: targetArtifact.type, path: targetArtifact.path, content: targetArtifact.searchDocument }
+        ? { id: targetArtifact.stableId, title: targetArtifact.title, type: targetArtifact.type, path: targetArtifact.path, markdown: targetArtifact.markdown }
         : null,
       additionalInstruction: input.instruction ?? null,
       repository: { fullName: codeRepo.fullName, baseBranch: codeRepo.ref, revision: appRun?.revision ?? codeRepo.currentRevision },
@@ -1728,19 +1732,27 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   ];
 
   async function latestContextRun(workspaceId: string) {
-    const [run] = await db.select().from(contextIndexRuns)
-      .where(eq(contextIndexRuns.workspaceId, workspaceId))
-      .orderBy(desc(contextIndexRuns.updatedAt))
+    const [current] = await db.select().from(contextIndexRuns)
+      .where(and(eq(contextIndexRuns.workspaceId, workspaceId), eq(contextIndexRuns.current, true)))
       .limit(1);
-    return run;
+    if (current) return current;
+    const [fallback] = await db.select().from(contextIndexRuns)
+      .where(and(eq(contextIndexRuns.workspaceId, workspaceId), eq(contextIndexRuns.status, "completed")))
+      .orderBy(desc(contextIndexRuns.completedAt), desc(contextIndexRuns.updatedAt))
+      .limit(1);
+    return fallback;
   }
 
   async function latestApplicationRun(workspaceId: string) {
-    const [run] = await db.select().from(applicationIndexRuns)
-      .where(eq(applicationIndexRuns.workspaceId, workspaceId))
-      .orderBy(desc(applicationIndexRuns.updatedAt))
+    const [current] = await db.select().from(applicationIndexRuns)
+      .where(and(eq(applicationIndexRuns.workspaceId, workspaceId), eq(applicationIndexRuns.current, true)))
       .limit(1);
-    return run;
+    if (current) return current;
+    const [fallback] = await db.select().from(applicationIndexRuns)
+      .where(and(eq(applicationIndexRuns.workspaceId, workspaceId), eq(applicationIndexRuns.status, "completed")))
+      .orderBy(desc(applicationIndexRuns.completedAt), desc(applicationIndexRuns.updatedAt))
+      .limit(1);
+    return fallback;
   }
 
   app.post("/api/workspaces/:workspaceId/mcp", async (request, reply) => {
@@ -1844,7 +1856,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       return respond({
         found: true,
         revision: run.revision,
-        artifact: { id: artifact.stableId, type: artifact.type, title: artifact.title, status: artifact.status, path: artifact.path, owners: artifact.owners, searchDocument: artifact.searchDocument },
+        artifact: { id: artifact.stableId, type: artifact.type, title: artifact.title, status: artifact.status, path: artifact.path, owners: artifact.owners, markdown: artifact.markdown },
         relationships: rels.map(r => ({ type: r.type, target: r.target, targetPath: r.targetPath })),
       });
     }
