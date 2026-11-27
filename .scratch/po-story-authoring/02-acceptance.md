@@ -16,15 +16,15 @@ Ticket 02 is implemented and verified, pending parent review and commit. Final d
 
 ## Automated verification
 
-All final commands below passed. Database tests used `/tmp/opencode/concord-story-tests.mjs`, which creates a fresh UUID database on port 15432 and drops only that owned database. No test truncation ran against the retained application database.
+All final commands below passed. Database tests used `/tmp/concord/concord-story-tests.mjs`, which creates a fresh UUID database on port 15432 and drops only that owned database. No test truncation ran against the retained application database.
 
 | Command | Result |
 | --- | --- |
 | `pnpm --filter './packages/*' build` | Passed |
 | `pnpm check` | Passed after the final changes |
 | `pnpm --filter @concord/context test` | 43 passed |
-| `node /tmp/opencode/concord-story-tests.mjs --filter @concord/api exec vitest run src/app.test.ts -t 'Product filters combine\|story previews expire\|story rebase rejects replacement\|story revision rejects\|restarting a\|review-routed publication\|clean rebase\|conflicting rebase\|upstream deletion'` | 11 passed, 56 unselected |
-| `node /tmp/opencode/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'Forgejo review publication\|review webhooks approve\|merged Forgejo review\|review opening recovers\|publication waiting'` | 8 passed, 116 unselected |
+| `node /tmp/concord/concord-story-tests.mjs --filter @concord/api exec vitest run src/app.test.ts -t 'Product filters combine\|story previews expire\|story rebase rejects replacement\|story revision rejects\|restarting a\|review-routed publication\|clean rebase\|conflicting rebase\|upstream deletion'` | 11 passed, 56 unselected |
+| `node /tmp/concord/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'Forgejo review publication\|review webhooks approve\|merged Forgejo review\|review opening recovers\|publication waiting'` | 8 passed, 116 unselected |
 | Targeted API, worker, and web Docker builds | Passed |
 | `git diff --check` | Passed |
 
@@ -73,9 +73,9 @@ The closed and stale restart buttons were also rechecked on the final deployment
 ## Pickup and environment
 
 - Browser session: `story02`; auth vault entry: `concord-story-po`.
-- Current verification helper: `/tmp/opencode/story-02-seven-browser.mjs`.
-- Fixture identities: `/tmp/opencode/story-02-seven-fixture.json`.
-- Fresh Git read-back evidence: `/tmp/opencode/story-02-seven-readback.json`.
+- Current verification helper: `/tmp/concord/story-02-seven-browser.mjs`.
+- Fixture identities: `/tmp/concord/story-02-seven-fixture.json`.
+- Fresh Git read-back evidence: `/tmp/concord/story-02-seven-readback.json`.
 - Credentials are read privately from `.env.local`; no credentials are included here.
 - Do not rerun fixture setup/advance operations blindly. They create or modify only their recorded regression fixtures, whose current state is already retained.
 

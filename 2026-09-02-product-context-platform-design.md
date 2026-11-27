@@ -5,7 +5,7 @@
 
 ## Summary
 
-Build a self-hosted platform that connects product work, design work, code, and AI execution through a dedicated, Git-backed context repository. The platform provides a product-friendly web UI for non-technical users, an Obsidian-compatible Markdown workspace, Penpot and Forgejo integrations, and code-aware OpenCode sessions running in isolated branches/worktrees.
+Build a self-hosted platform that connects product work, design work, code, and AI execution through a dedicated, Git-backed context repository. The platform provides a product-friendly web UI for non-technical users, an Obsidian-compatible Markdown workspace, Penpot and Forgejo integrations, an authenticated MCP server for external coding and product agents, and code-aware Pi Durable sessions running in isolated branches/worktrees.
 
 The context repository is authoritative for product and design context. The application repository remains authoritative for implementation. Agents receive an explicit combined snapshot of both repositories and must report the revisions and evidence used.
 
@@ -15,7 +15,8 @@ The context repository is authoritative for product and design context. The appl
 - Enable product and design users to work without direct code access while allowing agents to inspect the relevant codebase.
 - Support code-only workspaces by making product and design capabilities optional per workspace.
 - Provide self-hosted Forgejo and Penpot as the reference deployment.
-- Let OpenCode work on isolated branches/worktrees through the web UI.
+- Let Pi Durable work on isolated branches/worktrees through the web UI.
+- Expose workspace context, traceability, code indexes, design snapshots, and policy-checked draft/session actions through an authenticated Model Context Protocol (MCP) server so external coding agents can consume pinned context without bypassing Concord's permissions or review gates.
 - Make AI findings and changes reviewable, reproducible, and evidence-backed.
 - Keep canonical content portable, readable, and usable through Git or Obsidian.
 
@@ -46,7 +47,7 @@ The data model should allow additional repositories later, but v1 treats one rep
 
 Capabilities are enabled independently per workspace:
 
-- **Core**: repositories, revisions, search, audit, policies, worktrees, OpenCode, and the web UI.
+- **Core**: repositories, revisions, search, audit, policies, worktrees, Pi Durable, and the web UI.
 - **Product**: initiatives, outcomes, features, requirements, personas, journeys, decisions, prioritization, and Jira/Confluence connectors.
 - **Design**: Penpot connections, flows, screens, components, assets, and design review.
 - **Delivery**: implementation plans, acceptance evidence, impact analysis, CI results, and pull-request workflows.
@@ -128,7 +129,7 @@ An optional generated or pinned context projection may be exposed as a Git submo
  Context repository checkout                 Code repository checkout
        +----------------------+----------------------+
                               |
-                    OpenCode execution session
+                    Pi Durable execution session
                               |
                  Forgejo branch / pull request
 ```
@@ -137,8 +138,8 @@ Services have distinct responsibilities:
 
 - **Web/API service**: authentication, workspace settings, drafts, approvals, artifact views, controls, and event streaming.
 - **Repository service**: fetches repositories, creates branches, records revisions, and communicates with Forgejo.
-- **Workspace runner**: provisions disposable worktrees or containers and is the only service that launches OpenCode or repository commands.
-- **Job broker**: queues connector syncs, indexing, agent runs, and OpenCode sessions. Jobs are resumable and idempotent.
+- **Workspace runner**: provisions disposable worktrees or containers and is the only service that launches Pi Durable or repository commands.
+- **Job broker**: queues connector syncs, indexing, agent runs, and Pi Durable sessions. Jobs are resumable and idempotent.
 - **Index service**: builds full-text, code/symbol, and typed traceability indexes from pinned revisions and connector snapshots.
 - **Policy service**: enforces roles, capabilities, repository permissions, command approvals, network policy, resource limits, and secret access.
 - **Event/audit service**: records connector activity, approvals, agent actions, command execution, outputs, commits, and pull requests.
@@ -152,7 +153,7 @@ V1 is a pnpm TypeScript monorepo. It uses four deployable applications:
 - `apps/web`: React, Vite, TanStack Router, and TanStack Query.
 - `apps/api`: Fastify HTTP API for authentication, workspace operations, drafts, approvals, integrations, and server-sent events.
 - `apps/worker`: durable repository, indexing, connector, agent, and cleanup jobs.
-- `apps/runner`: the only process permitted to execute Git, OpenCode, or repository commands. It provisions disposable rootless Docker containers.
+- `apps/runner`: the only process permitted to execute Git, Pi Durable, or repository commands. It provisions disposable rootless Docker containers.
 
 Fastify is the only application server. The web application communicates with Fastify through typed JSON APIs and server-sent events. It does not communicate directly with PostgreSQL, Forgejo, Penpot, object storage, workers, or the runner.
 
@@ -175,7 +176,7 @@ Shared packages have narrow responsibilities:
 - `git`: repository revisions, branches, commits, stale checks, and the Forgejo provider.
 - `index`: full-text search, backlinks, typed graph traversal, and code-symbol indexing.
 - `policy`: capability, command, network, secret, and resource decisions. Decisions are `allow`, `deny`, or `approval_required`.
-- `agents`: prompt assembly, evidence records, and deterministic fake and OpenCode adapters.
+- `agents`: prompt assembly, evidence records, and deterministic fake and Pi Durable adapters.
 - `penpot`: Penpot API access, snapshots, mappings, and webhook processing.
 - `audit`: append-only event contracts and recording.
 - `testing`: fixtures, factories, fake providers, and test-container utilities.
@@ -200,18 +201,18 @@ Published Markdown follows a revision-aware draft flow. The database stores a dr
 
 Webhooks are authenticated, persisted before processing, and deduplicated by provider delivery ID. Repository or connector failures leave the last indexed snapshot available but mark it stale or unavailable. No operation silently combines revisions.
 
-## OpenCode Execution
+## Pi Durable Execution
 
-OpenCode is a first-class execution backend. A web action creates a durable session containing:
+Pi Durable is a first-class execution backend. A web action creates a durable session containing:
 
 - User and originating product artifact or task.
 - Context and code repository revisions.
 - Dedicated branch and isolated worktree/container.
-- OpenCode configuration and model/provider policy.
+- Pi Durable configuration and model/provider policy.
 - Event log, approvals, commits, test results, and diff.
 - Lifecycle state: `queued`, `running`, `waiting_for_approval`, `failed`, `completed`, or `cancelled`.
 
-The runner checks out both repositories at pinned revisions and starts OpenCode inside the isolated workspace. The UI streams the conversation, changed files, command requests, test output, approvals, and findings. OpenCode may edit, test, and commit its branch and may open a Forgejo pull request, but a human must approve the pull request before merge.
+The runner checks out both repositories at pinned revisions and starts Pi Durable inside the isolated workspace. The UI streams the conversation, changed files, command requests, test output, approvals, and findings. Pi Durable may edit, test, and commit its branch and may open a Forgejo pull request, but a human must approve the pull request before merge.
 
 Human approval is required for elevated commands, network access outside an allowlist, and secret access. Network is disabled by default. Production credentials are never mounted into the workspace.
 
@@ -222,6 +223,33 @@ The browser cannot submit executable runner parameters directly. The runner acce
 If either repository changes while a session is active, the session becomes stale. The user must explicitly rebase or restart; revisions are never mixed silently.
 
 Cancellation and failure preserve partial output. A session resumes only from its pinned inputs and last durable checkpoint. If safe continuation cannot be established, the platform creates a new session.
+
+### Workspace Bot And User-Specific Agents
+
+Each workspace supports two distinct classes of AI agent configuration so teams can combine shared automation with personal developer/product-owner setups:
+
+- **Workspace bot agent**: Configured and owned at the workspace level by workspace owners. It stores a workspace-scoped provider, model, encrypted credential, allowed capabilities, and a bounded policy ceiling. It powers shared and automated workflows (such as story validation, change-impact review, or webhook-triggered analysis) and may be enabled as a workspace default for members without a personal provider configuration.
+- **User-specific agent**: Configured by an individual workspace member and scoped strictly to `(user, workspace)`. It lets a member bring their own model provider, encrypted credential, and preferred agent profile for both in-app Pi Durable sessions and personal MCP access. Its effective authority is always bounded by the member's current workspace role and enabled capabilities; if the member loses access or leaves the workspace, the profile can no longer execute.
+- **Credential & authority boundaries**: Bot and user credentials are encrypted at rest, never returned to browsers or logs, and never mounted into untrusted execution sandboxes (Pi Durable runs in `apps/worker` and routes file/command tools to offline `apps/runner` containers). Other workspace members—including workspace owners—cannot read or use another member's personal credentials. Neither a bot agent nor a user-specific agent can self-approve command requests, bypass Forgejo PR review, or make unreviewed drafts authoritative.
+- **Provenance & audit**: Every session, finding, draft, and audit record identifies whether a `workspace_bot` or `user_agent` ran, along with its profile ID, initiating human or trigger, and resolved provider/model.
+
+### Live Agent Workbench
+
+The web UI provides a live, multi-session workbench for watching agents in flight across a workspace:
+
+- **In-flight session list**: A persistent sidebar lists active and recent sessions with live status badges (`queued`, `running`, `waiting_for_approval`, `completed`, `failed`, `cancelled`), agent identity (`workspace_bot` vs. `user_agent`), provider/model, and originating story, feature, or task.
+- **Live execution stream**: Selecting a session streams its persisted events over SSE (with `Last-Event-ID` replay on reload or reconnect), showing conversation turns, tool calls and outputs, command execution progress, and findings as they happen.
+- **Inline review & inspection**: Waiting command requests surface inline approve/deny controls for authorized second-user reviewers (hidden or disabled for the requester and unauthorized roles), alongside a live changed-files/diff inspector, pinned context/code revisions, and links to any resulting context drafts or Forgejo pull requests.
+- **Control & responsiveness**: Authorized users can steer (where supported by Pi Durable), cancel, or retry sessions directly from the workbench. The layout works on both desktop (split session list, live stream, and diff/evidence inspector) and narrow/mobile screens.
+
+## MCP Server
+
+Concord exposes an authenticated, workspace-scoped Model Context Protocol (MCP) server so external coding agents and AI tools can read revisioned product context and trigger policy-governed actions directly:
+
+- **Authentication & authorization**: Every MCP connection authenticates with a workspace-scoped credential and passes through the same RBAC, capability, and audit-logging policy as the HTTP API. Cross-workspace reads and writes are refused.
+- **Read tools & resources**: Search and read authoritative canonical context artifacts (features, stories, requirements, decisions), traverse typed relationship neighborhoods and backlinks, inspect pinned code-index files/symbols, and read Penpot design snapshot metadata and object references. Every read response reports its exact source revision or snapshot identity and marks stale or unavailable sources explicitly.
+- **Write & workflow tools**: Create or update context drafts, check/preview draft diffs, and start or inspect analysis sessions. MCP tools never bypass draft validation, stale-base checks, Forgejo PR review policy, or second-user command approval; an external agent cannot make unreviewed changes authoritative.
+- **Safety boundaries**: The MCP server never exposes encrypted repository/connector credentials, internal runner tokens, or direct shell/Git execution outside Concord's policy and runner boundary. All mutations record actor and client provenance in the workspace audit log.
 
 ## Product Workflows
 
@@ -250,7 +278,7 @@ Generated claims distinguish human-confirmed relationships from agent-discovered
 ## Security And Operations
 
 - Self-hosted installation keeps repositories, indexes, credentials, and agent execution under customer control.
-- Forgejo and Penpot credentials are encrypted and scoped per workspace.
+- Forgejo, Penpot, and AI provider credentials (both workspace bot and user-specific) are encrypted and scoped per workspace (and per user for personal agents).
 - Roles include administrator, owner, product contributor, designer, engineer, reviewer, and viewer.
 - Agents receive only explicitly permitted repositories, revisions, files, and secrets.
 - Workspaces have resource, retention, cleanup, network, and command policies.
@@ -267,12 +295,12 @@ If a source is unavailable, the UI marks it unavailable rather than presenting o
 - Forgejo integration tests use a disposable instance for branches, commits, webhooks, pull requests, and stale revisions.
 - Penpot connector tests use fixtures and a disposable deployment where practical.
 - Workspace-runner tests verify isolation, limits, cleanup, command approval, and secret exclusion.
-- OpenCode tests first use a deterministic fake runner, then the real executable.
-- End-to-end tests cover code-only, product-enabled, and design-enabled workspaces; all three product workflows; concurrent edits; conflicts; and human-approved OpenCode pull requests.
+- Pi Durable tests first use a deterministic fake runner, then the real executable.
+- End-to-end tests cover code-only, product-enabled, and design-enabled workspaces; all three product workflows; concurrent edits; conflicts; and human-approved Pi Durable pull requests.
 - Security tests cover cross-workspace isolation, capability enforcement, unauthorized repository access, and audit completeness.
 - Agent evaluation measures evidence coverage, revision correctness, explicit uncertainty, and useful findings, not only prose quality.
 
-Unit tests use Vitest for schemas, domain rules, policies, Markdown parsing, and job idempotency. PostgreSQL integration tests run against disposable databases with real migrations. Forgejo tests use a disposable Forgejo instance. Penpot tests use fixtures first and a disposable deployment for supported API paths. Runner tests verify filesystem, process, resource, network, and secret isolation. OpenCode tests use a deterministic fake before the installed executable. Playwright covers desktop and mobile browser workflows. Contract tests verify that the web application, API, workers, and runner interpret shared messages identically.
+Unit tests use Vitest for schemas, domain rules, policies, Markdown parsing, and job idempotency. PostgreSQL integration tests run against disposable databases with real migrations. Forgejo tests use a disposable Forgejo instance. Penpot tests use fixtures first and a disposable deployment for supported API paths. Runner tests verify filesystem, process, resource, network, and secret isolation. Pi Durable tests use a deterministic fake before the installed executable. Playwright covers desktop and mobile browser workflows. Contract tests verify that the web application, API, workers, and runner interpret shared messages identically.
 
 ## Delivery Milestones
 
@@ -281,7 +309,7 @@ V1 uses a walking-skeleton sequence. Every milestone extends the same API, job, 
 1. **Walking skeleton**: monorepo, local authentication, workspace creation, Drizzle migrations, `pg-boss`, audit events, server-sent events, object storage, health checks, and Docker Compose.
 2. **Canonical context**: Markdown schemas, YAML front matter, stable IDs, wikilinks, typed relationships, capability validation, drafts, revision checks, and Git publication.
 3. **Forgejo and indexing**: repository connections, authenticated webhooks, branches, commits, pull requests, full-text search, backlinks, typed graph queries, and stale-source status.
-4. **Isolated agent sessions**: rootless Docker runner, limits, approvals, resumable events, pinned revisions, deterministic fake agent, and real OpenCode integration.
+4. **Isolated agent sessions**: rootless Docker runner, limits, approvals, resumable events, pinned revisions, deterministic fake agent, and real Pi Durable integration.
 5. **Product workflows**: feature proposal validation, implementation planning, and change-impact review using the shared artifact and evidence models.
 6. **Penpot integration**: connections, authenticated webhooks, revisioned snapshots, file and board mappings, design links, unavailable-source reporting, and retryable imports.
 7. **Operational release**: backup and restore, retention and cleanup, secret handling, HTTPS documentation, upgrade procedures, security tests, and full end-to-end verification.
@@ -298,7 +326,7 @@ Included:
 - Independently enabled product, design, and delivery capabilities.
 - Penpot and Forgejo integrations.
 - Search, backlinks, typed graph relationships, provenance, and audit.
-- Code-aware analysis, planning, impact review, and OpenCode execution.
+- Code-aware analysis, planning, impact review, and Pi Durable execution.
 - Isolated branches/worktrees, policies, human-approved pull requests, backups, and stale-state handling.
 
 Deferred:

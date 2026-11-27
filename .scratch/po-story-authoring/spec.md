@@ -10,7 +10,7 @@ A product owner needs to capture and refine deliverable user outcomes in Concord
 
 Make stories a distinct Product artifact. Product lists stories and offers **New Story** with title, description, acceptance criteria, owner, artifact status, and an optional feature. Concord generates identity and location, saves a context draft, previews the exact proposed Markdown and diff, and publishes through the workspace's existing policy. Users can return to saved work, find published stories, revise them, and follow review or rebase state.
 
-Actual AI story validation is a separate final slice using the existing planned OpenCode and proposal-validation pipeline. Basic authoring must work without an AI runtime. Completion of authoring does not imply completion of AI validation.
+Actual AI story validation is a separate final slice using the existing planned Pi Durable and proposal-validation pipeline. Basic authoring must work without an AI runtime. Completion of authoring does not imply completion of AI validation.
 
 ## User stories
 
@@ -69,10 +69,10 @@ Actual AI story validation is a separate final slice using the existing planned 
 ### Real AI validation
 
 - Extend the planned feature-proposal validation workflow to accept a story origin and its optional parent feature without treating a story as a feature. Validate a saved story revision or saved draft content bound to its hash and base revision, never an unrecorded browser buffer.
-- Use the existing planned OpenCode adapter, isolated execution, scoped network/secret policy, durable sessions, and evidence/report contracts. No direct browser/API provider call or new provider credential channel.
+- Use the existing planned Pi Durable adapter, isolated execution, scoped network/secret policy, durable sessions, and evidence/report contracts. No direct browser/API provider call or new provider credential channel.
 - Reports cover acceptance-criteria gaps, feasibility, affected code, requirement/design conflicts, risks, source coverage, evidence, and uncertainty. Record model/provider, adapter, input revisions/content identity, session identity, and timestamps. Mark agent-discovered relationships distinctly from human-confirmed ones.
 - Source or draft movement makes a result stale for the current proposal. Missing optional design context is explicit. Unavailable execution, denied access, cancellation, failure, retry, and reload use real persisted session states. Findings enter authoritative context only through normal draft publication/review.
-- Deterministic adapter tests may verify orchestration, but completion requires an actual configured OpenCode/provider run with inspectable evidence. A disabled button, canned answer, mock receipt, or deterministic run is not real AI acceptance.
+- Deterministic adapter tests may verify orchestration, but completion requires an actual configured Pi Durable/provider run with inspectable evidence. A disabled button, canned answer, mock receipt, or deterministic run is not real AI acceptance.
 
 ## Testing decisions
 
@@ -94,6 +94,6 @@ Actual AI story validation is a separate final slice using the existing planned 
 
 - The user approved the model, scope, four vertical slices, granularity, and three test seams. No further interview or design approval is needed for these tickets.
 - Parent foundation [05: drafts](../product-context-platform/issues/05-create-publish-context-drafts.md), [06: conflicts](../product-context-platform/issues/06-resolve-stale-drafts-conflicts.md), [08: Forgejo review](../product-context-platform/issues/08-publish-forgejo-context-review.md), and [11: traceability](../product-context-platform/issues/11-search-navigate-traceability.md) are completed. They are reusable foundations, not pending dependencies for ticket 01.
-- Parent [14: isolated commands](../product-context-platform/issues/14-approve-execute-isolated-command.md) remains `ready-for-agent` with partial implementation and outstanding runtime qualification. [15: network/secrets](../product-context-platform/issues/15-control-network-secret-access.md), [16: real OpenCode](../product-context-platform/issues/16-run-opencode-pinned-repositories.md), and [17: proposal validation](../product-context-platform/issues/17-validate-feature-proposal.md) remain `ready-for-agent` with unchecked acceptance. The current chain is 14 → 15 → 16 → 17. Do not infer completion from software presence or triage status.
+- Parent [14: isolated commands](../product-context-platform/issues/14-approve-execute-isolated-command.md) remains `ready-for-agent` with partial implementation and outstanding runtime qualification. [15: network/secrets](../product-context-platform/issues/15-control-network-secret-access.md), [16: real Pi Durable](../product-context-platform/issues/16-run-pi-durable-pinned-repositories.md), and [17: proposal validation](../product-context-platform/issues/17-validate-feature-proposal.md) remain `ready-for-agent` with unchecked acceptance. The current chain is 14 → 15 → 16 → 17. Do not infer completion from software presence or triage status.
 - Ticket 04 directly depends on story authoring and parent 17; parent 14–16 are transitive prerequisites. Research and contract refinement can proceed independently, but real AI completion must wait for the actual pipeline and qualified runtime. Runtime provisioning does not gate human story authoring.
 - Implementation is next, starting with ticket 01, with per-issue commits when authorized in that implementation session. Keep the effort open until all four tickets have verified acceptance; report authoring completion separately if AI remains blocked.

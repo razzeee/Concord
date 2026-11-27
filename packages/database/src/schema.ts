@@ -612,7 +612,7 @@ export const analysisSessions = pgTable("analysis_sessions", {
   check("analysis_session_cancelled_has_request", sql`${table.status} <> 'cancelled' or ${table.cancellationRequestedAt} is not null`),
 ]);
 
-export const openCodeOperations = pgTable("opencode_operations", {
+export const piDurableOperations = pgTable("pi_durable_operations", {
   workspaceId: uuid("workspace_id").notNull(),
   analysisSessionId: uuid("analysis_session_id").notNull(),
   operationId: uuid("operation_id").primaryKey(),
@@ -622,10 +622,10 @@ export const openCodeOperations = pgTable("opencode_operations", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
-  foreignKey({ columns: [table.workspaceId, table.analysisSessionId], foreignColumns: [analysisSessions.workspaceId, analysisSessions.id], name: "opencode_operation_session_workspace_fk" }).onDelete("cascade"),
-  index("opencode_operation_session_idx").on(table.workspaceId, table.analysisSessionId),
-  check("opencode_operation_version_nonnegative", sql`${table.version} >= 0`),
-  check("opencode_operation_request_hash_valid", sql`${table.requestHash} ~ '^[a-f0-9]{64}$'`),
+  foreignKey({ columns: [table.workspaceId, table.analysisSessionId], foreignColumns: [analysisSessions.workspaceId, analysisSessions.id], name: "pi_durable_operation_session_workspace_fk" }).onDelete("cascade"),
+  index("pi_durable_operation_session_idx").on(table.workspaceId, table.analysisSessionId),
+  check("pi_durable_operation_version_nonnegative", sql`${table.version} >= 0`),
+  check("pi_durable_operation_request_hash_valid", sql`${table.requestHash} ~ '^[a-f0-9]{64}$'`),
 ]);
 
 export const analysisSessionSources = pgTable("analysis_session_sources", {

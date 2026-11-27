@@ -7,13 +7,13 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./opencode": {
-      "types": "./dist/opencode.d.ts",
-      "default": "./dist/opencode.js"
+    "./pi-durable": {
+      "types": "./dist/pi-durable.d.ts",
+      "default": "./dist/pi-durable.js"
     },
-    "./opencode-analysis": {
-      "types": "./dist/opencode-analysis.d.ts",
-      "default": "./dist/opencode-analysis.js"
+    "./pi-durable-analysis": {
+      "types": "./dist/pi-durable-analysis.d.ts",
+      "default": "./dist/pi-durable-analysis.js"
     }
   },
   "scripts": {
@@ -23,7 +23,9 @@
   },
   "dependencies": {
     "@concord/contracts": "workspace:*",
-    "@opencode-ai/sdk": "1.18.30"
+    "@earendil-works/chord": "1.6.1",
+    "@earendil-works/pi-ai": "1.6.1",
+    "@earendil-works/pi-durable": "1.6.1"
   },
   "devDependencies": {
     "typescript": "^5.9.2",

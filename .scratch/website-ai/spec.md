@@ -10,8 +10,8 @@ A real provider-backed run has not occurred.
 ## Goal and agreed scope
 
 Product owners and designers use AI from Concord's website. They do not install
-OpenCode, run terminals, configure personal model providers, or keep a Penpot tab
-open for the agent. OpenCode runs behind Concord's existing session system.
+Pi Durable, run terminals, configure personal model providers, or keep a Penpot tab
+open for the agent. Pi Durable runs behind Concord's existing session system.
 
 The first release includes story review, design review, and creation of editable
 Penpot designs. Prompting, progress, previews, follow-up requests and selection of
@@ -30,7 +30,7 @@ a subsequent slice, not a requirement for the first PO/designer release.
   with artifact/task origins and context/code sources. Follow-up turns, design
   outputs and saved-story inputs need explicit contract extensions.
 - `apps/worker/src/worker.ts` unconditionally selects deterministic analysis.
-  There is no production OpenCode adapter.
+  There is no production Pi Durable adapter.
 - Concord already persists analysis sessions, evidence and command workflows.
   Product/design entry points need their own authorization rather than granting
   contributors general engineering access.
@@ -61,7 +61,7 @@ a subsequent slice, not a requirement for the first PO/designer release.
    use a standalone brief, with an optional story link.
 2. Describe the screens and states needed. Concord shows the selected project,
    relevant story version and available design-system sources.
-3. OpenCode creates a proposal file using the managed Penpot authoring session.
+3. Pi Durable creates a proposal file using the managed Penpot authoring session.
    Existing source designs remain reference inputs. The result includes editable
    boards, text and layout objects, with reuse of available components where the
    supported Penpot integration permits it.
@@ -80,24 +80,24 @@ authorized sessions without obtaining engineering permissions.
 ## Architecture
 
 Concord website -> Concord API and durable session store -> worker -> isolated
-OpenCode runtime. Design tasks additionally use a managed browser, Penpot plugin
-and MCP service. The browser client never talks directly to OpenCode or receives
+Pi Durable runtime. Design tasks additionally use a managed browser, Penpot plugin
+and MCP service. The browser client never talks directly to Pi Durable or receives
 its provider credentials.
 
-### Session orchestration and OpenCode
+### Session orchestration and Pi Durable
 
 Extend the existing session contracts with task kinds for story review, design
 review and design creation. Bind each to workspace, requester, input identity,
 source revisions and requested capability. Reauthorize reading results, adding a
 turn, applying suggestions, retaining a design and accessing previews.
 
-Use OpenCode's headless HTTP server through a version-pinned client. The relevant
+Use Pi Durable's headless HTTP server through a version-pinned client. The relevant
 documented operations are session creation, asynchronous prompts, message/status
 reads, event streams, abort and MCP connection management. Inspect the selected
 runtime's OpenAPI schema when implementing; documentation URLs alone do not pin
 the executable's API.
 
-Map one Concord session to recorded OpenCode session/runtime identities. Persist
+Map one Concord session to recorded Pi Durable session/runtime identities. Persist
 turn requests before dispatch. Translate provider events into Concord events and
 reconcile messages/status after disconnection. Concord's database, not an open
 SSE connection, is the source for UI progress. Do not blindly resubmit a prompt
@@ -161,7 +161,7 @@ pull requests remain separate user actions with existing publication policy.
 
 ## Chosen approach and alternatives
 
-- Chosen: managed OpenCode sessions and managed Penpot browser/plugin execution.
+- Chosen: managed Pi Durable sessions and managed Penpot browser/plugin execution.
   This supports the desired website experience but requires browser lifecycle and
   persistence work. It is not yet proven in this deployment.
 - User-managed Penpot tabs: simpler technically, but conflicts with the approved
@@ -190,7 +190,7 @@ user-managed tab while claiming completion.
 Coordinate with existing parent tickets rather than build a second pipeline:
 [14: isolated execution](../product-context-platform/issues/14-approve-execute-isolated-command.md),
 [15: scoped access](../product-context-platform/issues/15-control-network-secret-access.md),
-[16: OpenCode](../product-context-platform/issues/16-run-opencode-pinned-repositories.md),
+[16: Pi Durable](../product-context-platform/issues/16-run-pi-durable-pinned-repositories.md),
 [17: proposal validation](../product-context-platform/issues/17-validate-feature-proposal.md),
 and [story AI validation](../po-story-authoring/issues/04-ai-story-validation.md).
 Editable design creation extends the previously specified read-only design
@@ -219,7 +219,7 @@ integration. Those existing tickets are not marked complete by this design.
 Checked 2026-09-18. Upstream documentation is moving; pin versions during the
 feasibility milestone and validate against the deployed services.
 
-- [OpenCode server](https://opencode.ai/docs/server/): headless service, sessions,
+- [Pi Durable server](https://www.npmjs.com/package/@earendil-works/pi-durable): headless service, sessions,
   asynchronous prompts, messages/status, SSE, abort and MCP management.
 - [Penpot MCP guide](https://help.penpot.app/mcp/): editable design operations,
   focused-page behavior, one active MCP tab per user and browser suspension limits.

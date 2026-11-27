@@ -2,7 +2,7 @@
 
 **What to build:** Let a product contributor create a feature proposal, connect its requirements and available design context, and receive a code-aware validation report that states feasibility, affected areas, gaps, risks, evidence, and uncertainty.
 
-**Blocked by:** 16: Run OpenCode against pinned repositories.
+**Blocked by:** 16: Run Pi Durable against pinned repositories.
 
 **Status:** ready-for-agent
 

@@ -7,7 +7,7 @@
 
 - Build milestones in order. Do not add later integrations through temporary paths that bypass contracts, policy, revisions, jobs, or audit.
 - Keep the web application dependent only on the Fastify API.
-- Keep executable Git and OpenCode operations in the runner.
+- Keep executable Git and Pi Durable operations in the runner.
 - Treat Git as authoritative for published context and PostgreSQL as authoritative for operational state.
 - Add a migration, automated tests, and a fresh-volume Compose check for every persisted feature.
 - Use deterministic provider fakes before disposable external services and real executables.
@@ -83,7 +83,9 @@
 - Implement the deterministic fake agent and complete the API, worker, event, approval, and UI loop.
 - Implement signed internal runner requests and rootless Docker execution with resource and network controls.
 - Add read-only base checkouts, writable worktrees, cleanup, cancellation, durable checkpoints, and stale-session detection.
-- Add the OpenCode adapter only after fake-runner end-to-end tests pass.
+- Add the Pi Durable adapter only after fake-runner end-to-end tests pass.
+- Add per-workspace AI agent configuration supporting both workspace-owned bot agents (for shared/automated workflows) and member-owned user-specific agents (with encrypted per-user credentials and strict role/capability bounds).
+- Build a live multi-session agent workbench UI to watch agents in flight via durable SSE replay, inspect streaming tool calls, diffs, and evidence, and handle inline command approvals, cancellation, and retries.
 - Complete when a human-approved session creates a Forgejo pull request with pinned revisions and replayable evidence.
 
 ## Milestone 5: Product Workflows
@@ -91,6 +93,7 @@
 - Add product-friendly editors and views for initiatives, features, requirements, decisions, plans, impact reviews, and acceptance evidence.
 - Implement feature proposal validation, implementation planning, and change-impact review as configurations of the shared session model.
 - Show source availability, evidence coverage, uncertainty, revisions, and human-confirmed versus agent-discovered links.
+- Expose Concord's authenticated, workspace-scoped MCP server for searching/reading pinned context, code indexes, and design snapshots, and for creating drafts or starting analysis sessions through the same policy and audit gates.
 - Complete all workflows in code-only, product-enabled, and design-enabled workspaces.
 
 ## Milestone 6: Penpot

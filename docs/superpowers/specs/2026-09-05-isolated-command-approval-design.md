@@ -8,7 +8,7 @@
 
 Issue 14 extends a durable analysis session with one policy-checked command cycle. A deterministic agent can request a command, pause without retaining process-local state, receive a human decision when required, and resume from the recorded result. The runner executes approved work in a disposable rootless Docker container and returns a complete, inspectable receipt.
 
-This issue establishes the command trust boundary used by later OpenCode work. The browser cannot submit runner parameters or grant authority. PostgreSQL records every command, policy decision, review, execution, transition, and audit event before the next effect occurs.
+This issue establishes the command trust boundary used by later Pi Durable work. The browser cannot submit runner parameters or grant authority. PostgreSQL records every command, policy decision, review, execution, transition, and audit event before the next effect occurs.
 
 ## Scope
 
@@ -28,7 +28,7 @@ Issue 14 includes:
 The following remain out of scope:
 
 - Positive network or secret grants, which belong to issue 15.
-- OpenCode, branches, commits, and pull requests, which belong to issue 16.
+- Pi Durable, branches, commits, and pull requests, which belong to issue 16.
 - Workspace-configurable command rules or limits.
 - Arbitrary shell strings, interactive terminals, and concurrent commands in one session attempt.
 - Unbounded output retention.

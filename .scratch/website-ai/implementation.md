@@ -5,20 +5,20 @@
 The user approved the design and requested implementation. During implementation,
 they chose an existing managed model endpoint, then chose Configure later when
 asked for its non-secret URL, protocol and vision-capable model ID. No personal
-OpenCode configuration or provider credentials were reused.
+Pi Durable configuration or provider credentials were reused.
 
 ## Implemented foundation
 
-- `packages/agents/src/opencode.ts`: authenticated OpenCode 1.18.30 SDK driver,
+- `packages/agents/src/pi-durable.ts`: authenticated Pi Durable 1.6.1 SDK driver,
   persisted request/message identities, compare-and-swap dispatch claims, remote
   session metadata checks and reconciliation after missing acknowledgements.
   Uncertain creates/prompts are not automatically sent again. Cancellation intent
   survives uncertain creation. An abort acknowledgement remains cancelling until
   the runtime owner confirms quiescence. Response bodies are capped before decoding.
-- `apps/worker/src/opencode-journal.ts`: PostgreSQL checkpoint implementation,
+- `apps/worker/src/pi-durable-journal.ts`: PostgreSQL checkpoint implementation,
   scoped to workspace, existing analysis session and operation. A compound foreign
   key prevents cross-workspace session binding. Migration 0025 adds the table.
-- `packages/agents/src/opencode-analysis.ts`: implementation of the existing
+- `packages/agents/src/pi-durable-analysis.ts`: implementation of the existing
   analysis-adapter interface. It requires an authorized runtime binding and a
   durable unfinished-operation handoff. It maps model reports into validated
   findings, rejects invented evidence, assigns high uncertainty to uncited
@@ -46,8 +46,8 @@ implementation before Keep this version can be offered.
   double-counted. Combined total: **954 distinct tests passed**.
 - New coverage includes 12 driver tests, eight analysis-bridge tests, two real
   PostgreSQL checkpoint tests, ten Penpot program tests and one installed-binary
-  OpenCode API test. The coverage-contract regression extends an existing test.
-- The installed OpenCode 1.18.30 test exercised health, session creation, metadata,
+  Pi Durable API test. The coverage-contract regression extends an existing test.
+- The installed Pi Durable 1.6.1 test exercised health, session creation, metadata,
   list/reload, empty message history and abort using a fresh temporary HOME/config
   and denied tools. It sent no model prompts. This is API compatibility evidence,
   not a real AI run or proof of qualified isolation.
@@ -59,8 +59,8 @@ implementation before Keep this version can be offered.
   owner fulfilling its binding and recovery contracts.
 
 Final suite wrappers were `concord-po-final-checks.mjs workspace` with
-`CONCORD_OPENCODE_TEST_BINARY` set to the installed executable, and
-`concord-po-final-checks.mjs root`. Logs are in `/tmp/opencode/`:
+`CONCORD_PI_DURABLE_TEST` set to the installed executable, and
+`concord-po-final-checks.mjs root`. Logs are in `/tmp/concord/`:
 
 - `concord-po-final-workspace-1789747502054.log`
 - `concord-po-final-root-1789747502195.log`
@@ -72,7 +72,7 @@ applied to the retained demo. Existing web/UI changes remain in the worktree.
 ## Remaining implementation
 
 1. Complete the existing runtime/access dependencies and implement the qualified
-   OpenCode runtime binder. It must own allocations, serialize turns, maintain
+   Pi Durable runtime binder. It must own allocations, serialize turns, maintain
    durable leases, settle uncertain operations and confirm cancellation. A
    callback type and a checkpoint are not this coordinator.
 2. Configure the selected managed endpoint centrally, with its protocol, model,
@@ -80,7 +80,7 @@ applied to the retained demo. Existing web/UI changes remain in the worktree.
 3. Set up a supported Penpot deployment and restricted authoring identity. Pin the
    tested Penpot/MCP/plugin/browser combination. Implement proposal-file creation,
    managed browser startup/login, plugin connection, target selection and recovery.
-4. Prove the actual create -> preview -> revise -> reopen loop with OpenCode and
+4. Prove the actual create -> preview -> revise -> reopen loop with Pi Durable and
    editable Penpot objects. Refuse to report acceptance based on a screenshot alone.
 5. Add capability-specific API entry points, saved-story input binding, persisted
    follow-up turns and the website session UI. Add selected-suggestion application,

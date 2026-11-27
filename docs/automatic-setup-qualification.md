@@ -103,7 +103,7 @@ node scripts/concord-qualify.mjs resolve-candidate \
   --inputs /absolute/inputs-for-this-host.json --workdir /absolute/new-resolution
 ```
 
-Recording runs read-only system/RPM queries. Resolution reads supplied existing cached metadata through held descriptors, verifies primary metadata against repomd, verifies signed RPM payload identities against primary records and installed providers, resolves installed dependency capabilities through RPM queries, and inspects existing immutable Docker images. It never calls DNF, refreshes, installs or pulls. Permission/read failures produce an unknown, non-executable candidate. The recorder's original development-host report at `/tmp/opencode/concord-qualification-20260914/candidate.json` remains observation only.
+Recording runs read-only system/RPM queries. Resolution reads supplied existing cached metadata through held descriptors, verifies primary metadata against repomd, verifies signed RPM payload identities against primary records and installed providers, resolves installed dependency capabilities through RPM queries, and inspects existing immutable Docker images. It never calls DNF, refreshes, installs or pulls. Permission/read failures produce an unknown, non-executable candidate. The recorder's original development-host report at `/tmp/concord/concord-qualification-20260914/candidate.json` remains observation only.
 
 ```sh
 node scripts/concord-qualify.mjs prepare-vm \

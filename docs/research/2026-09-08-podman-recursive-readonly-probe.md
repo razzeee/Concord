@@ -20,7 +20,7 @@ This is narrow feasibility evidence, not full issue-14 acceptance, a production 
 
 ## Evidence provenance
 
-Retained evidence under `/tmp/opencode/rro-XwDyq8/` permits independent review of the native requests, inspect responses, workload logs and namespace-side transcript. `transcript.txt` starts inside the private namespace and ends with its subprocess status. It is not a transcript of the complete tool session.
+Retained evidence under `/tmp/concord/rro-XwDyq8/` permits independent review of the native requests, inspect responses, workload logs and namespace-side transcript. `transcript.txt` starts inside the private namespace and ends with its subprocess status. It is not a transcript of the complete tool session.
 
 Original tool-session observations include preliminary host commands, outer-harness output and the later verifier/checker output. Those outputs were visible during the original session but were not saved in the retained transcript. Retained script source documents intended checks, not proof that they ran or passed. The distinctions below prevent host observations and historical cleanup checks from being mistaken for independently retained evidence.
 
@@ -48,22 +48,22 @@ A `container_t` process label alone does not prove SELinux enforcement. The enfo
          1     524288      65536
 ```
 
-The fixture root was `/tmp/opencode/rro-XwDyq8`, mode `0700`. Its `simple`, `tree`, `tree/nested`, and `backing` directories were `0755`; canaries were explicitly chmodded to `0666` after creation. Only `simple`, `tree`, and `backing` were relabeled with `chcon -R -t container_file_t -l s0`. No home paths or existing data were relabeled. Shared `s0` fixture labels allowed the generated container labels to access these disposable canaries without disabling SELinux or relying on DAC ownership.
+The fixture root was `/tmp/concord/rro-XwDyq8`, mode `0700`. Its `simple`, `tree`, `tree/nested`, and `backing` directories were `0755`; canaries were explicitly chmodded to `0666` after creation. Only `simple`, `tree`, and `backing` were relabeled with `chcon -R -t container_file_t -l s0`. No home paths or existing data were relabeled. Shared `s0` fixture labels allowed the generated container labels to access these disposable canaries without disabling SELinux or relying on DAC ownership.
 
 The only explicit workload mount source was the relevant fixture directory. The socket, evidence directory, backing directory as a separate path, home, and host root were not exposed to the workload. The nested bind made the contents of `backing` available only at `/input/nested`.
 
 ## Commands and fixture
 
-The throwaway harness was authored with `apply_patch` at `/tmp/opencode/rro-probe.mjs`. Parent existence was verified first with `ls -ld /tmp/opencode`. The following invocations and preliminary results are original tool-session observations; their complete output was not retained in `transcript.txt`. The harness invocation retained only the namespace subprocess output and status:
+The throwaway harness was authored with `apply_patch` at `/tmp/concord/rro-probe.mjs`. Parent existence was verified first with `ls -ld /tmp/concord`. The following invocations and preliminary results are original tool-session observations; their complete output was not retained in `transcript.txt`. The harness invocation retained only the namespace subprocess output and status:
 
 ```sh
 timeout 10s unshare --user --map-root-user --mount --propagation private true
 timeout 10s podman unshare unshare --mount --propagation private id
 timeout 15s podman image inspect c5602f2ebc084a8e7e1fb08f993c842c4667f50fd93af7da35a40096f0c0ee11 --format '{{.Id}} {{json .Config.Volumes}}'
-timeout --kill-after=10s 210s node /tmp/opencode/rro-probe.mjs
+timeout --kill-after=10s 210s node /tmp/concord/rro-probe.mjs
 ```
 
-The harness created its unique directory with `fs.mkdtempSync('/tmp/opencode/rro-')` and these files before mounting:
+The harness created its unique directory with `fs.mkdtempSync('/tmp/concord/rro-')` and these files before mounting:
 
 ```text
 simple/top                 simple-canary\n
@@ -75,10 +75,10 @@ backing/child              nested-canary\n
 The following are the concrete commands run by the harness, with its generated path resolved. The namespace command invoked the same script's inner branch with the host Node executable. The mount and API commands ran in that branch, not in the host mount namespace.
 
 ```sh
-chcon -R -t container_file_t -l s0 /tmp/opencode/rro-XwDyq8/simple /tmp/opencode/rro-XwDyq8/tree /tmp/opencode/rro-XwDyq8/backing
-podman unshare unshare --mount --propagation private /home/razze/.fnm/node-versions/v22.17.1/installation/bin/node /tmp/opencode/rro-probe.mjs inner /tmp/opencode/rro-XwDyq8
-mount --bind /tmp/opencode/rro-XwDyq8/backing /tmp/opencode/rro-XwDyq8/tree/nested
-podman --default-mounts-file=/dev/null --hooks-dir=/tmp/opencode/rro-XwDyq8/hooks --runtime=crun system service --time=30 unix:///tmp/opencode/rro-XwDyq8/api.sock
+chcon -R -t container_file_t -l s0 /tmp/concord/rro-XwDyq8/simple /tmp/concord/rro-XwDyq8/tree /tmp/concord/rro-XwDyq8/backing
+podman unshare unshare --mount --propagation private /home/razze/.fnm/node-versions/v22.17.1/installation/bin/node /tmp/concord/rro-probe.mjs inner /tmp/concord/rro-XwDyq8
+mount --bind /tmp/concord/rro-XwDyq8/backing /tmp/concord/rro-XwDyq8/tree/nested
+podman --default-mounts-file=/dev/null --hooks-dir=/tmp/concord/rro-XwDyq8/hooks --runtime=crun system service --time=30 unix:///tmp/concord/rro-XwDyq8/api.sock
 ```
 
 The harness used `spawnSync`, not shell interpolation. API readiness was bounded to 10 seconds, HTTP requests to 15 seconds, subprocess operations to 20 seconds, and the namespace subprocess to 180 seconds. Each container requested a 20-second runtime timeout. All completed normally without reaching these limits.
@@ -86,7 +86,7 @@ The harness used `spawnSync`, not shell interpolation. API readiness was bounded
 The fixture mount record before container creation was:
 
 ```text
-1077 1068 0:53 /opencode/rro-XwDyq8/backing /tmp/opencode/rro-XwDyq8/tree/nested rw,nosuid,nodev - tmpfs tmpfs rw,seclabel,size=16057908k,nr_inodes=1048576,inode64,usrquota
+1077 1068 0:53 /pi-durable/rro-XwDyq8/backing /tmp/concord/rro-XwDyq8/tree/nested rw,nosuid,nodev - tmpfs tmpfs rw,seclabel,size=16057908k,nr_inodes=1048576,inode64,usrquota
 ```
 
 This is a real bind mount over a directory on the host's existing `/tmp` tmpfs. No new filesystem, quota, or storage configuration was created. The inherited tmpfs `usrquota` option is not evidence of a workspace quota.
@@ -95,7 +95,7 @@ The empty `hooks` directory scoped hook selection to this disposable API process
 
 ## Exact native request
 
-The client used Node's `http.request` with `socketPath=/tmp/opencode/rro-XwDyq8/api.sock`, JSON content type and byte-length header. It did not use Docker compatibility, CLI mount parsing, or a pull endpoint.
+The client used Node's `http.request` with `socketPath=/tmp/concord/rro-XwDyq8/api.sock`, JSON content type and byte-length header. It did not use Docker compatibility, CLI mount parsing, or a pull endpoint.
 
 `POST /v5.8.4/libpod/containers/create` received this candidate payload. Whitespace formatting below is compacted; field values and the command string are unchanged. These field names follow the version-matched SpecGenerator definition. [P5]
 
@@ -132,7 +132,7 @@ The client used Node's `http.request` with `socketPath=/tmp/opencode/rro-XwDyq8/
   },
   "mounts": [{
     "type": "none",
-    "source": "/tmp/opencode/rro-XwDyq8/tree",
+    "source": "/tmp/concord/rro-XwDyq8/tree",
     "destination": "/input",
     "options": ["rbind", "rprivate", "rro"]
   }],
@@ -140,7 +140,7 @@ The client used Node's `http.request` with `socketPath=/tmp/opencode/rro-XwDyq8/
 }
 ```
 
-The simple case changed only the name suffix to `simple-rro` and mount source to `/tmp/opencode/rro-XwDyq8/simple`. The nested control changed only the name suffix to `nested-ro` and the last mount option from `rro` to `ro`.
+The simple case changed only the name suffix to `simple-rro` and mount source to `/tmp/concord/rro-XwDyq8/simple`. The nested control changed only the name suffix to `nested-ro` and the last mount option from `rro` to `ro`.
 
 Each case used this API sequence after create, where `{name}` was its exact unique container name:
 
@@ -160,7 +160,7 @@ All creates returned HTTP 201 with `Warnings: []`, starts 204, waits 200 with ex
 | Nested `ro` control | `f50b106eddce21070fd1dea702f359b780d1e6a5a1f2477b536e19e1428becc2` |
 | Nested `rro` | `6fdd4124114da3702717554c5e884ec7d96348e8fa5f55c6f5d33339f949fe10` |
 
-The workload printed observations rather than asserting success itself. The original tool session ran `timeout 15s node /tmp/opencode/rro-verify.mjs` and observed PASS; that output was not retained in the transcript. The retained verifier source decodes the eight-byte log framing and asserts the table's results, distinct input/child mount IDs within each nested case, child parentage/source root, canary contents/modes, process security fields and cgroup values. It does not assert cross-case device/inode equality or SELinux enforcement. Container exit code 0 alone was not treated as test success. The verifier also performs fixture cleanup, so it was not rerun during this report-only correction.
+The workload printed observations rather than asserting success itself. The original tool session ran `timeout 15s node /tmp/concord/rro-verify.mjs` and observed PASS; that output was not retained in the transcript. The retained verifier source decodes the eight-byte log framing and asserts the table's results, distinct input/child mount IDs within each nested case, child parentage/source root, canary contents/modes, process security fields and cgroup values. It does not assert cross-case device/inode equality or SELinux enforcement. Container exit code 0 alone was not treated as test success. The verifier also performs fixture cleanup, so it was not rerun during this report-only correction.
 
 ## Effective state
 
@@ -168,12 +168,12 @@ The decisive mountinfo fields were:
 
 ```text
 # Nested ro control: mount-id parent-id root destination VFS-options
-1775 1778 /opencode/rro-XwDyq8/tree    /input        ro,nosuid,nodev
-1776 1775 /opencode/rro-XwDyq8/backing /input/nested rw,nosuid,nodev
+1775 1778 /pi-durable/rro-XwDyq8/tree    /input        ro,nosuid,nodev
+1776 1775 /pi-durable/rro-XwDyq8/backing /input/nested rw,nosuid,nodev
 
 # Nested rro candidate
-1775 1785 /opencode/rro-XwDyq8/tree    /input        ro,nosuid,nodev
-1776 1775 /opencode/rro-XwDyq8/backing /input/nested ro,nosuid,nodev
+1775 1785 /pi-durable/rro-XwDyq8/tree    /input        ro,nosuid,nodev
+1776 1775 /pi-durable/rro-XwDyq8/backing /input/nested ro,nosuid,nodev
 ```
 
 The underlying tmpfs superblock still reported `rw` in both cases. The per-mount VFS options and actual opens establish the boundary, not the superblock option. OCI distinguishes recursive binding, propagation and recursive read-only attributes, and explicitly permits dummy bind type `none`. [O1]
@@ -195,7 +195,7 @@ Writable pseudo-filesystems/device mounts remained: `/proc`, `/dev/pts`, `/dev/m
 
 ## Cleanup and retained evidence
 
-The retained transcript records HTTP 200 deletions followed by 404 checks for all three unique container names, API `serviceExit: 0`, successful `umount /tmp/opencode/rro-XwDyq8/tree/nested`, and namespace subprocess `status=0`. The retained harness source sends SIGTERM before waiting for the API process to exit.
+The retained transcript records HTTP 200 deletions followed by 404 checks for all three unique container names, API `serviceExit: 0`, successful `umount /tmp/concord/rro-XwDyq8/tree/nested`, and namespace subprocess `status=0`. The retained harness source sends SIGTERM before waiting for the API process to exit.
 
 Historical checks that the host mount table contained no fixture paths and `/proc/804820` and the private socket were absent are original tool-session observations, not retained transcript evidence. The same applies to the verifier's PASS output for its post-unmount source/sentinel checks and deletion of only this run's `simple`, `tree`, `backing`, and `hooks` directories. A read-only directory listing during this correction independently confirms that those directories and `api.sock` are currently absent. Current absence does not reconstruct historical host PID or mount-table state.
 
@@ -210,8 +210,8 @@ Original tool-session image inspection also showed the supplied image still pres
 
 Retained disposable review artifacts, not running resources:
 
-- `/tmp/opencode/rro-probe.mjs`, `/tmp/opencode/rro-verify.mjs`, and `/tmp/opencode/rro-report-check.mjs`. The last script checks that this report's JSON payload equals the executed request.
-- `/tmp/opencode/rro-XwDyq8/`, mode `0700` as observed in the original tool session, holding each case's exact `*-request.json`, `*-inspect.json`, framed `*-logs.bin`, the namespace subprocess `transcript.txt`, and empty `service.log`.
+- `/tmp/concord/rro-probe.mjs`, `/tmp/concord/rro-verify.mjs`, and `/tmp/concord/rro-report-check.mjs`. The last script checks that this report's JSON payload equals the executed request.
+- `/tmp/concord/rro-XwDyq8/`, mode `0700` as observed in the original tool session, holding each case's exact `*-request.json`, `*-inspect.json`, framed `*-logs.bin`, the namespace subprocess `transcript.txt`, and empty `service.log`.
 
 Cleanup snapshot at the end of the original spike: retained transcript evidence supports removal of the probe containers and successful service/namespace exit and fixture unmount. Original tool-session observations additionally reported no remaining host-visible probe process or mounts. The correction-time directory listing confirms no fixture directories or private socket remain. Only this report was changed during the correction; no containers, host settings or cleanup operations were rerun. Commit status is the review snapshot stated at the top, not a claim about subsequent parent actions.
 

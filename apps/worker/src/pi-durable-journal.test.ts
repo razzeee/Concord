@@ -2,11 +2,11 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { analysisSessions, createDatabase, migrateDatabase, users, workspaces } from "@concord/database";
-import { createOpenCodeDriver } from "@concord/agents/opencode";
-import { createOpenCodeJournal } from "./opencode-journal.js";
+import { createModels, createPiDurableDriver } from "@concord/agents/pi-durable";
+import { createPiDurableJournal } from "./pi-durable-journal.js";
 
 const url = process.env.TEST_DATABASE_URL;
-describe.skipIf(!url)("OpenCode PostgreSQL checkpoints", () => {
+describe.skipIf(!url)("Pi Durable PostgreSQL checkpoints", () => {
   const database = createDatabase(url ?? "postgres://unused@localhost/unused");
   const workspaceId = randomUUID(), sessionId = randomUUID(), userId = randomUUID();
   beforeAll(async () => {
@@ -22,26 +22,26 @@ describe.skipIf(!url)("OpenCode PostgreSQL checkpoints", () => {
   });
   test("survives a new journal instance and admits only one competing claim", async () => {
     const scope = { workspaceId, sessionId, operationId: randomUUID() };
-    const journal = createOpenCodeJournal(database.db, scope);
-    const driver = createOpenCodeDriver({ baseUrl: "http://unused.invalid", password: "unused", journal, authorize: async () => {} });
+    const journal = createPiDurableJournal(database.db, scope);
+    const driver = createPiDurableDriver({ models: createModels(), journal, authorize: async () => {} });
     const initial = await driver.prepare({ ...scope, runtimeId: randomUUID(), directory: "/workspace", agent: "review", providerID: "managed", modelID: "model", instruction: "Saved input", inputHash: "a".repeat(64), permissions: [{ permission: "*", pattern: "*", action: "deny" }] });
-    const reloaded = createOpenCodeJournal(database.db, scope);
+    const reloaded = createPiDurableJournal(database.db, scope);
     expect(await reloaded.read()).toEqual(initial);
-    const claimed = { ...initial, version: 1, phase: "session_requested" as const };
+    const claimed = { ...initial, version: 1, phase: "running" as const };
     const claims = await Promise.all([journal.replace(0, claimed), reloaded.replace(0, claimed)]);
     expect(claims.sort()).toEqual([false, true]);
     expect(await reloaded.read()).toEqual(claimed);
-    await expect(driver.prepare({ ...initial.request, instruction: "Different saved input" })).rejects.toThrow("opencode_operation_conflict");
+    await expect(driver.prepare({ ...initial.request, instruction: "Different saved input" })).rejects.toThrow("pi_durable_operation_conflict");
   });
   test("does not expose or overwrite another workspace's checkpoint", async () => {
     const scope = { workspaceId, sessionId, operationId: randomUUID() };
-    const journal = createOpenCodeJournal(database.db, scope);
-    const driver = createOpenCodeDriver({ baseUrl: "http://unused.invalid", password: "unused", journal, authorize: async () => {} });
+    const journal = createPiDurableJournal(database.db, scope);
+    const driver = createPiDurableDriver({ models: createModels(), journal, authorize: async () => {} });
     const initial = await driver.prepare({ ...scope, runtimeId: randomUUID(), directory: "/workspace", agent: "review", providerID: "managed", modelID: "model", instruction: "Saved input", inputHash: "b".repeat(64), permissions: [] });
-    const other = createOpenCodeJournal(database.db, { ...scope, workspaceId: randomUUID() });
+    const other = createPiDurableJournal(database.db, { ...scope, workspaceId: randomUUID() });
     expect(await other.read()).toBeUndefined();
-    await expect(other.initialize(initial)).rejects.toThrow("opencode_operation_scope_mismatch");
-    await expect(other.replace(0, { ...initial, version: 1 })).rejects.toThrow("opencode_operation_scope_mismatch");
+    await expect(other.initialize(initial)).rejects.toThrow("pi_durable_operation_scope_mismatch");
+    await expect(other.replace(0, { ...initial, version: 1 })).rejects.toThrow("pi_durable_operation_scope_mismatch");
     expect(await journal.read()).toEqual(initial);
   });
 });

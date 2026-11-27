@@ -8,7 +8,7 @@ import { createCommandPodman, podmanRequest } from "./command-podman.js";
 
 // Explicitly invoked local transport qualification, not dedicated-host acceptance.
 test.runIf(process.env.CONCORD_PODMAN_NATIVE_TEST === "1")("Podman 5.8.4 returns binary exec output after stdin EOF", async () => {
-  const root = await mkdtemp("/tmp/opencode/concord-native-");
+  const root = await mkdtemp("/tmp/concord/concord-native-");
   await mkdir(join(root, "hooks"));
   const socket = join(root, "api.sock");
   const service = spawn("podman", ["--default-mounts-file=/dev/null", `--hooks-dir=${join(root, "hooks")}`, "--runtime=crun", "system", "service", "--time=30", `unix://${socket}`], { stdio: "ignore" });
@@ -52,7 +52,7 @@ test.runIf(process.env.CONCORD_PODMAN_NATIVE_TEST === "1")("Podman 5.8.4 returns
 }, 60000);
 
 test.runIf(process.env.CONCORD_PODMAN_NATIVE_TEST === "1")("native pinned create and image-owned Rust control qualify without an XFS workload", async () => {
-  const root = await mkdtemp("/tmp/opencode/concord-native-image-");
+  const root = await mkdtemp("/tmp/concord/concord-native-image-");
   const tag = `localhost/concord-native-${crypto.randomUUID()}`;
   const pool = crypto.randomUUID(), name = `concord-probe-${crypto.randomUUID()}`;
   const run = (args: string[]) => promisify(execFile)("podman", args, { timeout: 30000, maxBuffer: 1048576 });

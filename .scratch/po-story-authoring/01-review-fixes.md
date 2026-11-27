@@ -23,8 +23,8 @@ All of these selected checks passed after the fixes:
 
 - `pnpm check`
 - `pnpm --filter @concord/context test`: 36 passed.
-- `node /tmp/opencode/story-01-tests.mjs --filter @concord/api exec vitest run src/app.test.ts -t 'incomplete story can rebase|Product story|clean rebase|conflicting rebase'`: 4 passed, 56 unselected.
-- `node /tmp/opencode/story-01-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'publication reloads authorization|draft publication records|story publication derives|Forgejo review publication|merged Forgejo review'`: 10 passed, 110 unselected.
+- `node /tmp/concord/story-01-tests.mjs --filter @concord/api exec vitest run src/app.test.ts -t 'incomplete story can rebase|Product story|clean rebase|conflicting rebase'`: 4 passed, 56 unselected.
+- `node /tmp/concord/story-01-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'publication reloads authorization|draft publication records|story publication derives|Forgejo review publication|merged Forgejo review'`: 10 passed, 110 unselected.
 - `pnpm --filter @concord/runner exec vitest run src/app.test.ts -t 'recovered publication branch|source CAS failure|direct story publication|previews the exact'`: 6 passed, 9 unselected.
 - Targeted Docker builds and `git diff --check` passed.
 
@@ -42,7 +42,7 @@ The real browser ran against the rebuilt retained demo using `agent-browser`. Fe
 - Review-test draft `b0c347b1-13e1-41a5-a0c7-d8e0dc89d7ed` was explicitly abandoned through the UI; its history is retained.
 - The final textarea check also changed an unrelated title while the unsafe body buffer was present. Save remained blocked, and explicit raw repair retained the latest body exactly once.
 
-Local browser-fixture and role-restoration helpers are under `/tmp/opencode/story-review-*.mjs`. The new sanitized read-back result is `/tmp/opencode/story-01-6e4534c9-59d2-4b13-a56e-8e6405f6a274-evidence.json`.
+Local browser-fixture and role-restoration helpers are under `/tmp/concord/story-review-*.mjs`. The new sanitized read-back result is `/tmp/concord/story-01-6e4534c9-59d2-4b13-a56e-8e6405f6a274-evidence.json`.
 
 The API, worker, runner, and web were rebuilt for their changes. The last UI-only follow-up rebuilt only web. All seven services remain healthy; volumes and original data were retained. No new HTTP routes, infrastructure changes, AI-policy changes, or parent-ticket edits were introduced by these fixes.
 
@@ -60,7 +60,7 @@ Changed files: `apps/worker/src/service.ts`, `apps/worker/src/service.test.ts`, 
 Verification:
 
 - `pnpm check`: passed.
-- `node /tmp/opencode/story-01-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'publication waiting|publication reloads authorization|draft publication records|story publication derives|Forgejo review publication|merged Forgejo review|Forgejo push resolves'`: 12 passed, 109 unselected, on a new owned database that was dropped afterward.
+- `node /tmp/concord/story-01-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'publication waiting|publication reloads authorization|draft publication records|story publication derives|Forgejo review publication|merged Forgejo review|Forgejo push resolves'`: 12 passed, 109 unselected, on a new owned database that was dropped afterward.
 - `git diff --check`: passed.
 - Rebuilt and deployed only worker and web. All seven retained services remain healthy.
 

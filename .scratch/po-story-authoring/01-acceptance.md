@@ -28,8 +28,8 @@ All listed commands passed. API and worker tests ran against newly created UUID-
 | `pnpm --filter @concord/contracts test` | 42 passed |
 | `pnpm --filter @concord/context test` | 35 passed |
 | `pnpm --filter @concord/index test` | 15 passed |
-| `node /tmp/opencode/story-01-tests.mjs --filter @concord/api exec vitest run src/app.test.ts -t 'Product story\|contributors edit lossless drafts\|review-routed publication'` | 3 selected tests passed, 56 unselected |
-| `node /tmp/opencode/story-01-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'story publication derives\|draft publication\|Forgejo review publication\|merged Forgejo review'` | 7 selected tests passed, 110 unselected |
+| `node /tmp/concord/story-01-tests.mjs --filter @concord/api exec vitest run src/app.test.ts -t 'Product story\|contributors edit lossless drafts\|review-routed publication'` | 3 selected tests passed, 56 unselected |
+| `node /tmp/concord/story-01-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'story publication derives\|draft publication\|Forgejo review publication\|merged Forgejo review'` | 7 selected tests passed, 110 unselected |
 | `pnpm --filter @concord/runner exec vitest run src/app.test.ts -t 'direct story publication\|previews the exact\|rejects stale'` | 3 selected tests passed, 8 unselected |
 | `git diff --check` | Passed |
 
@@ -77,7 +77,7 @@ The earlier diagnostic draft `04a051ef-c7c5-4123-9b97-dc21b538e8f7` is also reta
 
 ## Local evidence and environment
 
-Read-back scripts and sanitized result files are under `/tmp/opencode/`:
+Read-back scripts and sanitized result files are under `/tmp/concord/`:
 
 - `story-01-readback.mjs`
 - `story-01-5c41b21a-b2ec-429e-aeac-5e69c28ca10a-evidence.json`

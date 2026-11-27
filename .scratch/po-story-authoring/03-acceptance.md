@@ -79,11 +79,11 @@ reset, or destructive cleanup was used.
 `tests/e2e/po-story.spec.ts` is opt-in with `PO_STORY_TEST=1`. Its required
 environment variables and a credential-private invocation are in
 [Local demo](../../docs/local-demo.md#repeat-the-live-browser-check).
-The temporary `/tmp/opencode/po03-run.mjs` runs the same command and environment
+The temporary `/tmp/concord/po03-run.mjs` runs the same command and environment
 mapping. It is not required to reproduce the test from the repository.
 
 ```sh
-node /tmp/opencode/po03-run.mjs --output=/tmp/opencode/po03-results
+node /tmp/concord/po03-run.mjs --output=/tmp/concord/po03-results
 ```
 
 Final result: **2 passed in 47.7 seconds**, desktop 1440 × 900 and narrow Pixel 7.
@@ -167,12 +167,12 @@ rendered DOM comparison. Playwright uses this same Git read directly.
 
 | Command | Result |
 | --- | --- |
-| `node /tmp/opencode/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'a delayed push cannot roll back'` | Red before fix, 1 failed, 124 unselected |
-| `node /tmp/opencode/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'a delayed push cannot roll back\|a delayed Forgejo push\|draft publication records one runner\|merged Forgejo review' --reporter=dot` | 6 passed, 119 unselected |
+| `node /tmp/concord/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'a delayed push cannot roll back'` | Red before fix, 1 failed, 124 unselected |
+| `node /tmp/concord/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'a delayed push cannot roll back\|a delayed Forgejo push\|draft publication records one runner\|merged Forgejo review' --reporter=dot` | 6 passed, 119 unselected |
 | `pnpm --filter @concord/worker check` | Passed |
 | `docker compose --env-file .env.local -p concord-demo up -d --build --no-deps --wait worker` | Build passed, worker healthy; image build also compiled workspace packages |
-| `node /tmp/opencode/po03-run.mjs --output=/tmp/opencode/po03-results` | 2 live browser tests passed |
-| `node /tmp/opencode/po03-readback.mjs` | 5 exact Git/receipt comparisons passed; both environments' canonical indexes checked |
+| `node /tmp/concord/po03-run.mjs --output=/tmp/concord/po03-results` | 2 live browser tests passed |
+| `node /tmp/concord/po03-readback.mjs` | 5 exact Git/receipt comparisons passed; both environments' canonical indexes checked |
 | `pnpm exec playwright test tests/e2e/po-story.spec.ts` | 2 skipped, opt-in unset; not counted as passes |
 | `pnpm exec tsc --noEmit --target ES2023 --module ESNext --moduleResolution Bundler --strict --skipLibCheck --types node tests/e2e/po-story.spec.ts` | Passed |
 | `git diff --check` | Passed |
@@ -183,16 +183,16 @@ drops only that database. No reset-capable test ran against the retained demo DB
 The initial browser acceptance did not run the full suite. The final parent
 verification below ran consolidated software tests on fresh databases.
 
-Screenshots are in `/tmp/opencode/po03-results/`, one directory per project,
+Screenshots are in `/tmp/concord/po03-results/`, one directory per project,
 with `linked-preview.png`, `linked-receipt.png`, `unlinked-preview.png`,
 `unlinked-receipt.png`, `retained-incomplete.png`, and `permission-denied.png`.
 Manual screenshots:
 
-- `/tmp/opencode/po03-manual-revised-desktop.png`
-- `/tmp/opencode/po03-manual-linked-preview-narrow.png`
-- `/tmp/opencode/po03-manual-linked-receipt-narrow.png`
-- `/tmp/opencode/po03-resume-draft-narrow.png`
-- `/tmp/opencode/po03-review02-retained.png`
+- `/tmp/concord/po03-manual-revised-desktop.png`
+- `/tmp/concord/po03-manual-linked-preview-narrow.png`
+- `/tmp/concord/po03-manual-linked-receipt-narrow.png`
+- `/tmp/concord/po03-resume-draft-narrow.png`
+- `/tmp/concord/po03-review02-retained.png`
 
 Temporary screenshots can disappear on reboot. Receipt URLs, Git revisions,
 and the checks recorded here are the durable evidence.
@@ -203,7 +203,7 @@ The host date was September 18. Node was v22.17.1. Production source and tests
 were unchanged during this verification, after the worker fix was deployed.
 The two successful live E2E projects above were not repeated.
 
-`/tmp/opencode/concord-final-verification.mjs` loaded storage credentials privately
+`/tmp/concord/concord-final-verification.mjs` loaded storage credentials privately
 from `.env.local` and invoked the existing `concord-story-tests.mjs` helper. Each
 invocation created and dropped only its own UUID database on port 15432, with
 `TEST_DATABASE_URL` and `CONCORD_BOOTSTRAP_TEST_DATABASE_URL` pointing to that same
@@ -212,8 +212,8 @@ database. Root tests and the workspace run used separate fresh databases.
 `TEST_S3_ACCESS_KEY_ID` and `TEST_S3_SECRET_ACCESS_KEY`. The artifact test created
 and removed its own UUID bucket. `CONCORD_PODMAN_NATIVE_TEST` was unset.
 
-After verifying `/tmp/opencode`, the existing demo container's `/usr/bin/minio`
-was copied to `/tmp/opencode/minio-test-server`, with only its owner execute bit
+After verifying `/tmp/concord`, the existing demo container's `/usr/bin/minio`
+was copied to `/tmp/concord/minio-test-server`, with only its owner execute bit
 enabled. `CONCORD_MINIO_TEST_BINARY` enabled the private IAM server fixture, which
 created its own credentials, directory, and port and removed them on completion.
 No image was pulled and no host package was installed.
@@ -248,7 +248,7 @@ as did real MinIO artifact storage and private IAM tests.
 Warnings were Node's experimental SQLite notice, two third-party Zod comments
 whose purity annotations Rollup removed, and the web bundle's 822.28 kB chunk
 exceeding Vite's 500 kB advisory threshold. All commands exited 0.
-Logs are `/tmp/opencode/concord-final-{check,build,root,workspace}.log`.
+Logs are `/tmp/concord/concord-final-{check,build,root,workspace}.log`.
 
 The earlier review's no-blocking-findings conclusion is withdrawn. Subsequent
 parent spec review identified clock-skew rollback, stale asynchronous source
@@ -302,7 +302,7 @@ All worker tests below used the existing UUID-database helper on port 15432.
 Each invocation created and dropped only its own database. Times are UTC; Vitest
 printed local time two hours ahead.
 
-Command prefix: `node /tmp/opencode/concord-story-tests.mjs --filter @concord/worker test src/service.test.ts`.
+Command prefix: `node /tmp/concord/concord-story-tests.mjs --filter @concord/worker test src/service.test.ts`.
 
 | Time | Selection and result |
 | --- | --- |
@@ -379,13 +379,13 @@ saved Markdown and publication receipt, and checks source/index/live-head equali
 The temporary credential-private helper invocation is:
 
 ```sh
-node /tmp/opencode/po03-reconciliation-receipt.mjs <workspace-id> <draft-id> verify
+node /tmp/concord/po03-reconciliation-receipt.mjs <workspace-id> <draft-id> verify
 ```
 
 The same helper's `merge` action made the two real merge requests. Screenshots
-are `/tmp/opencode/po03-reconciliation-review.png`,
-`/tmp/opencode/po03-reconciliation-review-revised.png`, and
-`/tmp/opencode/po03-reconciliation-direct.png`.
+are `/tmp/concord/po03-reconciliation-review.png`,
+`/tmp/concord/po03-reconciliation-review-revised.png`, and
+`/tmp/concord/po03-reconciliation-direct.png`.
 
 Some browser waits used labels the UI does not expose and timed out; snapshots
 confirmed the actual saved or published state before continuing. The read-back
@@ -424,7 +424,7 @@ behavior while that delivery remains pending.
 
 ### Tests and deployment
 
-All commands used owned UUID databases through `/tmp/opencode/concord-story-tests.mjs`.
+All commands used owned UUID databases through `/tmp/concord/concord-story-tests.mjs`.
 
 | UTC | Command suffix after `--filter @concord/worker test src/service.test.ts` | Result |
 | --- | --- | --- |
@@ -467,7 +467,7 @@ revision and had not accepted the proposed bytes.
   that revision. SHA-256 was
   `bcbf940adeee34888fe0654324133560d22c5c264bbb1859cd3a21b5a1e4b5e0`.
 - The reloaded browser showed `published`, `merged`, and `Merged and authoritative`.
-  Screenshot: `/tmp/opencode/po03-merge-authority-pr10.png`.
+  Screenshot: `/tmp/concord/po03-merge-authority-pr10.png`.
 
 The merge used the existing private Forgejo token and normal merge API. Browser
 authoring used agent-browser and the existing Product contributor session. No
@@ -494,10 +494,10 @@ targeted test and the complete root suites passed after correction. The passing
 workspace run needed no retry and production behavior was unchanged by this test
 fixture fix.
 
-Commands used `/tmp/opencode/concord-po-final-checks.mjs` with `root` and
+Commands used `/tmp/concord/concord-po-final-checks.mjs` with `root` and
 `workspace`, wrapping `concord-story-tests.mjs` for isolated databases. Passing
-logs are `/tmp/opencode/concord-po-final-root-1789716369675.log` and
-`/tmp/opencode/concord-po-final-workspace-1789716156561.log`. Private credentials
+logs are `/tmp/concord/concord-po-final-root-1789716369675.log` and
+`/tmp/concord/concord-po-final-workspace-1789716156561.log`. Private credentials
 were read from `.env.local`, never passed as command arguments. These temporary
 logs are supplementary; the counts, commands and retained revision evidence here
 are the durable record.

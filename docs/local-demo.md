@@ -107,7 +107,7 @@ node --input-type=module <<'NODE'
 import { spawnSync } from 'node:child_process';
 process.loadEnvFile('.env.local');
 const result = spawnSync('pnpm', ['exec', 'playwright', 'test',
-  'tests/e2e/po-story.spec.ts', '--output=/tmp/opencode/po03-repeat'], {
+  'tests/e2e/po-story.spec.ts', '--output=/tmp/concord/po03-repeat'], {
   stdio: 'inherit', env: { ...process.env,
     PO_STORY_TEST: '1', PLAYWRIGHT_BASE_URL: 'http://localhost:4180',
     PO_STORY_WORKSPACE_ID: 'd3a6e45b-6333-448f-801f-ff940b8fb73c',
@@ -182,11 +182,11 @@ session existence, cross-workspace rejection, and session capability filtering.
 These ran only on the disposable `concord_demo_evidence_test` database at
 `localhost:15432`, which was dropped afterward.
 
-Fresh screenshots are `/tmp/opencode/concord-demo-reviewer-evidence-fixed.png`
-and `/tmp/opencode/concord-demo-reviewer-evidence-error.png`.
+Fresh screenshots are `/tmp/concord/concord-demo-reviewer-evidence-fixed.png`
+and `/tmp/concord/concord-demo-reviewer-evidence-error.png`.
 
-Screenshots are `/tmp/opencode/concord-demo-browser.png` for the completed review
-and `/tmp/opencode/concord-demo-browser-narrow.png` for the published receipt.
+Screenshots are `/tmp/concord/concord-demo-browser.png` for the completed review
+and `/tmp/concord/concord-demo-browser-narrow.png` for the published receipt.
 An initial screenshot write reported a disk quota error; the retry succeeded.
 
 Final checks passed: repository typechecking/build, host and native setup tests,

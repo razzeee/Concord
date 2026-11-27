@@ -2,7 +2,7 @@
 
 **What to build:** Give administrators a safe way to inspect and operate failed jobs and interrupted sessions while preserving partial evidence and refusing unsafe continuation from mixed state.
 
-**Blocked by:** 16: Run OpenCode against pinned repositories; 20: Connect and synchronize Penpot.
+**Blocked by:** 16: Run Pi Durable against pinned repositories; 20: Connect and synchronize Penpot.
 
 **Status:** ready-for-agent
 

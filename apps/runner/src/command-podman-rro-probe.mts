@@ -10,7 +10,7 @@ import { captureBindMounts,filesystemOrigin,readMountTable,parseMountTable,valid
 // Only the test below launches this helper, inside a private rootless mount
 // namespace. It never mounts a host filesystem or changes persistent defaults.
 if (process.env.CONCORD_PODMAN_PRIVATE_PROBE !== "1" || process.getuid?.() !== 0) throw new Error("private rootless probe required");
-const root = await mkdtemp("/tmp/opencode/concord-rro-native-");
+const root = await mkdtemp("/tmp/concord/concord-rro-native-");
 const run = (command: string, args: string[]) => promisify(execFile)(command, args, { timeout: 15000, maxBuffer: 1048576 });
 const socket = join(root, "api.sock");
 const paths = ["tree/top", "tree/nested/child", "tree/nested/nested/child"];

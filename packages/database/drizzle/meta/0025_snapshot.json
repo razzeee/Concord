@@ -1,5 +1,5 @@
 {
-  "id": "607b7b39-3954-4ec1-b377-0d9e501e2d17",
+  "id": "875f7090-ca63-4265-801d-470de60bf16b",
   "prevId": "e43861a5-7716-42b5-828a-92c34848b3f8",
   "version": "7",
   "dialect": "postgresql",
@@ -4486,116 +4486,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.opencode_operations": {
-      "name": "opencode_operations",
-      "schema": "",
-      "columns": {
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "analysis_session_id": {
-          "name": "analysis_session_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "operation_id": {
-          "name": "operation_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "request_hash": {
-          "name": "request_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "checkpoint": {
-          "name": "checkpoint",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "opencode_operation_session_idx": {
-          "name": "opencode_operation_session_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "analysis_session_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "opencode_operation_session_workspace_fk": {
-          "name": "opencode_operation_session_workspace_fk",
-          "tableFrom": "opencode_operations",
-          "tableTo": "analysis_sessions",
-          "columnsFrom": [
-            "workspace_id",
-            "analysis_session_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "opencode_operation_version_nonnegative": {
-          "name": "opencode_operation_version_nonnegative",
-          "value": "\"opencode_operations\".\"version\" >= 0"
-        },
-        "opencode_operation_request_hash_valid": {
-          "name": "opencode_operation_request_hash_valid",
-          "value": "\"opencode_operations\".\"request_hash\" ~ '^[a-f0-9]{64}$'"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.penpot_connections": {
       "name": "penpot_connections",
       "schema": "",
@@ -5157,6 +5047,116 @@
         "penpot_webhook_checksum_valid": {
           "name": "penpot_webhook_checksum_valid",
           "value": "\"penpot_webhook_deliveries\".\"checksum\" ~ '^[0-9a-f]{64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.pi_durable_operations": {
+      "name": "pi_durable_operations",
+      "schema": "",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "analysis_session_id": {
+          "name": "analysis_session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation_id": {
+          "name": "operation_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "request_hash": {
+          "name": "request_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "checkpoint": {
+          "name": "checkpoint",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "pi_durable_operation_session_idx": {
+          "name": "pi_durable_operation_session_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "analysis_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "pi_durable_operation_session_workspace_fk": {
+          "name": "pi_durable_operation_session_workspace_fk",
+          "tableFrom": "pi_durable_operations",
+          "tableTo": "analysis_sessions",
+          "columnsFrom": [
+            "workspace_id",
+            "analysis_session_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "pi_durable_operation_version_nonnegative": {
+          "name": "pi_durable_operation_version_nonnegative",
+          "value": "\"pi_durable_operations\".\"version\" >= 0"
+        },
+        "pi_durable_operation_request_hash_valid": {
+          "name": "pi_durable_operation_request_hash_valid",
+          "value": "\"pi_durable_operations\".\"request_hash\" ~ '^[a-f0-9]{64}$'"
         }
       },
       "isRLSEnabled": false
