@@ -137,6 +137,22 @@ function publicAgentSkill(row: typeof workspaceAgentSkills.$inferSelect) {
   });
 }
 
+function extractJsonObject(text: string): Record<string, unknown> {
+  const trimmed = text.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = (fenced ? fenced[1]! : trimmed).trim();
+  try {
+    return JSON.parse(candidate) as Record<string, unknown>;
+  } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+    }
+    throw new Error("invalid_json");
+  }
+}
+
 function formatSkillsBlock(skills: Array<typeof workspaceAgentSkills.$inferSelect>): string {
   if (skills.length === 0) return "";
   return [
@@ -1131,9 +1147,10 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       "You are implementing a product story on a dedicated branch of the application repository.",
       ...(implSkills ? [implSkills] : []),
       "Propose clean, minimal, complete file changes to implement the story cleanly and idiomatically.",
+      "If the repository is empty or only contains a starter README, scaffold a clean, working starter implementation (for example HTML/CSS/JS or TypeScript/Node files) in `changes` rather than returning an empty `changes` array.",
       "Return ONLY valid JSON with this exact shape:",
       '{"summary":"...","commitMessage":"...","pullRequestTitle":"...","pullRequestBody":"...","changes":[{"path":"relative/path.ts","action":"create|update|delete","content":"full file content for create/update"}]}',
-      "Rules: at most 20 file changes, relative paths only, never touch .git/, provide complete file content for create/update.",
+      "Rules: between 1 and 40 file changes, relative paths only, never touch .git/, provide complete file content for create/update.",
       promptData,
     ].join("\n\n");
 
@@ -1155,22 +1172,26 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       throw new ExtensionHttpError(502, "implementation_failed", `Implementation agent did not complete (${turn.errorCode ?? turn.phase})`);
     }
 
-    const rawJson = turn.output.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
     let plan: {
       summary?: string;
       commitMessage?: string;
       pullRequestTitle?: string;
       pullRequestBody?: string;
       changes?: Array<{ path?: string; action?: string; content?: string }>;
+      files?: Array<{ path?: string; action?: string; content?: string }>;
     };
     try {
-      plan = JSON.parse(rawJson);
+      plan = extractJsonObject(turn.output.text) as typeof plan;
     } catch {
       throw new ExtensionHttpError(502, "implementation_invalid_json", "The model did not return valid JSON for implementation changes");
     }
-    const rawChanges = Array.isArray(plan.changes) ? plan.changes : [];
-    if (rawChanges.length === 0 || rawChanges.length > 20) {
-      throw new ExtensionHttpError(422, "implementation_invalid_changes", "Agent must propose between 1 and 20 file changes");
+    const rawChanges = Array.isArray(plan.changes) ? plan.changes : Array.isArray(plan.files) ? plan.files : [];
+    if (rawChanges.length === 0) {
+      const reason = typeof plan.summary === "string" && plan.summary.trim() ? `: ${plan.summary.trim()}` : "";
+      throw new ExtensionHttpError(422, "implementation_no_changes", `Agent proposed 0 file changes${reason}`);
+    }
+    if (rawChanges.length > 40) {
+      throw new ExtensionHttpError(422, "implementation_too_many_changes", `Agent proposed ${rawChanges.length} file changes (maximum is 40)`);
     }
     const validatedChanges = rawChanges.map((item) => {
       if (!item || typeof item.path !== "string") throw new ExtensionHttpError(422, "implementation_invalid_changes", "Each change must include a path");
