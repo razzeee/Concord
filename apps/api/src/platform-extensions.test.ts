@@ -266,7 +266,7 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       payload: { jsonrpc: "2.0", id: 7, method: "tools/list", params: {} },
     });
     expect(mcpBearer.statusCode).toBe(200);
-    expect(mcpBearer.json().result.tools.length).toBe(9);
+    expect(mcpBearer.json().result.tools.length).toBe(10);
 
     const mcpBearerOtherWs = await app.inject({
       method: "POST",
@@ -422,5 +422,47 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       mockForgejo.close();
       mockLlm.close();
     }
+  });
+
+  test("manages multi-use-case agent skills, filters by useCase, and exposes them via MCP", async () => {
+    const createSkill = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/skills`,
+      headers: { cookie: ownerCookie },
+      payload: {
+        name: "Security & Acceptance Standards",
+        description: "Shared across PO, implementation, and review",
+        instructions: "Always include negative test cases and Zod validation.",
+        useCases: ["po", "implementation", "review"],
+      },
+    });
+    expect(createSkill.statusCode).toBe(201);
+    const skill = createSkill.json();
+    expect(skill.useCases).toEqual(["po", "implementation", "review"]);
+
+    const poSkills = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/skills?useCase=po`,
+      headers: { cookie: engineerCookie },
+    });
+    expect(poSkills.statusCode).toBe(200);
+    expect(poSkills.json().map((s: { id: string }) => s.id)).toContain(skill.id);
+
+    const designSkills = await app.inject({
+      method: "GET",
+      url: `/api/workspaces/${workspaceId}/skills?useCase=design`,
+      headers: { cookie: engineerCookie },
+    });
+    expect(designSkills.statusCode).toBe(200);
+    expect(designSkills.json().map((s: { id: string }) => s.id)).not.toContain(skill.id);
+
+    const mcpSkills = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/mcp`,
+      headers: { cookie: engineerCookie },
+      payload: { jsonrpc: "2.0", id: 20, method: "tools/call", params: { name: "list_skills", arguments: { useCase: "review" } } },
+    });
+    expect(mcpSkills.statusCode).toBe(200);
+    expect(JSON.parse(mcpSkills.json().result.content[0].text).skills.map((s: { id: string }) => s.id)).toContain(skill.id);
   });
 });

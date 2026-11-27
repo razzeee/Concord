@@ -1149,3 +1149,35 @@ export const implementStoryResponseSchema = z.object({
 }).strict();
 export type ImplementStoryRequest = z.infer<typeof implementStoryRequestSchema>;
 export type ImplementStoryResponse = z.infer<typeof implementStoryResponseSchema>;
+
+// Workspace Agent Skills (multi-use-case: PO, Implementation, Review, Analysis, Design)
+export const agentSkillUseCaseSchema = z.enum(["po", "implementation", "review", "analysis", "design"]);
+export const agentSkillSchema = z.object({
+  id: idSchema,
+  workspaceId: idSchema,
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500),
+  instructions: z.string().trim().min(1).max(40_000),
+  useCases: z.array(agentSkillUseCaseSchema).min(1),
+  enabled: z.boolean(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+}).strict();
+export const createAgentSkillSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500).optional().default(""),
+  instructions: z.string().trim().min(1).max(40_000),
+  useCases: z.array(agentSkillUseCaseSchema).min(1),
+  enabled: z.boolean().optional().default(true),
+}).strict();
+export const updateAgentSkillSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  description: z.string().trim().max(500).optional(),
+  instructions: z.string().trim().min(1).max(40_000).optional(),
+  useCases: z.array(agentSkillUseCaseSchema).min(1).optional(),
+  enabled: z.boolean().optional(),
+}).strict();
+export type AgentSkillUseCase = z.infer<typeof agentSkillUseCaseSchema>;
+export type AgentSkill = z.infer<typeof agentSkillSchema>;
+export type CreateAgentSkill = z.infer<typeof createAgentSkillSchema>;
+export type UpdateAgentSkill = z.infer<typeof updateAgentSkillSchema>;

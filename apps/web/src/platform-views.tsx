@@ -3,6 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type {
   AgentProfile,
+  AgentSkill,
+  AgentSkillUseCase,
   AgentsViewAnalytics,
   AgentsViewSearchHit,
   AnalysisSession,
@@ -11,6 +13,7 @@ import type {
   Capability,
   CommandReceipt,
   CreateAgentProfile,
+  CreateAgentSkill,
   CreateAnalysisSessionRequest,
   CreatedMcpToken,
   DiscoveredAgentModels,
@@ -25,10 +28,12 @@ import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
 import { Badge } from "./components/ui/badge.js";
 import { Button } from "./components/ui/button.js";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "./components/ui/card.js";
+import { Checkbox } from "./components/ui/checkbox.js";
 import { Field, FieldGroup, FieldLabel } from "./components/ui/field.js";
 import { Input } from "./components/ui/input.js";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.js";
 import { Separator } from "./components/ui/separator.js";
+import { Textarea } from "./components/ui/textarea.js";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
@@ -426,11 +431,30 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
   const [providerInput, setProviderInput] = useState("");
   const [modelInput, setModelInput] = useState("");
   const [discoveredModels, setDiscoveredModels] = useState<Array<{ id: string; name: string }>>([]);
+  const [skillUseCases, setSkillUseCases] = useState<AgentSkillUseCase[]>(["po", "implementation", "review"]);
   const agentsKey = ["workspaces", workspaceId, "agents"] as const;
   const mcpTokensKey = ["workspaces", workspaceId, "mcp", "tokens"] as const;
+  const skillsKey = ["workspaces", workspaceId, "skills"] as const;
   const agentsQuery = useQuery({
     queryKey: agentsKey,
     queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+  const skillsQuery = useQuery({
+    queryKey: skillsKey,
+    queryFn: () => api<AgentSkill[]>(`/api/workspaces/${workspaceId}/skills`),
+  });
+  const createSkill = useMutation({
+    mutationFn: (input: CreateAgentSkill) => api<AgentSkill>(`/api/workspaces/${workspaceId}/skills`, { method: "POST", body: JSON.stringify(input) }),
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: skillsKey }); },
+  });
+  const toggleSkill = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      api<AgentSkill>(`/api/workspaces/${workspaceId}/skills/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: skillsKey }); },
+  });
+  const deleteSkill = useMutation({
+    mutationFn: (id: string) => api(`/api/workspaces/${workspaceId}/skills/${id}`, { method: "DELETE" }),
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: skillsKey }); },
   });
   const discoverModels = useMutation({
     mutationFn: () => api<DiscoveredAgentModels>(`/api/workspaces/${workspaceId}/agents/discover`, {
@@ -627,7 +651,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
             <div>
               <p className={`${eyebrow} mb-2`}>Exposed tools</p>
               <div className="flex flex-wrap gap-1.5">
-                {["workspace_overview", "search_artifacts", "get_artifact", "search_code", "list_sessions", "list_rev_engine_reviews", "start_analysis_session", "record_rev_engine_review", "decide_rev_engine_finding"].map((tool) => (
+                {["workspace_overview", "search_artifacts", "get_artifact", "search_code", "list_sessions", "list_rev_engine_reviews", "list_skills", "start_analysis_session", "record_rev_engine_review", "decide_rev_engine_finding"].map((tool) => (
                   <Badge key={tool} variant="outline" className="rounded-sm font-mono text-[.68rem]">{tool}</Badge>
                 ))}
               </div>
@@ -733,6 +757,113 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
               </Card>
             ))}
             {personal.length === 0 ? <p className="text-sm text-muted-foreground">No personal agent configured yet. Personal keys are private to your account.</p> : null}
+          </div>
+        </section>
+      </div>
+
+      {/* Workspace Agent Skills */}
+      <div className="mt-12 grid grid-cols-1 gap-8 xl:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="font-heading text-2xl">Add agent skill</CardTitle>
+            <CardDescription>Attach reusable instructions to one or more agent use cases (PO story review, implementation, code review, analysis, or design).</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (skillUseCases.length === 0) return;
+                const form = event.currentTarget;
+                const data = new FormData(form);
+                createSkill.mutate(
+                  {
+                    name: String(data.get("skillName")),
+                    description: String(data.get("skillDescription") ?? ""),
+                    instructions: String(data.get("skillInstructions")),
+                    useCases: skillUseCases,
+                    enabled: true,
+                  },
+                  { onSuccess: () => form.reset() },
+                );
+              }}
+            >
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="skill-name">Skill name</FieldLabel>
+                  <Input id="skill-name" name="skillName" placeholder="Acceptance Criteria & Security Standards" required />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="skill-description">Short description</FieldLabel>
+                  <Input id="skill-description" name="skillDescription" placeholder="When and why agents should apply this skill" />
+                </Field>
+                <Field>
+                  <FieldLabel>Applies to use cases</FieldLabel>
+                  <div className="mt-1 flex flex-wrap gap-4">
+                    {([
+                      ["po", "PO / Stories"],
+                      ["implementation", "Implementation"],
+                      ["review", "Code review"],
+                      ["analysis", "Analysis"],
+                      ["design", "Design"],
+                    ] as const).map(([value, label]) => (
+                      <label key={value} className="flex items-center gap-2 text-sm">
+                        <Checkbox
+                          checked={skillUseCases.includes(value)}
+                          onCheckedChange={(checked) =>
+                            setSkillUseCases((current) => checked ? [...new Set([...current, value])] : current.filter((item) => item !== value))
+                          }
+                        />
+                        <span>{label}</span>
+                      </label>
+                    ))}
+                  </div>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="skill-instructions">Instructions (Markdown)</FieldLabel>
+                  <Textarea id="skill-instructions" name="skillInstructions" rows={5} placeholder="- Every story must include observable failure-mode acceptance criteria.&#10;- Validate all inputs with Zod schemas." required />
+                </Field>
+                {createSkill.isError ? (
+                  <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription>{createSkill.error.message}</AlertDescription></Alert>
+                ) : null}
+                <Button type="submit" disabled={createSkill.isPending || skillUseCases.length === 0} className="w-fit">
+                  {createSkill.isPending ? "Saving skill..." : "Save skill"}
+                </Button>
+              </FieldGroup>
+            </form>
+          </CardContent>
+        </Card>
+
+        <section>
+          <h2 className="border-b pb-2 font-heading text-2xl">Configured skills ({skillsQuery.data?.length ?? 0})</h2>
+          <div className="mt-4 space-y-3">
+            {(skillsQuery.data ?? []).map((skill) => (
+              <Card key={skill.id}>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-base">{skill.name}</CardTitle>
+                  {skill.description ? <CardDescription>{skill.description}</CardDescription> : null}
+                  <CardAction>
+                    <Badge variant={skill.enabled ? "default" : "outline"}>{skill.enabled ? "Enabled" : "Disabled"}</Badge>
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="space-y-3 pt-2">
+                  <div className="flex flex-wrap gap-1.5">
+                    {skill.useCases.map((uc) => (
+                      <Badge key={uc} variant="outline" className="font-mono text-[.68rem] uppercase">{uc}</Badge>
+                    ))}
+                  </div>
+                  <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{skill.instructions}</p>
+                  <div className="flex gap-2">
+                    <Button size="sm" variant="outline" onClick={() => toggleSkill.mutate({ id: skill.id, enabled: !skill.enabled })}>
+                      {skill.enabled ? "Disable" : "Enable"}
+                    </Button>
+                    <Button size="sm" variant="destructive" onClick={() => deleteSkill.mutate(skill.id)}>Delete</Button>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+            {(skillsQuery.data?.length ?? 0) === 0 ? (
+              <p className="text-sm text-muted-foreground">No workspace skills configured yet. Skills are injected automatically into matching PO, implementation, review, and analysis runs.</p>
+            ) : null}
           </div>
         </section>
       </div>

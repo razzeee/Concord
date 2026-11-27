@@ -960,3 +960,18 @@ export const mcpTokens = pgTable("mcp_tokens", {
   index("mcp_token_workspace_user_idx").on(table.workspaceId, table.userId),
   check("mcp_token_hash_valid", sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`),
 ]);
+
+export const workspaceAgentSkills = pgTable("workspace_agent_skills", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  description: text("description").notNull().default(""),
+  instructions: text("instructions").notNull(),
+  useCases: jsonb("use_cases").$type<Array<"po" | "implementation" | "review" | "analysis" | "design">>().notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("workspace_agent_skill_workspace_idx").on(table.workspaceId, table.enabled),
+]);

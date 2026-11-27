@@ -197,6 +197,13 @@
       "when": 1795799645794,
       "tag": "0027_aberrant_silver_centurion",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1795804135205,
+      "tag": "0028_smart_dragon_man",
+      "breakpoints": true
     }
   ]
 }

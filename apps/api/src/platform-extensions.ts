@@ -5,9 +5,12 @@ import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import {
   agentProfileSchema,
+  agentSkillSchema,
+  agentSkillUseCaseSchema,
   agentsViewAnalyticsSchema,
   agentsViewSearchHitSchema,
   createAgentProfileSchema,
+  createAgentSkillSchema,
   createdMcpTokenSchema,
   createMcpTokenSchema,
   createRevEngineReviewSchema,
@@ -23,6 +26,8 @@ import {
   revEngineFindingSchema,
   revEngineReviewSchema,
   updateAgentProfileSchema,
+  updateAgentSkillSchema,
+  type AgentSkillUseCase,
   type Capability,
 } from "@concord/contracts";
 import {
@@ -50,6 +55,7 @@ import {
   revEngineReviews,
   users,
   workspaceAgentProfiles,
+  workspaceAgentSkills,
 } from "@concord/database";
 import { createConfiguredModels, createPiDurableDriver, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
@@ -117,6 +123,28 @@ function publicMcpToken(row: typeof mcpTokens.$inferSelect) {
   });
 }
 
+function publicAgentSkill(row: typeof workspaceAgentSkills.$inferSelect) {
+  return agentSkillSchema.parse({
+    id: row.id,
+    workspaceId: row.workspaceId,
+    name: row.name,
+    description: row.description,
+    instructions: row.instructions,
+    useCases: row.useCases,
+    enabled: row.enabled,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  });
+}
+
+function formatSkillsBlock(skills: Array<typeof workspaceAgentSkills.$inferSelect>): string {
+  if (skills.length === 0) return "";
+  return [
+    "Active workspace skills to follow for this task:",
+    ...skills.map(s => `### Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\n${s.instructions}`),
+  ].join("\n\n");
+}
+
 export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Database, options: PlatformExtensionOptions) {
   async function requireWorkspaceMember(request: FastifyRequest, reply: FastifyReply, allowBearerMcp = false) {
     const workspaceId = idSchema.parse((request.params as { workspaceId: string }).workspaceId);
@@ -146,6 +174,125 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     if (!access) throw new ExtensionHttpError(404, "not_found", "Workspace was not found");
     return { user, workspaceId, access };
   }
+
+  async function loadActiveSkills(workspaceId: string, useCase: AgentSkillUseCase) {
+    const rows = await db.select().from(workspaceAgentSkills)
+      .where(and(eq(workspaceAgentSkills.workspaceId, workspaceId), eq(workspaceAgentSkills.enabled, true)))
+      .orderBy(asc(workspaceAgentSkills.name));
+    return rows.filter(row => row.useCases.includes(useCase));
+  }
+
+  // ==================== 1B. WORKSPACE AGENT SKILLS ====================
+
+  app.get("/api/workspaces/:workspaceId/skills", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const rawUseCase = (request.query as { useCase?: string }).useCase;
+    const useCase = rawUseCase ? agentSkillUseCaseSchema.parse(rawUseCase) : undefined;
+    const rows = await db.select().from(workspaceAgentSkills)
+      .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId))
+      .orderBy(asc(workspaceAgentSkills.name));
+    const filtered = useCase ? rows.filter(r => r.useCases.includes(useCase)) : rows;
+    return filtered.map(publicAgentSkill);
+  });
+
+  app.post("/api/workspaces/:workspaceId/skills", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot manage agent skills");
+    const input = createAgentSkillSchema.parse(request.body);
+    const uniqueUseCases = [...new Set(input.useCases)];
+    const created = await db.transaction(async (tx) => {
+      const [row] = await tx.insert(workspaceAgentSkills).values({
+        workspaceId: ctx.workspaceId,
+        name: input.name,
+        description: input.description,
+        instructions: input.instructions,
+        useCases: uniqueUseCases,
+        enabled: input.enabled,
+        createdByUserId: ctx.user.id,
+      }).returning();
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "agent_skill.created",
+        targetType: "agent_skill",
+        targetId: row!.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { name: row!.name, useCases: uniqueUseCases },
+      });
+      return row!;
+    });
+    return reply.code(201).send(publicAgentSkill(created));
+  });
+
+  app.patch("/api/workspaces/:workspaceId/skills/:skillId", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot update agent skills");
+    const skillId = idSchema.parse((request.params as { skillId: string }).skillId);
+    const input = updateAgentSkillSchema.parse(request.body);
+    const [existing] = await db.select().from(workspaceAgentSkills)
+      .where(and(eq(workspaceAgentSkills.id, skillId), eq(workspaceAgentSkills.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!existing) throw new ExtensionHttpError(404, "not_found", "Agent skill was not found");
+    const updated = await db.transaction(async (tx) => {
+      const [row] = await tx.update(workspaceAgentSkills).set({
+        name: input.name ?? existing.name,
+        description: input.description !== undefined ? input.description : existing.description,
+        instructions: input.instructions ?? existing.instructions,
+        useCases: input.useCases ? [...new Set(input.useCases)] : existing.useCases,
+        enabled: input.enabled !== undefined ? input.enabled : existing.enabled,
+        updatedAt: new Date(),
+      }).where(eq(workspaceAgentSkills.id, existing.id)).returning();
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "agent_skill.updated",
+        targetType: "agent_skill",
+        targetId: row!.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { enabled: row!.enabled, useCases: row!.useCases },
+      });
+      return row!;
+    });
+    return publicAgentSkill(updated);
+  });
+
+  app.delete("/api/workspaces/:workspaceId/skills/:skillId", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot delete agent skills");
+    const skillId = idSchema.parse((request.params as { skillId: string }).skillId);
+    const [existing] = await db.select().from(workspaceAgentSkills)
+      .where(and(eq(workspaceAgentSkills.id, skillId), eq(workspaceAgentSkills.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!existing) throw new ExtensionHttpError(404, "not_found", "Agent skill was not found");
+    await db.transaction(async (tx) => {
+      await tx.delete(workspaceAgentSkills).where(eq(workspaceAgentSkills.id, existing.id));
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "agent_skill.deleted",
+        targetType: "agent_skill",
+        targetId: existing.id,
+        requestId: request.id,
+        outcome: "succeeded",
+      });
+    });
+    return reply.code(204).send();
+  });
 
   // ==================== 1. WORKSPACE BOT & USER-SPECIFIC AGENTS (ISSUE 27) ====================
 
@@ -626,8 +773,10 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       priorDecisionsDoNotRepeat: decidedList,
       codeFiles: codeFiles.map(f => ({ path: f.path, content: f.content.slice(0, 4000) })),
     });
+    const reviewSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "review"));
     const instruction = [
       `You are RevEngine running in ${mode} mode (read-only multi-pass code review).`,
+      ...(reviewSkills ? [reviewSkills] : []),
       "Step 1: Review the supplied code against the canonical product context and engineering correctness.",
       "Step 2: Verify each finding against the actual code and drop any unsupported or previously decided finding.",
       "Step 3: Rank remaining findings by severity and emit merge advice.",
@@ -805,8 +954,10 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       },
     });
 
+    const poSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "po"));
     const instruction = [
       "You are reviewing a saved Product Story draft against the workspace's canonical context and application source code.",
+      ...(poSkills ? [poSkills] : []),
       "Evaluate technical feasibility, acceptance-criteria completeness, edge cases, conflicts with existing features/requirements, and affected codebase files.",
       "Only cite file paths that actually appear in applicationCodeSnapshot.files. If no code is indexed, say so explicitly.",
       'Return ONLY valid JSON: {"feasibility":"ready|needs_clarification|high_risk","summary":"...","affectedFiles":[{"path":"...","reason":"..."}],"recommendations":[{"area":"acceptance_criteria|scope|architecture|edge_case|clarity","title":"...","detail":"..."}],"questions":["..."]}.',
@@ -975,8 +1126,10 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       repository: { fullName: codeRepo.fullName, baseBranch: codeRepo.ref, revision: appRun?.revision ?? codeRepo.currentRevision },
       codeFiles: codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 4000) })),
     });
+    const implSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "implementation"));
     const instruction = [
       "You are implementing a product story on a dedicated branch of the application repository.",
+      ...(implSkills ? [implSkills] : []),
       "Propose clean, minimal, complete file changes to implement the story cleanly and idiomatically.",
       "Return ONLY valid JSON with this exact shape:",
       '{"summary":"...","commitMessage":"...","pullRequestTitle":"...","pullRequestBody":"...","changes":[{"path":"relative/path.ts","action":"create|update|delete","content":"full file content for create/update"}]}',
@@ -1477,6 +1630,17 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       },
     },
     {
+      name: "list_skills",
+      description: "List enabled workspace agent skills, optionally filtered by useCase (po, implementation, review, analysis, design).",
+      inputSchema: {
+        type: "object",
+        properties: {
+          useCase: { type: "string", enum: ["po", "implementation", "review", "analysis", "design"] },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
       name: "decide_rev_engine_finding",
       description: "Mark a RevEngine finding as open, fixed, or dismissed with an optional note.",
       inputSchema: {
@@ -1746,6 +1910,15 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         return { review: review!, findings };
       });
       return respond({ reviewId: created.review.id, findingsCount: created.findings.length });
+    }
+
+    if (toolName === "list_skills") {
+      const rawUseCase = typeof args.useCase === "string" ? agentSkillUseCaseSchema.parse(args.useCase) : undefined;
+      const rows = await db.select().from(workspaceAgentSkills)
+        .where(and(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId), eq(workspaceAgentSkills.enabled, true)))
+        .orderBy(asc(workspaceAgentSkills.name));
+      const filtered = rawUseCase ? rows.filter(r => r.useCases.includes(rawUseCase)) : rows;
+      return respond({ skills: filtered.map(publicAgentSkill) });
     }
 
     if (toolName === "decide_rev_engine_finding") {
