@@ -405,6 +405,21 @@ function WorkspacePage() {
     queryFn: () => api<{ sources: Array<{ id: string; name: string; status: string }> }>(`/api/workspaces/${workspaceId}/penpot/sources`),
     retry: false,
   });
+  const activityFeed = useQuery({
+    queryKey: ["workspaces", workspaceId, "activity-feed"],
+    queryFn: () => api<Array<{
+      id: number;
+      action: string;
+      targetType: string;
+      targetId: string;
+      outcome: string;
+      metadata: Record<string, unknown>;
+      createdAt: string;
+      actor: { id: string; name: string; email: string };
+    }>>(`/api/workspaces/${workspaceId}/activity`),
+    refetchInterval: 15_000,
+    retry: false,
+  });
 
   useEffect(() => {
     const source = new EventSource(`/api/workspaces/${workspaceId}/events`, { withCredentials: true });
@@ -541,21 +556,71 @@ function WorkspacePage() {
 
       <Card>
         <CardHeader className="border-b pb-4">
-          <CardTitle className={sectionTitle}>Workspace activity</CardTitle>
-          <CardDescription>{events.length} {events.length === 1 ? "event" : "events"} recorded</CardDescription>
+          <CardTitle className={sectionTitle}>Team activity</CardTitle>
+          <CardDescription>Recent actions across stories, designs, coding threads, and pull requests.</CardDescription>
         </CardHeader>
-        <CardContent className="pt-4">
-          {events.slice(0, 8).map((event) => (
-            <Revision
-              key={event.id}
-              time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-              title={eventCopy[event.type]?.title ?? event.type}
-              description={workspaceEventDescription(event, eventCopy[event.type]?.description ?? "Workspace event recorded.")}
-            />
-          ))}
-          {events.length === 0 ? <p className="text-sm text-muted-foreground">Loading activity...</p> : null}
+        <CardContent className="flex flex-col gap-3 pt-4">
+          {(activityFeed.data ?? []).slice(0, 12).map((item) => {
+            const initials = item.actor.name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase() || "C";
+            const verbMap: Record<string, string> = {
+              "workspace.created": "created this workspace",
+              "workspace.ready": "finished repository setup",
+              "context_draft.created": "started a story draft",
+              "context_draft.published": "published a story",
+              "story.deleted": "deleted a story",
+              "story.ai_reviewed": "ran an AI review on a story draft",
+              "story.implementation_pr_opened": "opened an implementation PR",
+              "workbench.thread_started": "started coding in a worktree",
+              "analysis_session.created": "started an analysis session",
+              "pull_request.merged_in_tandem": "merged a PR and updated the story",
+              "rev_engine.review_executed": "ran a RevEngine code review",
+              "rev_engine.review_recorded": "recorded a RevEngine review",
+              "rev_engine.finding_decided": "updated a review finding",
+              "rev_engine.findings_auto_closed": "auto-closed fixed review findings",
+              "command.approved": "approved a command",
+              "command.denied": "denied a command",
+              "agent_profile.created": "added an AI agent",
+              "agent_skill.created": "added an agent skill",
+              "member.added": "added a workspace member",
+            };
+            const verb = verbMap[item.action] ?? item.action.replaceAll(".", " ").replaceAll("_", " ");
+            const detail =
+              typeof item.metadata?.pullRequestNumber === "number"
+                ? `PR #${item.metadata.pullRequestNumber}`
+                : typeof item.metadata?.title === "string"
+                  ? item.metadata.title
+                  : typeof item.metadata?.path === "string"
+                    ? item.metadata.path.split("/").pop()
+                    : null;
+            return (
+              <div key={item.id} className="flex items-start gap-3 border-b pb-3 last:border-b-0 last:pb-0">
+                <Avatar className="mt-0.5 size-7 shrink-0">
+                  <AvatarFallback className={item.actor.id === "system" ? "bg-muted text-[.68rem] font-medium text-muted-foreground" : "bg-primary/10 text-[.68rem] font-semibold text-primary"}>
+                    {initials}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1 text-sm">
+                  <p className="leading-snug">
+                    <span className="font-medium text-foreground">{item.actor.name}</span>{" "}
+                    <span className="text-muted-foreground">{verb}</span>
+                    {detail ? <span className="font-medium text-foreground"> ({detail})</span> : null}
+                  </p>
+                  <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                    <time>{new Date(item.createdAt).toLocaleString()}</time>
+                    {item.outcome !== "succeeded" ? (
+                      <Badge variant="destructive" className="h-4 px-1.5 text-[.62rem] capitalize">{item.outcome}</Badge>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+          {activityFeed.isPending ? <p className="text-sm text-muted-foreground">Loading activity...</p> : null}
+          {!activityFeed.isPending && (activityFeed.data?.length ?? 0) === 0 ? (
+            <p className="text-sm text-muted-foreground">No workspace actions recorded yet.</p>
+          ) : null}
           {canRetry ? (
-            <div className="mt-4">
+            <div className="mt-2">
               <Button size="sm" disabled={retryProvisioning.isPending} onClick={() => retryProvisioning.mutate()}>
                 {retryProvisioning.isPending ? "Retrying setup..." : "Retry setup"}
               </Button>

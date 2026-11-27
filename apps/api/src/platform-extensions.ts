@@ -39,6 +39,7 @@ import {
   analysisSessionSources,
   analysisSessions,
   applicationIndexRuns,
+  auditEvents,
   commandRequests,
   commandReviews,
   contextDrafts,
@@ -2356,11 +2357,17 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   app.get("/api/workspaces/:workspaceId/workbench/threads", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    const rows = await db.select().from(interactiveThreads)
+    const rows = await db.select({
+      thread: interactiveThreads,
+      creatorName: users.name,
+      creatorEmail: users.email,
+    })
+      .from(interactiveThreads)
+      .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
       .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
       .orderBy(desc(interactiveThreads.updatedAt))
       .limit(30);
-    return rows.map((r) => ({
+    return rows.map(({ thread: r, creatorName, creatorEmail }) => ({
       id: r.id,
       workspaceId: r.workspaceId,
       agentProfileId: r.agentProfileId,
@@ -2372,8 +2379,48 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       pullRequestNumber: r.pullRequestNumber,
       pullRequestUrl: r.pullRequestUrl,
       status: r.status,
+      createdBy: {
+        id: r.createdByUserId,
+        name: creatorName ?? "Member",
+        email: creatorEmail ?? "",
+      },
       createdAt: r.createdAt.toISOString(),
       updatedAt: r.updatedAt.toISOString(),
+    }));
+  });
+
+  app.get("/api/workspaces/:workspaceId/activity", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const rows = await db.select({
+      id: auditEvents.id,
+      action: auditEvents.action,
+      targetType: auditEvents.targetType,
+      targetId: auditEvents.targetId,
+      outcome: auditEvents.outcome,
+      metadata: auditEvents.metadata,
+      createdAt: auditEvents.createdAt,
+      actorId: auditEvents.actorId,
+      actorName: users.name,
+      actorEmail: users.email,
+    })
+      .from(auditEvents)
+      .leftJoin(users, eq(auditEvents.actorId, users.id))
+      .where(eq(auditEvents.workspaceId, ctx.workspaceId))
+      .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
+      .limit(40);
+
+    return rows.map((row) => ({
+      id: row.id,
+      action: row.action,
+      targetType: row.targetType,
+      targetId: row.targetId,
+      outcome: row.outcome,
+      metadata: row.metadata,
+      createdAt: row.createdAt.toISOString(),
+      actor: row.actorId
+        ? { id: row.actorId, name: row.actorName ?? "Workspace member", email: row.actorEmail ?? "" }
+        : { id: "system", name: "Concord", email: "" },
     }));
   });
 
@@ -2458,6 +2505,18 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
     const handle = await getOrOpenInteractiveSession(created!.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!));
     await handle.submit(prompt, "follow-up");
+    await db.transaction(async (tx) => {
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "workbench.thread_started",
+        targetType: "interactive_thread",
+        targetId: created!.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { title: created!.title, branch: created!.branch, ...(created!.storyPath ? { storyPath: created!.storyPath } : {}) },
+      });
+    });
 
     return reply.code(201).send({
       id: created!.id,

@@ -18,6 +18,7 @@ import {
   WrenchIcon,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -76,6 +77,7 @@ export type InteractiveThreadSummary = {
   pullRequestNumber: number | null;
   pullRequestUrl: string | null;
   status: "active" | "merged" | "archived";
+  createdBy?: { id: string; name: string; email: string };
   createdAt: string;
   updatedAt: string;
 };
@@ -429,6 +431,16 @@ export function InteractiveWorkbenchPanel({
                   ) : null}
                 </div>
                 <p className="mt-1.5 truncate font-mono text-[.68rem] text-muted-foreground">{t.branch}</p>
+                {t.createdBy ? (
+                  <div className="mt-2 flex items-center gap-1.5 text-[.68rem] text-muted-foreground">
+                    <Avatar className="size-4">
+                      <AvatarFallback className="bg-primary/10 text-[.55rem] font-semibold text-primary">
+                        {t.createdBy.name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase()}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="truncate">{t.createdBy.name}</span>
+                  </div>
+                ) : null}
               </button>
             ))}
 
