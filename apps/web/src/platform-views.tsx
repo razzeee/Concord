@@ -8,7 +8,9 @@ import type {
   AnalysisSessionEvent,
   AnalysisSessionFinding,
   Capability,
+  CommandReceipt,
   CreateAgentProfile,
+  CreateAnalysisSessionRequest,
   RevEngineFinding,
   RevEngineReview,
   Workspace,
@@ -63,7 +65,7 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
 
   const detailQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "analysis-sessions", activeSessionId],
-    queryFn: () => api<{ session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[] }>(`/api/workspaces/${workspaceId}/analysis-sessions/${activeSessionId}`),
+    queryFn: () => api<{ session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[]; commands: CommandReceipt[] }>(`/api/workspaces/${workspaceId}/analysis-sessions/${activeSessionId}`),
     enabled: Boolean(activeSessionId),
   });
 
@@ -106,6 +108,23 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
       api(`/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`, { method: "POST", body: JSON.stringify({ decision, note }) }),
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+    },
+  });
+
+  const reviewCommand = useMutation({
+    mutationFn: ({ sessionId, commandId, action }: { sessionId: string; commandId: string; action: "approve" | "deny" }) =>
+      api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify({ note: `${action}d from Agent workbench` }) }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"] });
+    },
+  });
+
+  const startFollowUp = useMutation({
+    mutationFn: (input: CreateAnalysisSessionRequest) =>
+      api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions`, { method: "POST", body: JSON.stringify(input) }),
+    onSuccess: async ({ session }) => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"] });
+      setSelectedId(session.id);
     },
   });
 
@@ -196,6 +215,27 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                 </CardAction>
               </CardHeader>
               <CardContent className="pt-5">
+                {detailQuery.data?.commands?.filter((c) => c.status === "waiting_for_approval").length ? (
+                  <div className="mb-5 space-y-2">
+                    <h2 className={eyebrow}>Waiting command approvals</h2>
+                    {detailQuery.data.commands.filter((c) => c.status === "waiting_for_approval").map((cmd) => (
+                      <div key={cmd.id} className="rounded-sm border border-amber-500/60 bg-amber-500/10 p-3 text-xs">
+                        <p className="font-mono font-semibold">{cmd.request.command.executable} {cmd.request.command.arguments.join(" ")}</p>
+                        <p className="mt-1 text-muted-foreground">Status: waiting for second-user review</p>
+                        {workspace?.actions.includes("reviews.manage") ? (
+                          <div className="mt-2.5 flex gap-2">
+                            <Button size="sm" disabled={reviewCommand.isPending} onClick={() => reviewCommand.mutate({ sessionId: selectedSession.id, commandId: cmd.id, action: "approve" })}>
+                              Approve command
+                            </Button>
+                            <Button size="sm" variant="destructive" disabled={reviewCommand.isPending} onClick={() => reviewCommand.mutate({ sessionId: selectedSession.id, commandId: cmd.id, action: "deny" })}>
+                              Deny command
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
                 <h2 className={`${eyebrow} mb-3`}>Live event stream ({mergedEvents.length})</h2>
                 <ol className="space-y-3">
                   {mergedEvents.map((event) => (
@@ -274,6 +314,28 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
                     </div>
                     <p className="mt-2 text-xs font-semibold">{review.mergeAdvice}</p>
                     <p className="mt-1 text-xs text-muted-foreground">{review.summary}</p>
+                    {workspace?.actions.includes("engineering.use") && review.findings.some((f) => f.decision === "open") ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="mt-2.5"
+                        disabled={startFollowUp.isPending}
+                        onClick={() => {
+                          const openItems = review.findings.filter((f) => f.decision === "open");
+                          const prompt = [
+                            `Address open RevEngine findings on head ${review.headRevision.slice(0, 12)}:`,
+                            ...openItems.map((f) => `- [${f.severity}] ${f.filePath}:${f.startLine}-${f.endLine} — ${f.title}: ${f.body}`),
+                          ].join("\n");
+                          startFollowUp.mutate({
+                            origin: { kind: "task", taskId: `rev-engine-${review.id.slice(0, 8)}` },
+                            instruction: prompt,
+                            capabilities: (workspace?.capabilities ?? ["core"]) as Capability[],
+                          });
+                        }}
+                      >
+                        {startFollowUp.isPending ? "Queuing follow-up..." : "Send open findings to agent"}
+                      </Button>
+                    ) : null}
                   </div>
                   {review.findings.map((finding) => (
                     <div key={finding.id} className="rounded-sm border p-3 text-xs">
@@ -449,7 +511,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
             <div>
               <p className={`${eyebrow} mb-2`}>Exposed tools</p>
               <div className="flex flex-wrap gap-1.5">
-                {["workspace_overview", "search_artifacts", "get_artifact", "search_code", "list_sessions", "list_rev_engine_reviews"].map((tool) => (
+                {["workspace_overview", "search_artifacts", "get_artifact", "search_code", "list_sessions", "list_rev_engine_reviews", "start_analysis_session", "record_rev_engine_review", "decide_rev_engine_finding"].map((tool) => (
                   <Badge key={tool} variant="outline" className="rounded-sm font-mono text-[.68rem]">{tool}</Badge>
                 ))}
               </div>

@@ -199,5 +199,42 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       payload: { jsonrpc: "2.0", id: 4, method: "tools/list", params: {} },
     });
     expect(mcpCross.statusCode).toBe(404);
+
+    // MCP write tools: start_analysis_session, record_rev_engine_review, decide_rev_engine_finding
+    const mcpStart = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/mcp`,
+      headers: { cookie: engineerCookie },
+      payload: { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "start_analysis_session", arguments: { originKind: "task", reference: "mcp-task-1", instruction: "Review via MCP" } } },
+    });
+    expect(mcpStart.statusCode).toBe(200);
+    const started = JSON.parse(mcpStart.json().result.content[0].text);
+    expect(started.status).toBe("queued");
+
+    const mcpRecord = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/mcp`,
+      headers: { cookie: engineerCookie },
+      payload: {
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: {
+          name: "record_rev_engine_review",
+          arguments: {
+            analysisSessionId: started.sessionId,
+            mode: "agent",
+            baseRevision: "c".repeat(40),
+            headRevision: "d".repeat(40),
+            mergeAdvice: "Ready after minor fix",
+            summary: "Agent swarm review",
+            model: "deepseek/deepseek-v4.1-flash",
+            findings: [{ filePath: "src/app.ts", startLine: 5, endLine: 8, severity: "medium", title: "Unused branch", body: "Remove dead branch" }],
+          },
+        },
+      },
+    });
+    expect(mcpRecord.statusCode).toBe(200);
+    expect(JSON.parse(mcpRecord.json().result.content[0].text).findingsCount).toBe(1);
   });
 });

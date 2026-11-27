@@ -15,8 +15,10 @@ import {
   type Capability,
 } from "@concord/contracts";
 import {
+  analysisSessionAttempts,
   analysisSessionEvents,
   analysisSessionFindings,
+  analysisSessionSources,
   analysisSessions,
   applicationIndexRuns,
   commandRequests,
@@ -26,6 +28,7 @@ import {
   indexedApplicationFiles,
   indexedContextArtifacts,
   indexedContextRelationships,
+  jobOutbox,
   penpotConnections,
   penpotSources,
   repositoryConnections,
@@ -571,6 +574,54 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         additionalProperties: false,
       },
     },
+    {
+      name: "start_analysis_session",
+      description: "Queue a new analysis session against pinned workspace context and code revisions using an optional workspace bot or personal agent profile.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          originKind: { type: "string", enum: ["task", "artifact"] },
+          reference: { type: "string" },
+          instruction: { type: "string" },
+          agentProfileId: { type: "string" },
+        },
+        required: ["originKind", "reference", "instruction"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "record_rev_engine_review",
+      description: "Record a structured RevEngine code review with merge advice, summary, and line-anchored findings.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          analysisSessionId: { type: "string" },
+          mode: { type: "string", enum: ["human", "agent"] },
+          baseRevision: { type: "string" },
+          headRevision: { type: "string" },
+          mergeAdvice: { type: "string" },
+          summary: { type: "string" },
+          model: { type: "string" },
+          findings: { type: "array", items: { type: "object" } },
+        },
+        required: ["baseRevision", "headRevision", "mergeAdvice", "summary", "model"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "decide_rev_engine_finding",
+      description: "Mark a RevEngine finding as open, fixed, or dismissed with an optional note.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          findingId: { type: "string" },
+          decision: { type: "string", enum: ["open", "fixed", "dismissed"] },
+          note: { type: "string" },
+        },
+        required: ["findingId", "decision"],
+        additionalProperties: false,
+      },
+    },
   ];
 
   async function latestContextRun(workspaceId: string) {
@@ -739,6 +790,112 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           findings: findings.filter(f => f.reviewId === r.id).map(publicRevEngineFinding),
         })),
       });
+    }
+
+    if (toolName === "start_analysis_session") {
+      if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+        return { jsonrpc: "2.0", id, error: { code: -32001, message: "engineering.use permission required" } };
+      }
+      const originKind = args.originKind === "artifact" ? "artifact" : "task";
+      const reference = typeof args.reference === "string" ? args.reference.trim() : "";
+      const instruction = typeof args.instruction === "string" ? args.instruction.trim() : "";
+      if (!reference || !instruction) return { jsonrpc: "2.0", id, error: { code: -32602, message: "reference and instruction are required" } };
+      const profileId = typeof args.agentProfileId === "string" ? idSchema.parse(args.agentProfileId) : undefined;
+      const created = await db.transaction(async (tx) => {
+        let executionProvenance = { agent: "concord-analysis-agent", adapter: "deterministic-fake-v1", provider: "concord", model: "deterministic-fake" };
+        let resolvedProfileId: string | undefined;
+        if (profileId) {
+          const [profile] = await tx.select().from(workspaceAgentProfiles)
+            .where(and(eq(workspaceAgentProfiles.id, profileId), eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId)))
+            .limit(1);
+          if (!profile || !profile.enabled || (profile.scope === "user_agent" && profile.ownerUserId !== ctx.user.id)) {
+            throw new ExtensionHttpError(404, "agent_profile_not_found", "Selected agent profile is unavailable");
+          }
+          resolvedProfileId = profile.id;
+          executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: profile.provider, model: profile.model };
+        }
+        const operationId = crypto.randomUUID();
+        const origin = originKind === "task" ? { kind: "task" as const, taskId: reference } : { kind: "artifact" as const, artifactId: reference };
+        const [session] = await tx.insert(analysisSessions).values({
+          workspaceId: ctx.workspaceId,
+          requestedByUserId: ctx.user.id,
+          operationId,
+          origin,
+          instruction,
+          capabilities: ctx.access.capabilities,
+          attemptCount: 1,
+          executionProvenance,
+        }).returning();
+        const repos = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, ctx.workspaceId));
+        for (const kind of ["context", "code"] as const) {
+          const repo = repos.find(r => r.kind === kind && r.currentRevision);
+          await tx.insert(analysisSessionSources).values(repo
+            ? { workspaceId: ctx.workspaceId, analysisSessionId: session!.id, kind, availability: "available", connectionId: repo.id, sourceGeneration: repo.sourceGeneration, revision: repo.currentRevision }
+            : { workspaceId: ctx.workspaceId, analysisSessionId: session!.id, kind, availability: "unavailable", unavailableReason: `No synchronized ${kind} repository` });
+        }
+        const [attempt] = await tx.insert(analysisSessionAttempts).values({ workspaceId: ctx.workspaceId, analysisSessionId: session!.id, attemptNumber: 1, operationId }).returning();
+        await tx.insert(analysisSessionEvents).values({ workspaceId: ctx.workspaceId, analysisSessionId: session!.id, attemptId: attempt!.id, sequence: 1, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis queued via MCP" } });
+        await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId: ctx.workspaceId, analysisSessionId: session!.id, attemptId: attempt!.id, attemptNumber: 1, operationId, requestedByUserId: ctx.user.id, action: "engineering.use", ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}) } });
+        return session!;
+      });
+      return respond({ sessionId: created.id, status: created.status, executionProvenance: created.executionProvenance });
+    }
+
+    if (toolName === "record_rev_engine_review") {
+      const canRecord = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+        || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow";
+      if (!canRecord) return { jsonrpc: "2.0", id, error: { code: -32001, message: "Insufficient role to record RevEngine reviews" } };
+      const input = createRevEngineReviewSchema.parse(args);
+      const created = await db.transaction(async (tx) => {
+        const [review] = await tx.insert(revEngineReviews).values({
+          workspaceId: ctx.workspaceId,
+          analysisSessionId: input.analysisSessionId ?? null,
+          mode: input.mode,
+          baseRevision: input.baseRevision,
+          headRevision: input.headRevision,
+          pullRequestNumber: input.pullRequestNumber ?? null,
+          mergeAdvice: input.mergeAdvice,
+          summary: input.summary,
+          model: input.model,
+          verifierModel: input.verifierModel ?? null,
+          status: "completed",
+          createdByUserId: ctx.user.id,
+        }).returning();
+        const findings = input.findings.length
+          ? await tx.insert(revEngineFindings).values(input.findings.map(item => ({
+            workspaceId: ctx.workspaceId,
+            reviewId: review!.id,
+            filePath: item.filePath,
+            startLine: item.startLine,
+            endLine: Math.max(item.endLine, item.startLine),
+            severity: item.severity,
+            verifiersConfirmed: item.verifiersConfirmed,
+            title: item.title,
+            body: item.body,
+          }))).returning()
+          : [];
+        return { review: review!, findings };
+      });
+      return respond({ reviewId: created.review.id, findingsCount: created.findings.length });
+    }
+
+    if (toolName === "decide_rev_engine_finding") {
+      const canDecide = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow"
+        || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow";
+      if (!canDecide) return { jsonrpc: "2.0", id, error: { code: -32001, message: "Insufficient role to decide RevEngine findings" } };
+      const findingId = idSchema.parse(args.findingId);
+      const input = decideRevEngineFindingSchema.parse({ decision: args.decision, note: args.note });
+      const [existing] = await db.select().from(revEngineFindings)
+        .where(and(eq(revEngineFindings.id, findingId), eq(revEngineFindings.workspaceId, ctx.workspaceId)))
+        .limit(1);
+      if (!existing) return { jsonrpc: "2.0", id, error: { code: -32004, message: "RevEngine finding not found" } };
+      const [updated] = await db.update(revEngineFindings).set({
+        decision: input.decision,
+        decisionNote: input.note ?? null,
+        decidedByUserId: input.decision === "open" ? null : ctx.user.id,
+        decidedAt: input.decision === "open" ? null : new Date(),
+      }).where(eq(revEngineFindings.id, existing.id)).returning();
+      return respond(publicRevEngineFinding(updated!));
     }
 
     return { jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool: ${toolName}` } };
