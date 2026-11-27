@@ -218,6 +218,13 @@
       "when": 1795816700432,
       "tag": "0030_numerous_shooting_star",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795817941304,
+      "tag": "0031_foamy_hammerhead",
+      "breakpoints": true
     }
   ]
 }

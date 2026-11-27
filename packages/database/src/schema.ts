@@ -998,3 +998,24 @@ export const storyDesignLinks = pgTable("story_design_links", {
   uniqueIndex("story_design_link_unique").on(table.workspaceId, table.storyArtifactId, table.penpotSourceId, table.penpotObjectId),
   index("story_design_link_story_idx").on(table.workspaceId, table.storyArtifactId),
 ]);
+
+export const interactiveThreads = pgTable("interactive_threads", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
+  agentProfileId: uuid("agent_profile_id").notNull().references(() => workspaceAgentProfiles.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  storyArtifactId: text("story_artifact_id"),
+  storyPath: text("story_path"),
+  branch: text("branch").notNull(),
+  baseBranch: text("base_branch").notNull().default("main"),
+  worktreePath: text("worktree_path").notNull(),
+  storagePath: text("storage_path").notNull(),
+  pullRequestNumber: integer("pull_request_number"),
+  pullRequestUrl: text("pull_request_url"),
+  status: text("status").$type<"active" | "merged" | "archived">().notNull().default("active"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("interactive_thread_workspace_idx").on(table.workspaceId, table.createdAt),
+]);

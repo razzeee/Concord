@@ -14,6 +14,12 @@ if (!runnerUrl || !runnerToken || !repositoryEncryptionKey) throw new Error("RUN
 const provisioningUrl = process.env.PROVISIONING_FORGEJO_URL;
 const provisioningToken = process.env.PROVISIONING_FORGEJO_TOKEN;
 if (Boolean(provisioningUrl) !== Boolean(provisioningToken)) throw new Error("PROVISIONING_FORGEJO_URL and PROVISIONING_FORGEJO_TOKEN must be configured together");
+const disabledDeterministicAdapter = {
+  executionProvenance: { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: "unconfigured", model: "unconfigured" },
+  async *analyze() {
+    yield { sequence: 1, type: "failure" as const, code: "agent_profile_required", message: "Configure and enable an agent profile in Agents & MCP (deterministic test adapter is disabled in production).", retryable: false };
+  },
+};
 const stopWorker = await startWorker(databaseUrl, Number(process.env.WORKER_PORT ?? 4101), {
   resolver: createRunnerRepositoryResolver(runnerUrl, runnerToken),
   snapshotReader: createRunnerRepositorySnapshotReader(runnerUrl, runnerToken),
@@ -21,7 +27,9 @@ const stopWorker = await startWorker(databaseUrl, Number(process.env.WORKER_PORT
   draftPublisher: createRunnerRepositoryDraftPublisher(runnerUrl, runnerToken),
   forgejoProviderFactory: createForgejoProvider,
   encryptionKey: repositoryEncryptionKey,
-  analysisAdapter: createDeterministicCommandAnalysisAdapter(),
+  analysisAdapter: process.env.CONCORD_ALLOW_DETERMINISTIC_ADAPTER === "true"
+    ? createDeterministicCommandAnalysisAdapter()
+    : disabledDeterministicAdapter,
   commandRunner: createCommandRunnerClient(runnerUrl, runnerToken, process.env.RUNNER_SIGNING_KEY ? { keyId: process.env.RUNNER_SIGNING_KEY_ID ?? "v1", key: process.env.RUNNER_SIGNING_KEY } : undefined),
   penpot: { encryptionKey: repositoryEncryptionKey, providerFactory: createPenpotProvider, storage: await createPenpotDocumentStorage() },
   ...(provisioningUrl && provisioningToken ? { provisioning: {

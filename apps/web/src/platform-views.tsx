@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
+import { InteractiveWorkbenchPanel } from "@/interactive-workbench-view";
 import type {
   AgentProfile,
   AgentSkill,
@@ -81,6 +82,8 @@ function statusVariant(status: AnalysisSession["status"]) {
 
 export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace: Workspace | undefined; workspaceId: string; api: ApiFn }) {
   const client = useQueryClient();
+  const initialThreadId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("thread") : null;
+  const [workbenchTab, setWorkbenchTab] = useState<"interactive" | "sessions">("interactive");
   const [filter, setFilter] = useState<"all" | "active" | "waiting_for_approval" | "completed" | "failed">("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [liveEvents, setLiveEvents] = useState<AnalysisSessionEvent[]>([]);
@@ -228,16 +231,30 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
           <h1 className={pageTitle}>Agent workbench</h1>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="inline-flex h-9 items-center rounded-sm border px-3 text-sm hover:bg-accent">
+          <Button size="sm" variant={workbenchTab === "interactive" ? "default" : "outline"} onClick={() => setWorkbenchTab("interactive")}>
+            Interactive coding
+          </Button>
+          <Button size="sm" variant={workbenchTab === "sessions" ? "default" : "outline"} onClick={() => setWorkbenchTab("sessions")}>
+            Analysis sessions
+          </Button>
+          <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
             Start new session
           </Link>
-          <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="inline-flex h-9 items-center rounded-sm border px-3 text-sm hover:bg-accent">
+          <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
             Configure agents
           </Link>
         </div>
       </div>
       <Separator />
 
+      {workbenchTab === "interactive" ? (
+        <InteractiveWorkbenchPanel
+          workspaceId={workspaceId}
+          initialThreadId={initialThreadId}
+          canEdit={Boolean(workspace?.actions.includes("engineering.use"))}
+          api={api}
+        />
+      ) : (
       <div className="mt-6 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[280px_minmax(0,1fr)_360px]">
         {/* Left rail: in-flight & recent sessions */}
         <aside className="min-w-0 space-y-3" aria-label="In-flight sessions">
@@ -521,6 +538,7 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
           </Card>
         </aside>
       </div>
+      )}
     </section>
   );
 }
@@ -1366,6 +1384,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
 
 export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }: { workspaceId: string; artifactId: string; path: string; title: string; api: ApiFn }) {
   const client = useQueryClient();
+  const navigate = useNavigate();
   const [selectedAgentId, setSelectedAgentId] = useState("");
   const [extraInstruction, setExtraInstruction] = useState("");
   const agentsQuery = useQuery({
@@ -1377,6 +1396,25 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
     queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
   });
   const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
+  const startInteractiveMutation = useMutation({
+    mutationFn: () => api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
+      method: "POST",
+      body: JSON.stringify({
+        title: `Implement: ${title}`,
+        storyArtifactId: artifactId,
+        storyPath: path,
+        prompt: [
+          `Implement the product story "${title}" (${path}) in this git worktree.`,
+          "Match any linked Penpot design boards and verify your changes before finishing.",
+          ...(extraInstruction.trim() ? [`Additional guidance: ${extraInstruction.trim()}`] : []),
+        ].join("\n\n"),
+        ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
+      }),
+    }),
+    onSuccess: (res) => {
+      void navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
+    },
+  });
   const implementMutation = useMutation({
     mutationFn: () => api<ImplementStoryResponse>(`/api/workspaces/${workspaceId}/stories/implement`, {
       method: "POST",
@@ -1413,10 +1451,16 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
                   <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.provider}/{a.model})</NativeSelectOption>
                 ))}
               </NativeSelect>
-              <Button type="button" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
-                {implementMutation.isPending ? "Implementing & opening PR..." : "Create implementation PR"}
+              <Button type="button" disabled={startInteractiveMutation.isPending} onClick={() => startInteractiveMutation.mutate()}>
+                {startInteractiveMutation.isPending ? "Creating worktree..." : "Open interactive implementation"}
+              </Button>
+              <Button type="button" variant="outline" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
+                {implementMutation.isPending ? "Implementing & opening PR..." : "One-shot PR"}
               </Button>
             </div>
+            {startInteractiveMutation.isError ? (
+              <p className="text-xs text-destructive">{startInteractiveMutation.error.message}</p>
+            ) : null}
             <Input
               value={extraInstruction}
               onChange={(e) => setExtraInstruction(e.target.value)}
@@ -1669,6 +1713,8 @@ export function StoryDesignLinksCard({
 export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
   const client = useQueryClient();
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
+  const [mergingPr, setMergingPr] = useState<number | null>(null);
+  const [mergeResult, setMergeResult] = useState<string | null>(null);
   const prsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "pull-requests"],
     queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
@@ -1690,6 +1736,28 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
       await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
     },
     onSettled: () => setReviewingPr(null),
+  });
+  const mergePrMutation = useMutation({
+    mutationFn: (pullRequestNumber: number) => {
+      setMergingPr(pullRequestNumber);
+      setMergeResult(null);
+      return api<{ merged: boolean; pullRequestNumber: number; contextUpdated: boolean; updatedStoryPath: string | null }>(
+        `/api/workspaces/${workspaceId}/pull-requests/${pullRequestNumber}/merge`,
+        { method: "POST", body: JSON.stringify({ strategy: "merge", deleteBranch: true }) },
+      );
+    },
+    onSuccess: async (res) => {
+      setMergeResult(
+        res.contextUpdated && res.updatedStoryPath
+          ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
+          : `Merged PR #${res.pullRequestNumber} in Forgejo.`,
+      );
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "pull-requests"] }),
+        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "workbench", "threads"] }),
+      ]);
+    },
+    onSettled: () => setMergingPr(null),
   });
   const prs = prsQuery.data?.pullRequests ?? [];
   const reviews = reviewsQuery.data ?? [];
@@ -1713,6 +1781,12 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
           ) : null}
         </CardHeader>
         <CardContent className="space-y-3">
+          {mergeResult ? (
+            <Alert><AlertTitle>PR merged in tandem</AlertTitle><AlertDescription>{mergeResult}</AlertDescription></Alert>
+          ) : null}
+          {mergePrMutation.isError ? (
+            <Alert variant="destructive"><AlertTitle>PR merge failed</AlertTitle><AlertDescription>{mergePrMutation.error.message}</AlertDescription></Alert>
+          ) : null}
           {reviewPrMutation.isError ? (
             <Alert variant="destructive"><AlertTitle>RevEngine review failed</AlertTitle><AlertDescription>{reviewPrMutation.error.message}</AlertDescription></Alert>
           ) : null}
@@ -1724,16 +1798,25 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
                 </a>
                 <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} → {pr.baseRef}</p>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {pr.state === "open" ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={reviewPrMutation.isPending}
-                    onClick={() => reviewPrMutation.mutate(pr.number)}
-                  >
-                    {reviewingPr === pr.number ? "Reviewing..." : "Run RevEngine"}
-                  </Button>
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={reviewPrMutation.isPending}
+                      onClick={() => reviewPrMutation.mutate(pr.number)}
+                    >
+                      {reviewingPr === pr.number ? "Reviewing..." : "Run RevEngine"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={mergePrMutation.isPending}
+                      onClick={() => mergePrMutation.mutate(pr.number)}
+                    >
+                      {mergingPr === pr.number ? "Merging..." : "Merge PR + Context"}
+                    </Button>
+                  </>
                 ) : null}
                 <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
               </div>

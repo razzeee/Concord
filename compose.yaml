@@ -75,6 +75,8 @@ services:
       S3_REGION: ${S3_REGION:-us-east-1}
     ports:
       - "${API_HOST_PORT:-4100}:4100"
+    volumes:
+      - worktree-data:/var/lib/concord-worktrees
     depends_on:
       postgres:
         condition: service_healthy
@@ -237,5 +239,6 @@ volumes:
   minio-data:
   forgejo-data:
   runner-cache:
+  worktree-data:
   penpot-db:
   penpot-assets:

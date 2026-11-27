@@ -1,0 +1,212 @@
+import { execFile } from "node:child_process";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { openInteractivePiSession, type InteractiveSessionHandle } from "@concord/agents/interactive";
+
+const execFileAsync = promisify(execFile);
+
+function resolveWorktreeRoot(): string {
+  const configured = process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees";
+  try {
+    mkdirSync(configured, { recursive: true });
+    accessSync(configured, constants.W_OK);
+    return configured;
+  } catch {
+    const fallback = "/tmp/concord-worktrees";
+    mkdirSync(fallback, { recursive: true });
+    return fallback;
+  }
+}
+
+function authHeader(username: string, token: string): string {
+  const encoded = Buffer.from(`${username}:${token}`, "utf8").toString("base64");
+  return `AUTHORIZATION: basic ${encoded}`;
+}
+
+async function runGit(args: string[], opts: { cwd?: string; auth?: { username: string; token: string }; timeoutMs?: number } = {}): Promise<string> {
+  const fullArgs = opts.auth
+    ? ["-c", `http.extraheader=${authHeader(opts.auth.username, opts.auth.token)}`, ...args]
+    : args;
+  const { stdout } = await execFileAsync("git", fullArgs, {
+    cwd: opts.cwd,
+    timeout: opts.timeoutMs ?? 60_000,
+    maxBuffer: 8 * 1024 * 1024,
+    env: {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: "0",
+    },
+  });
+  return stdout;
+}
+
+export async function createSessionWorktree(input: {
+  workspaceId: string;
+  threadId: string;
+  repoCloneUrl: string;
+  baseBranch: string;
+  branch: string;
+  username: string;
+  token: string;
+}): Promise<{ barePath: string; worktreePath: string; storagePath: string }> {
+  const root = resolveWorktreeRoot();
+  const wsDir = join(root, input.workspaceId);
+  const barePath = join(wsDir, "bare.git");
+  const worktreePath = join(wsDir, "worktrees", input.threadId);
+  const storagePath = join(wsDir, "sessions", input.threadId);
+
+  mkdirSync(join(wsDir, "worktrees"), { recursive: true });
+  mkdirSync(storagePath, { recursive: true });
+
+  const auth = { username: input.username, token: input.token };
+  if (!existsSync(barePath)) {
+    await runGit(["clone", "--bare", input.repoCloneUrl, barePath], { auth });
+    // Ensure standard fetch refspec so origin/<branch> refs exist
+    await runGit(["config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*"], { cwd: barePath });
+  } else {
+    await runGit(["remote", "set-url", "origin", input.repoCloneUrl], { cwd: barePath });
+  }
+  await runGit(["fetch", "origin", "--prune"], { cwd: barePath, auth });
+
+  if (existsSync(worktreePath)) {
+    await runGit(["worktree", "remove", "--force", worktreePath], { cwd: barePath }).catch(() => {});
+    rmSync(worktreePath, { recursive: true, force: true });
+  }
+  await runGit(["worktree", "prune"], { cwd: barePath }).catch(() => {});
+
+  // Start from origin/<baseBranch> if it exists, otherwise HEAD
+  let startRef = `origin/${input.baseBranch}`;
+  try {
+    await runGit(["rev-parse", "--verify", startRef], { cwd: barePath });
+  } catch {
+    startRef = "HEAD";
+  }
+
+  await runGit(["worktree", "add", "-B", input.branch, worktreePath, startRef], { cwd: barePath });
+  await runGit(["config", "user.name", "Concord Agent"], { cwd: worktreePath });
+  await runGit(["config", "user.email", "agent@concord.local"], { cwd: worktreePath });
+
+  return { barePath, worktreePath, storagePath };
+}
+
+export async function readWorktreeDiff(worktreePath: string, baseBranch: string): Promise<{
+  changedFiles: Array<{ status: string; path: string }>;
+  diff: string;
+  headSha: string | null;
+}> {
+  if (!existsSync(worktreePath)) {
+    return { changedFiles: [], diff: "", headSha: null };
+  }
+  let headSha: string | null = null;
+  try {
+    headSha = (await runGit(["rev-parse", "HEAD"], { cwd: worktreePath })).trim() || null;
+  } catch { /* empty repo */ }
+
+  const statusOut = await runGit(["status", "--porcelain"], { cwd: worktreePath }).catch(() => "");
+  const changedFiles: Array<{ status: string; path: string }> = [];
+  const untrackedPaths: string[] = [];
+  for (const line of statusOut.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const status = line.slice(0, 2).trim() || "M";
+    const filePath = line.slice(3).trim();
+    if (filePath) {
+      changedFiles.push({ status, path: filePath });
+      if (status === "??") untrackedPaths.push(filePath);
+    }
+  }
+
+  // Include committed-on-branch diff against origin/<baseBranch> plus uncommitted diff
+  let baseDiff = "";
+  try {
+    baseDiff = await runGit(["diff", `origin/${baseBranch}...HEAD`], { cwd: worktreePath });
+  } catch { /* ignore if base ref missing */ }
+  const workingDiff = await runGit(["diff"], { cwd: worktreePath }).catch(() => "");
+
+  const untrackedBlocks: string[] = [];
+  for (const rel of untrackedPaths.slice(0, 12)) {
+    try {
+      const content = readFileSync(join(worktreePath, rel), "utf8").slice(0, 6_000);
+      const lines = content.split(/\r?\n/).map((l) => `+${l}`).join("\n");
+      untrackedBlocks.push(`diff --git a/${rel} b/${rel}\nnew file\n--- /dev/null\n+++ b/${rel}\n@@ -0,0 +1,${content.split(/\r?\n/).length} @@\n${lines}`);
+    } catch { /* ignore binary/unreadable */ }
+  }
+
+  // Also list files committed on branch vs origin/baseBranch
+  if (changedFiles.length === 0) {
+    const committedNames = await runGit(["diff", "--name-status", `origin/${baseBranch}...HEAD`], { cwd: worktreePath }).catch(() => "");
+    for (const line of committedNames.split(/\r?\n/)) {
+      const parts = line.trim().split(/\s+/);
+      if (parts.length >= 2) {
+        changedFiles.push({ status: parts[0]!, path: parts.slice(1).join(" ") });
+      }
+    }
+  }
+
+  const combinedDiff = [baseDiff.trim(), workingDiff.trim(), ...untrackedBlocks].filter(Boolean).join("\n\n").slice(0, 60_000);
+  return { changedFiles, diff: combinedDiff, headSha };
+}
+
+export async function commitAndPushWorktree(input: {
+  worktreePath: string;
+  branch: string;
+  commitMessage: string;
+  username: string;
+  token: string;
+}): Promise<{ committed: boolean; headSha: string }> {
+  const statusOut = await runGit(["status", "--porcelain"], { cwd: input.worktreePath });
+  let committed = false;
+  if (statusOut.trim().length > 0) {
+    await runGit(["add", "-A"], { cwd: input.worktreePath });
+    await runGit(["commit", "-m", input.commitMessage], { cwd: input.worktreePath });
+    committed = true;
+  }
+  await runGit(["push", "-u", "origin", `HEAD:${input.branch}`], {
+    cwd: input.worktreePath,
+    auth: { username: input.username, token: input.token },
+  });
+  const headSha = (await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })).trim();
+  return { committed, headSha };
+}
+
+export async function removeSessionWorktree(workspaceId: string, worktreePath: string): Promise<void> {
+  const root = resolveWorktreeRoot();
+  const barePath = join(root, workspaceId, "bare.git");
+  if (existsSync(barePath)) {
+    await runGit(["worktree", "remove", "--force", worktreePath], { cwd: barePath }).catch(() => {});
+    await runGit(["worktree", "prune"], { cwd: barePath }).catch(() => {});
+  }
+  if (existsSync(worktreePath)) {
+    rmSync(worktreePath, { recursive: true, force: true });
+  }
+}
+
+const activeHandles = new Map<string, Promise<InteractiveSessionHandle>>();
+
+export async function getOrOpenInteractiveSession(
+  threadId: string,
+  loader: () => Promise<Parameters<typeof openInteractivePiSession>[0]>,
+): Promise<InteractiveSessionHandle> {
+  const existing = activeHandles.get(threadId);
+  if (existing) return existing;
+  const opening = (async () => {
+    const config = await loader();
+    return openInteractivePiSession(config);
+  })();
+  activeHandles.set(threadId, opening);
+  try {
+    return await opening;
+  } catch (err) {
+    activeHandles.delete(threadId);
+    throw err;
+  }
+}
+
+export async function closeInteractiveSession(threadId: string): Promise<void> {
+  const existing = activeHandles.get(threadId);
+  if (!existing) return;
+  activeHandles.delete(threadId);
+  try {
+    const handle = await existing;
+    await handle.close();
+  } catch { /* ignore */ }
+}

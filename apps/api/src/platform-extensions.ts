@@ -48,6 +48,7 @@ import {
   indexedApplicationFiles,
   indexedContextArtifacts,
   indexedContextRelationships,
+  interactiveThreads,
   jobOutbox,
   mcpTokens,
   penpotConnections,
@@ -63,6 +64,14 @@ import {
 } from "@concord/database";
 import type { PenpotObject } from "@concord/penpot";
 import { loadWorkspaceDesignContext } from "./design-context.js";
+import {
+  closeInteractiveSession,
+  commitAndPushWorktree,
+  createSessionWorktree,
+  getOrOpenInteractiveSession,
+  readWorktreeDiff,
+  removeSessionWorktree,
+} from "./interactive-workbench.js";
 import { createConfiguredModels, createPiDurableDriver, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
@@ -292,7 +301,7 @@ function parseImplementationPlan(text: string): {
   };
 }
 
-function formatSkillsBlock(skills: Array<typeof workspaceAgentSkills.$inferSelect>): string {
+function formatSkillsBlock(skills: Array<{ name: string; description?: string | null; instructions: string }>): string {
   if (skills.length === 0) return "";
   return [
     "Active workspace skills to follow for this task:",
@@ -396,10 +405,32 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   }
 
   async function loadActiveSkills(workspaceId: string, useCase: AgentSkillUseCase) {
-    const rows = await db.select().from(workspaceAgentSkills)
-      .where(and(eq(workspaceAgentSkills.workspaceId, workspaceId), eq(workspaceAgentSkills.enabled, true)))
-      .orderBy(asc(workspaceAgentSkills.name));
-    return rows.filter(row => row.useCases.includes(useCase));
+    const [rows, appRun] = await Promise.all([
+      db.select().from(workspaceAgentSkills)
+        .where(and(eq(workspaceAgentSkills.workspaceId, workspaceId), eq(workspaceAgentSkills.enabled, true)))
+        .orderBy(asc(workspaceAgentSkills.name)),
+      latestApplicationRun(workspaceId),
+    ]);
+    const activeDb = rows.filter(row => row.useCases.includes(useCase));
+    const repoSkills: Array<{ name: string; description: string; instructions: string }> = [];
+    if (appRun) {
+      const files = await db.select({ path: indexedApplicationFiles.path, content: indexedApplicationFiles.content })
+        .from(indexedApplicationFiles)
+        .where(eq(indexedApplicationFiles.runId, appRun.id));
+      for (const f of files) {
+        const isRepoInstruction = f.path === "AGENTS.md" || f.path === "CLAUDE.md"
+          || /^(?:\.agents\/skills|\.claude\/skills|skills)\/(?:[^/]+\/)?SKILL\.md$/.test(f.path);
+        if (!isRepoInstruction || !f.content.trim()) continue;
+        const nameMatch = /^name:\s*(.+)$/m.exec(f.content);
+        const name = nameMatch ? nameMatch[1]!.trim().replace(/^["']|["']$/g, "") : f.path;
+        repoSkills.push({
+          name: `${name} (repo: ${f.path})`,
+          description: `Loaded from repository ${f.path}`,
+          instructions: f.content.trim().slice(0, 6_000),
+        });
+      }
+    }
+    return [...activeDb, ...repoSkills];
   }
 
   // ==================== 1B. WORKSPACE AGENT SKILLS ====================
@@ -2096,6 +2127,534 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       eq(storyDesignLinks.storyArtifactId, storyArtifactId),
     ));
     return { deleted: true };
+  });
+
+  // ==================== 2G. IN-APP TANDEM PR MERGE (CODE + CONTEXT REPO) ====================
+
+  app.post("/api/workspaces/:workspaceId/pull-requests/:number/merge", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canMerge = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow";
+    if (!canMerge) {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot merge pull requests");
+    }
+
+    const prNumber = Number((request.params as { number: string }).number);
+    if (!Number.isInteger(prNumber) || prNumber <= 0) {
+      throw new ExtensionHttpError(400, "invalid_pr_number", "Invalid pull request number");
+    }
+    const body = (request.body ?? {}) as { strategy?: "merge" | "squash" | "rebase"; deleteBranch?: boolean; storyPath?: string };
+    const strategy = body.strategy === "squash" || body.strategy === "rebase" ? body.strategy : "merge";
+    const deleteBranch = body.deleteBranch !== false;
+
+    const [codeRepo] = await db.select().from(repositoryConnections)
+      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
+      .limit(1);
+    if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+      throw new ExtensionHttpError(400, "repository_not_configured", "Primary application repository is not connected via Forgejo");
+    }
+    const [forgejo] = await db.select().from(forgejoConnections)
+      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!forgejo) {
+      throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection not found");
+    }
+    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
+    const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+    const headers = { Authorization: `token ${forgejoToken}`, "Content-Type": "application/json", Accept: "application/json" };
+
+    // 1. Read PR details first to find linked story & branch
+    const prRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!prRes.ok) {
+      throw new ExtensionHttpError(404, "pr_not_found", `Pull request #${prNumber} not found in Forgejo`);
+    }
+    const prJson = (await prRes.json()) as {
+      number: number;
+      title: string;
+      body?: string;
+      merged?: boolean;
+      merge_commit_sha?: string;
+      head?: { ref?: string; sha?: string };
+    };
+
+    // 2. Merge the application PR in Forgejo
+    if (!prJson.merged) {
+      const mergeRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}/merge`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          Do: strategy,
+          delete_branch_after_merge: deleteBranch,
+          merge_message_field: `Merged via Concord (#${prNumber})`,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!mergeRes.ok) {
+        const errText = await mergeRes.text().catch(() => "");
+        throw new ExtensionHttpError(502, "forgejo_merge_failed", `Could not merge PR #${prNumber} in Forgejo (HTTP ${mergeRes.status})${errText ? `: ${errText.slice(0, 200)}` : ""}`);
+      }
+    }
+
+    // Re-read PR to get merge_commit_sha
+    const mergedPrRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    }).catch(() => null);
+    const mergedPrJson = mergedPrRes?.ok ? (await mergedPrRes.json()) as { merge_commit_sha?: string } : null;
+    const mergeCommitSha = mergedPrJson?.merge_commit_sha ?? prJson.merge_commit_sha ?? prJson.head?.sha ?? null;
+
+    // 3. In tandem: locate linked story (explicit storyPath, interactive_threads, or `Story: \`...\`` in PR body)
+    const [matchingThread] = await db.select().from(interactiveThreads)
+      .where(and(eq(interactiveThreads.workspaceId, ctx.workspaceId), eq(interactiveThreads.pullRequestNumber, prNumber)))
+      .limit(1);
+    const bodyStoryMatch = /Story:\s*`([^`]+)`/.exec(prJson.body ?? "");
+    const linkedStoryPath = body.storyPath || matchingThread?.storyPath || bodyStoryMatch?.[1] || null;
+
+    let contextUpdated = false;
+    let updatedStoryPath: string | null = null;
+    if (linkedStoryPath && linkedStoryPath.startsWith("context/")) {
+      const [contextRepo] = await db.select().from(repositoryConnections)
+        .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "context")))
+        .limit(1);
+      if (contextRepo?.forgejoConnectionId && contextRepo.fullName) {
+        const [ctxForgejo] = await db.select().from(forgejoConnections)
+          .where(and(eq(forgejoConnections.id, contextRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+          .limit(1);
+        if (ctxForgejo) {
+          const ctxToken = decryptRepositoryCredential(ctxForgejo.apiTokenEncrypted, options.encryptionKey).token;
+          const ctxBase = ctxForgejo.baseUrl.replace(/\/+$/, "");
+          const ctxHeaders = { Authorization: `token ${ctxToken}`, "Content-Type": "application/json", Accept: "application/json" };
+          const ctxBranch = contextRepo.ref || contextRepo.defaultBranch || "main";
+          const encodedPath = linkedStoryPath.split("/").map(encodeURIComponent).join("/");
+          const fileRes = await fetch(`${ctxBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(ctxBranch)}`, {
+            headers: ctxHeaders,
+            signal: AbortSignal.timeout(10_000),
+          }).catch(() => null);
+          if (fileRes?.ok) {
+            const fileJson = (await fileRes.json()) as { sha?: string; content?: string; encoding?: string };
+            if (fileJson.sha && fileJson.content && fileJson.encoding === "base64") {
+              const original = Buffer.from(fileJson.content, "base64").toString("utf8");
+              let updated = original.replace(/^status:\s*proposed\s*$/m, "status: active");
+              const deliveryLine = `- Merged PR #${prNumber}${mergeCommitSha ? ` (\`${mergeCommitSha.slice(0, 8)}\`)` : ""} on ${new Date().toISOString().slice(0, 10)}`;
+              if (!updated.includes(`PR #${prNumber}`)) {
+                updated = updated.includes("## Delivery")
+                  ? `${updated.trimEnd()}\n${deliveryLine}\n`
+                  : `${updated.trimEnd()}\n\n## Delivery\n${deliveryLine}\n`;
+              }
+              if (updated !== original) {
+                const putRes = await fetch(`${ctxBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}`, {
+                  method: "PUT",
+                  headers: ctxHeaders,
+                  body: JSON.stringify({
+                    branch: ctxBranch,
+                    sha: fileJson.sha,
+                    content: Buffer.from(updated, "utf8").toString("base64"),
+                    message: `Mark story active after merging PR #${prNumber}`,
+                  }),
+                  signal: AbortSignal.timeout(15_000),
+                }).catch(() => null);
+                if (putRes?.ok) {
+                  contextUpdated = true;
+                  updatedStoryPath = linkedStoryPath;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Clean up any associated interactive thread & worktree
+    if (matchingThread) {
+      await closeInteractiveSession(matchingThread.id);
+      await removeSessionWorktree(ctx.workspaceId, matchingThread.worktreePath).catch(() => {});
+      await db.update(interactiveThreads)
+        .set({ status: "merged", updatedAt: new Date() })
+        .where(eq(interactiveThreads.id, matchingThread.id));
+    }
+
+    await db.transaction(async (tx) => {
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "pull_request.merged_in_tandem",
+        targetType: "repository_connection",
+        targetId: codeRepo.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { pullRequestNumber: prNumber, strategy, mergeCommitSha, contextUpdated, updatedStoryPath },
+      });
+    });
+
+    return {
+      merged: true,
+      pullRequestNumber: prNumber,
+      mergeCommitSha,
+      contextUpdated,
+      updatedStoryPath,
+    };
+  });
+
+  // ==================== 2H. INTERACTIVE PI DURABLE WORKBENCH (WORKTREES + LIVE STREAMING + STEERING) ====================
+
+  async function resolveInteractiveContext(workspaceId: string, userId: string, thread: typeof interactiveThreads.$inferSelect) {
+    const [profile] = await db.select().from(workspaceAgentProfiles)
+      .where(and(eq(workspaceAgentProfiles.id, thread.agentProfileId), eq(workspaceAgentProfiles.workspaceId, workspaceId)))
+      .limit(1);
+    if (!profile || !profile.enabled || (profile.scope === "user_agent" && profile.ownerUserId !== userId)) {
+      throw new ExtensionHttpError(400, "agent_profile_required", "Configured agent profile is no longer enabled");
+    }
+    const apiKey = profile.encryptedCredential
+      ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
+      : null;
+    const [designContext, skills, ctxRun] = await Promise.all([
+      loadWorkspaceDesignContext(db, workspaceId, { storyArtifactId: thread.storyArtifactId ?? undefined }),
+      loadActiveSkills(workspaceId, "implementation"),
+      latestContextRun(workspaceId),
+    ]);
+    let storySection = "";
+    if (ctxRun && (thread.storyArtifactId || thread.storyPath)) {
+      const [artifact] = await db.select().from(indexedContextArtifacts)
+        .where(and(
+          eq(indexedContextArtifacts.runId, ctxRun.id),
+          or(
+            ...(thread.storyArtifactId ? [eq(indexedContextArtifacts.stableId, thread.storyArtifactId)] : []),
+            ...(thread.storyPath ? [eq(indexedContextArtifacts.path, thread.storyPath)] : []),
+          ),
+        ))
+        .limit(1);
+      if (artifact) {
+        storySection = `Target Product Story (${artifact.path}):\nTitle: ${artifact.title}\n\n${artifact.markdown}`;
+      }
+    }
+    const systemContext = [
+      `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
+      storySection,
+      designContext.promptBlock,
+    ].filter(Boolean).join("\n\n");
+
+    return {
+      storageDir: thread.storagePath,
+      worktreeDir: thread.worktreePath,
+      provider: profile.provider,
+      model: profile.model,
+      baseUrl: profile.baseUrl,
+      apiKey,
+      systemContext,
+      workspaceSkills: skills.map((s) => ({ name: s.name, description: s.description, instructions: s.instructions })),
+    };
+  }
+
+  app.get("/api/workspaces/:workspaceId/workbench/threads", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const rows = await db.select().from(interactiveThreads)
+      .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
+      .orderBy(desc(interactiveThreads.updatedAt))
+      .limit(30);
+    return rows.map((r) => ({
+      id: r.id,
+      workspaceId: r.workspaceId,
+      agentProfileId: r.agentProfileId,
+      title: r.title,
+      storyArtifactId: r.storyArtifactId,
+      storyPath: r.storyPath,
+      branch: r.branch,
+      baseBranch: r.baseBranch,
+      pullRequestNumber: r.pullRequestNumber,
+      pullRequestUrl: r.pullRequestUrl,
+      status: r.status,
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    }));
+  });
+
+  app.post("/api/workspaces/:workspaceId/workbench/threads", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot start interactive implementation threads");
+    }
+
+    const body = (request.body ?? {}) as {
+      title?: string;
+      prompt?: string;
+      storyArtifactId?: string;
+      storyPath?: string;
+      agentProfileId?: string;
+      branch?: string;
+    };
+    const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim() : null;
+    if (!prompt) throw new ExtensionHttpError(400, "invalid_request", "Initial prompt is required");
+
+    const [codeRepo] = await db.select().from(repositoryConnections)
+      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
+      .limit(1);
+    if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+      throw new ExtensionHttpError(400, "repository_not_configured", "Connect a Forgejo primary application repository first");
+    }
+    const [forgejo] = await db.select().from(forgejoConnections)
+      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!forgejo) {
+      throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection not found");
+    }
+
+    const profiles = await db.select().from(workspaceAgentProfiles)
+      .where(and(
+        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+        eq(workspaceAgentProfiles.enabled, true),
+        or(
+          eq(workspaceAgentProfiles.scope, "workspace_bot"),
+          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
+        ),
+      ));
+    const profile = body.agentProfileId ? profiles.find((p) => p.id === body.agentProfileId) : profiles[0];
+    if (!profile) {
+      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP first.");
+    }
+
+    const threadId = crypto.randomUUID();
+    const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
+    const title = (body.title?.trim() || prompt.split(/\r?\n/)[0] || "Interactive implementation").slice(0, 120);
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 36) || "task";
+    const branch = body.branch?.trim() || `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+
+    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
+    const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+
+    const { worktreePath, storagePath } = await createSessionWorktree({
+      workspaceId: ctx.workspaceId,
+      threadId,
+      repoCloneUrl: cloneUrl,
+      baseBranch,
+      branch,
+      username: forgejo.accountUsername || "concord-provider",
+      token: forgejoToken,
+    });
+
+    const [created] = await db.insert(interactiveThreads).values({
+      id: threadId,
+      workspaceId: ctx.workspaceId,
+      createdByUserId: ctx.user.id,
+      agentProfileId: profile.id,
+      title,
+      storyArtifactId: body.storyArtifactId ?? null,
+      storyPath: body.storyPath ?? null,
+      branch,
+      baseBranch,
+      worktreePath,
+      storagePath,
+      status: "active",
+    }).returning();
+
+    const handle = await getOrOpenInteractiveSession(created!.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!));
+    await handle.submit(prompt, "follow-up");
+
+    return reply.code(201).send({
+      id: created!.id,
+      title: created!.title,
+      branch: created!.branch,
+      baseBranch: created!.baseBranch,
+      storyArtifactId: created!.storyArtifactId,
+      storyPath: created!.storyPath,
+      status: created!.status,
+    });
+  });
+
+  app.get("/api/workspaces/:workspaceId/workbench/threads/:threadId", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
+    const [thread] = await db.select().from(interactiveThreads)
+      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+
+    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
+    const [view, diff] = await Promise.all([
+      handle.snapshot(),
+      readWorktreeDiff(thread.worktreePath, thread.baseBranch),
+    ]);
+
+    return {
+      thread: {
+        id: thread.id,
+        workspaceId: thread.workspaceId,
+        agentProfileId: thread.agentProfileId,
+        title: thread.title,
+        storyArtifactId: thread.storyArtifactId,
+        storyPath: thread.storyPath,
+        branch: thread.branch,
+        baseBranch: thread.baseBranch,
+        pullRequestNumber: thread.pullRequestNumber,
+        pullRequestUrl: thread.pullRequestUrl,
+        status: thread.status,
+        createdAt: thread.createdAt.toISOString(),
+        updatedAt: thread.updatedAt.toISOString(),
+      },
+      view,
+      diff,
+    };
+  });
+
+  app.get("/api/workspaces/:workspaceId/workbench/threads/:threadId/stream", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
+    const [thread] = await db.select().from(interactiveThreads)
+      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+
+    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
+
+    reply.raw.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+      "X-Accel-Buffering": "no",
+    });
+
+    const sendEvent = (event: string, data: unknown) => {
+      try {
+        reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch { /* client disconnected */ }
+    };
+
+    const unsubscribe = await handle.subscribe((view) => {
+      sendEvent("update", view);
+    });
+
+    const heartbeat = setInterval(() => {
+      try { reply.raw.write(": heartbeat\n\n"); } catch { /* ignore */ }
+    }, 15_000);
+
+    request.raw.on("close", () => {
+      clearInterval(heartbeat);
+      void unsubscribe();
+    });
+
+    return reply;
+  });
+
+  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/messages", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot message interactive threads");
+    }
+    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
+    const [thread] = await db.select().from(interactiveThreads)
+      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+
+    const body = (request.body ?? {}) as { content?: string; mode?: "steer" | "follow-up" };
+    const content = typeof body.content === "string" && body.content.trim() ? body.content.trim() : null;
+    if (!content) throw new ExtensionHttpError(400, "invalid_request", "Message content is required");
+    const mode = body.mode === "steer" ? "steer" : "follow-up";
+
+    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
+    const result = await handle.submit(content, mode);
+    await db.update(interactiveThreads).set({ updatedAt: new Date() }).where(eq(interactiveThreads.id, thread.id));
+    return reply.code(202).send({ submissionId: result.submissionId, mode });
+  });
+
+  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/abort", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
+    const [thread] = await db.select().from(interactiveThreads)
+      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+
+    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
+    await handle.abort();
+    return { aborted: true };
+  });
+
+  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/push-pr", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot push pull requests");
+    }
+    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
+    const [thread] = await db.select().from(interactiveThreads)
+      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+
+    const body = (request.body ?? {}) as { commitMessage?: string; prTitle?: string; prBody?: string };
+    const [codeRepo] = await db.select().from(repositoryConnections)
+      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
+      .limit(1);
+    if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+      throw new ExtensionHttpError(400, "repository_not_configured", "Primary application repository is not connected via Forgejo");
+    }
+    const [forgejo] = await db.select().from(forgejoConnections)
+      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!forgejo) throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection not found");
+
+    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
+    const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+    const headers = { Authorization: `token ${forgejoToken}`, "Content-Type": "application/json", Accept: "application/json" };
+
+    const commitMessage = body.commitMessage?.trim() || `Implement ${thread.title}`;
+    const pushed = await commitAndPushWorktree({
+      worktreePath: thread.worktreePath,
+      branch: thread.branch,
+      commitMessage,
+      username: forgejo.accountUsername || "concord-provider",
+      token: forgejoToken,
+    });
+
+    let prNumber = thread.pullRequestNumber;
+    let prUrl = thread.pullRequestUrl;
+    if (!prNumber) {
+      const prTitle = body.prTitle?.trim() || thread.title;
+      const prBody = [
+        body.prBody?.trim() || `Interactive implementation from Concord workbench thread \`${thread.id.slice(0, 8)}\`.`,
+        "",
+        "---",
+        thread.storyPath ? `Story: \`${thread.storyPath}\`` : null,
+        `Branch: \`${thread.branch}\``,
+      ].filter((l): l is string => l !== null).join("\n");
+
+      const prRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ title: prTitle, body: prBody, head: thread.branch, base: thread.baseBranch }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      if (!prRes.ok) {
+        const errText = await prRes.text().catch(() => "");
+        throw new ExtensionHttpError(502, "forgejo_pr_failed", `Could not open PR in Forgejo (HTTP ${prRes.status})${errText ? `: ${errText.slice(0, 200)}` : ""}`);
+      }
+      const prJson = (await prRes.json()) as { number: number; html_url?: string };
+      prNumber = prJson.number;
+      prUrl = prJson.html_url || `${forgejoBase}/${codeRepo.fullName}/pulls/${prJson.number}`;
+      await db.update(interactiveThreads)
+        .set({ pullRequestNumber: prNumber, pullRequestUrl: prUrl, updatedAt: new Date() })
+        .where(eq(interactiveThreads.id, thread.id));
+    } else {
+      await db.update(interactiveThreads).set({ updatedAt: new Date() }).where(eq(interactiveThreads.id, thread.id));
+    }
+
+    return {
+      committed: pushed.committed,
+      headSha: pushed.headSha,
+      branch: thread.branch,
+      pullRequestNumber: prNumber,
+      pullRequestUrl: prUrl,
+    };
   });
 
   // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================

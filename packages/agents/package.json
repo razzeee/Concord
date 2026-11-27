@@ -14,6 +14,10 @@
     "./pi-durable-analysis": {
       "types": "./dist/pi-durable-analysis.d.ts",
       "default": "./dist/pi-durable-analysis.js"
+    },
+    "./interactive": {
+      "types": "./dist/interactive.d.ts",
+      "default": "./dist/interactive.js"
     }
   },
   "scripts": {

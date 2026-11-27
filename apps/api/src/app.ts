@@ -37,6 +37,7 @@ export type AppOptions = {
   webOrigin: string;
   publicApiUrl?: string;
   provisioningEnabled?: boolean;
+  allowDeterministicFallback?: boolean;
   cookieSecure: boolean;
   repositoryEncryptionKey: string;
   repositorySnapshotReader?: RepositorySnapshotReader;
@@ -1772,6 +1773,8 @@ async function createOwnedApp(options: AppOptions) {
         if (defaultProfile) {
           resolvedProfileId = defaultProfile.id;
           executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: defaultProfile.provider, model: defaultProfile.model };
+        } else if (options.allowDeterministicFallback === false) {
+          throw new HttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP before starting a session.");
         }
       }
       const operationId = crypto.randomUUID();

@@ -16,7 +16,8 @@ if (!runnerToken) throw new Error("RUNNER_TOKEN is required");
 const repositorySnapshotReader = createRunnerRepositorySnapshotReader(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
 const repositoryDraftPreviewer = createRunnerRepositoryDraftPreviewer(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
 const commandArtifacts = createCommandArtifactStore();
-const app = await createApp({ databaseUrl, runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN, commandArtifacts, webOrigin, publicApiUrl, provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL), cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer, forgejoProviderFactory: createForgejoProvider, penpotProviderFactory: createPenpotProvider });
+const allowDeterministicFallback = process.env.CONCORD_ALLOW_DETERMINISTIC_ADAPTER === "true";
+const app = await createApp({ databaseUrl, runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN, commandArtifacts, webOrigin, publicApiUrl, provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL), allowDeterministicFallback, cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer, forgejoProviderFactory: createForgejoProvider, penpotProviderFactory: createPenpotProvider });
 
 await app.listen({ host: "0.0.0.0", port: Number(process.env.API_PORT ?? 4100) });
 
