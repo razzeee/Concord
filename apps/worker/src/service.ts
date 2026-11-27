@@ -551,11 +551,30 @@ async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jo
         continue;
       }
       if (existing && !existing.managed) throw new ForgejoError("forgejo_unavailable");
+      const [workspaceRow] = await db.select({ slug: workspaces.slug }).from(workspaces).where(eq(workspaces.id, data.workspaceId)).limit(1);
+      const safeSlug = (workspaceRow?.slug ?? data.workspaceId)
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 70) || data.workspaceId.slice(0, 8);
       const suffix = kind === "context" ? "context" : "application";
-      const repository = await provider.ensureWorkspaceRepository({
-        name: `concord-${data.workspaceId}-${suffix}`,
-        marker: `concord-workspace:${data.workspaceId}:${kind}`,
-      });
+      const marker = `concord-workspace:${data.workspaceId}:${kind}`;
+      let repository: ForgejoWorkspaceRepository;
+      try {
+        repository = await provider.ensureWorkspaceRepository({
+          name: `${safeSlug}-${suffix}`,
+          marker,
+        });
+      } catch (err) {
+        if (err instanceof ForgejoError && err.code === "forgejo_unavailable") {
+          repository = await provider.ensureWorkspaceRepository({
+            name: `${safeSlug}-${data.workspaceId.slice(0, 8)}-${suffix}`,
+            marker,
+          });
+        } else {
+          throw err;
+        }
+      }
       await provider.ensureRepositoryWebhook({
         fullName: repository.fullName,
         callbackUrl: `${options.publicApiUrl.replace(/\/+$/, "")}/api/webhooks/forgejo/${connection.webhookId}`,
