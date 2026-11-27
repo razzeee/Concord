@@ -10,7 +10,7 @@ import { draftGuidance } from "@/story-guidance";
 import Markdown from "react-markdown";
 import { projectStoryMarkdown } from "@concord/context/story";
 import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
-import { PenpotArea } from "@/penpot";
+import { PenpotArea, PenpotSettingsCard } from "@/penpot";
 import { AgentWorkbenchView, AgentsViewAnalyticsView, DraftAiReviewCard, ImplementStoryCard, WorkspaceAgentsView } from "@/platform-views";
 import { CommandReceiptCard } from "@/command-receipts";
 import type { CommandReceipt } from "@concord/contracts";
@@ -608,6 +608,7 @@ function RepositoriesPage() {
         {canManage && connection ? <CardFooter className="gap-3 rounded-none bg-transparent"><Button variant="outline" disabled={synchronize.isPending} onClick={() => synchronize.mutate(kind)}>Synchronize</Button><Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(kind)}>Remove</Button></CardFooter> : null}
       </Card></article>;
     })}</div>
+    {workspace?.capabilities.includes("design") ? <PenpotSettingsCard workspace={workspace} request={api} /> : null}
   </section></WorkspaceShell>;
 }
 

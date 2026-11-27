@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { addPenpotSourceSchema, savePenpotConnectionSchema } from "@concord/contracts";
 import type { PenpotConnection, PenpotSource, PenpotSnapshotMetadata, Workspace } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -14,28 +15,118 @@ import { Textarea } from "@/components/ui/textarea";
 type Request = <T>(path: string, init?: RequestInit) => Promise<T>;
 const statusLabels = { current: "Current", stale: "Stale", unavailable: "Unavailable", failed: "Failed" };
 
-export function PenpotArea({ workspace, request }: { workspace: Workspace; request: Request }) {
+function browserPenpotUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname === "penpot-frontend" && parsed.port === "8080") {
+      parsed.hostname = window.location.hostname || "localhost";
+      parsed.port = "9090";
+      return parsed.toString().replace(/\/$/, "");
+    }
+    return rawUrl;
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function PenpotSettingsCard({ workspace, request }: { workspace: Workspace; request: Request }) {
   const base = `/api/workspaces/${workspace.id}/penpot`;
   const connection = useQuery({ queryKey: [base], queryFn: () => request<{ connection: PenpotConnection | null }>(base), refetchInterval: 10_000 });
+  return <Card className="mt-10 min-w-0 bg-card">
+    <CardHeader className="border-b pb-5">
+      <CardTitle><h2 className="font-heading text-3xl">Penpot connection</h2></CardTitle>
+      <CardDescription>Connect a Penpot instance, manage webhook callbacks, and register file UUIDs to import.</CardDescription>
+      <CardAction>
+        {connection.data?.connection ? (
+          <Badge variant={connection.data.connection.status === "current" ? "default" : "destructive"}>{statusLabels[connection.data.connection.status]}</Badge>
+        ) : (
+          <Badge variant="outline">Not connected</Badge>
+        )}
+      </CardAction>
+    </CardHeader>
+    <CardContent className="flex min-w-0 flex-col gap-5 pt-5">
+      {connection.isPending ? <p role="status">Loading Penpot connection...</p> : null}
+      {connection.isError ? <Failure title="Could not load Penpot connection" retry={() => void connection.refetch()} /> : null}
+      {connection.data ? <>
+        {connection.data.connection ? <div><p>{connection.data.connection.account.name}</p><p className="font-mono text-xs text-muted-foreground">{connection.data.connection.baseUrl}</p>{connection.data.connection.errorCode ? <p className="mt-2 text-sm text-destructive">{connection.data.connection.errorCode.replaceAll("_", " ")}</p> : null}</div> : <p className="text-sm text-muted-foreground">No Penpot connection yet. A workspace owner can connect an instance below.</p>}
+        {workspace.role === "owner" ? <ConnectionControls base={base} connection={connection.data.connection} request={request} /> : <p className="text-sm text-muted-foreground">Only workspace owners can manage Penpot settings.</p>}
+      </> : null}
+    </CardContent>
+  </Card>;
+}
+
+export function PenpotArea({ workspace, request }: { workspace: Workspace; request: Request }) {
+  const base = `/api/workspaces/${workspace.id}/penpot`;
+  const [embedOpen, setEmbedOpen] = useState(true);
+  const connection = useQuery({ queryKey: [base], queryFn: () => request<{ connection: PenpotConnection | null }>(base), refetchInterval: 10_000 });
   const sources = useQuery({ queryKey: [base, "sources"], queryFn: () => request<{ sources: PenpotSource[] }>(`${base}/sources`), refetchInterval: 10_000 });
+  const connected = connection.data?.connection ?? null;
+  const externalUrl = connected ? browserPenpotUrl(connected.baseUrl) : null;
+
   return <div className="mt-8 flex min-w-0 flex-col gap-8 wrap-anywhere">
-    <Card className="min-w-0 bg-card">
-      <CardHeader><CardTitle><h2 className="font-heading text-3xl">Penpot connection</h2></CardTitle><CardDescription>Designs imported from Penpot.</CardDescription></CardHeader>
-      <CardContent className="flex min-w-0 flex-col gap-5">
-        {connection.isPending ? <p role="status">Loading Penpot connection...</p> : null}
-        {connection.isError ? <Failure title="Could not load Penpot connection" retry={() => void connection.refetch()} /> : null}
-        {connection.data ? <>
-          {connection.data.connection ? <div><Badge variant={connection.data.connection.status === "current" ? "default" : "destructive"}>{statusLabels[connection.data.connection.status]}</Badge><p className="mt-3">{connection.data.connection.account.name}</p><p className="font-mono text-xs">{connection.data.connection.baseUrl}</p>{connection.data.connection.errorCode ? <p className="mt-2 text-sm">{connection.data.connection.errorCode.replaceAll("_", " ")}</p> : null}</div> : <p>No Penpot connection. A workspace owner can connect an instance.</p>}
-          {workspace.role === "owner" ? <ConnectionControls base={base} connection={connection.data.connection} request={request} /> : <p className="text-sm text-muted-foreground">Only workspace owners can manage Penpot.</p>}
-        </> : null}
-      </CardContent>
-    </Card>
+    {connection.isPending ? <p role="status">Loading Penpot workspace...</p> : null}
+    {connection.isError ? <Failure title="Could not load Penpot connection" retry={() => void connection.refetch()} /> : null}
+
+    {connected && externalUrl ? (
+      <Card className="min-w-0 bg-card">
+        <CardHeader className="border-b pb-4">
+          <CardTitle><h2 className="font-heading text-2xl">Penpot studio</h2></CardTitle>
+          <CardDescription>Connected as {connected.account.name} · {externalUrl}</CardDescription>
+          <CardAction className="flex flex-wrap items-center gap-2">
+            <Badge variant={connected.status === "current" ? "default" : "destructive"}>{statusLabels[connected.status]}</Badge>
+            <Button size="sm" variant="outline" onClick={() => setEmbedOpen((open) => !open)}>
+              {embedOpen ? "Hide embed" : "Embed Penpot"}
+            </Button>
+            <a href={externalUrl} target="_blank" rel="noopener noreferrer" className={buttonVariants({ size: "sm" })}>
+              Open in Penpot ↗
+            </a>
+            {workspace.role === "owner" ? (
+              <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId: workspace.id }} className={buttonVariants({ size: "sm", variant: "outline" })}>
+                Settings
+              </Link>
+            ) : null}
+          </CardAction>
+        </CardHeader>
+        {embedOpen ? (
+          <CardContent className="p-0">
+            <iframe
+              title="Penpot workspace"
+              src={externalUrl}
+              className="h-[720px] w-full border-0 bg-background"
+              sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads"
+            />
+          </CardContent>
+        ) : null}
+      </Card>
+    ) : !connection.isPending && !connection.isError ? (
+      <Empty>
+        <EmptyHeader>
+          <EmptyTitle>No Penpot instance connected</EmptyTitle>
+          <EmptyDescription>Connect a Penpot instance in Workspace settings to open or embed it here and import design snapshots.</EmptyDescription>
+        </EmptyHeader>
+        {workspace.role === "owner" ? (
+          <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId: workspace.id }} className={buttonVariants()}>
+            Configure Penpot in Connected sources
+          </Link>
+        ) : null}
+      </Empty>
+    ) : null}
+
     <section aria-labelledby="penpot-sources-heading" className="flex min-w-0 flex-col gap-5">
-      <h2 id="penpot-sources-heading" className="font-heading text-2xl">Design sources</h2>
-      <p className="text-sm text-muted-foreground">Earlier imports are kept when a sync fails or a file changes.</p>
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <div>
+          <h2 id="penpot-sources-heading" className="font-heading text-2xl">Imported design sources</h2>
+          <p className="text-sm text-muted-foreground">Earlier imports are kept when a sync fails or a file changes.</p>
+        </div>
+        {workspace.role === "owner" && connected ? (
+          <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId: workspace.id }} className="text-sm text-primary underline">
+            Add files or manage webhooks in Connected sources
+          </Link>
+        ) : null}
+      </div>
       {sources.isPending ? <p role="status">Loading design sources...</p> : null}
       {sources.isError ? <Failure title="Could not load design sources" retry={() => void sources.refetch()} /> : null}
-      {sources.data?.sources.length === 0 ? <Empty><EmptyHeader><EmptyTitle>No design sources</EmptyTitle><EmptyDescription>An owner can add a Penpot file UUID after connecting an instance.</EmptyDescription></EmptyHeader></Empty> : null}
+      {sources.data?.sources.length === 0 ? <Empty><EmptyHeader><EmptyTitle>No design sources</EmptyTitle><EmptyDescription>Add a Penpot file UUID under Connected sources to start importing snapshots.</EmptyDescription></EmptyHeader></Empty> : null}
       {sources.data?.sources.map((source) => <Source key={source.id} base={base} source={source} owner={workspace.role === "owner"} request={request} />)}
     </section>
   </div>;
@@ -144,9 +235,10 @@ function revisionLabel(raw: string) {
 }
 
 function SourceLink({ url, children }: { url: string; children: React.ReactNode }) {
+  const resolved = browserPenpotUrl(url);
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(resolved);
     if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password) return <span>{children}</span>;
   } catch { return <span>{children}</span>; }
-  return <a href={url} target="_blank" rel="noopener noreferrer" className="wrap-anywhere text-sm">{children}</a>;
+  return <a href={resolved} target="_blank" rel="noopener noreferrer" className="wrap-anywhere text-sm text-primary underline">{children}</a>;
 }
