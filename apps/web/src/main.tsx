@@ -25,8 +25,11 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSeparator, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
+import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { createThemeController } from "@/theme";
@@ -43,11 +46,14 @@ import {
   MonitorIcon,
   MoonIcon,
   PenToolIcon,
+  PlayIcon,
   PlugIcon,
   PlusIcon,
+  SearchIcon,
   SunIcon,
   TerminalSquareIcon,
   UsersIcon,
+  XIcon,
 } from "lucide-react";
 import "./styles.css";
 
@@ -1466,57 +1472,421 @@ function MembersPage() {
   </section></WorkspaceShell>;
 }
 
-function ProductFilters({ workspaceId, filters, options, error }: { workspaceId: string; filters: ReturnType<typeof productSearch>; options: IndexedContextArtifact[]; error: Error | null }) {
-  const [feature, setFeature] = useState(filters.feature ?? "");
-  return <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); void router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: productSearch(Object.fromEntries(data)) }); }}>
-    <FieldSet><FieldLegend>Find stories</FieldLegend><FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2">
-      <Field><FieldLabel htmlFor="story-search">Search stories</FieldLabel><Input id="story-search" name="q" defaultValue={filters.q ?? ""} maxLength={200} /></Field>
-      <Field><FieldLabel htmlFor="story-owner-filter">Owner filter</FieldLabel><Input id="story-owner-filter" name="owner" defaultValue={filters.owner ?? ""} maxLength={200} /></Field>
-      <Field><FieldLabel htmlFor="story-status-filter">Artifact status filter</FieldLabel><NativeSelect id="story-status-filter" name="status" defaultValue={filters.status ?? ""}><NativeSelectOption value="">All statuses</NativeSelectOption>{artifactStatuses.map((status) => <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>)}</NativeSelect></Field>
-      <Field><FieldLabel htmlFor="story-feature-filter">Feature filter</FieldLabel><NativeSelect id="story-feature-filter" name="feature" value={feature} onChange={(event) => setFeature(event.target.value)}><NativeSelectOption value="">All features</NativeSelectOption><NativeSelectOption value="@unlinked">Unlinked stories</NativeSelectOption>{feature && feature !== "@unlinked" && !options.some((item) => item.id === feature) ? <NativeSelectOption value={feature}>{feature} (no longer available)</NativeSelectOption> : null}{options.map((item) => <NativeSelectOption key={item.path} value={item.id!}>{item.title}</NativeSelectOption>)}</NativeSelect>{error ? <p className="text-sm">Feature choices unavailable: {error.message}</p> : null}</Field>
-    </FieldGroup><div className="flex flex-wrap gap-3"><Button type="submit">Apply filters</Button><Button type="button" variant="outline" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: {} })}>Clear filters</Button></div></FieldSet>
-  </form>;
-}
-
 function ProductStories({ workspaceId }: { workspaceId: string }) {
   const session = useQuery(sessionQuery());
   const filters = moduleRoute.useSearch();
+  const [searchInput, setSearchInput] = useState(filters.q ?? "");
+  const [tab, setTab] = useState<"stories" | "drafts">("stories");
+  const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
+  useEffect(() => setSearchInput(filters.q ?? ""), [filters.q]);
+
   const query = new URLSearchParams({ type: "story", capability: "product" });
   for (const [field, value] of Object.entries(filters)) if (value) query.set(field, value);
   const [requestId] = useState(() => crypto.randomUUID());
-  const drafts = useQuery({ queryKey: ["workspaces", workspaceId, "story-drafts"], queryFn: () => api<{ drafts: ContextDraft[] }>(`/api/workspaces/${workspaceId}/stories/drafts`) });
-  const stories = useQuery({ queryKey: ["workspaces", workspaceId, "stories", filters], queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?${query}`), refetchInterval: 5_000 });
-  const features = useQuery({ queryKey: ["workspaces", workspaceId, "product-features", stories.data?.indexedRevision], queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?type=feature&capability=product`) });
-  const options = features.data?.indexedRevision === stories.data?.indexedRevision ? features.data?.artifacts.filter((item) => item.authoritative && item.id) ?? [] : [];
-  const create = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/stories/drafts`, { method: "POST", body: JSON.stringify({ requestId, artifact: { title: "", status: "proposed", owners: [session.data!.user.email], relationships: [], markdown: "## Description\n\n## Acceptance criteria\n" } }) }), onSuccess: async (draft) => { await queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "story-drafts"] }); await router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: filters }); } });
-  return <div className="mt-8 flex flex-col gap-8">
-    <div id="start-story" className="flex scroll-mt-6 flex-wrap items-center justify-between gap-4"><div><p>Describe what someone needs to do and how you will know it works.</p></div><Button disabled={create.isPending || !session.data || drafts.isError} onClick={() => create.mutate()}>{create.isPending ? "Creating..." : "New story"}</Button></div>
-    {create.error ? <ErrorAlert message={create.error.message} /> : null}
-    <section id="drafts" className="flex scroll-mt-6 flex-col gap-4"><h2 className={sectionTitle}>Continue your work</h2>
-      
-      {drafts.isPending ? <p role="status">Loading saved drafts...</p> : drafts.error ? <><ErrorAlert message={drafts.error.message} /><Button variant="outline" className="w-fit" onClick={() => void drafts.refetch()}>Retry drafts</Button></> : <>
-        {(["attention", "review", "history"] as const).map((group) => {
-          const entries = drafts.data.drafts.filter((draft) => group === "history" ? ["published", "abandoned"].includes(draft.status) : group === "review" ? draft.status === "publishing" || (draft.status === "reviewing" && !["closed", "stale"].includes(draft.review?.state ?? "")) : ["draft", "stale", "conflicted"].includes(draft.status) || (draft.status === "reviewing" && ["closed", "stale"].includes(draft.review?.state ?? "")));
-          const content = <ul className="divide-y">{entries.map((draft) => <li key={draft.id} className="flex flex-col gap-2 py-4"><Link className="font-semibold text-primary underline" to="/workspaces/$workspaceId/drafts/$draftId" params={{ workspaceId, draftId: draft.id }} search={filters}>{draft.artifact.title || "Untitled story"}</Link><p className="text-sm text-muted-foreground">{draftGuidance(draft)}</p></li>)}</ul>;
-          return group === "history" ? entries.length ? <details key={group}><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline text-sm">Completed draft history ({entries.length})</summary>{content}</details> : null : <section key={group}><h3 className="text-sm font-semibold">{group === "attention" ? "Drafts needing attention" : "Review and publication in progress"} ({entries.length})</h3>{entries.length ? content : <p className="py-3 text-sm text-muted-foreground">{group === "attention" ? "No drafts to resume. Choose New story to start writing." : "Nothing waiting for review or publication."}</p>}</section>;
-        })}
-      </>}
-    </section>
-    <section id="published-stories" className="flex scroll-mt-6 flex-col gap-4"><h2 className={sectionTitle}>Published stories</h2>
-      <p className="text-sm text-muted-foreground">Open a story to read it or draft a revision.</p>
-      <ProductFilters key={JSON.stringify(filters)} workspaceId={workspaceId} filters={filters} options={options} error={features.error} />
-      {stories.isPending ? <p role="status">Loading stories...</p> : stories.error ? <><ErrorAlert message={stories.error.message} /><Button variant="outline" className="w-fit" onClick={() => void stories.refetch()}>Retry stories</Button></> : <>
-        <details className="text-xs"><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Source version</summary><p className="mt-2 break-all">Indexed revision: {stories.data.indexedRevision}</p></details>
-        {stories.data.indexStatus !== "current" ? <Alert variant="destructive"><AlertTitle>Story source is {stories.data.indexStatus}</AlertTitle><AlertDescription>These results may be out of date.</AlertDescription></Alert> : null}
-        {stories.data.artifacts.length ? <ul className="divide-y">{stories.data.artifacts.map((story) => <li key={story.path} className="flex flex-col gap-2 py-4"><Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(story.path, stories.data.indexedRevision, { ...filters, product: true })}>{story.title || story.id || story.path}</Link><p className="text-sm">Artifact status: {story.status}. Owner: {story.owners.join(", ")}</p><StoryFeatureLink artifact={story} workspaceId={workspaceId} revision={stories.data.indexedRevision} />{story.errors.length ? <ErrorAlert message={story.errors.map((item) => item.message).join(" ")} /> : null}</li>)}</ul> : <Empty><EmptyHeader><EmptyTitle>{Object.keys(filters).length ? "No stories match these filters" : "No indexed stories"}</EmptyTitle><EmptyDescription>{Object.keys(filters).length ? "Change or clear the filters to see other stories." : "Publish a story and wait for indexing to see it here."}</EmptyDescription></EmptyHeader></Empty>}
-      </>}
-    </section>
-  </div>;
+
+  const drafts = useQuery({
+    queryKey: ["workspaces", workspaceId, "story-drafts"],
+    queryFn: () => api<{ drafts: ContextDraft[] }>(`/api/workspaces/${workspaceId}/stories/drafts`),
+  });
+  const stories = useQuery({
+    queryKey: ["workspaces", workspaceId, "stories", filters],
+    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?${query}`),
+    refetchInterval: 5_000,
+  });
+  const features = useQuery({
+    queryKey: ["workspaces", workspaceId, "product-features", stories.data?.indexedRevision],
+    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?type=feature&capability=product`),
+  });
+  const threadsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "workbench", "threads"],
+    queryFn: () => api<Array<{ id: string; storyArtifactId: string | null; storyPath: string | null; status: string; branch: string; pullRequestNumber: number | null }>>(
+      `/api/workspaces/${workspaceId}/workbench/threads`,
+    ),
+    retry: false,
+  });
+  const prsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "pull-requests"],
+    queryFn: () => api<{ pullRequests: Array<{ number: number; title: string; state: string; headRef: string; body: string; url: string }> }>(
+      `/api/workspaces/${workspaceId}/pull-requests`,
+    ),
+    retry: false,
+  });
+
+  const options = features.data?.indexedRevision === stories.data?.indexedRevision
+    ? features.data?.artifacts.filter((item) => item.authoritative && item.id) ?? []
+    : [];
+
+  const create = useMutation({
+    mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/stories/drafts`, {
+      method: "POST",
+      body: JSON.stringify({
+        requestId,
+        artifact: { title: "", status: "proposed", owners: [session.data!.user.email], relationships: [], markdown: "## Description\n\n## Acceptance criteria\n" },
+      }),
+    }),
+    onSuccess: async (draft) => {
+      await queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "story-drafts"] });
+      await router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: filters });
+    },
+  });
+
+  const startCoding = useMutation({
+    mutationFn: (story: { id: string; path: string; title: string }) => {
+      setStartingStoryId(story.id);
+      return api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: `Implement: ${story.title}`,
+          storyArtifactId: story.id,
+          storyPath: story.path,
+          prompt: `Implement the product story "${story.title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
+        }),
+      });
+    },
+    onSuccess: async (res) => {
+      await queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "workbench", "threads"] });
+      await router.navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
+    },
+    onSettled: () => setStartingStoryId(null),
+  });
+
+  const allDrafts = drafts.data?.drafts ?? [];
+  const activeDrafts = allDrafts.filter((d) => !["published", "abandoned"].includes(d.status));
+  const archivedDrafts = allDrafts.filter((d) => ["published", "abandoned"].includes(d.status));
+  const storyList = stories.data?.artifacts ?? [];
+  const threads = threadsQuery.data ?? [];
+  const prs = prsQuery.data?.pullRequests ?? [];
+  const hasFilters = Boolean(filters.q || filters.status || filters.feature || filters.owner);
+
+  const updateFilter = (patch: Partial<ReturnType<typeof productSearch>>) => {
+    const merged = { ...filters, ...patch };
+    const cleaned = Object.fromEntries(Object.entries(merged).filter(([, v]) => Boolean(v)));
+    void router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: productSearch(cleaned) });
+  };
+
+  return (
+    <div className="mx-auto mt-6 flex max-w-6xl flex-col gap-6">
+      {/* Top action + tabs bar */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <Tabs value={tab} onValueChange={(v) => setTab(v as "stories" | "drafts")}>
+          <TabsList>
+            <TabsTrigger value="stories">
+              Published <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{storyList.length}</Badge>
+            </TabsTrigger>
+            <TabsTrigger value="drafts">
+              Drafts {activeDrafts.length > 0 ? <Badge variant="default" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{activeDrafts.length}</Badge> : null}
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+
+        <Button id="start-story" size="sm" disabled={create.isPending || !session.data || drafts.isError} onClick={() => create.mutate()}>
+          {create.isPending ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
+          {create.isPending ? "Creating..." : "New story"}
+        </Button>
+      </div>
+
+      {create.error ? <ErrorAlert message={create.error.message} /> : null}
+      {startCoding.isError ? <ErrorAlert message={startCoding.error.message} /> : null}
+
+      {tab === "stories" ? (
+        <div className="flex flex-col gap-5">
+          {/* Compact inline filter toolbar */}
+          <form
+            className="flex flex-wrap items-center gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              updateFilter({ q: searchInput.trim() || undefined });
+            }}
+          >
+            <InputGroup className="min-w-60 flex-1 sm:max-w-sm">
+              <InputGroupAddon align="inline-start">
+                <SearchIcon />
+              </InputGroupAddon>
+              <InputGroupInput
+                placeholder="Search stories..."
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+              />
+            </InputGroup>
+
+            <NativeSelect
+              aria-label="Filter by status"
+              value={filters.status ?? ""}
+              onChange={(e) => updateFilter({ status: (e.target.value || undefined) as ArtifactStatus | undefined })}
+              className="w-36"
+            >
+              <NativeSelectOption value="">All statuses</NativeSelectOption>
+              {artifactStatuses.map((status) => (
+                <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>
+              ))}
+            </NativeSelect>
+
+            {options.length > 0 ? (
+              <NativeSelect
+                aria-label="Filter by feature"
+                value={filters.feature ?? ""}
+                onChange={(e) => updateFilter({ feature: e.target.value || undefined })}
+                className="w-44"
+              >
+                <NativeSelectOption value="">All features</NativeSelectOption>
+                <NativeSelectOption value="@unlinked">No feature</NativeSelectOption>
+                {options.map((item) => (
+                  <NativeSelectOption key={item.path} value={item.id!}>{item.title}</NativeSelectOption>
+                ))}
+              </NativeSelect>
+            ) : null}
+
+            {hasFilters ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setSearchInput("");
+                  void router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: {} });
+                }}
+              >
+                <XIcon data-icon="inline-start" />
+                Clear
+              </Button>
+            ) : null}
+          </form>
+
+          {stories.data && stories.data.indexStatus !== "current" ? (
+            <Alert variant="destructive">
+              <AlertTitle>Story index is {stories.data.indexStatus}</AlertTitle>
+              <AlertDescription>Results may be slightly behind the latest commit.</AlertDescription>
+            </Alert>
+          ) : null}
+
+          {stories.isPending ? (
+            <p role="status" className="text-sm text-muted-foreground">Loading stories...</p>
+          ) : stories.error ? (
+            <div className="flex flex-col gap-3">
+              <ErrorAlert message={stories.error.message} />
+              <Button variant="outline" size="sm" className="w-fit" onClick={() => void stories.refetch()}>Retry</Button>
+            </div>
+          ) : storyList.length > 0 ? (
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              {storyList.map((story) => {
+                const storyThreads = threads.filter((t) => (story.id && t.storyArtifactId === story.id) || t.storyPath === story.path);
+                const activeThread = storyThreads.find((t) => t.status === "active");
+                const storyPrs = prs.filter(
+                  (pr) => pr.body.includes(story.path) || (story.id ? pr.headRef.toLowerCase().includes(story.id.slice(0, 16).toLowerCase()) : false),
+                );
+                const openPr = storyPrs.find((pr) => pr.state === "open");
+                const primaryOwner = story.owners[0] ?? "Unassigned";
+                const ownerInitials = primaryOwner.split(/[@.\s]+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
+                const parents = story.relationships.filter((r) => r.type === "part-of");
+
+                return (
+                  <Card key={story.path} className="flex flex-col justify-between transition-colors hover:border-primary/40">
+                    <CardHeader className="pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <CardTitle className="text-base font-semibold leading-snug">
+                          <Link
+                            to="/workspaces/$workspaceId/artifact"
+                            params={{ workspaceId }}
+                            search={artifactNavigationSearch(story.path, stories.data!.indexedRevision, { ...filters, product: true })}
+                            className="no-underline hover:text-primary"
+                          >
+                            {story.title || story.id || story.path}
+                          </Link>
+                        </CardTitle>
+                        <Badge variant={story.status === "active" || story.status === "approved" ? "default" : "secondary"} className="shrink-0 capitalize">
+                          {story.status ?? "proposed"}
+                        </Badge>
+                      </div>
+                      <CardDescription className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Avatar className="size-4">
+                            <AvatarFallback className="bg-primary/10 text-[.55rem] font-semibold text-primary">{ownerInitials}</AvatarFallback>
+                          </Avatar>
+                          <span>{primaryOwner}</span>
+                        </span>
+                        {parents.map((p, idx) => (
+                          <Badge key={idx} variant="outline" className="text-[.65rem]">{p.target}</Badge>
+                        ))}
+                      </CardDescription>
+                    </CardHeader>
+
+                    <CardContent className="flex flex-col gap-3 pt-0">
+                      {story.errors.length > 0 ? (
+                        <Alert variant="destructive">
+                          <AlertDescription className="text-xs">{story.errors.map((e) => e.message).join(" ")}</AlertDescription>
+                        </Alert>
+                      ) : null}
+
+                      {(activeThread || openPr) ? (
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          {activeThread ? (
+                            <Link
+                              to="/workspaces/$workspaceId/workbench"
+                              params={{ workspaceId }}
+                              search={{ thread: activeThread.id } as Record<string, string>}
+                              className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
+                            >
+                              <TerminalSquareIcon className="size-3" />
+                              Active thread
+                            </Link>
+                          ) : null}
+                          {openPr ? (
+                            <a
+                              href={openPr.url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
+                            >
+                              <GitPullRequestIcon className="size-3" />
+                              PR #{openPr.number}
+                            </a>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </CardContent>
+
+                    <CardFooter className="flex items-center justify-between gap-2 border-t pt-3">
+                      <Link
+                        to="/workspaces/$workspaceId/artifact"
+                        params={{ workspaceId }}
+                        search={artifactNavigationSearch(story.path, stories.data!.indexedRevision, { ...filters, product: true })}
+                        className={buttonVariants({ size: "sm", variant: "ghost" })}
+                      >
+                        Open story
+                      </Link>
+                      {activeThread ? (
+                        <Link
+                          to="/workspaces/$workspaceId/workbench"
+                          params={{ workspaceId }}
+                          search={{ thread: activeThread.id } as Record<string, string>}
+                          className={buttonVariants({ size: "sm", variant: "outline" })}
+                        >
+                          <TerminalSquareIcon data-icon="inline-start" />
+                          Continue thread
+                        </Link>
+                      ) : story.id ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={startCoding.isPending}
+                          onClick={() => startCoding.mutate({ id: story.id!, path: story.path, title: story.title || story.path })}
+                        >
+                          {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+                          Start coding
+                        </Button>
+                      ) : null}
+                    </CardFooter>
+                  </Card>
+                );
+              })}
+            </div>
+          ) : (
+            <Empty className="border py-14">
+              <EmptyHeader>
+                <EmptyTitle>{hasFilters ? "No matching stories" : "No stories yet"}</EmptyTitle>
+                <EmptyDescription>
+                  {hasFilters
+                    ? "Try clearing or adjusting your search and status filters."
+                    : "Create your first story to link Penpot designs and start coding in a worktree."}
+                </EmptyDescription>
+              </EmptyHeader>
+              {!hasFilters ? (
+                <Button size="sm" disabled={create.isPending || !session.data} onClick={() => create.mutate()}>
+                  <PlusIcon data-icon="inline-start" />
+                  New story
+                </Button>
+              ) : null}
+            </Empty>
+          )}
+        </div>
+      ) : (
+        <div id="drafts" className="flex flex-col gap-5">
+          {drafts.isPending ? (
+            <p role="status" className="text-sm text-muted-foreground">Loading drafts...</p>
+          ) : drafts.error ? (
+            <div className="flex flex-col gap-3">
+              <ErrorAlert message={drafts.error.message} />
+              <Button variant="outline" size="sm" className="w-fit" onClick={() => void drafts.refetch()}>Retry</Button>
+            </div>
+          ) : (
+            <>
+              {activeDrafts.length > 0 ? (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {activeDrafts.map((draft) => (
+                    <Card key={draft.id}>
+                      <CardHeader className="pb-2">
+                        <div className="flex items-start justify-between gap-2">
+                          <CardTitle className="text-base font-semibold">
+                            <Link
+                              to="/workspaces/$workspaceId/drafts/$draftId"
+                              params={{ workspaceId, draftId: draft.id }}
+                              search={filters}
+                              className="no-underline hover:text-primary"
+                            >
+                              {draft.artifact.title || "Untitled story"}
+                            </Link>
+                          </CardTitle>
+                          <Badge variant={draft.status === "conflicted" || draft.status === "stale" ? "destructive" : "secondary"} className="capitalize">
+                            {draft.status}
+                          </Badge>
+                        </div>
+                        <CardDescription>{draftGuidance(draft)}</CardDescription>
+                      </CardHeader>
+                      <CardFooter className="border-t pt-3">
+                        <Link
+                          to="/workspaces/$workspaceId/drafts/$draftId"
+                          params={{ workspaceId, draftId: draft.id }}
+                          search={filters}
+                          className={buttonVariants({ size: "sm", variant: "outline" })}
+                        >
+                          Resume draft
+                        </Link>
+                      </CardFooter>
+                    </Card>
+                  ))}
+                </div>
+              ) : (
+                <Empty className="border py-12">
+                  <EmptyHeader>
+                    <EmptyTitle>No active drafts</EmptyTitle>
+                    <EmptyDescription>Start a new story or open a published story to draft an update.</EmptyDescription>
+                  </EmptyHeader>
+                </Empty>
+              )}
+
+              {archivedDrafts.length > 0 ? (
+                <details className="rounded-md border bg-card/40 px-4 py-3 text-sm">
+                  <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                    Completed draft history ({archivedDrafts.length})
+                  </summary>
+                  <ul className="mt-3 flex flex-col gap-2 border-t pt-3">
+                    {archivedDrafts.map((draft) => (
+                      <li key={draft.id} className="flex items-center justify-between gap-3 text-xs">
+                        <Link
+                          className="font-medium text-primary hover:underline"
+                          to="/workspaces/$workspaceId/drafts/$draftId"
+                          params={{ workspaceId, draftId: draft.id }}
+                          search={filters}
+                        >
+                          {draft.artifact.title || "Untitled story"}
+                        </Link>
+                        <Badge variant="outline" className="capitalize">{draft.status}</Badge>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              ) : null}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function StoryFeatureLink({ artifact, workspaceId, revision }: { artifact: IndexedContextArtifact; workspaceId: string; revision: string }) {
   const parents = artifact.relationships.map((relationship, index) => ({ relationship, index })).filter(({ relationship }) => relationship.type === "part-of");
-  if (!parents.length) return <p className="text-sm">Unlinked story</p>;
+  if (!parents.length) return null;
   return <div className="text-sm">{parents.map(({ relationship, index }) => <p key={index}>Feature: {parents.length === 1 && relationship.targetPath && relationship.resolvedTargetArtifactId && !artifact.errors.some((error) => error.field?.startsWith(`relationships.${index}.`) || error.field === `relationships.${index}` || error.code === "duplicate_story_parent") ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(relationship.targetPath, revision, { ...productNavigation(router.state.location.search), product: true })}>{relationship.target}</Link> : <span>{relationship.target} (unavailable)</span>}</p>)}</div>;
 }
 
