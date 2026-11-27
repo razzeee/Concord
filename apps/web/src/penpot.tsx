@@ -61,7 +61,8 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
   const connection = useQuery({ queryKey: [base], queryFn: () => request<{ connection: PenpotConnection | null }>(base), refetchInterval: 10_000 });
   const sources = useQuery({ queryKey: [base, "sources"], queryFn: () => request<{ sources: PenpotSource[] }>(`${base}/sources`), refetchInterval: 10_000 });
   const connected = connection.data?.connection ?? null;
-  const externalUrl = connected ? browserPenpotUrl(connected.baseUrl) : null;
+  const primarySourceUrl = sources.data?.sources.find((s) => s.sourceUrl)?.sourceUrl ?? null;
+  const externalUrl = connected ? browserPenpotUrl(primarySourceUrl ?? connected.baseUrl) : null;
 
   return <div className="mt-8 flex min-w-0 flex-col gap-8 wrap-anywhere">
     {connection.isPending ? <p role="status">Loading Penpot workspace...</p> : null}
