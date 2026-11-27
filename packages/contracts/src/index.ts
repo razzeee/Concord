@@ -897,3 +897,148 @@ export type AnalysisSessionJob = z.infer<typeof analysisSessionJobSchema>;
 export type AnalysisSessionEventPayload = z.infer<typeof analysisSessionEventPayloadSchema>;
 export type AnalysisSessionEvent = z.infer<typeof analysisSessionEventSchema>;
 export type Event = z.infer<typeof eventSchema>;
+
+// Workspace Bot & User-Specific Agent Profiles (Issue 27)
+export const agentProfileScopeSchema = z.enum(["workspace_bot", "user_agent"]);
+export const agentProfileSchema = z.object({
+  id: idSchema,
+  workspaceId: idSchema,
+  scope: agentProfileScopeSchema,
+  ownerUserId: idSchema.nullable(),
+  name: z.string().trim().min(1).max(120),
+  provider: z.string().trim().min(1).max(80),
+  model: z.string().trim().min(1).max(160),
+  baseUrl: z.string().url().max(500).nullable(),
+  enabled: z.boolean(),
+  allowedCapabilities: z.array(capabilitySchema).min(1),
+  hasCredential: z.boolean(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+}).strict();
+export const createAgentProfileSchema = z.object({
+  scope: agentProfileScopeSchema,
+  name: z.string().trim().min(1).max(120),
+  provider: z.string().trim().min(1).max(80),
+  model: z.string().trim().min(1).max(160),
+  baseUrl: z.string().url().max(500).nullable().optional(),
+  credential: z.string().min(1).max(4096).optional(),
+  enabled: z.boolean().optional().default(true),
+  allowedCapabilities: z.array(capabilitySchema).min(1).optional().default(["core"]),
+}).strict();
+export const updateAgentProfileSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  provider: z.string().trim().min(1).max(80).optional(),
+  model: z.string().trim().min(1).max(160).optional(),
+  baseUrl: z.string().url().max(500).nullable().optional(),
+  credential: z.string().min(1).max(4096).nullable().optional(),
+  enabled: z.boolean().optional(),
+  allowedCapabilities: z.array(capabilitySchema).min(1).optional(),
+}).strict();
+
+// RevEngine Automated Code Reviews & Inline Comments (Issue 29)
+export const revEngineModeSchema = z.enum(["human", "agent"]);
+export const revEngineSeveritySchema = z.enum(["low", "medium", "high", "critical"]);
+export const revEngineFindingDecisionSchema = z.enum(["open", "fixed", "dismissed"]);
+export const revEngineFindingSchema = z.object({
+  id: idSchema,
+  reviewId: idSchema,
+  filePath: z.string().trim().min(1).max(1000),
+  startLine: z.number().int().positive(),
+  endLine: z.number().int().positive(),
+  severity: revEngineSeveritySchema,
+  verifiersConfirmed: z.number().int().nonnegative(),
+  title: z.string().trim().min(1).max(300),
+  body: z.string().trim().min(1).max(10_000),
+  decision: revEngineFindingDecisionSchema,
+  decisionNote: z.string().max(2_000).nullable(),
+  decidedByUserId: idSchema.nullable(),
+  decidedAt: z.string().datetime().nullable(),
+  createdAt: z.string().datetime(),
+}).strict();
+export const revEngineReviewSchema = z.object({
+  id: idSchema,
+  workspaceId: idSchema,
+  analysisSessionId: idSchema.nullable(),
+  mode: revEngineModeSchema,
+  baseRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  headRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  pullRequestNumber: z.number().int().positive().nullable(),
+  mergeAdvice: z.string().trim().min(1).max(500),
+  summary: z.string().trim().min(1).max(20_000),
+  model: z.string().trim().min(1).max(160),
+  verifierModel: z.string().trim().min(1).max(160).nullable(),
+  status: z.enum(["completed", "failed"]),
+  findings: z.array(revEngineFindingSchema),
+  createdAt: z.string().datetime(),
+}).strict();
+export const createRevEngineReviewSchema = z.object({
+  analysisSessionId: idSchema.nullable().optional(),
+  mode: revEngineModeSchema.optional().default("human"),
+  baseRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  headRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
+  pullRequestNumber: z.number().int().positive().nullable().optional(),
+  mergeAdvice: z.string().trim().min(1).max(500),
+  summary: z.string().trim().min(1).max(20_000),
+  model: z.string().trim().min(1).max(160),
+  verifierModel: z.string().trim().min(1).max(160).nullable().optional(),
+  findings: z.array(z.object({
+    filePath: z.string().trim().min(1).max(1000),
+    startLine: z.number().int().positive(),
+    endLine: z.number().int().positive(),
+    severity: revEngineSeveritySchema,
+    verifiersConfirmed: z.number().int().nonnegative().optional().default(1),
+    title: z.string().trim().min(1).max(300),
+    body: z.string().trim().min(1).max(10_000),
+  }).strict()).max(80).default([]),
+}).strict();
+export const decideRevEngineFindingSchema = z.object({
+  decision: revEngineFindingDecisionSchema,
+  note: z.string().trim().max(2_000).nullable().optional(),
+}).strict();
+
+// AgentsView Session Intelligence & Sanitized Archive Export (Issue 30)
+export const agentsViewAnalyticsSchema = z.object({
+  workspaceId: idSchema,
+  generatedAt: z.string().datetime(),
+  totals: z.object({
+    sessions: z.number().int().nonnegative(),
+    completed: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+    cancelled: z.number().int().nonnegative(),
+    active: z.number().int().nonnegative(),
+    findings: z.number().int().nonnegative(),
+    commandsApproved: z.number().int().nonnegative(),
+    commandsDenied: z.number().int().nonnegative(),
+    revEngineReviews: z.number().int().nonnegative(),
+    revEngineOpenFindings: z.number().int().nonnegative(),
+    revEngineFixedFindings: z.number().int().nonnegative(),
+    revEngineDismissedFindings: z.number().int().nonnegative(),
+  }).strict(),
+  byModel: z.array(z.object({
+    agent: z.string(),
+    provider: z.string(),
+    model: z.string(),
+    sessions: z.number().int().nonnegative(),
+    completed: z.number().int().nonnegative(),
+    failed: z.number().int().nonnegative(),
+  }).strict()),
+  hotspots: z.array(z.object({
+    kind: z.enum(["session_failure", "command_denied", "rev_engine_high"]),
+    label: z.string(),
+    count: z.number().int().positive(),
+    sessionIds: z.array(idSchema),
+  }).strict()),
+}).strict();
+
+export type AgentProfileScope = z.infer<typeof agentProfileScopeSchema>;
+export type AgentProfile = z.infer<typeof agentProfileSchema>;
+export type CreateAgentProfile = z.infer<typeof createAgentProfileSchema>;
+export type UpdateAgentProfile = z.infer<typeof updateAgentProfileSchema>;
+export type RevEngineMode = z.infer<typeof revEngineModeSchema>;
+export type RevEngineSeverity = z.infer<typeof revEngineSeveritySchema>;
+export type RevEngineFindingDecision = z.infer<typeof revEngineFindingDecisionSchema>;
+export type RevEngineFinding = z.infer<typeof revEngineFindingSchema>;
+export type RevEngineReview = z.infer<typeof revEngineReviewSchema>;
+export type CreateRevEngineReview = z.infer<typeof createRevEngineReviewSchema>;
+export type DecideRevEngineFinding = z.infer<typeof decideRevEngineFindingSchema>;
+export type AgentsViewAnalytics = z.infer<typeof agentsViewAnalyticsSchema>;

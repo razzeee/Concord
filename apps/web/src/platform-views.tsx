@@ -1,0 +1,630 @@
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import type {
+  AgentProfile,
+  AgentsViewAnalytics,
+  AnalysisSession,
+  AnalysisSessionEvent,
+  AnalysisSessionFinding,
+  Capability,
+  CreateAgentProfile,
+  RevEngineFinding,
+  RevEngineReview,
+  Workspace,
+} from "@concord/contracts";
+import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
+import { Badge } from "./components/ui/badge.js";
+import { Button } from "./components/ui/button.js";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "./components/ui/card.js";
+import { Field, FieldGroup, FieldLabel } from "./components/ui/field.js";
+import { Input } from "./components/ui/input.js";
+import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.js";
+import { Separator } from "./components/ui/separator.js";
+
+type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+const eyebrow = "font-mono text-[.7rem] tracking-[.12em] uppercase text-muted-foreground";
+
+function severityVariant(severity: RevEngineFinding["severity"]) {
+  if (severity === "critical" || severity === "high") return "destructive" as const;
+  if (severity === "medium") return "default" as const;
+  return "outline" as const;
+}
+
+function statusVariant(status: AnalysisSession["status"]) {
+  if (status === "failed") return "destructive" as const;
+  if (status === "completed") return "default" as const;
+  return "outline" as const;
+}
+
+// ==================== 1. LIVE MULTI-SESSION AGENT WORKBENCH (ISSUE 28 + 29) ====================
+
+export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace: Workspace | undefined; workspaceId: string; api: ApiFn }) {
+  const client = useQueryClient();
+  const [filter, setFilter] = useState<"all" | "active" | "waiting_for_approval" | "completed" | "failed">("all");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [liveEvents, setLiveEvents] = useState<AnalysisSessionEvent[]>([]);
+
+  const sessionsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "analysis-sessions"],
+    queryFn: () => api<{ sessions: AnalysisSession[] }>(`/api/workspaces/${workspaceId}/analysis-sessions`),
+    refetchInterval: 5000,
+  });
+
+  const sessions = sessionsQuery.data?.sessions ?? [];
+  const filtered = sessions.filter((s) => {
+    if (filter === "all") return true;
+    if (filter === "active") return s.status === "queued" || s.status === "running" || s.status === "waiting_for_approval";
+    return s.status === filter;
+  });
+
+  const activeSessionId = selectedId && sessions.some((s) => s.id === selectedId) ? selectedId : filtered[0]?.id ?? sessions[0]?.id ?? null;
+
+  const detailQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "analysis-sessions", activeSessionId],
+    queryFn: () => api<{ session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[] }>(`/api/workspaces/${workspaceId}/analysis-sessions/${activeSessionId}`),
+    enabled: Boolean(activeSessionId),
+  });
+
+  const reviewsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", activeSessionId],
+    queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews${activeSessionId ? `?sessionId=${activeSessionId}` : ""}`),
+  });
+
+  const allReviewsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", "all"],
+    queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews`),
+  });
+
+  useEffect(() => {
+    setLiveEvents([]);
+    if (!activeSessionId) return;
+    const source = new EventSource(`/api/workspaces/${workspaceId}/analysis-sessions/${activeSessionId}/events`, { withCredentials: true });
+    const handle = (message: MessageEvent<string>) => {
+      try {
+        const parsed = JSON.parse(message.data) as AnalysisSessionEvent;
+        setLiveEvents((current) => current.some((e) => e.sequence === parsed.sequence) ? current : [...current, parsed]);
+      } catch { /* ignore heartbeat */ }
+    };
+    for (const type of ["lifecycle", "progress", "conversation", "finding", "command", "failure"]) {
+      source.addEventListener(type, handle as EventListener);
+    }
+    source.onmessage = handle;
+    return () => source.close();
+  }, [workspaceId, activeSessionId]);
+
+  const cancelSession = useMutation({
+    mutationFn: (sessionId: string) => api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`, { method: "POST", body: JSON.stringify({}) }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"] });
+    },
+  });
+
+  const decideFinding = useMutation({
+    mutationFn: ({ findingId, decision, note }: { findingId: string; decision: RevEngineFinding["decision"]; note?: string }) =>
+      api(`/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`, { method: "POST", body: JSON.stringify({ decision, note }) }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+    },
+  });
+
+  const mergedEvents = (() => {
+    const map = new Map<number, AnalysisSessionEvent>();
+    for (const e of detailQuery.data?.events ?? []) map.set(e.sequence, e);
+    for (const e of liveEvents) map.set(e.sequence, e);
+    return [...map.values()].sort((a, b) => a.sequence - b.sequence);
+  })();
+
+  const displayedReviews = (reviewsQuery.data?.length ? reviewsQuery.data : allReviewsQuery.data) ?? [];
+  const selectedSession = detailQuery.data?.session;
+  const canReview = workspace?.actions.some((a) => a === "reviews.manage" || a === "engineering.use") ?? false;
+
+  return (
+    <section className="min-w-0 px-[clamp(1rem,3vw,2.5rem)] py-8">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
+        <div>
+          <p className={`${eyebrow} mb-2`}>Live execution &amp; RevEngine comments</p>
+          <h1 className="font-heading text-4xl font-medium tracking-tight">Agent workbench</h1>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="inline-flex h-9 items-center rounded-sm border px-3 text-sm hover:bg-accent">
+            Start new session
+          </Link>
+          <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="inline-flex h-9 items-center rounded-sm border px-3 text-sm hover:bg-accent">
+            Configure agents
+          </Link>
+        </div>
+      </div>
+      <Separator />
+
+      <div className="mt-6 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[280px_minmax(0,1fr)_360px]">
+        {/* Left rail: in-flight & recent sessions */}
+        <aside className="min-w-0 space-y-3" aria-label="In-flight sessions">
+          <div className="flex flex-wrap gap-1.5">
+            {(["all", "active", "waiting_for_approval", "completed", "failed"] as const).map((tab) => (
+              <Button key={tab} size="sm" variant={filter === tab ? "default" : "outline"} onClick={() => setFilter(tab)}>
+                {tab === "waiting_for_approval" ? "Waiting" : tab[0]!.toUpperCase() + tab.slice(1)}
+              </Button>
+            ))}
+          </div>
+          <div className="space-y-2">
+            {filtered.map((session) => (
+              <button
+                key={session.id}
+                type="button"
+                onClick={() => setSelectedId(session.id)}
+                className={`w-full rounded-sm border p-3 text-left transition-colors ${activeSessionId === session.id ? "border-primary bg-card" : "border-border bg-transparent hover:bg-card"}`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <Badge variant={statusVariant(session.status)} className="rounded-sm font-mono text-[.62rem] uppercase">
+                    {session.status.replaceAll("_", " ")}
+                  </Badge>
+                  <span className="font-mono text-[.62rem] text-muted-foreground">{new Date(session.createdAt).toLocaleTimeString()}</span>
+                </div>
+                <p className="mt-2 line-clamp-2 text-sm font-medium">{session.instruction}</p>
+                <p className="mt-1 truncate font-mono text-[.65rem] text-muted-foreground">
+                  {session.executionProvenance.agent} · {session.executionProvenance.model}
+                </p>
+              </button>
+            ))}
+            {filtered.length === 0 ? (
+              <p className="rounded-sm border border-dashed p-4 text-xs text-muted-foreground">No sessions match this filter yet.</p>
+            ) : null}
+          </div>
+        </aside>
+
+        {/* Center pane: live execution stream */}
+        <div className="min-w-0 space-y-4">
+          {selectedSession ? (
+            <Card className="rounded-sm border-0 border-t-4 border-t-primary">
+              <CardHeader className="border-b">
+                <p className={eyebrow}>Session {selectedSession.id.slice(0, 8)} · {selectedSession.executionProvenance.agent} / {selectedSession.executionProvenance.model}</p>
+                <CardTitle className="font-heading text-2xl">{selectedSession.instruction}</CardTitle>
+                <CardAction className="flex items-center gap-2">
+                  <Badge variant={statusVariant(selectedSession.status)} className="rounded-sm font-mono text-[.65rem] uppercase">
+                    {selectedSession.status.replaceAll("_", " ")}
+                  </Badge>
+                  {["queued", "running", "waiting_for_approval"].includes(selectedSession.status) ? (
+                    <Button size="sm" variant="outline" disabled={cancelSession.isPending} onClick={() => cancelSession.mutate(selectedSession.id)}>
+                      Cancel
+                    </Button>
+                  ) : null}
+                  <Link to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: selectedSession.id }} className="text-xs underline">
+                    Full detail →
+                  </Link>
+                </CardAction>
+              </CardHeader>
+              <CardContent className="pt-5">
+                <h2 className={`${eyebrow} mb-3`}>Live event stream ({mergedEvents.length})</h2>
+                <ol className="space-y-3">
+                  {mergedEvents.map((event) => (
+                    <li key={event.sequence} className="rounded-sm border bg-background p-3 text-sm">
+                      <div className="flex items-center justify-between gap-2 font-mono text-[.65rem] text-muted-foreground uppercase">
+                        <span>#{event.sequence} · {event.type}</span>
+                        <span>{new Date(event.createdAt).toLocaleTimeString()}</span>
+                      </div>
+                      <p className="mt-1.5 whitespace-pre-wrap text-sm">
+                        {"message" in event && typeof event.message === "string"
+                          ? event.message
+                          : "finding" in event
+                            ? `${event.finding.title}: ${event.finding.summary}`
+                            : JSON.stringify(event)}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+                {detailQuery.data?.findings.length ? (
+                  <div className="mt-6 space-y-3">
+                    <h2 className={eyebrow}>Session findings ({detailQuery.data.findings.length})</h2>
+                    {detailQuery.data.findings.map((finding) => (
+                      <div key={finding.id} className="rounded-sm border-l-2 border-primary bg-background p-3">
+                        <p className="font-medium">{finding.title}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">{finding.summary}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : (
+            <Card className="rounded-sm">
+              <CardHeader>
+                <CardTitle className="font-heading text-2xl">Select or start a session</CardTitle>
+                <CardDescription>Watch Pi Durable agents stream turns, tool calls, approvals, and findings in real time.</CardDescription>
+              </CardHeader>
+            </Card>
+          )}
+        </div>
+
+        {/* Right inspector: pinned sources & RevEngine inline comments */}
+        <aside className="min-w-0 space-y-4" aria-label="RevEngine comments and pinned revisions">
+          {selectedSession ? (
+            <Card className="rounded-sm">
+              <CardHeader className="pb-3">
+                <p className={eyebrow}>Pinned revisions</p>
+                <CardTitle className="font-heading text-xl">Immutable inputs</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2 text-xs">
+                {selectedSession.sources.map((src) => (
+                  <div key={src.kind} className="flex items-center justify-between gap-2 border-b pb-2 last:border-b-0">
+                    <span className="font-medium capitalize">{src.kind}</span>
+                    <code className="font-mono text-[.7rem] text-primary">
+                      {src.availability === "available" ? src.revision?.slice(0, 12) : src.availability}
+                    </code>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+          ) : null}
+
+          <Card className="rounded-sm border-t-4 border-t-amber-500/70">
+            <CardHeader className="pb-3">
+              <p className={eyebrow}>RevEngine code review</p>
+              <CardTitle className="font-heading text-xl">Inline review comments</CardTitle>
+              <CardDescription>Read-only multi-pass findings anchored to changed files &amp; lines.</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {displayedReviews.map((review) => (
+                <div key={review.id} className="space-y-3 border-b pb-4 last:border-b-0">
+                  <div className="rounded-sm bg-muted/60 p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge variant="outline" className="rounded-sm font-mono text-[.6rem] uppercase">{review.mode} mode</Badge>
+                      <code className="font-mono text-[.62rem] text-muted-foreground">{review.headRevision.slice(0, 8)}</code>
+                    </div>
+                    <p className="mt-2 text-xs font-semibold">{review.mergeAdvice}</p>
+                    <p className="mt-1 text-xs text-muted-foreground">{review.summary}</p>
+                  </div>
+                  {review.findings.map((finding) => (
+                    <div key={finding.id} className="rounded-sm border p-3 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <Badge variant={severityVariant(finding.severity)} className="rounded-sm font-mono text-[.6rem] uppercase">{finding.severity}</Badge>
+                        <Badge variant="outline" className="rounded-sm font-mono text-[.6rem] uppercase">{finding.decision}</Badge>
+                      </div>
+                      <p className="mt-1.5 font-mono text-[.68rem] text-primary">
+                        {finding.filePath}:{finding.startLine}-{finding.endLine}
+                      </p>
+                      <p className="mt-1 font-medium">{finding.title}</p>
+                      <p className="mt-1 text-muted-foreground">{finding.body}</p>
+                      {canReview && finding.decision === "open" ? (
+                        <div className="mt-2.5 flex gap-2">
+                          <Button size="sm" variant="outline" disabled={decideFinding.isPending} onClick={() => decideFinding.mutate({ findingId: finding.id, decision: "fixed" })}>
+                            Mark fixed
+                          </Button>
+                          <Button size="sm" variant="ghost" disabled={decideFinding.isPending} onClick={() => decideFinding.mutate({ findingId: finding.id, decision: "dismissed" })}>
+                            Dismiss
+                          </Button>
+                        </div>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ))}
+              {displayedReviews.length === 0 ? (
+                <p className="text-xs text-muted-foreground">No RevEngine reviews recorded yet for this workspace.</p>
+              ) : null}
+            </CardContent>
+          </Card>
+        </aside>
+      </div>
+    </section>
+  );
+}
+
+// ==================== 2. WORKSPACE BOT & USER-SPECIFIC AGENTS + MCP (ISSUE 26 + 27) ====================
+
+export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace: Workspace | undefined; workspaceId: string; api: ApiFn }) {
+  const client = useQueryClient();
+  const [scope, setScope] = useState<"workspace_bot" | "user_agent">("user_agent");
+  const [mcpStatus, setMcpStatus] = useState<string | null>(null);
+  const agentsKey = ["workspaces", workspaceId, "agents"] as const;
+  const agentsQuery = useQuery({
+    queryKey: agentsKey,
+    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+
+  const createAgent = useMutation({
+    mutationFn: (input: CreateAgentProfile) => api<AgentProfile>(`/api/workspaces/${workspaceId}/agents`, { method: "POST", body: JSON.stringify(input) }),
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: agentsKey }); },
+  });
+
+  const toggleAgent = useMutation({
+    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
+      api<AgentProfile>(`/api/workspaces/${workspaceId}/agents/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: agentsKey }); },
+  });
+
+  const deleteAgent = useMutation({
+    mutationFn: (id: string) => api(`/api/workspaces/${workspaceId}/agents/${id}`, { method: "DELETE" }),
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: agentsKey }); },
+  });
+
+  const testMcp = async () => {
+    setMcpStatus("Testing MCP handshake...");
+    try {
+      const res = await api<{ result?: { serverInfo?: { name: string; version: string } } }>(`/api/workspaces/${workspaceId}/mcp`, {
+        method: "POST",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      });
+      setMcpStatus(`Connected: ${res.result?.serverInfo?.name ?? "concord-mcp"} v${res.result?.serverInfo?.version ?? "0.1.0"}`);
+    } catch (err) {
+      setMcpStatus(`Failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    }
+  };
+
+  const isOwner = workspace?.role === "owner";
+  const bots = (agentsQuery.data ?? []).filter((a) => a.scope === "workspace_bot");
+  const personal = (agentsQuery.data ?? []).filter((a) => a.scope === "user_agent");
+  const mcpUrl = `${window.location.origin}/api/workspaces/${workspaceId}/mcp`;
+
+  return (
+    <section className="min-w-0 px-[clamp(1.2rem,5vw,5rem)] py-[clamp(2rem,5vw,4rem)]">
+      <p className={`${eyebrow} mb-3`}>AI execution &amp; external tools</p>
+      <h1 className="pb-5 font-heading text-4xl font-medium tracking-tight sm:text-5xl">Agents &amp; MCP</h1>
+      <Separator />
+
+      <div className="mt-8 grid grid-cols-1 gap-8 xl:grid-cols-2">
+        {/* Add agent profile */}
+        <Card className="rounded-sm border-0 border-t-4 border-t-primary">
+          <CardHeader>
+            <CardTitle className="font-heading text-2xl">Add AI agent profile</CardTitle>
+            <CardDescription>Configure a shared workspace bot (owners) or your own private personal agent. API keys are encrypted at rest and never displayed again.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const form = event.currentTarget;
+                const data = new FormData(form);
+                const cred = String(data.get("credential") ?? "").trim();
+                const baseUrl = String(data.get("baseUrl") ?? "").trim();
+                createAgent.mutate(
+                  {
+                    scope,
+                    name: String(data.get("name")),
+                    provider: String(data.get("provider")),
+                    model: String(data.get("model")),
+                    ...(baseUrl ? { baseUrl } : {}),
+                    ...(cred ? { credential: cred } : {}),
+                    enabled: true,
+                    allowedCapabilities: (workspace?.capabilities ?? ["core"]) as Capability[],
+                  },
+                  { onSuccess: () => form.reset() },
+                );
+              }}
+            >
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="agent-scope">Agent type</FieldLabel>
+                  <NativeSelect id="agent-scope" value={scope} onChange={(e) => setScope(e.target.value as "workspace_bot" | "user_agent")}>
+                    <NativeSelectOption value="user_agent">Personal agent (private to you)</NativeSelectOption>
+                    {isOwner ? <NativeSelectOption value="workspace_bot">Workspace bot (shared project agent)</NativeSelectOption> : null}
+                  </NativeSelect>
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="agent-name">Name</FieldLabel>
+                  <Input id="agent-name" name="name" placeholder={scope === "workspace_bot" ? "Concord Workspace Bot" : "My Coding Agent"} required />
+                </Field>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <Field>
+                    <FieldLabel htmlFor="agent-provider">Provider</FieldLabel>
+                    <Input id="agent-provider" name="provider" placeholder="anthropic" required />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="agent-model">Model</FieldLabel>
+                    <Input id="agent-model" name="model" placeholder="claude-sonnet-4-5" required />
+                  </Field>
+                </div>
+                <Field>
+                  <FieldLabel htmlFor="agent-base-url">Custom Base URL (optional)</FieldLabel>
+                  <Input id="agent-base-url" name="baseUrl" type="url" placeholder="https://openrouter.ai/api/v1" />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="agent-credential">API Key / Token (encrypted at rest)</FieldLabel>
+                  <Input id="agent-credential" name="credential" type="password" placeholder="sk-..." />
+                </Field>
+                {createAgent.isError ? (
+                  <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription>{createAgent.error.message}</AlertDescription></Alert>
+                ) : null}
+                <Button type="submit" disabled={createAgent.isPending} className="w-fit">
+                  {createAgent.isPending ? "Saving..." : "Save agent profile"}
+                </Button>
+              </FieldGroup>
+            </form>
+          </CardContent>
+        </Card>
+
+        {/* Concord MCP Server card */}
+        <Card className="rounded-sm">
+          <CardHeader>
+            <p className={eyebrow}>Model Context Protocol</p>
+            <CardTitle className="font-heading text-2xl">Workspace MCP server</CardTitle>
+            <CardDescription>Connect external coding agents to this workspace's pinned context, code index, sessions, and RevEngine reviews.</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="rounded-sm border bg-muted/40 p-3">
+              <p className="font-mono text-[.65rem] text-muted-foreground uppercase">Streamable HTTP Endpoint</p>
+              <code className="mt-1 block break-all font-mono text-xs text-primary">{mcpUrl}</code>
+            </div>
+            <div>
+              <p className={`${eyebrow} mb-2`}>Exposed tools</p>
+              <div className="flex flex-wrap gap-1.5">
+                {["workspace_overview", "search_artifacts", "get_artifact", "search_code", "list_sessions", "list_rev_engine_reviews"].map((tool) => (
+                  <Badge key={tool} variant="outline" className="rounded-sm font-mono text-[.68rem]">{tool}</Badge>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-3">
+              <Button variant="outline" size="sm" onClick={() => void testMcp()}>Test MCP handshake</Button>
+              {mcpStatus ? <span className="font-mono text-xs text-muted-foreground">{mcpStatus}</span> : null}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Configured profiles */}
+      <div className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-2">
+        <section>
+          <h2 className="border-b pb-2 font-heading text-2xl">Workspace bot agents ({bots.length})</h2>
+          <div className="mt-4 space-y-3">
+            {bots.map((agent) => (
+              <Card key={agent.id} className="rounded-sm">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-base">{agent.name}</CardTitle>
+                  <CardDescription className="font-mono text-xs">{agent.provider} · {agent.model}</CardDescription>
+                  <CardAction className="flex items-center gap-2">
+                    <Badge variant={agent.enabled ? "default" : "outline"}>{agent.enabled ? "Enabled" : "Disabled"}</Badge>
+                    {agent.hasCredential ? <Badge variant="outline">Key set</Badge> : null}
+                  </CardAction>
+                </CardHeader>
+                {isOwner ? (
+                  <CardContent className="flex gap-2 pt-2">
+                    <Button size="sm" variant="outline" onClick={() => toggleAgent.mutate({ id: agent.id, enabled: !agent.enabled })}>
+                      {agent.enabled ? "Disable" : "Enable"}
+                    </Button>
+                    <Button size="sm" variant="destructive" onClick={() => deleteAgent.mutate(agent.id)}>Delete</Button>
+                  </CardContent>
+                ) : null}
+              </Card>
+            ))}
+            {bots.length === 0 ? <p className="text-sm text-muted-foreground">No workspace bot configured yet.</p> : null}
+          </div>
+        </section>
+
+        <section>
+          <h2 className="border-b pb-2 font-heading text-2xl">My personal agents ({personal.length})</h2>
+          <div className="mt-4 space-y-3">
+            {personal.map((agent) => (
+              <Card key={agent.id} className="rounded-sm">
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-base">{agent.name}</CardTitle>
+                  <CardDescription className="font-mono text-xs">{agent.provider} · {agent.model}</CardDescription>
+                  <CardAction className="flex items-center gap-2">
+                    <Badge variant={agent.enabled ? "default" : "outline"}>{agent.enabled ? "Enabled" : "Disabled"}</Badge>
+                    {agent.hasCredential ? <Badge variant="outline">Key set</Badge> : null}
+                  </CardAction>
+                </CardHeader>
+                <CardContent className="flex gap-2 pt-2">
+                  <Button size="sm" variant="outline" onClick={() => toggleAgent.mutate({ id: agent.id, enabled: !agent.enabled })}>
+                    {agent.enabled ? "Disable" : "Enable"}
+                  </Button>
+                  <Button size="sm" variant="destructive" onClick={() => deleteAgent.mutate(agent.id)}>Delete</Button>
+                </CardContent>
+              </Card>
+            ))}
+            {personal.length === 0 ? <p className="text-sm text-muted-foreground">No personal agent configured yet. Personal keys are private to your account.</p> : null}
+          </div>
+        </section>
+      </div>
+    </section>
+  );
+}
+
+// ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
+
+export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
+  const analyticsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "agentsview", "analytics"],
+    queryFn: () => api<AgentsViewAnalytics>(`/api/workspaces/${workspaceId}/agentsview/analytics`),
+  });
+
+  const downloadExport = async () => {
+    const data = await api<unknown>(`/api/workspaces/${workspaceId}/agentsview/export`);
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `concord-agentsview-${workspaceId.slice(0, 8)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const data = analyticsQuery.data;
+
+  return (
+    <section className="min-w-0 px-[clamp(1.2rem,5vw,5rem)] py-[clamp(2rem,5vw,4rem)]">
+      <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
+        <div>
+          <p className={`${eyebrow} mb-2`}>Session intelligence &amp; behavior improvement</p>
+          <h1 className="font-heading text-4xl font-medium tracking-tight sm:text-5xl">AgentsView</h1>
+        </div>
+        <Button variant="outline" onClick={() => void downloadExport()}>
+          Export sanitized JSON archive
+        </Button>
+      </div>
+      <Separator />
+
+      {data ? (
+        <div className="mt-8 space-y-8">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+            {[
+              ["Total sessions", data.totals.sessions],
+              ["Completed / Failed", `${data.totals.completed} / ${data.totals.failed}`],
+              ["Commands approved / denied", `${data.totals.commandsApproved} / ${data.totals.commandsDenied}`],
+              ["RevEngine open / fixed", `${data.totals.revEngineOpenFindings} / ${data.totals.revEngineFixedFindings}`],
+            ].map(([label, value]) => (
+              <Card key={String(label)} className="rounded-sm">
+                <CardHeader className="pb-2">
+                  <CardDescription className="font-mono text-[.68rem] uppercase">{label}</CardDescription>
+                  <CardTitle className="font-heading text-3xl">{value}</CardTitle>
+                </CardHeader>
+              </Card>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <Card className="rounded-sm">
+              <CardHeader>
+                <CardTitle className="font-heading text-2xl">Outcomes by agent &amp; model</CardTitle>
+              </CardHeader>
+              <CardContent>
+                {data.byModel.length ? (
+                  <div className="space-y-2 text-sm">
+                    {data.byModel.map((row) => (
+                      <div key={`${row.agent}:${row.provider}:${row.model}`} className="flex items-center justify-between border-b pb-2 last:border-b-0">
+                        <div>
+                          <p className="font-medium">{row.agent}</p>
+                          <p className="font-mono text-xs text-muted-foreground">{row.provider} · {row.model}</p>
+                        </div>
+                        <span className="font-mono text-xs">{row.completed}/{row.sessions} ok ({row.failed} failed)</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">Run analysis sessions to populate model effectiveness metrics.</p>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="rounded-sm">
+              <CardHeader>
+                <CardTitle className="font-heading text-2xl">Behavior hotspots</CardTitle>
+                <CardDescription>Repeated failures, denied commands, and unresolved high-severity RevEngine findings.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {data.hotspots.map((hotspot) => (
+                  <div key={hotspot.kind} className="rounded-sm border p-3">
+                    <div className="flex items-center justify-between">
+                      <p className="text-sm font-medium">{hotspot.label}</p>
+                      <Badge variant="destructive" className="rounded-sm font-mono text-xs">{hotspot.count}</Badge>
+                    </div>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {hotspot.sessionIds.map((sid) => (
+                        <Link key={sid} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: sid }} className="font-mono text-xs text-primary underline">
+                          {sid.slice(0, 8)}
+                        </Link>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                {data.hotspots.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No hotspots detected yet.</p>
+                ) : null}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

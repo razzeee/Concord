@@ -16,6 +16,7 @@ import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError,
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
 import { registerPenpotRoutes, type PenpotApiOptions } from "./penpot.js";
+import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
 import { cancelPendingCommands, CommandConflict, reviewCommand } from "@concord/commands";
 import { commandReviewRequestSchema } from "@concord/contracts";
 import { registerCommandVerification } from "./command-verification.js";
@@ -106,6 +107,7 @@ async function createOwnedApp(options: AppOptions) {
   await app.register(cookie);
   await app.register(cors, { origin: options.webOrigin, credentials: true });
   registerPenpotRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, publicApiUrl, providerFactory: options.penpotProviderFactory });
+  registerPlatformExtensionRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey });
   registerCommandVerification(app, db, options.runnerVerificationToken);
 
   app.addHook("onRequest", async (request, reply) => {

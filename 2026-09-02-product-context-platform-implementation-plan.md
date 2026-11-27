@@ -94,6 +94,8 @@
 - Implement feature proposal validation, implementation planning, and change-impact review as configurations of the shared session model.
 - Show source availability, evidence coverage, uncertainty, revisions, and human-confirmed versus agent-discovered links.
 - Expose Concord's authenticated, workspace-scoped MCP server for searching/reading pinned context, code indexes, and design snapshots, and for creating drafts or starting analysis sessions through the same policy and audit gates.
+- Integrate RevEngine (`laude-institute/rev-engine`) for read-only multi-pass PR/branch review, persisting structured findings and maintainer decisions and rendering inline review comments and merge advice in the Live Agent Workbench diff view and PR/delivery views.
+- Integrate AgentsView (`agentsview.io`) for workspace-scoped session transcript search, cost/activity analytics, and tool-effectiveness reports so teams can analyze and improve agent behavior over time.
 - Complete all workflows in code-only, product-enabled, and design-enabled workspaces.
 
 ## Milestone 6: Penpot

@@ -11,6 +11,7 @@ import Markdown from "react-markdown";
 import { projectStoryMarkdown } from "@concord/context/story";
 import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
 import { PenpotArea } from "@/penpot";
+import { AgentWorkbenchView, AgentsViewAnalyticsView, WorkspaceAgentsView } from "@/platform-views";
 import { CommandReceiptCard } from "@/command-receipts";
 import type { CommandReceipt } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -153,7 +154,10 @@ function productNavigation(search: Record<string, unknown>) {
   return { ...productSearch(search), ...(search.product === true ? { product: true as const } : {}) };
 }
 const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/modules/$module", validateSearch: productSearch, component: ModulePage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, newDraftRoute, draftRoute, sessionsRoute, analysisSessionRoute, analysisEvidenceRoute, moduleRoute])]);
+const workbenchRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/workbench", component: WorkbenchPage });
+const agentsRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/agents", component: WorkspaceAgentsPage });
+const agentsViewRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/agentsview", component: AgentsViewPage });
+const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, newDraftRoute, draftRoute, sessionsRoute, analysisSessionRoute, analysisEvidenceRoute, moduleRoute, workbenchRoute, agentsRoute, agentsViewRoute])]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
@@ -352,7 +356,10 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
     <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className={navLink("artifacts")}>All documents</Link>
     <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
     {workspace?.actions.some((action) => action === "engineering.use" || action === "reviews.manage") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Analysis sessions</Link> : null}
+    <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={navLink("workbench")}>Agent workbench</Link>
+    <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} className={navLink("agentsview")}>AgentsView</Link>
     <p className="mt-6 hidden px-3 text-xs text-muted-foreground sm:block">Workspace settings</p>
+    <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className={navLink("agents")}>Agents &amp; MCP</Link>
     <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Connected sources</Link>
     {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={navLink("members")}>Members</Link> : null}
   </nav></aside>{children}</main>;
@@ -362,6 +369,24 @@ type AnalysisSessionDetail = { session: AnalysisSession; findings: AnalysisSessi
 
 const analysisStatusVariant = (status: AnalysisSession["status"]) => status === "failed" ? "destructive" as const : status === "completed" ? "default" as const : "outline" as const;
 const analysisStatusLabel = (status: AnalysisSession["status"]) => status[0]!.toUpperCase() + status.slice(1).replaceAll("_", " ");
+
+function WorkbenchPage() {
+  const { workspaceId } = workbenchRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  return <WorkspaceShell workspace={workspace} active="workbench"><AgentWorkbenchView workspace={workspace} workspaceId={workspaceId} api={api} /></WorkspaceShell>;
+}
+
+function WorkspaceAgentsPage() {
+  const { workspaceId } = agentsRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  return <WorkspaceShell workspace={workspace} active="agents"><WorkspaceAgentsView workspace={workspace} workspaceId={workspaceId} api={api} /></WorkspaceShell>;
+}
+
+function AgentsViewPage() {
+  const { workspaceId } = agentsViewRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  return <WorkspaceShell workspace={workspace} active="agentsview"><AgentsViewAnalyticsView workspaceId={workspaceId} api={api} /></WorkspaceShell>;
+}
 
 function SessionsPage() {
   const { workspaceId } = sessionsRoute.useParams();

@@ -882,3 +882,66 @@ export const analysisSessionFindings = pgTable("analysis_session_findings", {
   check("analysis_session_finding_ordinal_positive", sql`${table.ordinal} > 0`),
   check("analysis_session_finding_content_present", sql`length(${table.title}) > 0 and length(${table.summary}) > 0`),
 ]);
+
+export const workspaceAgentProfiles = pgTable("workspace_agent_profiles", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  scope: text("scope").$type<"workspace_bot" | "user_agent">().notNull(),
+  ownerUserId: uuid("owner_user_id").references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  baseUrl: text("base_url"),
+  encryptedCredential: text("encrypted_credential"),
+  enabled: boolean("enabled").notNull().default(true),
+  allowedCapabilities: jsonb("allowed_capabilities").$type<Capability[]>().notNull().default(["core"]),
+  createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("workspace_agent_profile_workspace_scope_idx").on(table.workspaceId, table.scope, table.ownerUserId),
+  check("workspace_agent_profile_scope_owner_valid", sql`(${table.scope} = 'workspace_bot' and ${table.ownerUserId} is null) or (${table.scope} = 'user_agent' and ${table.ownerUserId} is not null)`),
+]);
+
+export const revEngineReviews = pgTable("rev_engine_reviews", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  analysisSessionId: uuid("analysis_session_id"),
+  mode: text("mode").$type<"human" | "agent">().notNull().default("human"),
+  baseRevision: text("base_revision").notNull(),
+  headRevision: text("head_revision").notNull(),
+  pullRequestNumber: integer("pull_request_number"),
+  mergeAdvice: text("merge_advice").notNull(),
+  summary: text("summary").notNull(),
+  model: text("model").notNull(),
+  verifierModel: text("verifier_model"),
+  status: text("status").$type<"completed" | "failed">().notNull().default("completed"),
+  createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("rev_engine_review_workspace_session_idx").on(table.workspaceId, table.analysisSessionId, table.createdAt),
+  foreignKey({ columns: [table.workspaceId, table.analysisSessionId], foreignColumns: [analysisSessions.workspaceId, analysisSessions.id], name: "rev_engine_review_session_workspace_fk" }).onDelete("cascade"),
+  check("rev_engine_review_mode_valid", sql`${table.mode} in ('human', 'agent') and ${table.status} in ('completed', 'failed')`),
+]);
+
+export const revEngineFindings = pgTable("rev_engine_findings", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  reviewId: uuid("review_id").notNull().references(() => revEngineReviews.id, { onDelete: "cascade" }),
+  filePath: text("file_path").notNull(),
+  startLine: integer("start_line").notNull(),
+  endLine: integer("end_line").notNull(),
+  severity: text("severity").$type<"low" | "medium" | "high" | "critical">().notNull(),
+  verifiersConfirmed: integer("verifiers_confirmed").notNull().default(1),
+  title: text("title").notNull(),
+  body: text("body").notNull(),
+  decision: text("decision").$type<"open" | "fixed" | "dismissed">().notNull().default("open"),
+  decisionNote: text("decision_note"),
+  decidedByUserId: uuid("decided_by_user_id").references(() => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  index("rev_engine_finding_review_idx").on(table.workspaceId, table.reviewId),
+  check("rev_engine_finding_lines_valid", sql`${table.startLine} > 0 and ${table.endLine} >= ${table.startLine} and ${table.verifiersConfirmed} >= 0`),
+  check("rev_engine_finding_severity_decision_valid", sql`${table.severity} in ('low', 'medium', 'high', 'critical') and ${table.decision} in ('open', 'fixed', 'dismissed')`),
+]);

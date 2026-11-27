@@ -183,6 +183,13 @@
       "when": 1795789922014,
       "tag": "0025_fearless_blob",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1795791032982,
+      "tag": "0026_striped_millenium_guard",
+      "breakpoints": true
     }
   ]
 }

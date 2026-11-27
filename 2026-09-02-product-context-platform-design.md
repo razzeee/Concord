@@ -239,8 +239,28 @@ The web UI provides a live, multi-session workbench for watching agents in fligh
 
 - **In-flight session list**: A persistent sidebar lists active and recent sessions with live status badges (`queued`, `running`, `waiting_for_approval`, `completed`, `failed`, `cancelled`), agent identity (`workspace_bot` vs. `user_agent`), provider/model, and originating story, feature, or task.
 - **Live execution stream**: Selecting a session streams its persisted events over SSE (with `Last-Event-ID` replay on reload or reconnect), showing conversation turns, tool calls and outputs, command execution progress, and findings as they happen.
-- **Inline review & inspection**: Waiting command requests surface inline approve/deny controls for authorized second-user reviewers (hidden or disabled for the requester and unauthorized roles), alongside a live changed-files/diff inspector, pinned context/code revisions, and links to any resulting context drafts or Forgejo pull requests.
+- **Inline review & inspection**: Waiting command requests surface inline approve/deny controls for authorized second-user reviewers (hidden or disabled for the requester and unauthorized roles), alongside a live changed-files/diff inspector (including inline RevEngine review comments and merge advice), pinned context/code revisions, and links to any resulting context drafts or Forgejo pull requests.
 - **Control & responsiveness**: Authorized users can steer (where supported by Pi Durable), cancel, or retry sessions directly from the workbench. The layout works on both desktop (split session list, live stream, and diff/evidence inspector) and narrow/mobile screens.
+
+### RevEngine Automated Code Review
+
+Concord integrates **RevEngine** (`laude-institute/rev-engine`) as a read-only, multi-pass automated code review stage for both agent-authored worktrees/PRs and human pull requests:
+
+- **Execution & safety**: RevEngine runs in read-only mode against the pinned base and head commits (never executing PR code), reading repository rules and Concord's authoritative base-branch context so a PR cannot rewrite the rules it is reviewed against. Both `human` mode (ranked high/medium inline findings + merge advice) and `agent` mode (dense verifier-confirmed findings for an agent fixing a PR) are supported.
+- **Where comments are displayed**:
+  - **Live Agent Workbench diff inspector**: Line-anchored RevEngine comments render inline on the changed-files diff alongside severity, verifier confidence, and the overall merge-advice summary banner. Authorized users can resolve/dismiss findings or send unresolved findings back to the Pi Durable agent as a follow-up turn.
+  - **Pull request / delivery review view**: Displays the full RevEngine review summary, grouped inline comments, and per-finding decision state (`open`, `fixed`, `dismissed`), with optional mirroring to Forgejo PR review comments.
+  - **Linked story / feature delivery evidence**: Surfaces the latest RevEngine merge advice and open finding count pinned to the reviewed head/base SHAs.
+- **Decision memory & provenance**: Maintainer decisions on earlier findings are persisted in PostgreSQL and passed into subsequent RevEngine runs so decided findings are not repeated unless the code at HEAD still exhibits the issue. Every RevEngine review records its model/verifier configuration, base/head SHAs, and findings provenance.
+
+### AgentsView Session Intelligence
+
+Concord integrates **AgentsView** (`agentsview.io`) to give teams retrospective visibility into agent sessions so they can systematically improve prompts, workspace rules, canonical context, and tool configurations:
+
+- **Session export & sync**: Completed and interrupted Pi Durable sessions (transcripts, tool calls and results, token/cost usage, command approvals/denials, RevEngine review outcomes, and Git/PR outcomes) are exported in a sanitized, workspace-scoped format consumable by AgentsView.
+- **Search, analytics & tool-effectiveness review**: Teams can search historical transcripts, inspect cost/token and active-work analytics, compare outcomes across models and agent profiles (`workspace_bot` vs. `user_agent`), and run tool-effectiveness assessments with citations back to specific tool calls and Concord session receipts.
+- **Feedback loop**: Insights from AgentsView (repeated tool failures, missing rules, high-retry areas, or recurring RevEngine findings) inform updates to canonical context artifacts and repository rules through normal draft/PR review—never mutating authoritative context automatically.
+- **Privacy & isolation**: Exports are strictly workspace-scoped, obey RBAC, and redact credentials, private tokens, and unauthorized user secrets before indexing or display.
 
 ## MCP Server
 
