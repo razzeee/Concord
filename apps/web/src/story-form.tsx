@@ -42,7 +42,7 @@ export function StoryForm({ draft, features, featureError, pending, preview, pub
   return <form className="flex min-w-0 flex-col gap-8" onSubmit={async (event) => { event.preventDefault(); if (pending || localError) return; try { await onSave(artifact); setDirty(false); } catch { /* The parent displays the request error; keep the buffer. */ } }}>
     <StorySteps stage={dirty ? 0 : ready ? 2 : 1} review={review} />
     <FieldSet disabled={pending}>
-      <FieldLegend className="font-heading text-3xl font-medium">Story details</FieldLegend>
+      <FieldLegend className="text-lg font-semibold tracking-tight">Story details</FieldLegend>
       <FieldDescription className="max-w-2xl text-[.95rem] leading-6">{dirty ? "Unsaved changes. Save before leaving this page." : "Draft saved. It is not published yet."} You can save unfinished work. Before publication, complete the title, description, acceptance criteria and owner.</FieldDescription>
       <FieldGroup>
         <Field data-invalid={errors("title").length > 0}><FieldLabel htmlFor="story-title">Title</FieldLabel><Input id="story-title" value={artifact.title} onChange={(event) => change({ title: event.target.value })} aria-invalid={errors("title").length > 0} /><FieldError errors={errors("title")} /></Field>

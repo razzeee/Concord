@@ -16,6 +16,7 @@ import { FormattedMessage } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
 import type { CommandReceipt } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,21 +30,39 @@ import { Separator } from "@/components/ui/separator";
 import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { createThemeController } from "@/theme";
-import { MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
+import {
+  ActivityIcon,
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  BookOpenIcon,
+  BotIcon,
+  Code2Icon,
+  GitPullRequestIcon,
+  LayoutGridIcon,
+  LogOutIcon,
+  MonitorIcon,
+  MoonIcon,
+  PenToolIcon,
+  PlugIcon,
+  PlusIcon,
+  SunIcon,
+  TerminalSquareIcon,
+  UsersIcon,
+} from "lucide-react";
 import "./styles.css";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
 const themeController = createThemeController(document.documentElement, window.matchMedia.bind(window), document.querySelector<HTMLMetaElement>("#theme-color") ?? undefined);
 const bootstrappedTheme = document.documentElement.dataset.themePreference;
 themeController.apply(bootstrappedTheme === "light" || bootstrappedTheme === "dark" ? bootstrappedTheme : "system");
-const displayTitle = "font-heading text-[clamp(2.75rem,5.5vw,5.25rem)] leading-[.96] font-medium tracking-[-.03em] text-balance";
-const pageTitle = "font-heading text-[clamp(2.25rem,3.6vw,3.25rem)] leading-[1.05] font-medium tracking-[-.02em]";
-const pagePad = "min-w-0 px-[clamp(1.25rem,5vw,4.5rem)] pt-[clamp(2rem,4vw,3.5rem)] pb-24";
-const sectionTitle = "font-heading text-[1.625rem] font-medium leading-tight tracking-[-.01em]";
-const eyebrow = "text-sm font-medium text-muted-foreground";
-const pin = "break-all rounded-[3px] border-l-2 border-pin bg-pin-surface px-1.5 py-px font-mono text-pin box-decoration-clone";
-const ledgerHead = "flex items-baseline justify-between gap-4 border-b border-foreground/80 pb-3";
-const ledgerCount = "text-sm text-muted-foreground tabular-nums";
+const displayTitle = "text-3xl sm:text-4xl font-semibold tracking-tight leading-[1.1] text-balance";
+const pageTitle = "text-2xl sm:text-[1.75rem] font-semibold tracking-tight leading-tight";
+const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
+const sectionTitle = "text-base font-semibold tracking-tight";
+const eyebrow = "text-xs font-medium text-muted-foreground";
+const pin = "break-all rounded border-l-2 border-pin bg-pin-surface px-1.5 py-0.5 font-mono text-xs text-pin box-decoration-clone";
+const ledgerHead = "flex items-baseline justify-between gap-4 border-b pb-3";
+const ledgerCount = "text-xs font-medium text-muted-foreground tabular-nums";
 const traceabilityRow = "flex min-w-0 flex-col gap-1 border-b pb-4 last:border-b-0 last:pb-0";
 const markdownBody = "markdown-body max-w-[68ch] text-[1.0625rem] leading-[1.7] [&>:first-child]:mt-0 [&_:is(h1,h2,h3)]:mt-[1.6em] [&_:is(h1,h2,h3)]:mb-[.5em] [&_:is(h1,h2,h3)]:font-heading [&_:is(h1,h2,h3)]:leading-[1.15] [&_:is(h1,h2,h3)]:font-medium [&_h1]:text-[2rem] [&_h2]:text-[1.625rem] [&_h3]:text-[1.3125rem] [&_h4]:mt-[1.4em] [&_h4]:mb-[.4em] [&_h4]:font-semibold [&_p]:my-4 [&_ul]:my-4 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1 [&_a]:text-primary [&_a]:underline [&_pre]:my-5 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-secondary [&_pre]:p-4 [&_code]:font-mono [&_code]:text-[.84em] [&_blockquote]:my-5 [&_blockquote]:border-l-2 [&_blockquote]:border-primary [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground";
 const artifactTypes: ArtifactType[] = ["initiative", "feature", "story", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"];
@@ -239,10 +258,29 @@ function LoginPage() {
 function AppLayout() {
   const { data } = useQuery(sessionQuery());
   const [themeError, setThemeError] = useState("");
+  const initials = (data?.user.name ?? "U").split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
   return <div className="min-h-dvh overflow-x-hidden">
-    <header className="flex h-14 items-center gap-4 border-b bg-card px-[clamp(1rem,3vw,2rem)]">
+    <header className="sticky top-0 z-20 flex h-13 items-center gap-4 border-b bg-card/95 px-4 backdrop-blur sm:px-6">
       <Link to="/" className="mr-auto flex items-center rounded-sm no-underline"><Wordmark /></Link>
-      <div className="flex items-center gap-4 text-sm"><span className="hidden text-muted-foreground sm:inline">{data?.user.name}</span>{data ? <ThemeControl preference={data.user.themePreference} onError={setThemeError} /> : null}<Button variant="link" className="h-auto px-0 font-medium text-foreground" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}>Sign out</Button></div>
+      <div className="flex items-center gap-3 text-sm">
+        {data ? <ThemeControl preference={data.user.themePreference} onError={setThemeError} /> : null}
+        {data ? (
+          <div className="hidden items-center gap-2 border-l pl-3 sm:flex">
+            <Avatar className="size-7">
+              <AvatarFallback className="bg-primary/10 text-xs font-medium text-primary">{initials}</AvatarFallback>
+            </Avatar>
+            <span className="text-xs font-medium text-foreground">{data.user.name}</span>
+          </div>
+        ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}
+        >
+          <LogOutIcon data-icon="inline-start" />
+          Sign out
+        </Button>
+      </div>
     </header>
     {themeError ? <Alert variant="destructive"><AlertTitle>Could not save theme</AlertTitle><AlertDescription>{themeError} Your saved preference has been restored. Try again.</AlertDescription></Alert> : null}
     <Outlet />
@@ -272,24 +310,49 @@ function WorkspacesPage() {
   const [open, setOpen] = useState(false);
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
   const create = useMutation({ mutationFn: (input: CreateWorkspace) => api<Workspace>("/api/workspaces", { method: "POST", body: JSON.stringify(input) }), onSuccess: async () => { await client.invalidateQueries({ queryKey: ["workspaces"] }); setOpen(false); } });
-  return <main className="mx-auto max-w-6xl px-[clamp(1.25rem,5vw,4.5rem)] pt-[clamp(2.5rem,7vw,6rem)] pb-24">
-    <section className="flex flex-col items-start justify-between gap-8 pb-10 sm:flex-row sm:items-end">
-      <div><p className={`${eyebrow} mb-4`}>Workspace register</p><h1 className={`${displayTitle} max-w-[17ch]`}>Choose the context you are working in.</h1></div>
+  return <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
+    <section className="flex flex-col items-start justify-between gap-4 pb-8 sm:flex-row sm:items-end">
+      <div className="flex flex-col gap-1.5">
+        <h1 className={displayTitle}>Workspaces</h1>
+        <p className="text-sm text-muted-foreground">Open a workspace to manage stories, designs, code, and agent threads.</p>
+      </div>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger render={<Button />}>New workspace</DialogTrigger>
+        <DialogTrigger render={<Button size="sm" />}><PlusIcon data-icon="inline-start" />New workspace</DialogTrigger>
         <WorkspaceDialog create={create} />
       </Dialog>
     </section>
     {workspaces.isError ? <ErrorAlert message={workspaces.error.message} /> : null}
-     <section className="border-t border-foreground/80">
-      {workspaces.data?.map((workspace) => <Link key={workspace.id} to="/workspaces/$workspaceId" params={{ workspaceId: workspace.id }} className="group block border-b no-underline focus-visible:outline-offset-0">
-         <Card className="grid grid-cols-1 items-baseline gap-x-8 gap-y-2 rounded-none bg-transparent px-1 py-6 ring-0 transition-colors group-hover:bg-card sm:grid-cols-[minmax(0,1fr)_auto] sm:px-4">
-          <CardTitle className="font-heading text-[2rem] leading-tight font-medium tracking-[-.015em] group-hover:text-primary">{workspace.name}</CardTitle>
-          <ul aria-label="Capabilities" className="flex flex-wrap gap-1.5 sm:justify-end">{workspace.capabilities.map((capability) => <li key={capability}><Badge variant="secondary" className="capitalize">{capability}</Badge></li>)}</ul>
-          <p className="text-sm text-muted-foreground sm:col-span-2"><span className="capitalize">{workspace.role.replaceAll("_", " ")}</span>, {workspace.contextPublicationMode === "forgejo_review" ? "changes need Forgejo review" : "changes publish directly"}</p>
-        </Card>
-      </Link>)}
-      {workspaces.data?.length === 0 ? <Empty className="rounded-none border-0 py-16"><EmptyHeader><EmptyTitle className={sectionTitle}>No workspaces yet</EmptyTitle><EmptyDescription>Create one to start writing stories.</EmptyDescription></EmptyHeader></Empty> : null}
+    <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      {workspaces.data?.map((workspace) => (
+        <Link key={workspace.id} to="/workspaces/$workspaceId" params={{ workspaceId: workspace.id }} className="group block no-underline">
+          <Card className="h-full transition-colors group-hover:border-primary/50">
+            <CardHeader>
+              <CardTitle className="flex items-center justify-between gap-2 text-lg font-semibold group-hover:text-primary">
+                <span className="truncate">{workspace.name}</span>
+                <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+              </CardTitle>
+              <CardDescription>
+                <span className="capitalize">{workspace.role.replaceAll("_", " ")}</span>, {workspace.contextPublicationMode === "forgejo_review" ? "Forgejo review required" : "direct publish"}
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <ul aria-label="Capabilities" className="flex flex-wrap gap-1.5">
+                {workspace.capabilities.map((capability) => (
+                  <li key={capability}><Badge variant="secondary" className="capitalize">{capability}</Badge></li>
+                ))}
+              </ul>
+            </CardContent>
+          </Card>
+        </Link>
+      ))}
+      {workspaces.data?.length === 0 ? (
+        <Empty className="col-span-full border py-16">
+          <EmptyHeader>
+            <EmptyTitle>No workspaces yet</EmptyTitle>
+            <EmptyDescription>Create a workspace to connect repositories and write your first story.</EmptyDescription>
+          </EmptyHeader>
+        </Empty>
+      ) : null}
     </section>
   </main>;
 }
@@ -321,6 +384,28 @@ function WorkspacePage() {
   const retryProvisioning = useMutation({ mutationFn: () => api(`/api/system/workspaces/${workspaceId}/provisioning/retry`, { method: "POST" }) });
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
+
+  const storiesSummary = useQuery({
+    queryKey: ["workspaces", workspaceId, "overview", "stories"],
+    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?type=story`),
+    retry: false,
+  });
+  const threadsSummary = useQuery({
+    queryKey: ["workspaces", workspaceId, "workbench", "threads"],
+    queryFn: () => api<Array<{ id: string; title: string; branch: string; status: string; pullRequestNumber: number | null }>>(`/api/workspaces/${workspaceId}/workbench/threads`),
+    retry: false,
+  });
+  const prsSummary = useQuery({
+    queryKey: ["workspaces", workspaceId, "pull-requests"],
+    queryFn: () => api<{ pullRequests: Array<{ number: number; title: string; state: string; headRef: string; url: string }> }>(`/api/workspaces/${workspaceId}/pull-requests`),
+    retry: false,
+  });
+  const penpotSummary = useQuery({
+    queryKey: ["workspaces", workspaceId, "overview", "penpot"],
+    queryFn: () => api<{ sources: Array<{ id: string; name: string; status: string }> }>(`/api/workspaces/${workspaceId}/penpot/sources`),
+    retry: false,
+  });
+
   useEffect(() => {
     const source = new EventSource(`/api/workspaces/${workspaceId}/events`, { withCredentials: true });
     const receive = (message: MessageEvent<string>) => {
@@ -338,35 +423,149 @@ function WorkspacePage() {
     source.onerror = () => { void api<Session>("/api/session").catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
     return () => source.close();
   }, [workspaceId]);
+
   const eventCopy: Record<string, { title: string; description: string }> = {
-    "workspace.created": { title: "Workspace recorded", description: "Workspace created." },
-    "workspace.provisioning_started": { title: "Provisioning sources", description: "Creating Forgejo repositories." },
-    "workspace.context_repository_ready": { title: "Context source ready", description: "Context repository is ready." },
-    "workspace.application_repository_ready": { title: "Application source ready", description: "Application repository is ready." },
-    "workspace.provisioning_failed": { title: "Source provisioning failed", description: "Forgejo setup failed. An administrator can retry once Forgejo or its credentials are fixed." },
-    "workspace.provisioning_retry_requested": { title: "Provisioning retry requested", description: "An administrator restarted setup." },
-    "workspace.ready": { title: "Workspace is ready", description: "Both repositories and their webhooks are ready." },
-    "workspace.setup_denied": { title: "Workspace setup denied", description: "You no longer have permission to finish setup." },
+    "workspace.created": { title: "Workspace created", description: "Workspace record saved." },
+    "workspace.provisioning_started": { title: "Setting up repositories", description: "Creating Forgejo repositories for context and code." },
+    "workspace.context_repository_ready": { title: "Context repository ready", description: "Stories repository is connected." },
+    "workspace.application_repository_ready": { title: "Code repository ready", description: "Application repository is connected." },
+    "workspace.provisioning_failed": { title: "Repository setup failed", description: "Check Forgejo credentials and retry setup." },
+    "workspace.provisioning_retry_requested": { title: "Setup retry requested", description: "Restarting repository provisioning." },
+    "workspace.ready": { title: "Workspace ready", description: "Repositories and webhooks are active." },
+    "workspace.setup_denied": { title: "Setup denied", description: "Your account lacks permission to finish setup." },
   };
   const latestFailure = events.findLast((event) => event.type === "workspace.provisioning_failed" || (event.type === "workspace.setup_denied" && event.payload.retryable === true));
   const latestRecovery = events.findLast((event) => event.type === "workspace.ready" || event.type === "workspace.provisioning_retry_requested");
   const canRetry = session?.user.isAdministrator && latestFailure && (!latestRecovery || latestFailure.id > latestRecovery.id);
-  const productLink = (hash: string) => ({ to: "/workspaces/$workspaceId/modules/$module" as const, params: { workspaceId, module: "product" }, search: {}, hash });
-  const taskLink = "group grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 border-b py-4 no-underline first:border-t hover:text-primary";
-  return <WorkspaceShell workspace={workspace} active="activity"><section className={pagePad}><PageHeading>{workspace?.name ?? "Workspace"}</PageHeading>
-    <p className="mt-4 max-w-[60ch] text-lg leading-8 text-muted-foreground">Your team's stories, decisions and code in one place.</p>
-    <div className="mt-12 grid min-w-0 grid-cols-1 gap-x-[clamp(2rem,5vw,5rem)] gap-y-14 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-    {workspace?.actions.includes("product.use") ? <section aria-labelledby="work-heading"><h2 id="work-heading" className={sectionTitle}>What would you like to work on?</h2><div className="mt-5 flex flex-col">
-      <Link className={taskLink} {...productLink("start-story")}><span><span className="block font-semibold">Write a story</span><span className="mt-0.5 block text-sm text-muted-foreground">Describe what someone needs and how you will know it works.</span></span><span aria-hidden className="text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary">›</span></Link>
-      <Link className={taskLink} {...productLink("drafts")}><span><span className="block font-semibold">Continue a draft</span><span className="mt-0.5 block text-sm text-muted-foreground">Pick up saved work or answer a review.</span></span><span aria-hidden className="text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary">›</span></Link>
-      <Link className={taskLink} {...productLink("published-stories")}><span><span className="block font-semibold">Browse stories</span><span className="mt-0.5 block text-sm text-muted-foreground">Read what your team has published.</span></span><span aria-hidden className="text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary">›</span></Link>
-    </div></section> : <section aria-labelledby="work-heading"><h2 id="work-heading" className={sectionTitle}>Documents</h2><p className="mt-4"><Link className="text-primary underline" to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }}>Browse your team's documents</Link></p></section>}
-    <section aria-labelledby="activity-heading" className="min-w-0"><div className={ledgerHead}><h2 id="activity-heading" className={sectionTitle}>Workspace activity</h2><span className={ledgerCount}>{events.length} {events.length === 1 ? "event" : "events"}</span></div><div className="mt-6">
-    {events.map((event) => <Revision key={event.id} time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} title={eventCopy[event.type]?.title ?? event.type} description={workspaceEventDescription(event, eventCopy[event.type]?.description ?? "A durable workspace event was recorded.")} code={`Event ${event.id}`} />)}
-    {events.length === 0 ? <Revision time="Now" title="Loading activity" description="Replaying the durable event log." /> : null}
-    {canRetry ? <div className="ml-[4.5rem] border-l pb-9 pl-6 sm:ml-[5.5rem] sm:pl-8"><Button disabled={retryProvisioning.isPending} onClick={() => retryProvisioning.mutate()}>{retryProvisioning.isPending ? "Requesting retry..." : "Retry provisioning"}</Button>{retryProvisioning.isError ? <div className="mt-4"><RequestErrorAlert error={retryProvisioning.error} /></div> : null}</div> : null}
-    <Revision time="Next" title="Inspect pinned sources" description="Stories and code now start from a recorded Git commit." muted />
-  </div></section></div></section></WorkspaceShell>;
+
+  const storyCount = storiesSummary.data?.artifacts.length ?? 0;
+  const designCount = penpotSummary.data?.sources.length ?? 0;
+  const activeThreads = (threadsSummary.data ?? []).filter((t) => t.status === "active");
+  const openPrs = (prsSummary.data?.pullRequests ?? []).filter((pr) => pr.state === "open");
+
+  return <WorkspaceShell workspace={workspace} active="activity"><section className={`${pagePad} mx-auto max-w-6xl`}>
+    <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
+      <div className="flex flex-col gap-1">
+        <PageHeading>{workspace?.name ?? "Workspace"}</PageHeading>
+        <p className="text-sm text-muted-foreground">Stories, Penpot designs, coding threads, and pull requests in one workspace.</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {workspace?.actions.includes("product.use") ? (
+          <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} hash="start-story" className={buttonVariants({ size: "sm" })}>
+            <PlusIcon data-icon="inline-start" />
+            New story
+          </Link>
+        ) : null}
+        <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={buttonVariants({ size: "sm", variant: "outline" })}>
+          <TerminalSquareIcon data-icon="inline-start" />
+          Open workbench
+        </Link>
+      </div>
+    </div>
+
+    {/* 4-stage delivery pipeline */}
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="group block no-underline">
+        <Card className="h-full transition-colors group-hover:border-primary/50">
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1.5"><BookOpenIcon className="size-3.5" />Stories</CardDescription>
+            <CardTitle className="text-3xl font-semibold tabular-nums">{storyCount}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">Write requirements and link designs</CardContent>
+        </Card>
+      </Link>
+
+      <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className="group block no-underline">
+        <Card className="h-full transition-colors group-hover:border-primary/50">
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1.5"><PenToolIcon className="size-3.5" />Design files</CardDescription>
+            <CardTitle className="text-3xl font-semibold tabular-nums">{designCount}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">Synced Penpot boards and tokens</CardContent>
+        </Card>
+      </Link>
+
+      <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className="group block no-underline">
+        <Card className="h-full transition-colors group-hover:border-primary/50">
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1.5"><TerminalSquareIcon className="size-3.5" />Active threads</CardDescription>
+            <CardTitle className="text-3xl font-semibold tabular-nums">{activeThreads.length}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">Isolated git worktree sessions</CardContent>
+        </Card>
+      </Link>
+
+      <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className="group block no-underline">
+        <Card className="h-full transition-colors group-hover:border-primary/50">
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1.5"><GitPullRequestIcon className="size-3.5" />Open PRs</CardDescription>
+            <CardTitle className="text-3xl font-semibold tabular-nums">{openPrs.length}</CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">Review and merge code with stories</CardContent>
+        </Card>
+      </Link>
+    </div>
+
+    <div className="mt-8 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <Card>
+        <CardHeader className="border-b pb-4">
+          <CardTitle className={sectionTitle}>In flight</CardTitle>
+          <CardDescription>Open coding threads and pull requests ready for review.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3 pt-4">
+          {activeThreads.slice(0, 4).map((t) => (
+            <Link key={t.id} to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} search={{ thread: t.id } as Record<string, string>} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50">
+              <div className="min-w-0">
+                <p className="truncate font-medium">{t.title}</p>
+                <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{t.branch}</p>
+              </div>
+              <Badge variant="secondary">Thread</Badge>
+            </Link>
+          ))}
+          {openPrs.slice(0, 4).map((pr) => (
+            <div key={pr.number} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
+              <div className="min-w-0">
+                <a href={pr.url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`)} target="_blank" rel="noreferrer" className="truncate font-medium text-primary hover:underline">
+                  #{pr.number} {pr.title}
+                </a>
+                <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{pr.headRef}</p>
+              </div>
+              <Badge>Open PR</Badge>
+            </div>
+          ))}
+          {activeThreads.length === 0 && openPrs.length === 0 ? (
+            <p className="py-4 text-sm text-muted-foreground">No active threads or open pull requests yet. Pick a story to start coding.</p>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="border-b pb-4">
+          <CardTitle className={sectionTitle}>Workspace activity</CardTitle>
+          <CardDescription>{events.length} {events.length === 1 ? "event" : "events"} recorded</CardDescription>
+        </CardHeader>
+        <CardContent className="pt-4">
+          {events.slice(0, 8).map((event) => (
+            <Revision
+              key={event.id}
+              time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+              title={eventCopy[event.type]?.title ?? event.type}
+              description={workspaceEventDescription(event, eventCopy[event.type]?.description ?? "Workspace event recorded.")}
+            />
+          ))}
+          {events.length === 0 ? <p className="text-sm text-muted-foreground">Loading activity...</p> : null}
+          {canRetry ? (
+            <div className="mt-4">
+              <Button size="sm" disabled={retryProvisioning.isPending} onClick={() => retryProvisioning.mutate()}>
+                {retryProvisioning.isPending ? "Retrying setup..." : "Retry setup"}
+              </Button>
+              {retryProvisioning.isError ? <div className="mt-3"><RequestErrorAlert error={retryProvisioning.error} /></div> : null}
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
+    </div>
+  </section></WorkspaceShell>;
 }
 
 function workspaceEventDescription(event: Event, fallback: string) {
@@ -386,23 +585,70 @@ function PageHeading({ children }: { children: React.ReactNode }) {
 
 function WorkspaceShell({ workspace, active, children }: { workspace: Workspace | undefined; active: string; children: React.ReactNode }) {
   const workspaceId = workspace?.id ?? "";
-  const navLink = (name: string) => `rounded-[5px] px-2.5 py-1 text-sm no-underline transition-colors sm:w-full sm:px-3 sm:py-1.5 ${active === name ? "bg-sidebar-accent font-semibold text-foreground sm:shadow-[inset_2px_0_0_var(--primary)]" : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground"}`;
-  const groupLabel = "mt-2 mb-0.5 basis-full px-2.5 text-xs font-medium text-muted-foreground sm:mt-6 sm:mb-1 sm:px-3";
-  return <main className="grid min-h-[calc(100dvh-3.5rem)] min-w-0 grid-cols-1 sm:grid-cols-[15rem_minmax(0,1fr)]"><aside className="min-w-0 border-b bg-sidebar px-4 py-4 sm:border-r sm:border-b-0 sm:px-4 sm:py-6"><div className="sm:sticky sm:top-6"><Link to="/" className="px-3 text-sm text-muted-foreground no-underline hover:text-foreground">← All workspaces</Link><p className="mt-3 truncate px-3 font-heading text-xl font-medium tracking-[-.01em]" title={workspace?.name}>{workspace?.name ?? "\u00a0"}</p><nav aria-label="Workspace" className="mt-3 flex min-w-0 flex-wrap gap-x-0.5 gap-y-1 sm:mt-6 sm:flex-col sm:flex-nowrap sm:gap-0.5">
-    <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>Overview</Link>
-    <p className={groupLabel}>Define</p>
-    {workspace?.actions.includes("product.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} className={navLink("product")}>Stories</Link> : null}
-    {workspace?.actions.includes("design.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>Design</Link> : null}
-    <p className={groupLabel}>Build &amp; review</p>
-    <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
-    <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={navLink("workbench")}>Agent workbench</Link>
-    {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
-    <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} className={navLink("agentsview")}>AgentsView</Link>
-    <p className={groupLabel}>Settings</p>
-    <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>Connected sources</Link>
-    <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className={navLink("agents")}>Agents &amp; MCP</Link>
-    {workspace?.actions.includes("members.manage") ? <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={navLink("members")}>Members</Link> : null}
-  </nav></div></aside>{children}</main>;
+  const navLink = (name: string) =>
+    `flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm no-underline transition-colors ${
+      active === name
+        ? "bg-primary/10 font-medium text-primary"
+        : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
+    }`;
+  const groupLabel = "mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
+  return <main className="grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 sm:grid-cols-[14rem_minmax(0,1fr)]">
+    <aside className="min-w-0 border-b bg-sidebar px-3 py-4 sm:border-r sm:border-b-0 sm:py-5">
+      <div className="sm:sticky sm:top-[4.5rem]">
+        <Link to="/" className="flex items-center gap-1.5 px-2.5 text-xs text-muted-foreground no-underline hover:text-foreground">
+          <ArrowLeftIcon className="size-3.5" />
+          All workspaces
+        </Link>
+        <p className="mt-2.5 truncate px-2.5 text-base font-semibold tracking-tight text-foreground" title={workspace?.name}>
+          {workspace?.name ?? "\u00a0"}
+        </p>
+        <nav aria-label="Workspace" className="mt-4 flex min-w-0 flex-wrap gap-1 sm:flex-col sm:flex-nowrap sm:gap-0.5">
+          <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>
+            <LayoutGridIcon className="size-4 shrink-0" />Overview
+          </Link>
+          <p className={groupLabel}>Define</p>
+          {workspace?.actions.includes("product.use") ? (
+            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} className={navLink("product")}>
+              <BookOpenIcon className="size-4 shrink-0" />Stories
+            </Link>
+          ) : null}
+          {workspace?.actions.includes("design.use") ? (
+            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>
+              <PenToolIcon className="size-4 shrink-0" />Design
+            </Link>
+          ) : null}
+          <p className={groupLabel}>Build</p>
+          <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>
+            <Code2Icon className="size-4 shrink-0" />Code
+          </Link>
+          <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={navLink("workbench")}>
+            <TerminalSquareIcon className="size-4 shrink-0" />Workbench
+          </Link>
+          {workspace?.actions.includes("delivery.use") ? (
+            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>
+              <GitPullRequestIcon className="size-4 shrink-0" />Delivery
+            </Link>
+          ) : null}
+          <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} className={navLink("agentsview")}>
+            <ActivityIcon className="size-4 shrink-0" />AgentsView
+          </Link>
+          <p className={groupLabel}>Workspace</p>
+          <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>
+            <PlugIcon className="size-4 shrink-0" />Sources
+          </Link>
+          <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className={navLink("agents")}>
+            <BotIcon className="size-4 shrink-0" />Agents &amp; skills
+          </Link>
+          {workspace?.actions.includes("members.manage") ? (
+            <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={navLink("members")}>
+              <UsersIcon className="size-4 shrink-0" />Members
+            </Link>
+          ) : null}
+        </nav>
+      </div>
+    </aside>
+    {children}
+  </main>;
 }
 
 type AnalysisSessionDetail = { session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[]; commands: CommandReceipt[] };
@@ -451,7 +697,7 @@ function SessionsPage() {
   const canStart = workspace?.actions.includes("engineering.use") ?? false;
   return <WorkspaceShell workspace={workspace} active="sessions"><section className={pagePad}>
     <PageHeading>Analysis sessions</PageHeading>
-    {canStart ? <Card className="mt-8 bg-card"><CardHeader><CardTitle className="font-heading text-3xl">Start task analysis</CardTitle><CardDescription>Analyze a task with an agent against a fixed snapshot of every source.</CardDescription></CardHeader><CardContent><form onSubmit={(event) => {
+    {canStart ? <Card className="mt-8 bg-card"><CardHeader><CardTitle className="text-lg font-semibold tracking-tight">Start task analysis</CardTitle><CardDescription>Analyze a task with an agent against a fixed snapshot of every source.</CardDescription></CardHeader><CardContent><form onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       const reference = String(data.get("originReference"));
@@ -460,7 +706,7 @@ function SessionsPage() {
     }}><FieldGroup><FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-[180px_minmax(0,1fr)]"><Field><FieldLabel htmlFor="analysis-origin-kind">Origin type</FieldLabel><NativeSelect id="analysis-origin-kind" value={originKind} onChange={(event) => setOriginKind(event.target.value as "task" | "artifact")}><NativeSelectOption value="task">Task</NativeSelectOption><NativeSelectOption value="artifact">Artifact</NativeSelectOption></NativeSelect></Field><Field><FieldLabel htmlFor="analysis-origin-reference">{originKind === "task" ? "Task reference" : "Artifact reference"}</FieldLabel><Input id="analysis-origin-reference" name="originReference" placeholder={originKind === "task" ? "task-13" : "feature-checkout"} required maxLength={255} /></Field></FieldGroup><Field><FieldLabel htmlFor="analysis-agent-profile">Agent profile</FieldLabel><NativeSelect id="analysis-agent-profile" value={agentProfileId} onChange={(event) => setAgentProfileId(event.target.value)}><NativeSelectOption value="">Deterministic demo analyst (built-in)</NativeSelectOption>{enabledAgents.map((agent) => <NativeSelectOption key={agent.id} value={agent.id}>{agent.name} ({agent.scope === "workspace_bot" ? "Workspace bot" : "Personal"}, {agent.provider}/{agent.model})</NativeSelectOption>)}</NativeSelect></Field><Field><FieldLabel htmlFor="analysis-instruction">Instruction</FieldLabel><Input id="analysis-instruction" name="instruction" placeholder="Review the pinned sources" required maxLength={20_000} /></Field><FieldSet className="border p-4"><FieldLegend>Enabled capabilities</FieldLegend><FieldGroup className="grid grid-cols-2 gap-3 sm:grid-cols-4"><Field orientation="horizontal" data-disabled><Checkbox id="analysis-capability-core" checked disabled /><FieldLabel htmlFor="analysis-capability-core">Core</FieldLabel></Field>{optionalCapabilities.map((capability) => <Field orientation="horizontal" key={capability}><Checkbox id={`analysis-capability-${capability}`} checked={selectedCapabilities.includes(capability)} onCheckedChange={(checked) => setSelectedCapabilities((current) => checked ? [...current, capability] : current.filter((item) => item !== capability))} /><FieldLabel className="capitalize" htmlFor={`analysis-capability-${capability}`}>{capability}</FieldLabel></Field>)}</FieldGroup></FieldSet>{start.isError ? <RequestErrorAlert error={start.error} /> : null}<Button className="w-fit" type="submit" disabled={start.isPending}>{start.isPending ? "Starting..." : "Start analysis"}</Button></FieldGroup></form></CardContent></Card> : null}
     {sessions.isError ? <div className="mt-6"><RequestErrorAlert error={sessions.error} /></div> : null}
     <section className="mt-12" aria-labelledby="session-ledger-heading"><div className={ledgerHead}><h2 id="session-ledger-heading" className={sectionTitle}>Session ledger</h2><span className={ledgerCount}>{sessions.data?.sessions.length ?? 0} recorded</span></div>
-      {sessions.data?.sessions.map((session) => <Link key={session.id} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: session.id }} className="grid min-w-0 grid-cols-1 gap-4 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="text-sm text-muted-foreground capitalize">{session.origin.kind}</p><h3 className="wrap-anywhere font-heading text-2xl">{session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId}</h3><p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{session.instruction}</p></div><div className="flex flex-wrap items-center gap-2 sm:justify-end"><Badge variant={analysisStatusVariant(session.status)} >{analysisStatusLabel(session.status)}</Badge>{session.stale ? <Badge variant="outline" >Stale inputs</Badge> : null}<time className="w-full font-mono text-[.67rem] text-muted-foreground sm:text-right">{new Date(session.createdAt).toLocaleString()}</time></div></Link>)}
+      {sessions.data?.sessions.map((session) => <Link key={session.id} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: session.id }} className="grid min-w-0 grid-cols-1 gap-4 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="text-sm text-muted-foreground capitalize">{session.origin.kind}</p><h3 className="wrap-anywhere text-base font-semibold tracking-tight">{session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId}</h3><p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{session.instruction}</p></div><div className="flex flex-wrap items-center gap-2 sm:justify-end"><Badge variant={analysisStatusVariant(session.status)} >{analysisStatusLabel(session.status)}</Badge>{session.stale ? <Badge variant="outline" >Stale inputs</Badge> : null}<time className="w-full font-mono text-[.67rem] text-muted-foreground sm:text-right">{new Date(session.createdAt).toLocaleString()}</time></div></Link>)}
       {sessions.data?.sessions.length === 0 ? <Empty className="rounded-none border-0 py-12"><EmptyHeader><EmptyTitle className={sectionTitle}>No analysis sessions</EmptyTitle><EmptyDescription>Start a task analysis to see results here.</EmptyDescription></EmptyHeader></Empty> : null}
     </section>
   </section></WorkspaceShell>;
@@ -519,7 +765,7 @@ function AnalysisSessionPage() {
       {current.stale ? <Alert className="mt-6 rounded-sm" role="status"><AlertTitle>Pinned inputs are stale</AlertTitle><AlertDescription>Sources have changed since this ran. The findings refer to the commits below.</AlertDescription></Alert> : null}
       {current.cancellation ? <Alert className="mt-6 rounded-sm"><AlertTitle>Cancellation recorded</AlertTitle><AlertDescription>{current.cancellation.reason ?? "No reason was provided."} Requested {new Date(current.cancellation.requestedAt).toLocaleString()}.</AlertDescription></Alert> : null}
       {current.error ? <Alert variant="destructive" className="mt-6 rounded-sm"><AlertTitle>{current.error.code}</AlertTitle><AlertDescription>{current.error.message}{current.error.retryable ? " This failure can be retried." : " This failure is not retryable."}</AlertDescription></Alert> : null}
-      <section className="mt-12" aria-labelledby="pinned-inputs-heading"><h2 id="pinned-inputs-heading" className={sectionTitle}>Pinned inputs</h2><p className="mt-2 font-mono text-xs text-muted-foreground">Run by {current.executionProvenance.agent} ({current.executionProvenance.provider}/{current.executionProvenance.model}) via {current.executionProvenance.adapter}</p><div className="mt-5 grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2">{current.sources.map((source) => <Card key={source.kind} className="min-w-0 "><CardHeader><CardTitle className="font-heading text-2xl capitalize">{source.kind}</CardTitle><CardAction><Badge variant={source.availability === "available" ? "default" : "outline"} >{source.availability}</Badge></CardAction></CardHeader><CardContent>{source.availability === "available" ? <dl className="text-xs"><ReceiptRow term="Pinned revision" value={source.revision} accent /><ReceiptRow term="Snapshot" value={source.snapshotId} /><ReceiptRow term="Connection" value={source.connectionId} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <><p className="text-sm leading-6 text-muted-foreground">{source.reason}</p>{source.revision ? <dl className="mt-4 text-xs"><ReceiptRow term="Last known revision" value={source.revision} /><ReceiptRow term="Connection" value={source.connectionId!} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <p className="mt-4 font-mono text-xs text-muted-foreground">No source provenance was available.</p>}</>}</CardContent></Card>)}</div></section>
+      <section className="mt-12" aria-labelledby="pinned-inputs-heading"><h2 id="pinned-inputs-heading" className={sectionTitle}>Pinned inputs</h2><p className="mt-2 font-mono text-xs text-muted-foreground">Run by {current.executionProvenance.agent} ({current.executionProvenance.provider}/{current.executionProvenance.model}) via {current.executionProvenance.adapter}</p><div className="mt-5 grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2">{current.sources.map((source) => <Card key={source.kind} className="min-w-0 "><CardHeader><CardTitle className="text-base font-semibold tracking-tight capitalize">{source.kind}</CardTitle><CardAction><Badge variant={source.availability === "available" ? "default" : "outline"} >{source.availability}</Badge></CardAction></CardHeader><CardContent>{source.availability === "available" ? <dl className="text-xs"><ReceiptRow term="Pinned revision" value={source.revision} accent /><ReceiptRow term="Snapshot" value={source.snapshotId} /><ReceiptRow term="Connection" value={source.connectionId} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <><p className="text-sm leading-6 text-muted-foreground">{source.reason}</p>{source.revision ? <dl className="mt-4 text-xs"><ReceiptRow term="Last known revision" value={source.revision} /><ReceiptRow term="Connection" value={source.connectionId!} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <p className="mt-4 font-mono text-xs text-muted-foreground">No source provenance was available.</p>}</>}</CardContent></Card>)}</div></section>
       <section className="mt-14" aria-labelledby="replay-heading"><h2 id="replay-heading" className={sectionTitle}>Replay</h2><div className="mt-6 max-w-4xl">{events.map((event) => <AnalysisEventRevision event={event} key={event.id} />)}{events.length === 0 ? <Revision time="Now" title="Loading replay" description="Loading events..." /> : null}</div></section>
       <section className="mt-14" aria-labelledby="findings-heading"><div className={ledgerHead}><h2 id="findings-heading" className={sectionTitle}>Findings</h2><span className={ledgerCount}>{detail.data?.findings.length ?? 0} recorded</span></div><div className="mt-6 grid min-w-0 grid-cols-1 gap-6">{detail.data?.findings.map((finding) => <AnalysisFindingCard key={finding.id} workspaceId={workspaceId} session={current} finding={finding} />)}{detail.data?.findings.length === 0 ? <p className="text-sm text-muted-foreground">No findings have been recorded.</p> : null}</div></section>
     </> : <p role="status" className="text-sm text-muted-foreground">Loading analysis receipt...</p>}
@@ -543,7 +789,7 @@ function AnalysisEventRevision({ event }: { event: AnalysisSessionEvent }) {
 }
 
 function AnalysisFindingCard({ workspaceId, session, finding }: { workspaceId: string; session: AnalysisSession; finding: AnalysisSessionFinding }) {
-  return <Card className="min-w-0 bg-card"><CardHeader className="border-b"><CardTitle><h3 className="font-heading text-3xl">{finding.title}</h3></CardTitle><CardAction className="flex flex-wrap gap-2"><Badge variant="outline">Coverage {finding.evidenceCoverage.level}</Badge><Badge variant="outline">Uncertainty {finding.uncertainty}</Badge></CardAction><div className="col-span-full mt-2"><FormattedMessage text={finding.summary} className="text-sm text-muted-foreground" /></div></CardHeader><CardContent className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-2"><section aria-label="Evidence references"><h4 className="font-heading text-xl">Evidence</h4><p className="mt-1 text-xs text-muted-foreground">{finding.evidenceCoverage.evidenceCount} references across {finding.evidenceCoverage.availableSources.length} available sources.</p><ul className="mt-4 flex min-w-0 flex-col gap-3">{finding.evidenceReferences.map((evidence, index) => <li key={`${evidence.source}-${evidence.reference}-${index}`} className="min-w-0 border-l-2 border-primary pl-4"><p className="wrap-anywhere text-xs font-medium text-muted-foreground">{evidence.source} at {evidence.revision}</p><EvidenceLink workspaceId={workspaceId} session={session} evidence={evidence} /></li>)}</ul>{finding.evidenceCoverage.unavailableSources.map((source) => <p key={source.source} className="mt-4 text-xs text-muted-foreground"><strong className="capitalize">{source.source} unavailable:</strong> {source.reason}</p>)}</section><section aria-label="Finding relationships"><h4 className="font-heading text-xl">Relationships</h4>{finding.relationships.length ? <ul className="mt-4 flex min-w-0 flex-col gap-4">{finding.relationships.map((relationship, index) => <li key={`${relationship.source}-${relationship.target}-${index}`} className="min-w-0 border-b pb-4"><div className="flex flex-wrap gap-2"><Badge variant="outline" className="rounded-sm font-mono text-[.62rem]">{relationship.type}</Badge><Badge variant={relationship.provenance === "human_confirmed" ? "default" : "outline"} className="rounded-sm font-mono text-[.62rem]">{relationship.provenance === "human_confirmed" ? "Human-confirmed" : "Agent-discovered"}</Badge></div><p className="mt-2 wrap-anywhere text-sm"><code>{relationship.source}</code> → <code>{relationship.target}</code></p></li>)}</ul> : <p className="mt-4 text-sm text-muted-foreground">No relationships were identified.</p>}</section></CardContent></Card>;
+  return <Card className="min-w-0 bg-card"><CardHeader className="border-b"><CardTitle><h3 className="text-lg font-semibold tracking-tight">{finding.title}</h3></CardTitle><CardAction className="flex flex-wrap gap-2"><Badge variant="outline">Coverage {finding.evidenceCoverage.level}</Badge><Badge variant="outline">Uncertainty {finding.uncertainty}</Badge></CardAction><div className="col-span-full mt-2"><FormattedMessage text={finding.summary} className="text-sm text-muted-foreground" /></div></CardHeader><CardContent className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-2"><section aria-label="Evidence references"><h4 className="text-sm font-semibold">Evidence</h4><p className="mt-1 text-xs text-muted-foreground">{finding.evidenceCoverage.evidenceCount} references across {finding.evidenceCoverage.availableSources.length} available sources.</p><ul className="mt-4 flex min-w-0 flex-col gap-3">{finding.evidenceReferences.map((evidence, index) => <li key={`${evidence.source}-${evidence.reference}-${index}`} className="min-w-0 border-l-2 border-primary pl-4"><p className="wrap-anywhere text-xs font-medium text-muted-foreground">{evidence.source} at {evidence.revision}</p><EvidenceLink workspaceId={workspaceId} session={session} evidence={evidence} /></li>)}</ul>{finding.evidenceCoverage.unavailableSources.map((source) => <p key={source.source} className="mt-4 text-xs text-muted-foreground"><strong className="capitalize">{source.source} unavailable:</strong> {source.reason}</p>)}</section><section aria-label="Finding relationships"><h4 className="text-sm font-semibold">Relationships</h4>{finding.relationships.length ? <ul className="mt-4 flex min-w-0 flex-col gap-4">{finding.relationships.map((relationship, index) => <li key={`${relationship.source}-${relationship.target}-${index}`} className="min-w-0 border-b pb-4"><div className="flex flex-wrap gap-2"><Badge variant="outline" className="rounded-sm font-mono text-[.62rem]">{relationship.type}</Badge><Badge variant={relationship.provenance === "human_confirmed" ? "default" : "outline"} className="rounded-sm font-mono text-[.62rem]">{relationship.provenance === "human_confirmed" ? "Human-confirmed" : "Agent-discovered"}</Badge></div><p className="mt-2 wrap-anywhere text-sm"><code>{relationship.source}</code> → <code>{relationship.target}</code></p></li>)}</ul> : <p className="mt-4 text-sm text-muted-foreground">No relationships were identified.</p>}</section></CardContent></Card>;
 }
 
 function EvidenceLink({ workspaceId, session, evidence }: { workspaceId: string; session: AnalysisSession; evidence: AnalysisSessionFinding["evidenceReferences"][number] }) {
@@ -607,7 +853,7 @@ function RepositoriesPage() {
     <div className="mt-10 grid grid-cols-1 gap-5 xl:grid-cols-2">{repositoryKinds.map(({ kind, title, description }) => {
       const connection = repositories.data?.find((item) => item.kind === kind);
       return <article className="repository-card min-w-0" key={kind}><Card className="h-full bg-card">
-        <CardHeader className="border-b pb-5"><CardTitle className="font-heading text-3xl">{title}</CardTitle><CardDescription>{description}</CardDescription><CardAction><Badge role="status"  variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
+        <CardHeader className="border-b pb-5"><CardTitle className="text-lg font-semibold tracking-tight">{title}</CardTitle><CardDescription>{description}</CardDescription><CardAction><Badge role="status"  variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
         <CardContent>{connection ? <dl className="my-1">{[["Repository", connection.url], ["Provider", connection.provider ? `Forgejo, ${connection.provider.fullName}` : "Generic Git"], ["Reference", connection.ref], ["Pinned revision", connection.revision ?? "Pending first synchronization"], ["Source time", connection.sourceTimestamp ? new Date(connection.sourceTimestamp).toLocaleString() : "Not recorded"], ["Last checked", connection.synchronizedAt ? new Date(connection.synchronizedAt).toLocaleString() : "Not yet"], ["Error code", connection.errorCode]].filter(([, value]) => value !== null).map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[115px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`min-w-0 wrap-anywhere text-xs ${term === "Pinned revision" && value !== "Pending first synchronization" ? "font-mono text-pin" : term === "Error code" ? "font-mono text-destructive" : ""}`}>{value}</dd></div>)}</dl> : <p className="my-4 text-sm leading-6 text-muted-foreground">Register this source to check access and record its first commit.</p>}
           {canManage && forgejo.data && connection?.provider?.connectionId !== forgejo.data.id ? <ForgejoRepositoryForm kind={kind} repositories={accessibleRepositories.data} loading={accessibleRepositories.isFetching} connect={connectForgejo} /> : null}
           {canManage ? <RepositoryForm kind={kind} connection={connection} save={save} separated={Boolean(forgejo.data)} /> : null}
@@ -624,7 +870,7 @@ function PublicationPolicyCard({ workspace, forgejo, contextRepository, save }: 
   const currentMode = workspace?.contextPublicationMode ?? "direct";
   const canChange = workspace?.actions.includes("workspace.setup") ?? false;
   return <Card className="mt-5 bg-card">
-    <CardHeader className="border-b pb-5"><CardTitle className="font-heading text-3xl">{currentMode === "forgejo_review" ? "Forgejo review required" : "Direct publication"}</CardTitle><CardDescription>{currentMode === "forgejo_review" ? "Validated drafts create a branch and pull request. Context becomes authoritative only after Forgejo reports the merge." : "Checked drafts are committed straight to the context repository."}</CardDescription><CardAction><Badge role="status"  variant="outline">{currentMode === "forgejo_review" ? "Review" : "Direct"}</Badge></CardAction></CardHeader>
+    <CardHeader className="border-b pb-5"><CardTitle className="text-lg font-semibold tracking-tight">{currentMode === "forgejo_review" ? "Forgejo review required" : "Direct publication"}</CardTitle><CardDescription>{currentMode === "forgejo_review" ? "Validated drafts create a branch and pull request. Context becomes authoritative only after Forgejo reports the merge." : "Checked drafts are committed straight to the context repository."}</CardDescription><CardAction><Badge role="status"  variant="outline">{currentMode === "forgejo_review" ? "Review" : "Direct"}</Badge></CardAction></CardHeader>
     <CardContent>{canChange ? <form onSubmit={(event) => { event.preventDefault(); save.mutate(String(new FormData(event.currentTarget).get("contextPublicationMode")) as Workspace["contextPublicationMode"]); }}>
       <FieldGroup className="grid grid-cols-1 items-end gap-4 lg:grid-cols-[minmax(260px,.7fr)_minmax(0,1fr)_auto]"><Field><FieldLabel htmlFor="context-publication-mode">How drafts are published</FieldLabel><NativeSelect id="context-publication-mode" name="contextPublicationMode" defaultValue={currentMode} key={currentMode} className="w-full"><NativeSelectOption value="direct">Publish directly</NativeSelectOption><NativeSelectOption value="forgejo_review" disabled={!reviewAvailable}>Require Forgejo review</NativeSelectOption></NativeSelect></Field><p className="text-sm leading-6 text-muted-foreground">{reviewAvailable ? "Forgejo review is available." : "To require review, connect the context repository through Forgejo."}</p><Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving..." : "Save policy"}</Button></FieldGroup>
       {save.isError ? <div className="mt-5"><RequestErrorAlert error={save.error} /></div> : null}
@@ -638,7 +884,7 @@ function ForgejoCard({ connection, loadError, canManage, loading, test, save, re
   useEffect(() => { if (connection) setBaseUrl(connection.baseUrl); }, [connection]);
   const mutationError = loadError ?? test.error ?? save.error ?? repositories.error;
   return <Card className="mt-10 bg-card">
-    <CardHeader className="border-b pb-5"><CardTitle className="font-heading text-3xl">Forgejo connection</CardTitle><CardDescription>One Forgejo account gives Concord access to your repositories.</CardDescription><CardAction><Badge role="status"  variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
+    <CardHeader className="border-b pb-5"><CardTitle className="text-lg font-semibold tracking-tight">Forgejo connection</CardTitle><CardDescription>One Forgejo account gives Concord access to your repositories.</CardDescription><CardAction><Badge role="status"  variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
     <CardContent className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,.8fr)_minmax(320px,1.2fr)]">
       <div>{connection ? <dl>{[["Account", connection.account.username], ["Base URL", connection.baseUrl], ["Credential", connection.credentialConfigured ? "Configured" : "Not configured"], ["Updated", new Date(connection.updatedAt).toLocaleString()], ["Error code", connection.errorCode]].filter(([, value]) => value !== null).map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[105px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`wrap-anywhere text-xs ${term === "Error code" ? "font-mono text-destructive" : ""}`}>{value}</dd></div>)}</dl> : <p className="text-sm leading-6 text-muted-foreground">{loading ? "Loading Forgejo connection..." : "No Forgejo account is connected to this workspace."}</p>}</div>
       {canManage ? <form onSubmit={(event) => { event.preventDefault(); const input = { baseUrl, token }; const submitter = (event.nativeEvent as SubmitEvent).submitter; const action = submitter instanceof HTMLButtonElement ? submitter.value : "save"; if (action === "test") test.mutate(input); else save.mutate(input, { onSuccess: () => setToken("") }); }}>
@@ -714,7 +960,7 @@ function RepositoryProvenance({ data }: { data: Pick<CodeSearchCollection, "repo
     symlink: "symlink",
   };
   return <Card className="my-6 min-w-0 ">
-    <CardHeader className="border-b"><p className={eyebrow}>Primary application</p><CardTitle className="wrap-anywhere font-heading text-2xl">{data.repository.fullName ?? data.repository.url}</CardTitle>{data.repository.fullName ? <CardDescription className="wrap-anywhere font-mono text-xs">{data.repository.url}</CardDescription> : null}</CardHeader>
+    <CardHeader className="border-b"><p className={eyebrow}>Primary application</p><CardTitle className="wrap-anywhere text-base font-semibold tracking-tight">{data.repository.fullName ?? data.repository.url}</CardTitle>{data.repository.fullName ? <CardDescription className="wrap-anywhere font-mono text-xs">{data.repository.url}</CardDescription> : null}</CardHeader>
     <CardContent className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
       <dl className="min-w-0 text-xs"><div className="border-b py-2"><dt className="text-muted-foreground">Reference</dt><dd className="wrap-anywhere font-mono">{data.repository.ref}</dd></div><div className="py-2"><dt className="text-muted-foreground">Indexed revision</dt><dd className="wrap-anywhere"><span className={pin}>{data.indexedRevision}</span></dd></div></dl>
       <div><div className="flex flex-wrap gap-2"><Badge variant="outline">{data.coverage.totalFileCount} total files</Badge><Badge variant="outline">{data.coverage.indexedFileCount} indexed</Badge><Badge variant="outline">{data.coverage.excludedFileCount} excluded</Badge></div><ul aria-label="Exclusion reasons" className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 font-mono text-[.67rem] text-muted-foreground sm:grid-cols-3">{Object.entries(data.coverage.exclusionCounts).map(([reason, count]) => <li key={reason}>{reasonLabels[reason as keyof typeof reasonLabels]} {count}</li>)}</ul></div>
@@ -771,8 +1017,8 @@ function CodePage() {
     ) : code.isError ? <div className="mt-6"><RequestErrorAlert error={code.error} /></div> : null}
     {code.isPending ? <p role="status" className="mt-6 text-sm text-muted-foreground">Loading application index...</p> : null}
     {code.data ? <><SourceNotice sourceStatus={code.data.sourceStatus} errorCode={code.data.sourceErrorCode} indexedRevision={code.data.indexedRevision} sourceRevision={code.data.sourceRevision} indexStatus={code.data.indexStatus} subject="application" /><RepositoryProvenance data={code.data} />
-      <section className="mt-10" aria-labelledby="file-results-heading"><div className={ledgerHead}><h2 id="file-results-heading" className={sectionTitle}>Files</h2><span className={ledgerCount}>{code.data.files.length < code.data.fileMatchCount ? `${code.data.files.length} of ${code.data.fileMatchCount}` : code.data.files.length} results</span></div>{code.data.files.length ? <ul>{code.data.files.map((file) => <li key={file.path} className="border-b"><Link to="/workspaces/$workspaceId/code/file" params={{ workspaceId }} search={codeFileSearch(file)} className="grid min-w-0 grid-cols-1 gap-2 px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><span className="wrap-anywhere font-heading text-xl">{file.path}</span><span className="font-mono text-[.67rem] text-muted-foreground">{file.language ?? "text"}, {file.byteCount} bytes</span></Link></li>)}</ul> : <p className="py-8 text-sm text-muted-foreground">No files match these filters.</p>}</section>
-      <section className="mt-10" aria-labelledby="symbol-results-heading"><div className={ledgerHead}><h2 id="symbol-results-heading" className={sectionTitle}>Symbols</h2><span className={ledgerCount}>{code.data.symbols.length < code.data.symbolMatchCount ? `${code.data.symbols.length} of ${code.data.symbolMatchCount}` : code.data.symbols.length} results</span></div>{code.data.symbols.length ? <ul>{code.data.symbols.map((symbol) => <li key={`${symbol.path}:${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`} className="border-b"><Link to="/workspaces/$workspaceId/code/file" params={{ workspaceId }} search={codeFileSearch(symbol)} className="grid min-w-0 grid-cols-1 gap-3 px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="text-sm text-muted-foreground">{symbol.kind}</p><h3 className="wrap-anywhere font-heading text-2xl font-medium">{symbol.name}</h3><p className="wrap-anywhere font-mono text-[.67rem] text-muted-foreground">{symbol.path}</p></div><span className={ledgerCount}>line {symbol.startLine}, column {symbol.startColumn}</span></Link></li>)}</ul> : <p className="py-8 text-sm text-muted-foreground">No symbols match these filters.</p>}</section>
+      <section className="mt-10" aria-labelledby="file-results-heading"><div className={ledgerHead}><h2 id="file-results-heading" className={sectionTitle}>Files</h2><span className={ledgerCount}>{code.data.files.length < code.data.fileMatchCount ? `${code.data.files.length} of ${code.data.fileMatchCount}` : code.data.files.length} results</span></div>{code.data.files.length ? <ul>{code.data.files.map((file) => <li key={file.path} className="border-b"><Link to="/workspaces/$workspaceId/code/file" params={{ workspaceId }} search={codeFileSearch(file)} className="grid min-w-0 grid-cols-1 gap-2 px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><span className="wrap-anywhere text-sm font-semibold">{file.path}</span><span className="font-mono text-[.67rem] text-muted-foreground">{file.language ?? "text"}, {file.byteCount} bytes</span></Link></li>)}</ul> : <p className="py-8 text-sm text-muted-foreground">No files match these filters.</p>}</section>
+      <section className="mt-10" aria-labelledby="symbol-results-heading"><div className={ledgerHead}><h2 id="symbol-results-heading" className={sectionTitle}>Symbols</h2><span className={ledgerCount}>{code.data.symbols.length < code.data.symbolMatchCount ? `${code.data.symbols.length} of ${code.data.symbolMatchCount}` : code.data.symbols.length} results</span></div>{code.data.symbols.length ? <ul>{code.data.symbols.map((symbol) => <li key={`${symbol.path}:${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`} className="border-b"><Link to="/workspaces/$workspaceId/code/file" params={{ workspaceId }} search={codeFileSearch(symbol)} className="grid min-w-0 grid-cols-1 gap-3 px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="text-sm text-muted-foreground">{symbol.kind}</p><h3 className="wrap-anywhere text-base font-semibold tracking-tight font-medium">{symbol.name}</h3><p className="wrap-anywhere font-mono text-[.67rem] text-muted-foreground">{symbol.path}</p></div><span className={ledgerCount}>line {symbol.startLine}, column {symbol.startColumn}</span></Link></li>)}</ul> : <p className="py-8 text-sm text-muted-foreground">No symbols match these filters.</p>}</section>
     </> : null}
   </section></WorkspaceShell>;
 }
@@ -793,7 +1039,7 @@ function CodeFilePage() {
     {detail.data ? <><p className={`${eyebrow} mb-3`}>Primary application</p><h1 className={`${pageTitle} wrap-anywhere pb-8`}>{detail.data.path}</h1><Separator />
       <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} subject="application" />
       <RepositoryProvenance data={detail.data} />
-      <section className="mt-10" aria-labelledby="file-symbols-heading"><h2 id="file-symbols-heading" className={`${sectionTitle} border-b pb-3`}>Symbols</h2>{detail.data.symbols.length ? <ul className="divide-y">{detail.data.symbols.map((symbol) => <li key={`${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`} className="grid min-w-0 grid-cols-1 gap-2 py-4 sm:grid-cols-[minmax(0,1fr)_auto]"><div className="min-w-0"><p className="text-sm text-muted-foreground">{symbol.kind}</p><h3 className="wrap-anywhere font-heading text-xl">{symbol.name}</h3></div><span className={ledgerCount}>line {symbol.startLine}, column {symbol.startColumn}</span></li>)}</ul> : <p className="py-6 text-sm text-muted-foreground">No supported symbols in this file.</p>}</section>
+      <section className="mt-10" aria-labelledby="file-symbols-heading"><h2 id="file-symbols-heading" className={`${sectionTitle} border-b pb-3`}>Symbols</h2>{detail.data.symbols.length ? <ul className="divide-y">{detail.data.symbols.map((symbol) => <li key={`${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`} className="grid min-w-0 grid-cols-1 gap-2 py-4 sm:grid-cols-[minmax(0,1fr)_auto]"><div className="min-w-0"><p className="text-sm text-muted-foreground">{symbol.kind}</p><h3 className="wrap-anywhere text-sm font-semibold">{symbol.name}</h3></div><span className={ledgerCount}>line {symbol.startLine}, column {symbol.startColumn}</span></li>)}</ul> : <p className="py-6 text-sm text-muted-foreground">No supported symbols in this file.</p>}</section>
       <section className="mt-10 min-w-0" aria-labelledby="source-code-heading"><h2 id="source-code-heading" className={`${sectionTitle} border-b pb-3`}>Source</h2><pre className="mt-5 max-w-full overflow-x-auto bg-secondary p-5 text-xs"><code aria-label="Source code" className="block w-max min-w-full whitespace-pre font-mono">{detail.data.content}</code></pre></section>
     </> : null}
   </section></WorkspaceShell>;
@@ -844,9 +1090,9 @@ function ArtifactsPage() {
     </form>
     {artifacts.isError ? <div className="mt-6"><ErrorAlert message={artifacts.error.message} /></div> : null}
     {artifacts.data ? <><SourceNotice sourceStatus={artifacts.data.sourceStatus} errorCode={artifacts.data.sourceErrorCode} indexedRevision={artifacts.data.indexedRevision} sourceRevision={artifacts.data.sourceRevision} indexStatus={artifacts.data.indexStatus} />
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3" role="status"><p className="font-heading text-xl">{artifacts.data.artifacts.length} {artifacts.data.artifacts.length === 1 ? "result" : "results"}</p>{activeFilters.length ? <ul className="flex flex-wrap gap-2" aria-label="Active filters">{activeFilters.map(([name, value]) => <li key={`${name}-${value}`}><Badge variant="outline" className="max-w-full"><span className="wrap-anywhere">{name}: {value}</span></Badge></li>)}</ul> : <p className="text-xs text-muted-foreground">No active filters</p>}</div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3" role="status"><p className="text-sm font-semibold">{artifacts.data.artifacts.length} {artifacts.data.artifacts.length === 1 ? "result" : "results"}</p>{activeFilters.length ? <ul className="flex flex-wrap gap-2" aria-label="Active filters">{activeFilters.map(([name, value]) => <li key={`${name}-${value}`}><Badge variant="outline" className="max-w-full"><span className="wrap-anywhere">{name}: {value}</span></Badge></li>)}</ul> : <p className="text-xs text-muted-foreground">No active filters</p>}</div>
       <div className="border-t">{artifacts.data.artifacts.map((artifact) => <Link key={artifact.path} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: artifact.path }} className="grid grid-cols-1 items-center gap-5 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-8">
-        <div className="min-w-0"><p className="text-sm text-muted-foreground capitalize">{artifact.type}</p><h2 className="my-1 font-heading text-2xl font-medium">{artifact.title ?? artifact.path.split("/").at(-1)}</h2><code className="wrap-anywhere font-mono text-[.67rem] text-muted-foreground">{artifact.path}</code></div>
+        <div className="min-w-0"><p className="text-sm text-muted-foreground capitalize">{artifact.type}</p><h2 className="my-1 text-base font-semibold tracking-tight font-medium">{artifact.title ?? artifact.path.split("/").at(-1)}</h2><code className="wrap-anywhere font-mono text-[.67rem] text-muted-foreground">{artifact.path}</code></div>
         <div className="flex flex-col items-start gap-2 text-xs text-muted-foreground sm:items-end"><Badge  variant={artifact.authoritative ? "outline" : "destructive"}>{artifact.authoritative ? "Authoritative" : `${artifact.errors.length} validation ${artifact.errors.length === 1 ? "error" : "errors"}`}</Badge><span>{artifact.status ?? "No status"}</span></div>
       </Link>)}</div>
       {artifacts.data.artifacts.length === 0 ? <Empty className="rounded-none border-0 py-16"><EmptyHeader><EmptyTitle className={sectionTitle}>No canonical artifacts</EmptyTitle><EmptyDescription>This commit has no Markdown files in the context folders.</EmptyDescription></EmptyHeader></Empty> : null}
@@ -878,11 +1124,11 @@ function ArtifactPage() {
       <div className="flex flex-wrap items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{artifact.type?.replaceAll("-", " ") ?? "Invalid artifact"}</p><h1 className={`${pageTitle} pb-8`}>{artifact.title ?? "Invalid artifact"}</h1></div><div className="flex flex-wrap items-end gap-3">{artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.some((a) => a === "product.use" || a === "engineering.use") ? <ValidateArtifactButton workspaceId={workspaceId} artifactId={artifact.id} title={artifact.title ?? artifact.path} capabilities={workspace.capabilities} /> : null}{(artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status)) && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? <StartDraftButton workspaceId={workspaceId} path={artifact.path} baseRevision={detail.data.indexedRevision} /> : null}{artifact.type === "story" && artifact.path.startsWith("context/product/stories/") && workspace?.actions.includes("product.use") ? <DeleteStoryButton workspaceId={workspaceId} path={artifact.path} title={artifact.title ?? artifact.path} /> : null}</div></div><Separator />
       <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} />
       {artifact.type === "story" ? <StoryFeatureLink artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} /> : null}
-      {!artifact.authoritative ? <Alert variant="destructive" className="my-8 rounded-sm border-l-4"><AlertTitle className="font-heading text-2xl">Not authoritative</AlertTitle><AlertDescription><p>Fix these validation errors in the context repository before relying on this artifact.</p><ul className="mt-3 flex list-disc flex-col gap-2 pl-5">{artifact.errors.map((item, index) => <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : null}
+      {!artifact.authoritative ? <Alert variant="destructive" className="my-8 rounded-sm border-l-4"><AlertTitle className="text-base font-semibold tracking-tight">Not authoritative</AlertTitle><AlertDescription><p>Fix these validation errors in the context repository before relying on this artifact.</p><ul className="mt-3 flex list-disc flex-col gap-2 pl-5">{artifact.errors.map((item, index) => <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : null}
       <div className="mt-12 grid min-w-0 grid-cols-1 gap-[clamp(2rem,5vw,5rem)] xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,.7fr)]"><article className={`${markdownBody} min-w-0`}><ArtifactMarkdown artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} /></article><Card className="h-fit rounded-sm">
-        <CardHeader><CardTitle className="font-heading text-xl">Properties</CardTitle></CardHeader><CardContent><dl><div className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">Source path</dt><dd className="wrap-anywhere font-mono text-xs">{artifact.path}</dd></div>{Object.entries(artifact.properties).map(([term, value]) => <div key={term} className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">{term}</dt><dd className="wrap-anywhere whitespace-pre-wrap text-xs">{propertyValue(value)}</dd></div>)}</dl></CardContent>
-        <section aria-labelledby="incoming-traceability-heading"><CardHeader className="pt-4"><CardTitle><h2 id="incoming-traceability-heading" className="font-heading text-xl">Incoming traceability</h2></CardTitle></CardHeader><CardContent><TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} backlinks={detail.data.backlinks} relationships={detail.data.incomingRelationships} direction="incoming" /></CardContent></section>
-        <section aria-labelledby="outgoing-relationships-heading"><CardHeader className="pt-4"><CardTitle><h2 id="outgoing-relationships-heading" className="font-heading text-xl">Outgoing relationships</h2></CardTitle></CardHeader><CardContent><TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} relationships={detail.data.outgoingRelationships} direction="outgoing" /></CardContent></section>
+        <CardHeader><CardTitle className="text-sm font-semibold">Properties</CardTitle></CardHeader><CardContent><dl><div className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">Source path</dt><dd className="wrap-anywhere font-mono text-xs">{artifact.path}</dd></div>{Object.entries(artifact.properties).map(([term, value]) => <div key={term} className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">{term}</dt><dd className="wrap-anywhere whitespace-pre-wrap text-xs">{propertyValue(value)}</dd></div>)}</dl></CardContent>
+        <section aria-labelledby="incoming-traceability-heading"><CardHeader className="pt-4"><CardTitle><h2 id="incoming-traceability-heading" className="text-sm font-semibold">Incoming traceability</h2></CardTitle></CardHeader><CardContent><TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} backlinks={detail.data.backlinks} relationships={detail.data.incomingRelationships} direction="incoming" /></CardContent></section>
+        <section aria-labelledby="outgoing-relationships-heading"><CardHeader className="pt-4"><CardTitle><h2 id="outgoing-relationships-heading" className="text-sm font-semibold">Outgoing relationships</h2></CardTitle></CardHeader><CardContent><TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} relationships={detail.data.outgoingRelationships} direction="outgoing" /></CardContent></section>
       </Card></div>
       <RelatedContext workspaceId={workspaceId} depth={depth} onDepthChange={setDepth} neighborhood={neighborhood} navigation={navigation} />
       {artifact.id && (artifact.type === "story" || artifact.type === "feature") ? <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} canEdit={Boolean(workspace?.actions.includes("product.use"))} api={api} /> : null}
@@ -915,7 +1161,7 @@ function RelatedContext({ workspaceId, depth, onDepthChange, neighborhood, navig
   return <section className="mt-16 min-w-0 border-t pt-8" aria-labelledby="related-context-heading"><div className="flex flex-wrap items-end justify-between gap-5"><div><h2 id="related-context-heading" className={sectionTitle}>Related context</h2></div><Field className="w-32"><FieldLabel htmlFor="relationship-depth">Depth</FieldLabel><NativeSelect id="relationship-depth" value={String(depth)} onChange={(event) => onDepthChange(Number(event.target.value))} className="w-full"><NativeSelectOption value="1">1</NativeSelectOption><NativeSelectOption value="2">2</NativeSelectOption><NativeSelectOption value="3">3</NativeSelectOption></NativeSelect></Field></div>
     {neighborhood.isError ? <div className="mt-6"><RequestErrorAlert error={neighborhood.error} /></div> : null}
     {neighborhood.isPending ? <p role="status" className="mt-6 text-sm text-muted-foreground">Loading related context...</p> : null}
-    {neighborhood.data ? <><p className="mt-4 wrap-anywhere font-mono text-xs text-muted-foreground">Indexed revision {neighborhood.data.indexedRevision}</p>{groups.map((group) => <section key={group.distance} className="mt-7" aria-labelledby={`distance-${group.distance}`}><h3 id={`distance-${group.distance}`} className="font-heading text-xl">Distance {group.distance}</h3><ul className="mt-3 border-t" aria-label={`Relationships at distance ${group.distance}`}>{group.edges.map((edge) => {
+    {neighborhood.data ? <><p className="mt-4 wrap-anywhere font-mono text-xs text-muted-foreground">Indexed revision {neighborhood.data.indexedRevision}</p>{groups.map((group) => <section key={group.distance} className="mt-7" aria-labelledby={`distance-${group.distance}`}><h3 id={`distance-${group.distance}`} className="text-sm font-semibold">Distance {group.distance}</h3><ul className="mt-3 border-t" aria-label={`Relationships at distance ${group.distance}`}>{group.edges.map((edge) => {
       const source = nodes.get(edge.sourceArtifactId)?.artifact;
       const target = edge.resolvedTargetArtifactId ? nodes.get(edge.resolvedTargetArtifactId)?.artifact : undefined;
        return <li key={edge.key} className="grid min-w-0 *:min-w-0 grid-cols-1 gap-2 border-b py-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center"><Link className="wrap-anywhere" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.sourcePath, neighborhood.data.indexedRevision, navigation)}>{source?.title ?? edge.sourcePath}</Link><span className="text-xs font-medium text-muted-foreground sm:text-center">{edge.type}</span>{edge.resolvedTargetArtifactId && edge.targetPath ? <Link className="wrap-anywhere sm:text-right" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.targetPath, neighborhood.data.indexedRevision, navigation)}>{target?.title ?? edge.target}</Link> : <span className="wrap-anywhere sm:text-right"><code>{edge.target}</code> <Badge variant="destructive" className="ml-1">Unresolved</Badge></span>}<code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground sm:col-span-3">revision {neighborhood.data.indexedRevision}</code></li>;
@@ -1106,12 +1352,12 @@ function restoringDeletedStory(draft: ContextDraft) {
 }
 
 function ConflictDraft({ draft, pending, onResolve, onAbandon }: { draft: ContextDraft; pending: boolean; onResolve: (artifact: DraftArtifactInput) => void; onAbandon: () => void }) {
-  return <div className="mt-8 grid grid-cols-1 gap-8 2xl:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]"><Card className="h-fit ring-destructive/40"><CardHeader><CardTitle className="font-heading text-2xl">Explicit resolution required</CardTitle><CardDescription>The source moved to {draft.conflictRevision}. Concord kept the base, your draft, and the current value for every overlap.</CardDescription></CardHeader><CardContent><ul className="flex flex-col gap-5">{draft.conflicts.map((conflict) => <li key={conflict.field}><Badge variant="outline">{conflict.field}</Badge><dl className="mt-2 grid grid-cols-1 gap-2 text-xs"><div><dt className="text-muted-foreground">Base</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.base, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Your draft</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.draft, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Current source</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.current, null, 2)}</pre></dd></div></dl></li>)}</ul></CardContent></Card><form key={`${draft.updatedAt}:${draft.conflictRevision}`} onSubmit={(event) => { event.preventDefault(); onResolve(artifactInput(new FormData(event.currentTarget))); }}><FieldSet><FieldLegend>Resolved artifact</FieldLegend><ArtifactFields artifact={draft.artifact} /></FieldSet><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={pending}>{restoringDeletedStory(draft) ? "Restore deleted story" : "Validate resolution"}</Button><Button type="button" variant="outline" disabled={pending} onClick={onAbandon}>Abandon draft</Button></div></form></div>;
+  return <div className="mt-8 grid grid-cols-1 gap-8 2xl:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]"><Card className="h-fit ring-destructive/40"><CardHeader><CardTitle className="text-base font-semibold tracking-tight">Explicit resolution required</CardTitle><CardDescription>The source moved to {draft.conflictRevision}. Concord kept the base, your draft, and the current value for every overlap.</CardDescription></CardHeader><CardContent><ul className="flex flex-col gap-5">{draft.conflicts.map((conflict) => <li key={conflict.field}><Badge variant="outline">{conflict.field}</Badge><dl className="mt-2 grid grid-cols-1 gap-2 text-xs"><div><dt className="text-muted-foreground">Base</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.base, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Your draft</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.draft, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Current source</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.current, null, 2)}</pre></dd></div></dl></li>)}</ul></CardContent></Card><form key={`${draft.updatedAt}:${draft.conflictRevision}`} onSubmit={(event) => { event.preventDefault(); onResolve(artifactInput(new FormData(event.currentTarget))); }}><FieldSet><FieldLegend>Resolved artifact</FieldLegend><ArtifactFields artifact={draft.artifact} /></FieldSet><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={pending}>{restoringDeletedStory(draft) ? "Restore deleted story" : "Validate resolution"}</Button><Button type="button" variant="outline" disabled={pending} onClick={onAbandon}>Abandon draft</Button></div></form></div>;
 }
 
 function DraftPreview({ preview }: { preview: ContextDraftPreview | undefined }) {
   if (!preview) return <Empty className="h-fit rounded-sm"><EmptyHeader><EmptyTitle className={sectionTitle}>Preview not prepared</EmptyTitle><EmptyDescription>Save to check the story and see the Git diff.</EmptyDescription></EmptyHeader></Empty>;
-  return <div className="min-w-0"><h2 className={sectionTitle}>Prepublication check</h2>{preview.errors.length ? <Alert variant="destructive" className="my-5"><AlertTitle>{preview.errors.length} validation {preview.errors.length === 1 ? "error" : "errors"}</AlertTitle><AlertDescription><ul className="mt-2 list-disc pl-5">{preview.errors.map((item, index) => <li key={`${item.code}-${index}`}><code>{item.field}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : <Alert className="my-5"><AlertTitle>Snapshot valid</AlertTitle><AlertDescription>All checks passed.</AlertDescription></Alert>}<Card><CardHeader><CardTitle className="font-heading text-xl">Exact Git diff</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.diff || "No byte changes."}</pre></CardContent><CardHeader><CardTitle className="font-heading text-xl">Exact Markdown</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.markdown}</pre></CardContent></Card></div>;
+  return <div className="min-w-0"><h2 className={sectionTitle}>Prepublication check</h2>{preview.errors.length ? <Alert variant="destructive" className="my-5"><AlertTitle>{preview.errors.length} validation {preview.errors.length === 1 ? "error" : "errors"}</AlertTitle><AlertDescription><ul className="mt-2 list-disc pl-5">{preview.errors.map((item, index) => <li key={`${item.code}-${index}`}><code>{item.field}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : <Alert className="my-5"><AlertTitle>Snapshot valid</AlertTitle><AlertDescription>All checks passed.</AlertDescription></Alert>}<Card><CardHeader><CardTitle className="text-sm font-semibold">Exact Git diff</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.diff || "No byte changes."}</pre></CardContent><CardHeader><CardTitle className="text-sm font-semibold">Exact Markdown</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.markdown}</pre></CardContent></Card></div>;
 }
 
 function PublishedDraft({ draft }: { draft: ContextDraft }) {
@@ -1146,7 +1392,7 @@ function MembersPage() {
     {workspaces.isSuccess && !canManageMembers ? <div className="mt-6"><ErrorAlert message="You do not have permission to manage this workspace." /></div> : null}
     {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
     {canManageMembers ? <><form className="py-8" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); add.mutate({ email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole }, { onSuccess: () => form.reset() }); }}><FieldGroup className="grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_220px_auto]"><Field><FieldLabel htmlFor="member-email">Email</FieldLabel><Input id="member-email" name="email" type="email" required /></Field><Field><FieldLabel htmlFor="member-role">Role</FieldLabel><NativeSelect id="member-role" name="role" defaultValue="viewer" className="w-full"><RoleOptions /></NativeSelect></Field><Button type="submit" disabled={add.isPending}>Add member</Button></FieldGroup></form><Separator />
-      <div className="member-list">{members.data?.map((member) => <article key={member.id} className="grid grid-cols-1 items-center gap-4 border-b py-4 md:grid-cols-[1fr_220px_auto]"><div><h2 className="font-heading text-xl font-medium">{member.name}</h2><p className="text-xs text-muted-foreground">{member.email}</p></div><Field><FieldLabel htmlFor={`role-${member.id}`}>Role</FieldLabel><NativeSelect id={`role-${member.id}`} aria-label={`Role for ${member.email}`} value={member.role} disabled={changeRole.isPending} onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })} className="w-full"><RoleOptions /></NativeSelect></Field><Button variant="outline" disabled={remove.isPending} onClick={() => remove.mutate(member.id)}>Remove</Button></article>)}</div>
+      <div className="member-list">{members.data?.map((member) => <article key={member.id} className="grid grid-cols-1 items-center gap-4 border-b py-4 md:grid-cols-[1fr_220px_auto]"><div><h2 className="text-sm font-semibold font-medium">{member.name}</h2><p className="text-xs text-muted-foreground">{member.email}</p></div><Field><FieldLabel htmlFor={`role-${member.id}`}>Role</FieldLabel><NativeSelect id={`role-${member.id}`} aria-label={`Role for ${member.email}`} value={member.role} disabled={changeRole.isPending} onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })} className="w-full"><RoleOptions /></NativeSelect></Field><Button variant="outline" disabled={remove.isPending} onClick={() => remove.mutate(member.id)}>Remove</Button></article>)}</div>
     </> : null}
   </section></WorkspaceShell>;
 }

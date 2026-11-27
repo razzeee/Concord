@@ -34,7 +34,7 @@ export function PenpotSettingsCard({ workspace, request }: { workspace: Workspac
   const connection = useQuery({ queryKey: [base], queryFn: () => request<{ connection: PenpotConnection | null }>(base), refetchInterval: 10_000 });
   return <Card className="mt-10 min-w-0 bg-card">
     <CardHeader className="border-b pb-5">
-      <CardTitle><h2 className="font-heading text-3xl">Penpot connection</h2></CardTitle>
+      <CardTitle><h2 className="text-lg font-semibold tracking-tight">Penpot connection</h2></CardTitle>
       <CardDescription>Connect a Penpot instance, manage webhook callbacks, and register file UUIDs to import.</CardDescription>
       <CardAction>
         {connection.data?.connection ? (
@@ -69,17 +69,17 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
     {connection.isError ? <Failure title="Could not load Penpot connection" retry={() => void connection.refetch()} /> : null}
 
     {connected && externalUrl ? (
-      <Card className="min-w-0 bg-card">
+      <Card className="min-w-0 overflow-hidden bg-card">
         <CardHeader className="border-b pb-4">
-          <CardTitle><h2 className="font-heading text-2xl">Penpot studio</h2></CardTitle>
-          <CardDescription>Connected as {connected.account.name} · {externalUrl}</CardDescription>
+          <CardTitle className="text-base font-semibold">Penpot studio</CardTitle>
+          <CardDescription>Connected as {connected.account.name}</CardDescription>
           <CardAction className="flex flex-wrap items-center gap-2">
             <Badge variant={connected.status === "current" ? "default" : "destructive"}>{statusLabels[connected.status]}</Badge>
             <Button size="sm" variant="outline" onClick={() => setEmbedOpen((open) => !open)}>
-              {embedOpen ? "Hide embed" : "Embed Penpot"}
+              {embedOpen ? "Hide studio" : "Show studio"}
             </Button>
             <a href={externalUrl} target="_blank" rel="noopener noreferrer" className={buttonVariants({ size: "sm" })}>
-              Open in Penpot ↗
+              Open in Penpot
             </a>
             {workspace.role === "owner" ? (
               <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId: workspace.id }} className={buttonVariants({ size: "sm", variant: "outline" })}>
@@ -93,7 +93,7 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
             <iframe
               title="Penpot workspace"
               src={externalUrl}
-              className="h-[720px] w-full border-0 bg-background"
+              className="h-[calc(100dvh-14rem)] min-h-[620px] w-full border-0 bg-background"
               sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-downloads"
             />
           </CardContent>
@@ -116,7 +116,7 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
     <section aria-labelledby="penpot-sources-heading" className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <h2 id="penpot-sources-heading" className="font-heading text-2xl">Imported design sources</h2>
+          <h2 id="penpot-sources-heading" className="text-base font-semibold tracking-tight">Imported design sources</h2>
           <p className="text-sm text-muted-foreground">Earlier imports are kept when a sync fails or a file changes.</p>
         </div>
         {workspace.role === "owner" && connected ? (
@@ -210,7 +210,7 @@ function Source({ base, source, owner, request }: { base: string; source: Penpot
     } catch { setError(true); } finally { setPending(false); }
   }
   return <Card className="min-w-0 rounded-sm" aria-label={`Design source ${source.name}`}>
-    <CardHeader><CardTitle><h3 className="font-heading text-2xl">{source.name}</h3></CardTitle><CardDescription>{source.fileId}</CardDescription><div className="flex flex-wrap gap-3"><Badge variant={source.status === "current" ? "default" : source.status === "stale" ? "outline" : "destructive"}>{statusLabels[source.status]}</Badge></div></CardHeader>
+    <CardHeader><CardTitle><h3 className="text-base font-semibold tracking-tight">{source.name}</h3></CardTitle><CardDescription>{source.fileId}</CardDescription><div className="flex flex-wrap gap-3"><Badge variant={source.status === "current" ? "default" : source.status === "stale" ? "outline" : "destructive"}>{statusLabels[source.status]}</Badge></div></CardHeader>
     <CardContent className="flex min-w-0 flex-col gap-4">
       {source.sourceUrl ? <SourceLink url={source.sourceUrl}>Open file in Penpot</SourceLink> : null}
       <p className="text-sm text-muted-foreground">{source.synchronizedAt ? `Last synchronized ${new Date(source.synchronizedAt).toLocaleString()}` : "Not yet synchronized"}</p>
@@ -218,7 +218,7 @@ function Source({ base, source, owner, request }: { base: string; source: Penpot
       {owner ? <Button className="w-fit" variant="outline" disabled={pending} onClick={() => void synchronize()}>{pending ? "Requesting synchronization..." : source.status === "failed" || source.status === "unavailable" ? "Retry synchronization" : "Synchronize now"}</Button> : null}
       {queued ? <p role="status">Synchronization requested. Source status refreshes automatically.</p> : null}
       {error ? <Failure title="Could not request synchronization" retry={() => void synchronize()} /> : null}
-      <h4 className="font-heading text-xl">Retained snapshots</h4>
+      <h4 className="text-sm font-semibold">Saved versions</h4>
       {snapshots.isPending ? <p role="status">Loading snapshots...</p> : null}
       {snapshots.isError ? <Failure title="Could not load snapshots" retry={() => void snapshots.refetch()} /> : null}
       {snapshots.data?.snapshots.length === 0 ? <p className="text-sm text-muted-foreground">No snapshots imported yet.</p> : null}

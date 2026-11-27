@@ -472,11 +472,11 @@ export function InteractiveWorkbenchPanel({
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <GitBranchIcon className="size-3.5" />
                 <code className="font-mono">{thread.branch}</code>
-                <span>→</span>
+                <span>into</span>
                 <code className="font-mono">{thread.baseBranch}</code>
-                {thread.storyPath ? <span className="truncate font-mono">· {thread.storyPath}</span> : null}
+                {thread.storyPath ? <span className="truncate font-mono">{thread.storyPath}</span> : null}
               </div>
-              <CardTitle className="font-heading text-2xl">{thread.title}</CardTitle>
+              <CardTitle className="text-lg font-semibold tracking-tight">{thread.title}</CardTitle>
               <CardAction className="flex flex-wrap items-center gap-2">
                 <Badge variant={view?.busy ? "default" : "outline"}>
                   {view?.busy ? "Running" : thread.status === "merged" ? "Merged" : "Idle"}
@@ -510,7 +510,7 @@ export function InteractiveWorkbenchPanel({
                     rel="noreferrer"
                     className="font-mono text-xs text-primary underline"
                   >
-                    PR #{thread.pullRequestNumber} ↗
+                    PR #{thread.pullRequestNumber}
                   </a>
                 ) : null}
                 {canEdit && thread.status === "active" && thread.pullRequestNumber ? (
@@ -520,7 +520,7 @@ export function InteractiveWorkbenchPanel({
                     onClick={() => mergePr.mutate(thread.pullRequestNumber!)}
                   >
                     {mergePr.isPending ? <Spinner data-icon="inline-start" /> : <GitMergeIcon data-icon="inline-start" />}
-                    {mergePr.isPending ? "Merging..." : "Merge PR + Context"}
+                    {mergePr.isPending ? "Merging..." : "Merge PR and update story"}
                   </Button>
                 ) : null}
               </CardAction>
@@ -763,7 +763,7 @@ export function InteractiveWorkbenchPanel({
                   <Badge variant="outline">Analysis session</Badge>
                   <span className="font-mono">{s.executionProvenance.model}</span>
                 </div>
-                <CardTitle className="font-heading text-2xl">{headline}</CardTitle>
+                <CardTitle className="text-lg font-semibold tracking-tight">{headline}</CardTitle>
                 <CardAction className="flex flex-wrap items-center gap-2">
                   <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="capitalize">
                     {s.status.replaceAll("_", " ")}
@@ -860,9 +860,9 @@ export function InteractiveWorkbenchPanel({
         })() : (
           <Empty className="border py-20">
             <EmptyHeader>
-              <EmptyTitle>Interactive coding workbench</EmptyTitle>
+              <EmptyTitle>Workbench</EmptyTitle>
               <EmptyDescription>
-                Start a thread in an isolated git worktree to watch the agent read, edit, and run commands live—steer it mid-run, inspect the diff, push a PR, and merge code + context in tandem.
+                Start a thread in an isolated git worktree to watch the agent read, edit, and run commands live. Steer mid-run, review the diff, push a PR, and merge code with the story.
               </EmptyDescription>
             </EmptyHeader>
           </Empty>
@@ -874,7 +874,7 @@ export function InteractiveWorkbenchPanel({
       <aside className="flex min-w-0 flex-col gap-4 lg:col-span-2 2xl:col-span-1" aria-label="Worktree diff">
         <Card>
           <CardHeader className="pb-3">
-            <CardTitle className="font-heading text-xl">
+            <CardTitle className="text-base font-semibold tracking-tight">
               Worktree diff ({diff?.changedFiles.length ?? 0})
             </CardTitle>
             <CardDescription>

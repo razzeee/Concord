@@ -63,9 +63,9 @@ function browserForgejoUrl(url: string): string {
   return url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`);
 }
 
-const eyebrow = "text-sm font-medium text-muted-foreground";
-const pageTitle = "font-heading text-[clamp(2.25rem,3.6vw,3.25rem)] leading-[1.05] font-medium tracking-[-.02em]";
-const pagePad = "min-w-0 px-[clamp(1.25rem,5vw,4.5rem)] pt-[clamp(2rem,4vw,3.5rem)] pb-24";
+const eyebrow = "text-xs font-medium text-muted-foreground";
+const pageTitle = "text-2xl sm:text-[1.75rem] font-semibold tracking-tight leading-tight";
+const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
 
 function severityVariant(severity: RevEngineFinding["severity"]) {
   if (severity === "critical" || severity === "high") return "destructive" as const;
@@ -256,7 +256,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
         {/* Add agent profile */}
         <Card>
           <CardHeader>
-            <CardTitle className="font-heading text-2xl">Add AI agent profile</CardTitle>
+            <CardTitle className="text-base font-semibold tracking-tight">Add AI agent profile</CardTitle>
             <CardDescription>Owners can add a shared workspace bot. Anyone can add a personal agent only they can use. Keys are encrypted and never shown again.</CardDescription>
           </CardHeader>
           <CardContent>
@@ -364,7 +364,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
         {/* Concord MCP Server card */}
         <Card>
           <CardHeader>
-                        <CardTitle className="font-heading text-2xl">Workspace MCP server</CardTitle>
+                        <CardTitle className="text-base font-semibold tracking-tight">Workspace MCP server</CardTitle>
             <CardDescription>Lets external coding agents read this workspace's documents, code, sessions and reviews.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -433,7 +433,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
       {/* Configured profiles */}
       <div className="mt-10 grid grid-cols-1 gap-8 lg:grid-cols-2">
         <section>
-          <h2 className="border-b pb-2 font-heading text-2xl">Workspace bot agents ({bots.length})</h2>
+          <h2 className="border-b pb-2 text-base font-semibold tracking-tight">Workspace bot agents ({bots.length})</h2>
           <div className="mt-4 space-y-3">
             {bots.map((agent) => (
               <Card key={agent.id} >
@@ -460,7 +460,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
         </section>
 
         <section>
-          <h2 className="border-b pb-2 font-heading text-2xl">My personal agents ({personal.length})</h2>
+          <h2 className="border-b pb-2 text-base font-semibold tracking-tight">My personal agents ({personal.length})</h2>
           <div className="mt-4 space-y-3">
             {personal.map((agent) => (
               <Card key={agent.id} >
@@ -489,7 +489,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
       <div className="mt-12 grid grid-cols-1 gap-8 xl:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="font-heading text-2xl">Add agent skill</CardTitle>
+            <CardTitle className="text-base font-semibold tracking-tight">Add agent skill</CardTitle>
             <CardDescription>Import skills from skills.sh / GitHub (tracked with SHA-256 hashes for updates) or write custom Markdown instructions.</CardDescription>
             <CardAction className="flex gap-1.5">
               <Button type="button" size="sm" variant={skillMode === "import" ? "default" : "outline"} onClick={() => setSkillMode("import")}>skills.sh / GitHub</Button>
@@ -622,7 +622,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
 
         <section>
           <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
-            <h2 className="font-heading text-2xl">Configured skills ({skillsQuery.data?.length ?? 0})</h2>
+            <h2 className="text-base font-semibold tracking-tight">Configured skills ({skillsQuery.data?.length ?? 0})</h2>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" variant="outline" disabled={syncSkillsLock.isPending} onClick={() => syncSkillsLock.mutate()}>
                 {syncSkillsLock.isPending ? "Syncing..." : "Sync repo skills-lock.json"}
@@ -702,7 +702,7 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
           {syncState ? <p className="mt-1 font-mono text-xs text-muted-foreground">{syncState}</p> : null}
         </div>
         <a href={agentsViewUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
-          Open in new tab ↗
+          Open in new tab
         </a>
       </div>
       <Separator />
@@ -739,7 +739,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
   return (
     <Card className="mt-6">
       <CardHeader className="pb-3">
-        <CardTitle className="font-heading text-xl">AI story review</CardTitle>
+        <CardTitle className="text-base font-semibold tracking-tight">AI story review</CardTitle>
         <CardDescription>Review your saved draft against the workspace's codebase and existing product context for feasibility and recommendations.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -803,7 +803,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
                 <ul className="space-y-1 text-xs">
                   {result.affectedFiles.map((f, i) => (
                     <li key={i} className="rounded-sm bg-muted/50 px-2.5 py-1.5">
-                      <code className="font-mono text-primary">{f.path}</code> — <span className="text-muted-foreground">{f.reason}</span>
+                      <code className="font-mono text-primary">{f.path}</code>: <span className="text-muted-foreground">{f.reason}</span>
                     </li>
                   ))}
                 </ul>
@@ -819,7 +819,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
               </div>
             ) : null}
 
-            <p className="text-[.7rem] text-muted-foreground">Advisory review only — your draft is not modified automatically.</p>
+            <p className="text-[.7rem] text-muted-foreground">Advisory review only. Your draft is not modified automatically.</p>
           </div>
         ) : null}
       </CardContent>
@@ -885,7 +885,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
   return (
     <Card className="mt-8">
       <CardHeader className="pb-3">
-        <CardTitle className="font-heading text-xl">Implement story (Forgejo PR)</CardTitle>
+        <CardTitle className="text-base font-semibold tracking-tight">Implement story (Forgejo PR)</CardTitle>
         <CardDescription>Generate code changes for "{title}" on a new branch of the connected Forgejo application repository and open a pull request for human review.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -899,7 +899,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
                 ))}
               </NativeSelect>
               <Button type="button" disabled={startInteractiveMutation.isPending} onClick={() => startInteractiveMutation.mutate()}>
-                {startInteractiveMutation.isPending ? "Creating worktree..." : "Open interactive implementation"}
+                {startInteractiveMutation.isPending ? "Creating worktree..." : "Start coding in worktree"}
               </Button>
               <Button type="button" variant="outline" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
                 {implementMutation.isPending ? "Implementing & opening PR..." : "One-shot PR"}
@@ -930,7 +930,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
           <div className="space-y-3 border-t pt-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge>PR #{result.pullRequestNumber} opened</Badge>
-              <span className="font-mono text-xs text-muted-foreground">{result.branch} → {result.baseBranch}</span>
+              <span className="font-mono text-xs text-muted-foreground">{result.branch} into {result.baseBranch}</span>
             </div>
             <p>{result.summary}</p>
             <div>
@@ -950,7 +950,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
               rel="noreferrer"
               className="inline-block text-sm text-primary underline"
             >
-              Open Pull Request #{result.pullRequestNumber} in Forgejo ↗
+              Open PR #{result.pullRequestNumber} in Forgejo
             </a>
           </div>
         ) : null}
@@ -962,9 +962,9 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
               <div key={pr.number} className="flex flex-wrap items-center justify-between gap-2 rounded-sm border px-3 py-2">
                 <div className="min-w-0">
                   <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                    PR #{pr.number}: {pr.title} ↗
+                    PR #{pr.number}: {pr.title}
                   </a>
-                  <p className="font-mono text-[.65rem] text-muted-foreground">{pr.headRef} → {pr.baseRef}</p>
+                  <p className="font-mono text-[.65rem] text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
                 </div>
                 <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
               </div>
@@ -1068,7 +1068,7 @@ export function StoryDesignLinksCard({
   return (
     <Card className="mt-8 bg-card">
       <CardHeader className="border-b pb-4">
-        <CardTitle className="font-heading text-2xl">Linked Penpot designs</CardTitle>
+        <CardTitle className="text-base font-semibold tracking-tight">Linked Penpot designs</CardTitle>
         <CardDescription>
           Attach Penpot boards or components to this story. Linked boards are pinned to a snapshot and automatically included in AI reviews, analysis sessions, and implementation PRs.
         </CardDescription>
@@ -1082,7 +1082,7 @@ export function StoryDesignLinksCard({
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="capitalize">{link.objectKind}</Badge>
                     <a href={browserPenpotUrl(link.sourceUrl)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                      {link.objectName} ↗
+                      {link.objectName}
                     </a>
                     {link.stale ? <Badge variant="destructive">Design updated since pinned</Badge> : null}
                   </div>
@@ -1213,7 +1213,7 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
     <div className="mt-8 grid grid-cols-1 gap-8 xl:grid-cols-2">
       <Card>
         <CardHeader>
-          <CardTitle className="font-heading text-2xl">Pull requests ({prs.length})</CardTitle>
+          <CardTitle className="text-base font-semibold tracking-tight">Pull requests ({prs.length})</CardTitle>
           <CardDescription>
             {prsQuery.data?.repositoryFullName
               ? `Forgejo repository: ${prsQuery.data.repositoryFullName}`
@@ -1222,7 +1222,7 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
           {prsQuery.data?.repositoryUrl ? (
             <CardAction>
               <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)} target="_blank" rel="noreferrer" className="text-sm text-primary underline">
-                Open Forgejo ↗
+                Open in Forgejo
               </a>
             </CardAction>
           ) : null}
@@ -1241,9 +1241,9 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
             <div key={pr.number} className="flex flex-wrap items-start justify-between gap-3 rounded-sm border p-3 text-sm">
               <div className="min-w-0">
                 <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                  #{pr.number} {pr.title} ↗
+                  #{pr.number} {pr.title}
                 </a>
-                <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} → {pr.baseRef}</p>
+                <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {pr.state === "open" ? (
@@ -1261,7 +1261,7 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
                       disabled={mergePrMutation.isPending}
                       onClick={() => mergePrMutation.mutate(pr.number)}
                     >
-                      {mergingPr === pr.number ? "Merging..." : "Merge PR + Context"}
+                      {mergingPr === pr.number ? "Merging..." : "Merge PR and update story"}
                     </Button>
                   </>
                 ) : null}
@@ -1275,11 +1275,11 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
 
       <Card>
         <CardHeader>
-          <CardTitle className="font-heading text-2xl">RevEngine reviews ({reviews.length})</CardTitle>
+          <CardTitle className="text-base font-semibold tracking-tight">RevEngine reviews ({reviews.length})</CardTitle>
           <CardDescription>Automated code review summaries, merge advice, and open finding counts.</CardDescription>
           <CardAction>
             <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className="text-sm text-primary underline">
-              Open workbench →
+              Open workbench
             </Link>
           </CardAction>
         </CardHeader>
@@ -1294,7 +1294,7 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
                     <Badge variant="outline">{review.mode} mode</Badge>
                     {review.pullRequestNumber && prsQuery.data?.repositoryUrl ? (
                       <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls/${review.pullRequestNumber}`)} target="_blank" rel="noreferrer" className="font-mono text-xs text-primary underline">
-                        PR #{review.pullRequestNumber} ↗
+                        PR #{review.pullRequestNumber}
                       </a>
                     ) : null}
                   </div>

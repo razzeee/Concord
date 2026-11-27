@@ -61,7 +61,7 @@ export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelle
       ) : null}
       {submittedAction && receipt.status === "waiting_for_approval" ? (
         <Alert role="status">
-          <AlertTitle>{submittedAction === "approve" ? "Approval recorded — processing..." : "Denial recorded — resuming session..."}</AlertTitle>
+          <AlertTitle>{submittedAction === "approve" ? "Approval recorded. Processing..." : "Denial recorded. Resuming session..."}</AlertTitle>
           <AlertDescription>Waiting for the worker to advance this session. Status updates automatically.</AlertDescription>
         </Alert>
       ) : null}
