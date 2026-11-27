@@ -17,6 +17,8 @@ import {
   draftAiReviewRequestSchema,
   draftAiReviewResponseSchema,
   idSchema,
+  implementStoryRequestSchema,
+  implementStoryResponseSchema,
   mcpTokenSchema,
   revEngineFindingSchema,
   revEngineReviewSchema,
@@ -35,6 +37,7 @@ import {
   contextDrafts,
   contextIndexRuns,
   createDatabase,
+  forgejoConnections,
   indexedApplicationFiles,
   indexedContextArtifacts,
   indexedContextRelationships,
@@ -866,6 +869,275 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return response;
   });
 
+  // ==================== 2C. IN-APP STORY IMPLEMENTATION (BRANCH + FORGEJO PR) ====================
+
+  function assertSafeRelativeRepoPath(rawPath: string): string {
+    const normalized = rawPath.replace(/\\/g, "/").trim();
+    if (!normalized || normalized.startsWith("/") || normalized.includes("\0") || normalized.includes("..")) {
+      throw new ExtensionHttpError(422, "invalid_implementation_path", `Unsafe file path proposed by agent: ${rawPath}`);
+    }
+    const parts = normalized.split("/");
+    if (parts.some(p => !p || p === "." || p === ".." || p === ".git")) {
+      throw new ExtensionHttpError(422, "invalid_implementation_path", `Unsafe file path proposed by agent: ${rawPath}`);
+    }
+    return normalized;
+  }
+
+  app.post("/api/workspaces/:workspaceId/stories/implement", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "engineering.use permission is required to generate implementation PRs");
+    }
+
+    const input = implementStoryRequestSchema.parse(request.body ?? {});
+    if (!input.artifactId && !input.path && !input.instruction) {
+      throw new ExtensionHttpError(400, "invalid_request", "Provide artifactId, path, or instruction");
+    }
+
+    // 1. Load Forgejo-backed application code repository
+    const [codeRepo] = await db.select().from(repositoryConnections)
+      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
+      .limit(1);
+    if (!codeRepo || !codeRepo.forgejoConnectionId || !codeRepo.fullName) {
+      throw new ExtensionHttpError(400, "forgejo_code_repo_required", "Connect a Forgejo-backed application code repository in Connected sources before generating implementation PRs.");
+    }
+    const [forgejo] = await db.select().from(forgejoConnections)
+      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!forgejo) {
+      throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection for the application repository was not found");
+    }
+    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
+    if (!forgejoToken) {
+      throw new ExtensionHttpError(400, "forgejo_token_missing", "Forgejo credential is missing");
+    }
+
+    // 2. Resolve enabled workspace bot or personal agent profile
+    const profiles = await db.select().from(workspaceAgentProfiles)
+      .where(and(
+        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+        eq(workspaceAgentProfiles.enabled, true),
+        or(
+          eq(workspaceAgentProfiles.scope, "workspace_bot"),
+          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
+        ),
+      ));
+    const profile = input.agentProfileId ? profiles.find(p => p.id === input.agentProfileId) : profiles[0];
+    if (!profile) {
+      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP first.");
+    }
+
+    // 3. Load target story/context + indexed application files
+    const [ctxRun, appRun] = await Promise.all([
+      latestContextRun(ctx.workspaceId),
+      latestApplicationRun(ctx.workspaceId),
+    ]);
+    const targetArtifact = ctxRun && (input.artifactId || input.path)
+      ? (await db.select().from(indexedContextArtifacts)
+          .where(and(
+            eq(indexedContextArtifacts.runId, ctxRun.id),
+            input.artifactId
+              ? eq(indexedContextArtifacts.stableId, input.artifactId)
+              : eq(indexedContextArtifacts.path, input.path!),
+          ))
+          .limit(1))[0]
+      : undefined;
+    const codeFiles = appRun
+      ? await db.select({ path: indexedApplicationFiles.path, language: indexedApplicationFiles.language, content: indexedApplicationFiles.content })
+        .from(indexedApplicationFiles)
+        .where(eq(indexedApplicationFiles.runId, appRun.id))
+        .limit(18)
+      : [];
+
+    // 4. Run Pi Durable implementation turn
+    const apiKey = profile.encryptedCredential
+      ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
+      : null;
+    const models = await createConfiguredModels({
+      provider: profile.provider,
+      model: profile.model,
+      baseUrl: profile.baseUrl,
+      apiKey,
+    });
+    let storedTurn: PiDurableTurn | undefined;
+    const memoryJournal: PiDurableJournal = {
+      async read() { return storedTurn ? structuredClone(storedTurn) : undefined; },
+      async initialize(v) { if (!storedTurn) storedTurn = structuredClone(v); return structuredClone(storedTurn); },
+      async replace(expected, v) { if (!storedTurn || storedTurn.version !== expected) return false; storedTurn = structuredClone(v); return true; },
+    };
+    const driver = createPiDurableDriver({ models, journal: memoryJournal });
+    const promptData = JSON.stringify({
+      story: targetArtifact
+        ? { id: targetArtifact.stableId, title: targetArtifact.title, type: targetArtifact.type, path: targetArtifact.path, content: targetArtifact.searchDocument }
+        : null,
+      additionalInstruction: input.instruction ?? null,
+      repository: { fullName: codeRepo.fullName, baseBranch: codeRepo.ref, revision: appRun?.revision ?? codeRepo.currentRevision },
+      codeFiles: codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 4000) })),
+    });
+    const instruction = [
+      "You are implementing a product story on a dedicated branch of the application repository.",
+      "Propose clean, minimal, complete file changes to implement the story cleanly and idiomatically.",
+      "Return ONLY valid JSON with this exact shape:",
+      '{"summary":"...","commitMessage":"...","pullRequestTitle":"...","pullRequestBody":"...","changes":[{"path":"relative/path.ts","action":"create|update|delete","content":"full file content for create/update"}]}',
+      "Rules: at most 20 file changes, relative paths only, never touch .git/, provide complete file content for create/update.",
+      promptData,
+    ].join("\n\n");
+
+    await driver.prepare({
+      workspaceId: ctx.workspaceId,
+      sessionId: crypto.randomUUID(),
+      operationId: crypto.randomUUID(),
+      runtimeId: crypto.randomUUID(),
+      directory: "/workspace",
+      providerID: profile.provider,
+      modelID: profile.model,
+      agent: "story-implementer",
+      instruction,
+      inputHash: createHash("sha256").update(promptData).digest("hex"),
+      permissions: [{ permission: "*", pattern: "*", action: "deny" }],
+    });
+    const turn = await driver.advance();
+    if (turn.phase !== "completed" || !turn.output?.text) {
+      throw new ExtensionHttpError(502, "implementation_failed", `Implementation agent did not complete (${turn.errorCode ?? turn.phase})`);
+    }
+
+    const rawJson = turn.output.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    let plan: {
+      summary?: string;
+      commitMessage?: string;
+      pullRequestTitle?: string;
+      pullRequestBody?: string;
+      changes?: Array<{ path?: string; action?: string; content?: string }>;
+    };
+    try {
+      plan = JSON.parse(rawJson);
+    } catch {
+      throw new ExtensionHttpError(502, "implementation_invalid_json", "The model did not return valid JSON for implementation changes");
+    }
+    const rawChanges = Array.isArray(plan.changes) ? plan.changes : [];
+    if (rawChanges.length === 0 || rawChanges.length > 20) {
+      throw new ExtensionHttpError(422, "implementation_invalid_changes", "Agent must propose between 1 and 20 file changes");
+    }
+    const validatedChanges = rawChanges.map((item) => {
+      if (!item || typeof item.path !== "string") throw new ExtensionHttpError(422, "implementation_invalid_changes", "Each change must include a path");
+      const safePath = assertSafeRelativeRepoPath(item.path);
+      const action = item.action === "delete" ? "delete" as const : item.action === "update" ? "update" as const : "create" as const;
+      if (action !== "delete" && (typeof item.content !== "string" || item.content.length > 200_000)) {
+        throw new ExtensionHttpError(422, "implementation_invalid_changes", `Invalid file content for ${safePath}`);
+      }
+      return { path: safePath, action, content: item.content ?? "" };
+    });
+
+    // 5. Create dedicated branch on Forgejo, apply file changes, and open a human-reviewed PR
+    const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+    const forgejoHeaders = {
+      Authorization: `token ${forgejoToken}`,
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    };
+    const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
+    const slug = (targetArtifact?.stableId ?? targetArtifact?.title ?? "task")
+      .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "story";
+    const branch = `concord/impl-${slug}-${randomBytes(3).toString("hex")}`;
+
+    const createBranchRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/branches`, {
+      method: "POST",
+      headers: forgejoHeaders,
+      body: JSON.stringify({ new_branch_name: branch, old_ref_name: baseBranch }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!createBranchRes.ok) {
+      throw new ExtensionHttpError(502, "forgejo_branch_failed", `Could not create branch ${branch} from ${baseBranch} (HTTP ${createBranchRes.status})`);
+    }
+
+    const commitMessage = (typeof plan.commitMessage === "string" && plan.commitMessage.trim()) || `Implement ${targetArtifact?.title ?? slug}`;
+    for (const change of validatedChanges) {
+      const encodedPath = change.path.split("/").map(encodeURIComponent).join("/");
+      const checkRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`, {
+        method: "GET",
+        headers: forgejoHeaders,
+        signal: AbortSignal.timeout(15_000),
+      });
+      const existingSha = checkRes.ok ? ((await checkRes.json()) as { sha?: string }).sha : undefined;
+
+      if (change.action === "delete") {
+        if (!existingSha) continue;
+        const delRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}`, {
+          method: "DELETE",
+          headers: forgejoHeaders,
+          body: JSON.stringify({ branch, sha: existingSha, message: commitMessage }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!delRes.ok) throw new ExtensionHttpError(502, "forgejo_commit_failed", `Failed to delete ${change.path} (HTTP ${delRes.status})`);
+      } else {
+        const method = existingSha ? "PUT" : "POST";
+        const writeRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}`, {
+          method,
+          headers: forgejoHeaders,
+          body: JSON.stringify({
+            branch,
+            content: Buffer.from(change.content, "utf8").toString("base64"),
+            message: commitMessage,
+            ...(existingSha ? { sha: existingSha } : {}),
+          }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        if (!writeRes.ok) throw new ExtensionHttpError(502, "forgejo_commit_failed", `Failed to write ${change.path} (HTTP ${writeRes.status})`);
+      }
+    }
+
+    const prTitle = (typeof plan.pullRequestTitle === "string" && plan.pullRequestTitle.trim()) || commitMessage;
+    const prBody = [
+      (typeof plan.pullRequestBody === "string" && plan.pullRequestBody.trim()) || (plan.summary ?? ""),
+      "",
+      "---",
+      `Generated by Concord Pi Durable (${profile.provider}/${profile.model})`,
+      targetArtifact ? `Story: \`${targetArtifact.path}\`` : null,
+      ctxRun?.revision ? `Context revision: \`${ctxRun.revision}\`` : null,
+      appRun?.revision ? `Code revision: \`${appRun.revision}\`` : null,
+    ].filter((line): line is string => line !== null).join("\n");
+
+    const prRes = await fetch(`${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls`, {
+      method: "POST",
+      headers: forgejoHeaders,
+      body: JSON.stringify({ title: prTitle, body: prBody, head: branch, base: baseBranch }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!prRes.ok) {
+      throw new ExtensionHttpError(502, "forgejo_pr_failed", `Could not open Forgejo pull request (HTTP ${prRes.status})`);
+    }
+    const prJson = (await prRes.json()) as { number: number; html_url?: string; url?: string };
+    const pullRequestUrl = prJson.html_url || prJson.url || `${forgejoBase}/${codeRepo.fullName}/pulls/${prJson.number}`;
+
+    await db.transaction(async (tx) => {
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "story.implementation_pr_opened",
+        targetType: "repository_connection",
+        targetId: codeRepo.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { branch, pullRequestNumber: prJson.number, filesCount: validatedChanges.length, profileId: profile.id },
+      });
+    });
+
+    return reply.code(201).send(implementStoryResponseSchema.parse({
+      branch,
+      baseBranch,
+      pullRequestNumber: prJson.number,
+      pullRequestUrl,
+      summary: (typeof plan.summary === "string" && plan.summary.trim()) || commitMessage,
+      commitMessage,
+      changedFiles: validatedChanges.map(c => ({ path: c.path, action: c.action })),
+      provider: profile.provider,
+      model: profile.model,
+      contextRevision: ctxRun?.revision ?? null,
+      codeRevision: appRun?.revision ?? codeRepo.currentRevision ?? null,
+    }));
+  });
+
   // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
 
   app.get("/api/workspaces/:workspaceId/agentsview/analytics", async (request, reply) => {
@@ -1424,7 +1696,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         }).returning();
         const repos = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, ctx.workspaceId));
         for (const kind of ["context", "code"] as const) {
-          const repo = repos.find(r => r.kind === kind && r.currentRevision);
+          const repoKind = kind === "code" ? "primary_application" : "context";
+          const repo = repos.find(r => r.kind === repoKind && r.currentRevision);
           await tx.insert(analysisSessionSources).values(repo
             ? { workspaceId: ctx.workspaceId, analysisSessionId: session!.id, kind, availability: "available", connectionId: repo.id, sourceGeneration: repo.sourceGeneration, revision: repo.currentRevision }
             : { workspaceId: ctx.workspaceId, analysisSessionId: session!.id, kind, availability: "unavailable", unavailableReason: `No synchronized ${kind} repository` });

@@ -11,7 +11,7 @@ import Markdown from "react-markdown";
 import { projectStoryMarkdown } from "@concord/context/story";
 import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
 import { PenpotArea } from "@/penpot";
-import { AgentWorkbenchView, AgentsViewAnalyticsView, DraftAiReviewCard, WorkspaceAgentsView } from "@/platform-views";
+import { AgentWorkbenchView, AgentsViewAnalyticsView, DraftAiReviewCard, ImplementStoryCard, WorkspaceAgentsView } from "@/platform-views";
 import { CommandReceiptCard } from "@/command-receipts";
 import type { CommandReceipt } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -857,6 +857,7 @@ function ArtifactPage() {
         <section aria-labelledby="outgoing-relationships-heading"><CardHeader className="pt-4"><CardTitle><h2 id="outgoing-relationships-heading" className="font-heading text-xl">Outgoing relationships</h2></CardTitle></CardHeader><CardContent><TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} relationships={detail.data.outgoingRelationships} direction="outgoing" /></CardContent></section>
       </Card></div>
       <RelatedContext workspaceId={workspaceId} depth={depth} onDepthChange={setDepth} neighborhood={neighborhood} navigation={navigation} />
+      {artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.includes("engineering.use") ? <ImplementStoryCard workspaceId={workspaceId} artifactId={artifact.id} path={artifact.path} title={artifact.title ?? artifact.path} api={api} /> : null}
     </> : null}
   </section></WorkspaceShell>;
 }

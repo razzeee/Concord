@@ -15,6 +15,7 @@ import type {
   CreatedMcpToken,
   DiscoveredAgentModels,
   DraftAiReviewResponse,
+  ImplementStoryResponse,
   McpToken,
   RevEngineFinding,
   RevEngineReview,
@@ -996,6 +997,100 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
             ) : null}
 
             <p className="text-[.7rem] text-muted-foreground">Advisory review only — your draft is not modified automatically.</p>
+          </div>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+// ==================== 5. IN-APP STORY IMPLEMENTATION (BRANCH + FORGEJO PR) ====================
+
+export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }: { workspaceId: string; artifactId: string; path: string; title: string; api: ApiFn }) {
+  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [extraInstruction, setExtraInstruction] = useState("");
+  const agentsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "agents"],
+    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
+  const implementMutation = useMutation({
+    mutationFn: () => api<ImplementStoryResponse>(`/api/workspaces/${workspaceId}/stories/implement`, {
+      method: "POST",
+      body: JSON.stringify({
+        artifactId,
+        path,
+        ...(extraInstruction.trim() ? { instruction: extraInstruction.trim() } : {}),
+        ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
+      }),
+    }),
+  });
+  const result = implementMutation.data;
+
+  return (
+    <Card className="mt-8">
+      <CardHeader className="pb-3">
+        <CardTitle className="font-heading text-xl">Implement story (Forgejo PR)</CardTitle>
+        <CardDescription>Generate code changes for "{title}" on a new branch of the connected Forgejo application repository and open a pull request for human review.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {enabledAgents.length > 0 ? (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <NativeSelect value={selectedAgentId} onChange={(e) => setSelectedAgentId(e.target.value)} className="min-w-[220px] flex-1">
+                <NativeSelectOption value="">Default workspace agent ({enabledAgents[0]!.name})</NativeSelectOption>
+                {enabledAgents.map((a) => (
+                  <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.provider}/{a.model})</NativeSelectOption>
+                ))}
+              </NativeSelect>
+              <Button type="button" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
+                {implementMutation.isPending ? "Implementing & opening PR..." : "Create implementation PR"}
+              </Button>
+            </div>
+            <Input
+              value={extraInstruction}
+              onChange={(e) => setExtraInstruction(e.target.value)}
+              placeholder="Optional engineering guidance (e.g. target module, test style, constraints)..."
+            />
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Configure an enabled workspace bot or personal agent in{" "}
+            <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="text-primary underline">Agents &amp; MCP</Link>{" "}
+            to generate implementation pull requests.
+          </p>
+        )}
+
+        {implementMutation.isError ? (
+          <Alert variant="destructive"><AlertTitle>Implementation failed</AlertTitle><AlertDescription>{implementMutation.error.message}</AlertDescription></Alert>
+        ) : null}
+
+        {result ? (
+          <div className="space-y-3 border-t pt-4 text-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Badge>PR #{result.pullRequestNumber} opened</Badge>
+              <span className="font-mono text-xs text-muted-foreground">{result.branch} → {result.baseBranch}</span>
+            </div>
+            <p>{result.summary}</p>
+            <div>
+              <p className={`${eyebrow} mb-1.5`}>Changed files ({result.changedFiles.length})</p>
+              <ul className="space-y-1 text-xs">
+                {result.changedFiles.map((f) => (
+                  <li key={f.path} className="flex items-center gap-2 font-mono">
+                    <Badge variant="outline">{f.action}</Badge>
+                    <span>{f.path}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <a
+              href={result.pullRequestUrl.replace("http://forgejo:3000", "http://localhost:3000")}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-block text-sm text-primary underline"
+            >
+              Open Pull Request #{result.pullRequestNumber} in Forgejo ↗
+            </a>
           </div>
         ) : null}
       </CardContent>

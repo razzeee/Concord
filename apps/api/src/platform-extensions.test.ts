@@ -2,8 +2,8 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDatabase, migrateDatabase, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
-import { decryptRepositoryCredential } from "@concord/git";
+import { createDatabase, forgejoConnections, migrateDatabase, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
+import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
 import { bootstrapAdministrator, createSession, sessionCookieName } from "@concord/auth";
 import { createApp } from "./app.js";
 
@@ -325,6 +325,102 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       });
     } finally {
       mockServer.close();
+    }
+  });
+
+  test("implements a story on a new Forgejo branch and opens a pull request", async () => {
+    const forgejoCalls: string[] = [];
+    const mockForgejo = createServer((req, res) => {
+      forgejoCalls.push(`${req.method} ${req.url}`);
+      if (req.method === "POST" && req.url === "/api/v1/repos/team/app/branches") {
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ name: "concord/impl-test" }));
+        return;
+      }
+      if (req.method === "GET" && req.url?.startsWith("/api/v1/repos/team/app/contents/")) {
+        res.writeHead(404);
+        res.end();
+        return;
+      }
+      if (req.method === "POST" && req.url === "/api/v1/repos/team/app/contents/src/hello.ts") {
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ content: { path: "src/hello.ts" } }));
+        return;
+      }
+      if (req.method === "POST" && req.url === "/api/v1/repos/team/app/pulls") {
+        res.writeHead(201, { "content-type": "application/json" });
+        res.end(JSON.stringify({ number: 7, html_url: "http://forgejo:3000/team/app/pulls/7" }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const mockLlm = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      const payload = JSON.stringify({
+        summary: "Added greeting helper for story",
+        commitMessage: "Add greeting helper",
+        pullRequestTitle: "Implement greeting story",
+        pullRequestBody: "Adds src/hello.ts",
+        changes: [{ path: "src/hello.ts", action: "create", content: "export const hello = () => 'world';\n" }],
+      });
+      res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "impl-model", choices: [{ index: 0, delta: { role: "assistant", content: payload }, finish_reason: null }] })}\n\n`);
+      res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "impl-model", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    await new Promise<void>((resolve) => mockForgejo.listen(0, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => mockLlm.listen(0, "127.0.0.1", resolve));
+    const forgejoPort = (mockForgejo.address() as { port: number }).port;
+    const llmPort = (mockLlm.address() as { port: number }).port;
+
+    try {
+      const [fj] = await database.db.insert(forgejoConnections).values({
+        workspaceId,
+        baseUrl: `http://127.0.0.1:${forgejoPort}`,
+        apiTokenEncrypted: encryptRepositoryCredential({ token: "forgejo-test-token" }, encryptionKey),
+        webhookSecretEncrypted: encryptRepositoryCredential({ token: "wh-secret" }, encryptionKey),
+        accountId: 99,
+        accountUsername: "team",
+        status: "current",
+      }).returning();
+      await database.db.insert(repositoryConnections).values({
+        workspaceId,
+        forgejoConnectionId: fj!.id,
+        externalRepositoryId: 501,
+        fullName: "team/app",
+        defaultBranch: "main",
+        kind: "primary_application",
+        url: `http://127.0.0.1:${forgejoPort}/team/app.git`,
+        ref: "main",
+        status: "current",
+        currentRevision: "d".repeat(40),
+        synchronizedAt: new Date(),
+      });
+      const createdAgent = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/agents`,
+        headers: { cookie: ownerCookie },
+        payload: { scope: "workspace_bot", name: "Impl Bot", provider: "openai", model: "impl-model", baseUrl: `http://127.0.0.1:${llmPort}/v1`, credential: "sk-impl" },
+      });
+      expect(createdAgent.statusCode).toBe(201);
+      const implRes = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/stories/implement`,
+        headers: { cookie: engineerCookie },
+        payload: { instruction: "Add a hello world helper", agentProfileId: createdAgent.json().id },
+      });
+      expect(implRes.statusCode).toBe(201);
+      const body = implRes.json();
+      expect(body.pullRequestNumber).toBe(7);
+      expect(body.changedFiles).toEqual([{ path: "src/hello.ts", action: "create" }]);
+      expect(body.branch.startsWith("concord/impl-")).toBe(true);
+      expect(forgejoCalls).toContain("POST /api/v1/repos/team/app/branches");
+      expect(forgejoCalls).toContain("POST /api/v1/repos/team/app/contents/src/hello.ts");
+      expect(forgejoCalls).toContain("POST /api/v1/repos/team/app/pulls");
+    } finally {
+      mockForgejo.close();
+      mockLlm.close();
     }
   });
 });

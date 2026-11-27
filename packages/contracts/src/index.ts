@@ -1123,3 +1123,29 @@ export const draftAiReviewResponseSchema = z.object({
 }).strict();
 export type DraftAiReviewRequest = z.infer<typeof draftAiReviewRequestSchema>;
 export type DraftAiReviewResponse = z.infer<typeof draftAiReviewResponseSchema>;
+
+// In-App Story Implementation (Branch + Commits + Forgejo PR)
+export const implementStoryRequestSchema = z.object({
+  artifactId: z.string().trim().min(1).max(255).optional(),
+  path: z.string().trim().min(1).max(1000).optional(),
+  instruction: z.string().trim().max(10_000).optional(),
+  agentProfileId: idSchema.optional(),
+}).strict();
+export const implementStoryResponseSchema = z.object({
+  branch: z.string(),
+  baseBranch: z.string(),
+  pullRequestNumber: z.number().int().positive(),
+  pullRequestUrl: z.string().url(),
+  summary: z.string(),
+  commitMessage: z.string(),
+  changedFiles: z.array(z.object({
+    path: z.string(),
+    action: z.enum(["create", "update", "delete"]),
+  }).strict()),
+  provider: z.string(),
+  model: z.string(),
+  contextRevision: z.string().nullable(),
+  codeRevision: z.string().nullable(),
+}).strict();
+export type ImplementStoryRequest = z.infer<typeof implementStoryRequestSchema>;
+export type ImplementStoryResponse = z.infer<typeof implementStoryResponseSchema>;
