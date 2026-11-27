@@ -521,4 +521,51 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       mockSkillHost.close();
     }
   });
+
+  test("automatically closes earlier open RevEngine findings not reproduced on a newer head revision", async () => {
+    const first = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+      headers: { cookie: engineerCookie },
+      payload: {
+        mode: "human",
+        baseRevision: "1".repeat(40),
+        headRevision: "2".repeat(40),
+        mergeAdvice: "Fix two issues",
+        summary: "Initial review",
+        model: "anthropic/claude-opus-5.5",
+        findings: [
+          { filePath: "src/a.ts", startLine: 10, endLine: 12, severity: "high", title: "Fixed bug", body: "Will be resolved" },
+          { filePath: "src/b.ts", startLine: 20, endLine: 25, severity: "medium", title: "Remaining bug", body: "Still present" },
+        ],
+      },
+    });
+    expect(first.statusCode).toBe(201);
+    const [fixedBug, remainingBug] = first.json().findings;
+
+    // Follow-up review on newer headRevision reports only "Remaining bug"
+    const second = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+      headers: { cookie: engineerCookie },
+      payload: {
+        mode: "human",
+        baseRevision: "1".repeat(40),
+        headRevision: "3".repeat(40),
+        mergeAdvice: "One remaining issue",
+        summary: "Follow-up review",
+        model: "anthropic/claude-opus-5.5",
+        findings: [
+          { filePath: "src/b.ts", startLine: 21, endLine: 26, severity: "medium", title: "Remaining bug", body: "Still present" },
+        ],
+      },
+    });
+    expect(second.statusCode).toBe(201);
+
+    const list = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/rev-engine/reviews`, headers: { cookie: engineerCookie } });
+    const firstReloaded = list.json().find((r: { id: string }) => r.id === first.json().id);
+    expect(firstReloaded.findings.find((f: { id: string }) => f.id === fixedBug.id)).toMatchObject({ decision: "fixed" });
+    expect(firstReloaded.findings.find((f: { id: string }) => f.id === fixedBug.id).decisionNote).toContain("Auto-closed");
+    expect(firstReloaded.findings.find((f: { id: string }) => f.id === remainingBug.id)).toMatchObject({ decision: "open" });
+  });
 });

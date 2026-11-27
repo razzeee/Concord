@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, ilike, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, isNull, ne, or } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import {
@@ -294,6 +294,71 @@ function formatSkillsBlock(skills: Array<typeof workspaceAgentSkills.$inferSelec
     "Active workspace skills to follow for this task:",
     ...skills.map(s => `### Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\n${s.instructions}`),
   ].join("\n\n");
+}
+
+function isSameFinding(
+  prior: { filePath: string; startLine: number; endLine: number; title: string },
+  next: { filePath: string; startLine: number; endLine: number; title: string },
+): boolean {
+  if (prior.filePath !== next.filePath) return false;
+  if (prior.title.trim().toLowerCase() === next.title.trim().toLowerCase()) return true;
+  return next.startLine <= prior.endLine + 5 && next.endLine >= prior.startLine - 5;
+}
+
+async function autoCloseResolvedRevEngineFindings(
+  tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
+  input: {
+    workspaceId: string;
+    newReviewId: string;
+    newHeadRevision: string;
+    newFindings: Array<{ filePath: string; startLine: number; endLine: number; title: string }>;
+    actorId: string;
+    requestId: string;
+  },
+): Promise<number> {
+  const openPrior = await tx.select({
+    id: revEngineFindings.id,
+    filePath: revEngineFindings.filePath,
+    startLine: revEngineFindings.startLine,
+    endLine: revEngineFindings.endLine,
+    title: revEngineFindings.title,
+    headRevision: revEngineReviews.headRevision,
+  })
+    .from(revEngineFindings)
+    .innerJoin(revEngineReviews, eq(revEngineFindings.reviewId, revEngineReviews.id))
+    .where(and(
+      eq(revEngineFindings.workspaceId, input.workspaceId),
+      eq(revEngineFindings.decision, "open"),
+      ne(revEngineFindings.reviewId, input.newReviewId),
+    ));
+
+  const toClose = openPrior.filter((prior) =>
+    prior.headRevision !== input.newHeadRevision
+    && !input.newFindings.some((next) => isSameFinding(prior, next)),
+  );
+  if (toClose.length === 0) return 0;
+
+  const now = new Date();
+  const note = `Auto-closed: not reproduced in RevEngine review on ${input.newHeadRevision.slice(0, 8)}`;
+  for (const item of toClose) {
+    await tx.update(revEngineFindings).set({
+      decision: "fixed",
+      decisionNote: note,
+      decidedByUserId: input.actorId,
+      decidedAt: now,
+    }).where(eq(revEngineFindings.id, item.id));
+  }
+  await recordAudit(tx, {
+    workspaceId: input.workspaceId,
+    actorId: input.actorId,
+    action: "rev_engine.findings_auto_closed",
+    targetType: "rev_engine_review",
+    targetId: input.newReviewId,
+    requestId: input.requestId,
+    outcome: "succeeded",
+    metadata: { autoClosedCount: toClose.length, headRevision: input.newHeadRevision },
+  });
+  return toClose.length;
 }
 
 export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Database, options: PlatformExtensionOptions) {
@@ -946,6 +1011,14 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           body: item.body,
         }))).returning()
         : [];
+      const autoClosedCount = await autoCloseResolvedRevEngineFindings(tx, {
+        workspaceId: ctx.workspaceId,
+        newReviewId: review!.id,
+        newHeadRevision: review!.headRevision,
+        newFindings: insertedFindings,
+        actorId: ctx.user.id,
+        requestId: request.id,
+      });
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
         actorId: ctx.user.id,
@@ -954,7 +1027,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         targetId: review!.id,
         requestId: request.id,
         outcome: "succeeded",
-        metadata: { mode: review!.mode, findingsCount: insertedFindings.length, headRevision: review!.headRevision },
+        metadata: { mode: review!.mode, findingsCount: insertedFindings.length, headRevision: review!.headRevision, autoClosedCount },
       });
       return { review: review!, findings: insertedFindings };
     });
@@ -1157,6 +1230,14 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           body: item.body,
         }))).returning()
         : [];
+      const autoClosedCount = await autoCloseResolvedRevEngineFindings(tx, {
+        workspaceId: ctx.workspaceId,
+        newReviewId: review!.id,
+        newHeadRevision: review!.headRevision,
+        newFindings: insertedFindings,
+        actorId: ctx.user.id,
+        requestId: request.id,
+      });
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
         actorId: ctx.user.id,
@@ -1165,7 +1246,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         targetId: review!.id,
         requestId: request.id,
         outcome: "succeeded",
-        metadata: { mode, profileId: profile.id, findingsCount: insertedFindings.length },
+        metadata: { mode, profileId: profile.id, findingsCount: insertedFindings.length, autoClosedCount },
       });
       return { review: review!, findings: insertedFindings };
     });
