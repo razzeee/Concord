@@ -4,8 +4,10 @@ import {
   AlertCircleIcon,
   ArrowUpIcon,
   GitBranchIcon,
+  GitForkIcon,
   GitMergeIcon,
   GitPullRequestIcon,
+  Minimize2Icon,
   PlusIcon,
   RefreshCwIcon,
   SquareIcon,
@@ -241,6 +243,28 @@ export function InteractiveWorkbenchPanel({
     },
   });
 
+  const compactThread = useMutation({
+    mutationFn: () => api(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}/compact`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+    onSuccess: async () => {
+      setPushNotice("Context compaction started in the background.");
+      await client.invalidateQueries({ queryKey: detailKey });
+    },
+  });
+
+  const forkThread = useMutation({
+    mutationFn: () => api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}/fork`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+    onSuccess: async (res) => {
+      await client.invalidateQueries({ queryKey: threadsKey });
+      setSelectedId(res.id);
+    },
+  });
+
   const pushPr = useMutation({
     mutationFn: () => api<{ committed: boolean; headSha: string; pullRequestNumber: number; pullRequestUrl: string }>(
       `/api/workspaces/${workspaceId}/workbench/threads/${activeId}/push-pr`,
@@ -393,10 +417,20 @@ export function InteractiveWorkbenchPanel({
                   </Button>
                 ) : null}
                 {canEdit && thread.status === "active" ? (
-                  <Button size="sm" variant="outline" disabled={pushPr.isPending} onClick={() => pushPr.mutate()}>
-                    {pushPr.isPending ? <Spinner data-icon="inline-start" /> : <GitPullRequestIcon data-icon="inline-start" />}
-                    {pushPr.isPending ? "Pushing..." : thread.pullRequestNumber ? "Push to PR" : "Commit & Push PR"}
-                  </Button>
+                  <>
+                    <Button size="sm" variant="ghost" disabled={compactThread.isPending} onClick={() => compactThread.mutate()}>
+                      {compactThread.isPending ? <Spinner data-icon="inline-start" /> : <Minimize2Icon data-icon="inline-start" />}
+                      Compact
+                    </Button>
+                    <Button size="sm" variant="ghost" disabled={forkThread.isPending} onClick={() => forkThread.mutate()}>
+                      {forkThread.isPending ? <Spinner data-icon="inline-start" /> : <GitForkIcon data-icon="inline-start" />}
+                      Fork
+                    </Button>
+                    <Button size="sm" variant="outline" disabled={pushPr.isPending} onClick={() => pushPr.mutate()}>
+                      {pushPr.isPending ? <Spinner data-icon="inline-start" /> : <GitPullRequestIcon data-icon="inline-start" />}
+                      {pushPr.isPending ? "Pushing..." : thread.pullRequestNumber ? "Push to PR" : "Commit & Push PR"}
+                    </Button>
+                  </>
                 ) : null}
                 {thread.pullRequestUrl && thread.pullRequestNumber ? (
                   <a
@@ -498,6 +532,16 @@ export function InteractiveWorkbenchPanel({
                                     );
                                   })}
                                 </Trace>
+                              </MessageScrollerItem>
+                            );
+                          }
+
+                          if (turn.item.kind === "system") {
+                            return (
+                              <MessageScrollerItem key={turn.item.id} messageId={turn.item.id}>
+                                <Marker variant="separator">
+                                  <MarkerContent>{turn.item.text.split("\n")[0]}</MarkerContent>
+                                </Marker>
                               </MessageScrollerItem>
                             );
                           }

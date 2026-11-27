@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { openInteractivePiSession, type InteractiveSessionHandle, type InteractiveThreadView } from "@concord/agents/interactive";
@@ -87,6 +87,39 @@ export async function createSessionWorktree(input: {
   await runGit(["config", "user.email", "agent@concord.local"], { cwd: worktreePath });
 
   return { barePath, worktreePath, storagePath };
+}
+
+export async function forkSessionWorktree(input: {
+  workspaceId: string;
+  parentWorktreePath: string;
+  parentStoragePath: string;
+  newThreadId: string;
+  newBranch: string;
+}): Promise<{ worktreePath: string; storagePath: string }> {
+  const root = resolveWorktreeRoot();
+  const wsDir = join(root, input.workspaceId);
+  const barePath = join(wsDir, "bare.git");
+  const worktreePath = join(wsDir, "worktrees", input.newThreadId);
+  const storagePath = join(wsDir, "sessions", input.newThreadId);
+
+  mkdirSync(join(wsDir, "worktrees"), { recursive: true });
+  mkdirSync(storagePath, { recursive: true });
+
+  let startRef = "HEAD";
+  if (existsSync(input.parentWorktreePath)) {
+    try {
+      startRef = (await runGit(["rev-parse", "HEAD"], { cwd: input.parentWorktreePath })).trim() || "HEAD";
+    } catch { /* fallback to HEAD */ }
+  }
+
+  await runGit(["worktree", "add", "-B", input.newBranch, worktreePath, startRef], { cwd: barePath });
+  await runGit(["config", "user.name", "Concord Agent"], { cwd: worktreePath });
+  await runGit(["config", "user.email", "agent@concord.local"], { cwd: worktreePath });
+
+  if (existsSync(input.parentStoragePath)) {
+    cpSync(input.parentStoragePath, storagePath, { recursive: true, force: true });
+  }
+  return { worktreePath, storagePath };
 }
 
 export async function readWorktreeDiff(worktreePath: string, baseBranch: string): Promise<{

@@ -1,17 +1,28 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import {
+  AssistantEntry,
+  configure,
   createRegistry,
   defineExtension,
+  defineTool,
   Harness,
+  hook,
   section,
+  ToolTask,
   type Conversation,
   type ConversationView,
+  type Extension,
 } from "@earendil-works/pi-durable";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
+import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
+import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
-import { CodingTools } from "@earendil-works/pi-durable/tools";
+import { CodingTools, createCodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { obj, str } from "@earendil-works/pi-schema";
 import { createConfiguredModels } from "./pi-durable.js";
 
 export interface RepoDiscoveredSkill {
@@ -59,6 +70,84 @@ export function discoverRepoSkills(worktreeDir: string): RepoDiscoveredSkill[] {
   return found;
 }
 
+const DANGEROUS_BASH_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
+  { pattern: /\brm\s+-[a-z]*r[a-z]*f\s+\/(?:\s|$)/i, reason: "Refusing recursive delete of root filesystem." },
+  { pattern: /\bgit\s+push\b[^\n]*(--force|-f\b)/i, reason: "Force-pushing from bash is blocked; use Concord's Push to PR button." },
+  { pattern: /\bgit\s+reset\s+--hard\b/i, reason: "Hard reset is blocked to protect worktree history." },
+  { pattern: /\bcurl\b[^\n]*\|\s*(sh|bash|zsh)\b/i, reason: "Piping remote scripts into a shell is blocked." },
+  { pattern: /\bsudo\s+/i, reason: "Privilege escalation via sudo is blocked." },
+];
+
+export function createConcordGuardExtension() {
+  return defineExtension({
+    name: "concord-guard",
+    hooks: [
+      hook(ToolTask, {
+        beforeTool: (call) => {
+          if (call.name !== "bash") return undefined;
+          const cmd = typeof (call.arguments as Record<string, unknown> | undefined)?.command === "string"
+            ? String((call.arguments as Record<string, unknown>).command)
+            : "";
+          for (const rule of DANGEROUS_BASH_PATTERNS) {
+            if (rule.pattern.test(cmd)) {
+              return { block: `Blocked by Concord safety policy: ${rule.reason}` };
+            }
+          }
+          return undefined;
+        },
+      }),
+    ],
+  });
+}
+
+export function createConcordSubagentExtension(): Extension {
+  const Subagent: Extension = defineExtension({
+    name: "concord-subagent",
+    tools: [
+      defineTool({
+        name: "subagent",
+        description: "Delegate a focused sub-task (such as reviewing a diff, auditing files, or researching part of the repo) to a child conversation and return its final answer.",
+        parameters: obj({
+          task: str(),
+        }),
+        replay: "safe",
+        execute: async (args, api, context) => {
+          const childId = await api.commit(async (tx) => {
+            const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
+            if (existing !== undefined) return existing.id;
+            const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
+            await configure(tx, created.id, {
+              extensions: { remove: [Subagent] },
+              maxTurns: 15,
+            });
+            return created.id;
+          }, context);
+          await api.details({ conversationId: childId }, context);
+          const childConv = await api.conversation(childId, context);
+          if (!childConv) {
+            return { output: [{ type: "text", text: "Subagent conversation could not be opened." }], isError: true };
+          }
+          const sub = await childConv.submit(
+            { type: "input", content: args.task, requestId: `subagent:${api.taskId}` },
+            context,
+          );
+          const settled = await sub.wait(context);
+          if (settled.status === "done" && settled.type === "input") {
+            const answer = await api.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
+            const text = extractModelText(answer?.model) || "(subagent completed with no text)";
+            return { output: [{ type: "text", text }] };
+          }
+          return {
+            output: [{ type: "text", text: `Subagent did not finish cleanly (${settled.status}).` }],
+            isError: true,
+          };
+        },
+      }),
+    ],
+  });
+  return Subagent;
+}
+
 export function createConcordSkillsExtension(input: {
   worktreeDir: string;
   systemContext?: string;
@@ -69,7 +158,7 @@ export function createConcordSkillsExtension(input: {
     sections: [
       section("concord-preamble", () => [
         "You are a Concord interactive coding agent running inside an isolated git worktree.",
-        "Use your coding tools (`read`, `write`, `edit`, `bash`) to inspect the repository, implement changes cleanly, and verify your work.",
+        "Use your coding tools (`read`, `write`, `edit`, `bash`), `codemode` for multi-step scripts, and `subagent` for delegated reviews/research.",
         "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
         ...(input.systemContext ? ["", input.systemContext] : []),
       ].join("\n"), { tag: false }),
@@ -86,6 +175,12 @@ export function createConcordSkillsExtension(input: {
       }),
     ],
   });
+}
+
+let cachedImageProcessor: Promise<ImageProcessor | null> | undefined;
+function getImageProcessor(): Promise<ImageProcessor | null> {
+  cachedImageProcessor ??= createNodePhotonImages({ worker: false }).catch(() => null);
+  return cachedImageProcessor;
 }
 
 export interface NormalizedTranscriptItem {
@@ -115,9 +210,9 @@ function extractModelText(blocks: unknown): string {
     if (typeof b === "string") {
       parts.push(b);
     } else if (b && typeof b === "object") {
-      const obj = b as Record<string, unknown>;
-      if (obj.type === "text" && typeof obj.text === "string") parts.push(obj.text);
-      else if (obj.type === "thinking" && typeof obj.thinking === "string") parts.push(`[thinking] ${obj.thinking}`);
+      const objBlock = b as Record<string, unknown>;
+      if (objBlock.type === "text" && typeof objBlock.text === "string") parts.push(objBlock.text);
+      else if (objBlock.type === "thinking" && typeof objBlock.thinking === "string") parts.push(`[thinking] ${objBlock.thinking}`);
     }
   }
   return parts.join("\n").trim();
@@ -138,6 +233,9 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
       const content = entry.model ?? (entry.data as Record<string, unknown> | undefined)?.content ?? "";
       const text = extractModelText(content) || (typeof content === "string" ? content : "");
       if (text) items.push({ id, kind: "user", text, timestamp });
+    } else if (kind === "pi.compaction") {
+      const summary = extractModelText(entry.model) || String((entry.data as Record<string, unknown> | undefined)?.summary ?? "Conversation context compacted.");
+      items.push({ id, kind: "system", text: `Compacted earlier context:\n${summary}`, timestamp });
     } else if (kind === "pi.assistant") {
       const blocks = Array.isArray(entry.model) ? (entry.model as Array<Record<string, unknown>>) : [];
       const textParts: string[] = [];
@@ -222,6 +320,7 @@ export interface InteractiveSessionHandle {
   conversation: Conversation;
   submit(content: string, mode?: "steer" | "follow-up"): Promise<{ submissionId: string }>;
   abort(): Promise<void>;
+  compact(instructions?: string): Promise<{ taskId: string }>;
   snapshot(): Promise<InteractiveThreadView>;
   subscribe(onUpdate: (view: InteractiveThreadView) => void): Promise<() => Promise<void>>;
   close(): Promise<void>;
@@ -243,8 +342,15 @@ export async function openInteractivePiSession(config: {
     baseUrl: config.baseUrl,
     apiKey: config.apiKey,
   });
+
+  const images = await getImageProcessor();
+  const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
   const registry = createRegistry();
-  registry.install(CodingTools);
+  registry.install(images ? createCodingTools({ images }) : CodingTools);
+  if (images) registry.install(createFitImagesExtension(images));
+  registry.install(createCodemodeExtension({ sandbox }));
+  registry.install(createConcordGuardExtension());
+  registry.install(createConcordSubagentExtension());
   registry.install(createConcordSkillsExtension({
     worktreeDir: config.worktreeDir,
     systemContext: config.systemContext,
@@ -253,7 +359,23 @@ export async function openInteractivePiSession(config: {
 
   const env = new NodeExecutionEnv({ cwd: config.worktreeDir });
   const storage = await openNodeJsonlStorage(config.storageDir, BACKGROUND_CONTEXT);
-  const harness = await Harness.open(storage, { models, registry, env: () => env }, BACKGROUND_CONTEXT);
+  const harness = await Harness.open(
+    storage,
+    {
+      models,
+      registry,
+      env: () => env,
+      settings: {
+        compaction: {
+          enabled: true,
+          reserveTokens: 16_384,
+          keepRecentTokens: 20_000,
+          backgroundTokens: 32_768,
+        },
+      },
+    },
+    BACKGROUND_CONTEXT,
+  );
   const conversation = await harness.root(BACKGROUND_CONTEXT, {
     agent: {
       model: { provider: config.provider, modelId: config.model },
@@ -274,17 +396,11 @@ export async function openInteractivePiSession(config: {
       return { submissionId: String(sub.id) };
     },
     async abort() {
-      const watch = await conversation.watch(BACKGROUND_CONTEXT);
-      try {
-        const docs = (watch.value as unknown as { docs?: Record<string, Record<string, unknown>> }).docs ?? {};
-        const live = (docs["pi.live"] ?? {}) as Record<string, unknown>;
-        const run = live.run as { taskId?: string } | undefined;
-        if (run?.taskId && typeof (harness as unknown as { abortTask?: (id: string, ctx: unknown) => Promise<void> }).abortTask === "function") {
-          await (harness as unknown as { abortTask: (id: string, ctx: unknown) => Promise<void> }).abortTask(run.taskId, BACKGROUND_CONTEXT);
-        }
-      } finally {
-        await watch.stop();
-      }
+      await conversation.abort(BACKGROUND_CONTEXT);
+    },
+    async compact(instructions?: string) {
+      const taskId = await conversation.compact(instructions, BACKGROUND_CONTEXT);
+      return { taskId: String(taskId) };
     },
     async snapshot() {
       const watch = await conversation.watch(BACKGROUND_CONTEXT);

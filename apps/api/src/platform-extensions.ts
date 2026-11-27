@@ -68,6 +68,7 @@ import {
   closeInteractiveSession,
   commitAndPushWorktree,
   createSessionWorktree,
+  forkSessionWorktree,
   getOrOpenInteractiveSession,
   readWorktreeDiff,
   removeSessionWorktree,
@@ -2607,6 +2608,70 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
     await handle.abort();
     return { aborted: true };
+  });
+
+  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/compact", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot compact interactive threads");
+    }
+    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
+    const [thread] = await db.select().from(interactiveThreads)
+      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    const body = (request.body ?? {}) as { instructions?: string };
+
+    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
+    const result = await handle.compact(typeof body.instructions === "string" ? body.instructions.trim() || undefined : undefined);
+    return reply.code(202).send({ compacted: true, taskId: result.taskId });
+  });
+
+  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/fork", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot fork interactive threads");
+    }
+    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
+    const [parent] = await db.select().from(interactiveThreads)
+      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!parent) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+
+    const newThreadId = crypto.randomUUID();
+    const newBranch = `${parent.branch.slice(0, 48)}-fork-${newThreadId.slice(0, 5)}`;
+    const { worktreePath, storagePath } = await forkSessionWorktree({
+      workspaceId: ctx.workspaceId,
+      parentWorktreePath: parent.worktreePath,
+      parentStoragePath: parent.storagePath,
+      newThreadId,
+      newBranch,
+    });
+
+    const [created] = await db.insert(interactiveThreads).values({
+      id: newThreadId,
+      workspaceId: ctx.workspaceId,
+      createdByUserId: ctx.user.id,
+      agentProfileId: parent.agentProfileId,
+      title: `${parent.title} (fork)`.slice(0, 120),
+      storyArtifactId: parent.storyArtifactId,
+      storyPath: parent.storyPath,
+      branch: newBranch,
+      baseBranch: parent.baseBranch,
+      worktreePath,
+      storagePath,
+      status: "active",
+    }).returning();
+
+    return reply.code(201).send({
+      id: created!.id,
+      title: created!.title,
+      branch: created!.branch,
+      baseBranch: created!.baseBranch,
+      status: created!.status,
+    });
   });
 
   app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/push-pr", async (request, reply) => {
