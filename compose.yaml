@@ -151,9 +151,12 @@ services:
       dockerfile: apps/web/Dockerfile
     ports:
       - "${WEB_PORT:-4180}:8080"
+      - "${AGENTSVIEW_PORT:-8090}:8090"
     depends_on:
       api:
         condition: service_healthy
+      agentsview:
+        condition: service_started
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/live"]
       interval: 3s
@@ -166,8 +169,8 @@ services:
     environment:
       AGENTSVIEW_DATA_DIR: /data
       PI_DIR: /agents/worktrees/agentsview-pi
-    ports:
-      - "${AGENTSVIEW_PORT:-8090}:8080"
+    expose:
+      - "8080"
     volumes:
       - agentsview-data:/data
       - worktree-data:/agents/worktrees:ro

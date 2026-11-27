@@ -396,7 +396,6 @@ function WorkspaceShell({ workspace, active, children }: { workspace: Workspace 
     <p className={groupLabel}>Build &amp; review</p>
     <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>Code</Link>
     <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={navLink("workbench")}>Agent workbench</Link>
-    {workspace?.actions.some((action) => action === "engineering.use" || action === "reviews.manage") ? <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className={navLink("sessions")}>Analysis sessions</Link> : null}
     {workspace?.actions.includes("delivery.use") ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>Delivery</Link> : null}
     <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} className={navLink("agentsview")}>AgentsView</Link>
     <p className={groupLabel}>Settings</p>

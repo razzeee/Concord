@@ -335,3 +335,82 @@ export function syncThreadToAgentsView(input: {
     writeFileSync(join(dir, `${input.threadId}.jsonl`), `${lines.join("\n")}\n`, "utf8");
   } catch { /* non-fatal */ }
 }
+
+/** Mirrors a Concord analysis session (events + findings) into AgentsView's native Pi JSONL format so all Concord sessions appear in AgentsView. */
+export function syncAnalysisSessionToAgentsView(input: {
+  workspaceId: string;
+  workspaceSlug?: string;
+  sessionId: string;
+  instruction: string;
+  provider: string;
+  model: string;
+  createdAt: string;
+  events: Array<{ id: number; type: string; createdAt: string; payload: Record<string, unknown> }>;
+  findings: Array<{ id: string; title: string; summary: string }>;
+}): void {
+  try {
+    const root = resolveWorktreeRoot();
+    const dir = join(root, "agentsview-pi", input.workspaceSlug || input.workspaceId);
+    mkdirSync(dir, { recursive: true });
+    const lines: string[] = [
+      JSON.stringify({
+        type: "session",
+        version: 3,
+        id: input.sessionId,
+        timestamp: input.createdAt,
+        cwd: `/concord/${input.workspaceSlug || input.workspaceId}`,
+        name: input.instruction.split(/\r?\n/)[0]?.slice(0, 120) || "Analysis session",
+      }),
+      JSON.stringify({
+        type: "model_change",
+        id: `${input.sessionId}-model`,
+        timestamp: input.createdAt,
+        provider: input.provider,
+        modelId: input.model,
+      }),
+      JSON.stringify({
+        type: "message",
+        id: `${input.sessionId}-user`,
+        parentId: `${input.sessionId}-model`,
+        timestamp: input.createdAt,
+        message: { role: "user", content: [{ type: "text", text: input.instruction }] },
+      }),
+    ];
+    let parentId = `${input.sessionId}-user`;
+    for (const ev of input.events) {
+      if (ev.type === "conversation" && typeof ev.payload.message === "string" && ev.payload.message.trim()) {
+        const msgId = `${input.sessionId}-ev-${ev.id}`;
+        lines.push(JSON.stringify({
+          type: "message",
+          id: msgId,
+          parentId,
+          timestamp: ev.createdAt,
+          message: {
+            role: ev.payload.role === "user" ? "user" : "assistant",
+            provider: input.provider,
+            model: input.model,
+            content: [{ type: "text", text: ev.payload.message }],
+          },
+        }));
+        parentId = msgId;
+      }
+    }
+    if (input.findings.length > 0) {
+      const findingsText = input.findings.map((f) => `## ${f.title}\n${f.summary}`).join("\n\n");
+      const findId = `${input.sessionId}-findings`;
+      lines.push(JSON.stringify({
+        type: "message",
+        id: findId,
+        parentId,
+        timestamp: input.events[input.events.length - 1]?.createdAt ?? input.createdAt,
+        message: {
+          role: "assistant",
+          provider: input.provider,
+          model: input.model,
+          content: [{ type: "text", text: findingsText }],
+        },
+      }));
+    }
+    writeFileSync(join(dir, `${input.sessionId}.jsonl`), `${lines.join("\n")}\n`, "utf8");
+  } catch { /* non-fatal */ }
+}

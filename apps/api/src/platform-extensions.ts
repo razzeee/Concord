@@ -61,6 +61,7 @@ import {
   users,
   workspaceAgentProfiles,
   workspaceAgentSkills,
+  workspaces,
 } from "@concord/database";
 import type { PenpotObject } from "@concord/penpot";
 import { loadWorkspaceDesignContext } from "./design-context.js";
@@ -72,6 +73,7 @@ import {
   getOrOpenInteractiveSession,
   readWorktreeDiff,
   removeSessionWorktree,
+  syncAnalysisSessionToAgentsView,
   syncThreadToAgentsView,
 } from "./interactive-workbench.js";
 import { createConfiguredModels, createPiDurableDriver, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
@@ -2672,6 +2674,138 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       baseBranch: created!.baseBranch,
       status: created!.status,
     });
+  });
+
+  // Continue any existing Analysis session directly into an interactive worktree thread
+  app.post("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/continue", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot continue analysis sessions into coding threads");
+    }
+    const sessionId = idSchema.parse((request.params as { sessionId: string }).sessionId);
+    const body = (request.body ?? {}) as { prompt?: string; agentProfileId?: string };
+
+    const [session] = await db.select().from(analysisSessions)
+      .where(and(eq(analysisSessions.id, sessionId), eq(analysisSessions.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!session) throw new ExtensionHttpError(404, "session_not_found", "Analysis session not found");
+
+    const [findings, codeRepoRows, profiles] = await Promise.all([
+      db.select().from(analysisSessionFindings)
+        .where(and(eq(analysisSessionFindings.analysisSessionId, session.id), eq(analysisSessionFindings.workspaceId, ctx.workspaceId)))
+        .orderBy(asc(analysisSessionFindings.ordinal)),
+      db.select().from(repositoryConnections)
+        .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
+        .limit(1),
+      db.select().from(workspaceAgentProfiles)
+        .where(and(
+          eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+          eq(workspaceAgentProfiles.enabled, true),
+          or(
+            eq(workspaceAgentProfiles.scope, "workspace_bot"),
+            and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
+          ),
+        )),
+    ]);
+
+    const codeRepo = codeRepoRows[0];
+    if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+      throw new ExtensionHttpError(400, "repository_not_configured", "Connect a Forgejo primary application repository first");
+    }
+    const [forgejo] = await db.select().from(forgejoConnections)
+      .where(and(eq(forgejoConnections.id, codeRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!forgejo) throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection not found");
+
+    const profile = body.agentProfileId ? profiles.find((p) => p.id === body.agentProfileId) : profiles[0];
+    if (!profile) {
+      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP first.");
+    }
+
+    const storyArtifactId = session.origin.kind === "artifact" ? session.origin.artifactId : null;
+    const threadId = crypto.randomUUID();
+    const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
+    const headline = session.instruction.split(/\r?\n/)[0]?.trim() || "Continued analysis";
+    const title = headline.slice(0, 120);
+    const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 32) || "session";
+    const branch = `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+
+    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
+    const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+
+    const { worktreePath, storagePath } = await createSessionWorktree({
+      workspaceId: ctx.workspaceId,
+      threadId,
+      repoCloneUrl: cloneUrl,
+      baseBranch,
+      branch,
+      username: forgejo.accountUsername || "concord-provider",
+      token: forgejoToken,
+    });
+
+    const [created] = await db.insert(interactiveThreads).values({
+      id: threadId,
+      workspaceId: ctx.workspaceId,
+      createdByUserId: ctx.user.id,
+      agentProfileId: profile.id,
+      title,
+      storyArtifactId,
+      storyPath: null,
+      branch,
+      baseBranch,
+      worktreePath,
+      storagePath,
+      status: "active",
+    }).returning();
+
+    const findingsSummary = findings.length > 0
+      ? `\n\nFindings from prior analysis session (${session.id.slice(0, 8)}):\n${findings.map((f) => `- **${f.title}**: ${f.summary}`).join("\n")}`
+      : "";
+    const initialPrompt = [
+      `Continuing from prior analysis session:\n${session.instruction}${findingsSummary}`,
+      body.prompt?.trim() || "Implement the recommended changes in this git worktree, verify them, and prepare for a pull request.",
+    ].join("\n\n");
+
+    const handle = await getOrOpenInteractiveSession(created!.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!));
+    await handle.submit(initialPrompt, "follow-up");
+
+    return reply.code(201).send({
+      id: created!.id,
+      title: created!.title,
+      branch: created!.branch,
+      baseBranch: created!.baseBranch,
+      status: created!.status,
+    });
+  });
+
+  // Sync all analysis sessions in this workspace into AgentsView's PI_DIR
+  app.post("/api/workspaces/:workspaceId/agentsview/sync", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const [wsRow] = await db.select({ slug: workspaces.slug }).from(workspaces).where(eq(workspaces.id, ctx.workspaceId)).limit(1);
+    const sessions = await db.select().from(analysisSessions)
+      .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
+      .orderBy(desc(analysisSessions.createdAt))
+      .limit(50);
+    for (const s of sessions) {
+      const [events, findings] = await Promise.all([
+        db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.analysisSessionId, s.id)).orderBy(asc(analysisSessionEvents.sequence)),
+        db.select().from(analysisSessionFindings).where(eq(analysisSessionFindings.analysisSessionId, s.id)).orderBy(asc(analysisSessionFindings.ordinal)),
+      ]);
+      syncAnalysisSessionToAgentsView({
+        workspaceId: ctx.workspaceId,
+        workspaceSlug: wsRow?.slug,
+        sessionId: s.id,
+        instruction: s.instruction,
+        provider: s.executionProvenance.provider,
+        model: s.executionProvenance.model,
+        createdAt: s.createdAt.toISOString(),
+        events: events.map((e) => ({ id: e.id, type: e.type, createdAt: e.createdAt.toISOString(), payload: e.payload as Record<string, unknown> })),
+        findings: findings.map((f) => ({ id: f.id, title: f.title, summary: f.summary })),
+      });
+    }
+    return { synced: sessions.length };
   });
 
   app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/push-pr", async (request, reply) => {

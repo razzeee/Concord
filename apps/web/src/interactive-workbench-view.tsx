@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding } from "@concord/contracts";
 import {
   AlertCircleIcon,
   ArrowUpIcon,
@@ -8,6 +9,7 @@ import {
   GitMergeIcon,
   GitPullRequestIcon,
   Minimize2Icon,
+  PlayIcon,
   PlusIcon,
   RefreshCwIcon,
   SquareIcon,
@@ -59,7 +61,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
-import { FormattedMessage } from "@/formatted-message";
+import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { cn } from "@/lib/utils";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -140,16 +142,24 @@ function browserForgejoUrl(url: string): string {
 export function InteractiveWorkbenchPanel({
   workspaceId,
   initialThreadId,
+  initialSessionId,
   canEdit,
   api,
 }: {
   workspaceId: string;
   initialThreadId?: string | null;
+  initialSessionId?: string | null;
   canEdit: boolean;
   api: ApiFn;
 }) {
   const client = useQueryClient();
-  const [selectedId, setSelectedId] = useState<string | null>(initialThreadId ?? null);
+  const [selection, setSelection] = useState<{ kind: "thread" | "analysis"; id: string } | null>(
+    initialThreadId
+      ? { kind: "thread", id: initialThreadId }
+      : initialSessionId
+        ? { kind: "analysis", id: initialSessionId }
+        : null,
+  );
   const [showNewForm, setShowNewForm] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [newPrompt, setNewPrompt] = useState("");
@@ -165,8 +175,18 @@ export function InteractiveWorkbenchPanel({
     refetchInterval: 10_000,
   });
 
+  const sessionsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "analysis-sessions"],
+    queryFn: () => api<{ sessions: AnalysisSession[] }>(`/api/workspaces/${workspaceId}/analysis-sessions`),
+    refetchInterval: 10_000,
+  });
+
   const threads = threadsQuery.data ?? [];
-  const activeId = selectedId ?? threads[0]?.id ?? null;
+  const analysisSessions = sessionsQuery.data?.sessions ?? [];
+  const effectiveSelection = selection
+    ?? (threads[0] ? { kind: "thread" as const, id: threads[0].id } : analysisSessions[0] ? { kind: "analysis" as const, id: analysisSessions[0].id } : null);
+  const activeId = effectiveSelection?.kind === "thread" ? effectiveSelection.id : null;
+  const activeAnalysisId = effectiveSelection?.kind === "analysis" ? effectiveSelection.id : null;
 
   const detailKey = ["workspaces", workspaceId, "workbench", "threads", activeId] as const;
   const detailQuery = useQuery({
@@ -176,9 +196,33 @@ export function InteractiveWorkbenchPanel({
     refetchInterval: (q) => (q.state.data?.view.busy ? 3_000 : false),
   });
 
+  const analysisDetailQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "analysis-sessions", activeAnalysisId],
+    queryFn: () => api<{ session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[] }>(
+      `/api/workspaces/${workspaceId}/analysis-sessions/${activeAnalysisId}`,
+    ),
+    enabled: Boolean(activeAnalysisId),
+  });
+
   useEffect(() => {
-    if (initialThreadId) setSelectedId(initialThreadId);
-  }, [initialThreadId]);
+    if (initialThreadId) setSelection({ kind: "thread", id: initialThreadId });
+    else if (initialSessionId) setSelection({ kind: "analysis", id: initialSessionId });
+  }, [initialThreadId, initialSessionId]);
+
+  const setSelectedId = (id: string) => setSelection({ kind: "thread", id });
+
+  const continueAnalysis = useMutation({
+    mutationFn: ({ sessionId, prompt }: { sessionId: string; prompt?: string }) =>
+      api<{ id: string }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/continue`, {
+        method: "POST",
+        body: JSON.stringify(prompt ? { prompt } : {}),
+      }),
+    onSuccess: async (res) => {
+      setComposer("");
+      await client.invalidateQueries({ queryKey: threadsKey });
+      setSelection({ kind: "thread", id: res.id });
+    },
+  });
 
   useEffect(() => {
     setLiveView(null);
@@ -371,10 +415,10 @@ export function InteractiveWorkbenchPanel({
             <button
               key={t.id}
               type="button"
-              onClick={() => setSelectedId(t.id)}
+              onClick={() => setSelection({ kind: "thread", id: t.id })}
               className={cn(
                 "w-full rounded-md border p-3 text-left transition-colors",
-                t.id === activeId ? "border-primary bg-card" : "border-border hover:bg-card/60",
+                activeId === t.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
               )}
             >
               <div className="flex items-center justify-between gap-2">
@@ -389,10 +433,30 @@ export function InteractiveWorkbenchPanel({
               <p className="mt-1 truncate font-mono text-[.65rem] text-muted-foreground">{t.branch}</p>
             </button>
           ))}
-          {threads.length === 0 ? (
+          {analysisSessions.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              onClick={() => setSelection({ kind: "analysis", id: s.id })}
+              className={cn(
+                "w-full rounded-md border p-3 text-left transition-colors",
+                activeAnalysisId === s.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
+              )}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <Badge variant="outline" className="capitalize">Analysis</Badge>
+                <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="text-[.65rem] capitalize">
+                  {s.status.replaceAll("_", " ")}
+                </Badge>
+              </div>
+              <p className="mt-2 line-clamp-2 text-sm font-medium">{splitInstruction(s.instruction).headline}</p>
+              <p className="mt-1 truncate font-mono text-[.65rem] text-muted-foreground">{s.executionProvenance.model}</p>
+            </button>
+          ))}
+          {threads.length === 0 && analysisSessions.length === 0 ? (
             <Empty className="border">
               <EmptyHeader>
-                <EmptyTitle>No coding threads yet</EmptyTitle>
+                <EmptyTitle>No threads yet</EmptyTitle>
                 <EmptyDescription>Start a thread here or open a Story and click Open interactive implementation.</EmptyDescription>
               </EmptyHeader>
             </Empty>
@@ -688,7 +752,112 @@ export function InteractiveWorkbenchPanel({
               ) : null}
             </CardContent>
           </Card>
-        ) : (
+        ) : activeAnalysisId && analysisDetailQuery.data ? (() => {
+          const s = analysisDetailQuery.data.session;
+          const findings = analysisDetailQuery.data.findings;
+          const { headline, details } = splitInstruction(s.instruction);
+          return (
+            <Card className="flex h-[700px] flex-col">
+              <CardHeader className="shrink-0 border-b pb-4">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <Badge variant="outline">Analysis session</Badge>
+                  <span className="font-mono">{s.executionProvenance.model}</span>
+                </div>
+                <CardTitle className="font-heading text-2xl">{headline}</CardTitle>
+                <CardAction className="flex flex-wrap items-center gap-2">
+                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="capitalize">
+                    {s.status.replaceAll("_", " ")}
+                  </Badge>
+                  {canEdit ? (
+                    <Button
+                      size="sm"
+                      disabled={continueAnalysis.isPending}
+                      onClick={() => continueAnalysis.mutate({ sessionId: s.id })}
+                    >
+                      {continueAnalysis.isPending ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+                      {continueAnalysis.isPending ? "Starting worktree..." : "Continue in worktree"}
+                    </Button>
+                  ) : null}
+                </CardAction>
+              </CardHeader>
+              <CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-4">
+                <div className="min-h-0 flex-1">
+                  <MessageScrollerProvider autoScroll>
+                    <MessageScroller>
+                      <MessageScrollerViewport className="pr-2">
+                        <MessageScrollerContent className="gap-4 pb-4">
+                          <MessageScrollerItem messageId={`${s.id}-prompt`} scrollAnchor>
+                            <Message align="end">
+                              <MessageContent>
+                                <MessageHeader>Prompt</MessageHeader>
+                                <Bubble variant="default" align="end">
+                                  <BubbleContent>
+                                    <FormattedMessage text={details ? `${headline}\n${details}` : headline} />
+                                  </BubbleContent>
+                                </Bubble>
+                              </MessageContent>
+                            </Message>
+                          </MessageScrollerItem>
+                          {findings.map((f) => (
+                            <MessageScrollerItem key={f.id} messageId={f.id}>
+                              <Message align="start">
+                                <MessageContent>
+                                  <MessageHeader>{f.title}</MessageHeader>
+                                  <Bubble variant="muted" align="start">
+                                    <BubbleContent>
+                                      <FormattedMessage text={f.summary} />
+                                    </BubbleContent>
+                                  </Bubble>
+                                </MessageContent>
+                              </Message>
+                            </MessageScrollerItem>
+                          ))}
+                        </MessageScrollerContent>
+                      </MessageScrollerViewport>
+                      <MessageScrollerButton />
+                    </MessageScroller>
+                  </MessageScrollerProvider>
+                </div>
+
+                {canEdit ? (
+                  <div className="shrink-0">
+                    <InputGroup>
+                      <InputGroupTextarea
+                        rows={3}
+                        placeholder="Continue this analysis session directly in an interactive git worktree..."
+                        value={composer}
+                        onChange={(e) => setComposer(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
+                            e.preventDefault();
+                            continueAnalysis.mutate({ sessionId: s.id, prompt: composer.trim() });
+                          }
+                        }}
+                      />
+                      <InputGroupAddon align="block-end" className="justify-between">
+                        <InputGroupText className="font-mono text-[.68rem]">
+                          Spawns a git worktree carrying forward this session&apos;s findings
+                        </InputGroupText>
+                        <InputGroupButton
+                          variant="default"
+                          size="sm"
+                          disabled={continueAnalysis.isPending}
+                          onClick={() => continueAnalysis.mutate({ sessionId: s.id, prompt: composer.trim() || undefined })}
+                        >
+                          {continueAnalysis.isPending ? <Spinner data-icon="inline-start" /> : <ArrowUpIcon data-icon="inline-start" />}
+                          {continueAnalysis.isPending ? "Continuing..." : "Continue in worktree"}
+                        </InputGroupButton>
+                      </InputGroupAddon>
+                    </InputGroup>
+                    {continueAnalysis.isError ? (
+                      <p className="mt-1.5 text-xs text-destructive">{continueAnalysis.error.message}</p>
+                    ) : null}
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+          );
+        })() : (
           <Empty className="border py-20">
             <EmptyHeader>
               <EmptyTitle>Interactive coding workbench</EmptyTitle>

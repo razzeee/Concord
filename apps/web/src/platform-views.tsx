@@ -82,148 +82,8 @@ function statusVariant(status: AnalysisSession["status"]) {
 // ==================== 1. LIVE MULTI-SESSION AGENT WORKBENCH (ISSUE 28 + 29) ====================
 
 export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace: Workspace | undefined; workspaceId: string; api: ApiFn }) {
-  const client = useQueryClient();
   const initialThreadId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("thread") : null;
-  const [workbenchTab, setWorkbenchTab] = useState<"interactive" | "sessions">("interactive");
-  const [filter, setFilter] = useState<"all" | "active" | "waiting_for_approval" | "completed" | "failed">("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [liveEvents, setLiveEvents] = useState<AnalysisSessionEvent[]>([]);
-
-  const sessionsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "analysis-sessions"],
-    queryFn: () => api<{ sessions: AnalysisSession[] }>(`/api/workspaces/${workspaceId}/analysis-sessions`),
-    refetchInterval: 5000,
-  });
-
-  const sessions = sessionsQuery.data?.sessions ?? [];
-  const filtered = sessions.filter((s) => {
-    if (filter === "all") return true;
-    if (filter === "active") return s.status === "queued" || s.status === "running" || s.status === "waiting_for_approval";
-    return s.status === filter;
-  });
-
-  const activeSessionId = selectedId && sessions.some((s) => s.id === selectedId) ? selectedId : filtered[0]?.id ?? sessions[0]?.id ?? null;
-
-  const detailQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "analysis-sessions", activeSessionId],
-    queryFn: () => api<{ session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[]; commands: CommandReceipt[] }>(`/api/workspaces/${workspaceId}/analysis-sessions/${activeSessionId}`),
-    enabled: Boolean(activeSessionId),
-    refetchInterval: (query) => {
-      const status = query.state.data?.session.status;
-      return status && ["queued", "running", "waiting_for_approval"].includes(status) ? 2000 : false;
-    },
-  });
-
-  const reviewsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", activeSessionId],
-    queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews${activeSessionId ? `?sessionId=${activeSessionId}` : ""}`),
-  });
-
-  const allReviewsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", "all"],
-    queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews`),
-  });
-
-  const prsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "pull-requests"],
-    queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
-    refetchInterval: 15_000,
-  });
-
-  const agentsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "agents"],
-    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
-  });
-
-  const [revMode, setRevMode] = useState<"human" | "agent">("human");
-  const [revPrNumber, setRevPrNumber] = useState<string>("");
-  const runRevEngine = useMutation({
-    mutationFn: () => {
-      const enabledAgent = (agentsQuery.data ?? []).find((a) => a.enabled);
-      const parsedPr = revPrNumber ? Number(revPrNumber) : undefined;
-      return api<RevEngineReview>(`/api/workspaces/${workspaceId}/rev-engine/run`, {
-        method: "POST",
-        body: JSON.stringify({
-          mode: revMode,
-          ...(parsedPr && Number.isInteger(parsedPr) ? { pullRequestNumber: parsedPr } : {}),
-          ...(activeSessionId ? { analysisSessionId: activeSessionId } : {}),
-          ...(enabledAgent ? { agentProfileId: enabledAgent.id } : {}),
-        }),
-      });
-    },
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
-    },
-  });
-
-  useEffect(() => {
-    setLiveEvents([]);
-    if (!activeSessionId) return;
-    const source = new EventSource(`/api/workspaces/${workspaceId}/analysis-sessions/${activeSessionId}/events`, { withCredentials: true });
-    const handle = (message: MessageEvent<string>) => {
-      try {
-        const parsed = JSON.parse(message.data) as AnalysisSessionEvent;
-        setLiveEvents((current) => current.some((e) => e.sequence === parsed.sequence) ? current : [...current, parsed]);
-      } catch { /* ignore heartbeat */ }
-    };
-    for (const type of ["lifecycle", "progress", "conversation", "finding", "command", "failure"]) {
-      source.addEventListener(type, handle as EventListener);
-    }
-    source.onmessage = handle;
-    return () => source.close();
-  }, [workspaceId, activeSessionId]);
-
-  const cancelSession = useMutation({
-    mutationFn: (sessionId: string) => api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/cancel`, { method: "POST", body: JSON.stringify({}) }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"] });
-    },
-  });
-
-  const decideFinding = useMutation({
-    mutationFn: ({ findingId, decision, note }: { findingId: string; decision: RevEngineFinding["decision"]; note?: string }) =>
-      api(`/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`, { method: "POST", body: JSON.stringify({ decision, note }) }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
-    },
-  });
-
-  const [pendingReviewCmd, setPendingReviewCmd] = useState<{ commandId: string; action: "approve" | "deny" } | null>(null);
-  const [submittedReviewCmd, setSubmittedReviewCmd] = useState<{ commandId: string; action: "approve" | "deny" } | null>(null);
-
-  const reviewCommand = useMutation({
-    mutationFn: ({ sessionId, commandId, action }: { sessionId: string; commandId: string; action: "approve" | "deny" }) => {
-      setPendingReviewCmd({ commandId, action });
-      return api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify({ note: `${action}d from Agent workbench` }) });
-    },
-    onSuccess: async (_data, vars) => {
-      setSubmittedReviewCmd({ commandId: vars.commandId, action: vars.action });
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"] });
-    },
-    onSettled: () => {
-      setPendingReviewCmd(null);
-    },
-  });
-
-  const startFollowUp = useMutation({
-    mutationFn: (input: CreateAnalysisSessionRequest) =>
-      api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions`, { method: "POST", body: JSON.stringify(input) }),
-    onSuccess: async ({ session }) => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"] });
-      setSelectedId(session.id);
-    },
-  });
-
-  const mergedEvents = (() => {
-    const map = new Map<number, AnalysisSessionEvent>();
-    for (const e of detailQuery.data?.events ?? []) map.set(e.sequence, e);
-    for (const e of liveEvents) map.set(e.sequence, e);
-    return [...map.values()].sort((a, b) => b.sequence - a.sequence);
-  })();
-
-  const displayedReviews = (reviewsQuery.data?.length ? reviewsQuery.data : allReviewsQuery.data) ?? [];
-  const selectedSession = detailQuery.data?.session;
-  const canReview = workspace?.actions.some((a) => a === "reviews.manage" || a === "engineering.use") ?? false;
+  const initialSessionId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("session") : null;
 
   return (
     <section className={pagePad}>
@@ -231,318 +91,23 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
         <div>
           <h1 className={pageTitle}>Agent workbench</h1>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Tabs value={workbenchTab} onValueChange={(v) => setWorkbenchTab(v as "interactive" | "sessions")}>
-            <TabsList>
-              <TabsTrigger value="interactive">Interactive coding</TabsTrigger>
-              <TabsTrigger value="sessions">Analysis sessions</TabsTrigger>
-            </TabsList>
-          </Tabs>
-          <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
-            Start new session
-          </Link>
-          <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
-            Configure agents
-          </Link>
-        </div>
+        <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
+          Configure agents
+        </Link>
       </div>
       <Separator />
 
-      {workbenchTab === "interactive" ? (
-        <InteractiveWorkbenchPanel
-          workspaceId={workspaceId}
-          initialThreadId={initialThreadId}
-          canEdit={Boolean(workspace?.actions.includes("engineering.use"))}
-          api={api}
-        />
-      ) : (
-      <div className="mt-6 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[280px_minmax(0,1fr)_360px]">
-        {/* Left rail: in-flight & recent sessions */}
-        <aside className="min-w-0 space-y-3" aria-label="In-flight sessions">
-          <div className="flex flex-wrap gap-1.5">
-            {(["all", "active", "waiting_for_approval", "completed", "failed"] as const).map((tab) => (
-              <Button key={tab} size="sm" variant={filter === tab ? "default" : "outline"} onClick={() => setFilter(tab)}>
-                {tab === "waiting_for_approval" ? "Waiting" : tab[0]!.toUpperCase() + tab.slice(1)}
-              </Button>
-            ))}
-          </div>
-          <div className="space-y-2">
-            {filtered.map((session) => (
-              <button
-                key={session.id}
-                type="button"
-                onClick={() => setSelectedId(session.id)}
-                className={`w-full rounded-sm border p-3 text-left transition-colors ${activeSessionId === session.id ? "border-primary bg-card" : "border-border bg-transparent hover:bg-card"}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <Badge variant={statusVariant(session.status)} >
-                    {session.status.replaceAll("_", " ")}
-                  </Badge>
-                  <span className="font-mono text-[.62rem] text-muted-foreground">{new Date(session.createdAt).toLocaleTimeString()}</span>
-                </div>
-                <p className="mt-2 line-clamp-2 text-sm font-medium">{splitInstruction(session.instruction).headline}</p>
-                <p className="mt-1 truncate font-mono text-[.65rem] text-muted-foreground">
-                  {session.executionProvenance.agent}, {session.executionProvenance.model}
-                </p>
-              </button>
-            ))}
-            {filtered.length === 0 ? (
-              <p className="rounded-sm border border-dashed p-4 text-xs text-muted-foreground">No sessions match this filter yet.</p>
-            ) : null}
-          </div>
-        </aside>
-
-        {/* Center pane: live execution stream */}
-        <div className="min-w-0 space-y-4">
-          {selectedSession ? (() => {
-            const { headline, details } = splitInstruction(selectedSession.instruction);
-            return (
-            <Card>
-              <CardHeader className="border-b">
-                <p className={eyebrow}>{selectedSession.executionProvenance.agent}, {selectedSession.executionProvenance.model}</p>
-                <CardTitle className="font-heading text-2xl">{headline}</CardTitle>
-                {details ? <FormattedMessage text={details} className="mt-2 text-sm text-muted-foreground" /> : null}
-                <CardAction className="flex items-center gap-2">
-                  <Badge variant={statusVariant(selectedSession.status)} >
-                    {selectedSession.status.replaceAll("_", " ")}
-                  </Badge>
-                  {["queued", "running", "waiting_for_approval"].includes(selectedSession.status) ? (
-                    <Button size="sm" variant="outline" disabled={cancelSession.isPending} onClick={() => cancelSession.mutate(selectedSession.id)}>
-                      Cancel
-                    </Button>
-                  ) : null}
-                  <Link to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: selectedSession.id }} className="text-xs underline">
-                    Open session
-                  </Link>
-                </CardAction>
-              </CardHeader>
-              <CardContent className="pt-5">
-                {detailQuery.data?.commands?.filter((c) => c.status === "waiting_for_approval").length ? (
-                  <div className="mb-5 space-y-2">
-                    <h2 className={eyebrow}>Waiting command approvals</h2>
-                    {detailQuery.data.commands.filter((c) => c.status === "waiting_for_approval").map((cmd) => (
-                      <div key={cmd.id} className="rounded-sm border border-warning/50 bg-warning/10 p-3 text-xs">
-                        <p className="font-mono font-semibold">{cmd.request.command.executable} {cmd.request.command.arguments.join(" ")}</p>
-                        <p className="mt-1 text-muted-foreground">Status: waiting for second-user review</p>
-                        {workspace?.actions.includes("reviews.manage") ? (
-                          submittedReviewCmd?.commandId === cmd.id ? (
-                            <p role="status" className="mt-2 font-mono text-xs text-primary">
-                              {submittedReviewCmd.action === "approve" ? "Approval recorded — waiting for worker..." : "Denial recorded — resuming session..."}
-                            </p>
-                          ) : (
-                            <div className="mt-2.5 flex gap-2">
-                              <Button size="sm" disabled={reviewCommand.isPending} onClick={() => reviewCommand.mutate({ sessionId: selectedSession.id, commandId: cmd.id, action: "approve" })}>
-                                {pendingReviewCmd?.commandId === cmd.id && pendingReviewCmd.action === "approve" ? "Approving..." : "Approve command"}
-                              </Button>
-                              <Button size="sm" variant="destructive" disabled={reviewCommand.isPending} onClick={() => reviewCommand.mutate({ sessionId: selectedSession.id, commandId: cmd.id, action: "deny" })}>
-                                {pendingReviewCmd?.commandId === cmd.id && pendingReviewCmd.action === "deny" ? "Denying..." : "Deny command"}
-                              </Button>
-                            </div>
-                          )
-                        ) : null}
-                      </div>
-                    ))}
-                    {reviewCommand.isError ? (
-                      <Alert variant="destructive"><AlertTitle>Review not recorded</AlertTitle><AlertDescription>{reviewCommand.error.message}</AlertDescription></Alert>
-                    ) : null}
-                  </div>
-                ) : null}
-                <h2 className={`${eyebrow} mb-3`}>Live event stream ({mergedEvents.length})</h2>
-                <ol className="space-y-3">
-                  {mergedEvents.map((event) => (
-                    <li key={event.sequence} className="rounded-sm border bg-background p-3 text-sm">
-                      <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-                        <span>#{event.sequence} {event.type}</span>
-                        <span>{new Date(event.createdAt).toLocaleTimeString()}</span>
-                      </div>
-                      <div className="mt-1.5 text-sm">
-                        <FormattedMessage
-                          text={
-                            "message" in event && typeof event.message === "string"
-                              ? event.message
-                              : "finding" in event
-                                ? `${event.finding.title}\n${event.finding.summary}`
-                                : JSON.stringify(event)
-                          }
-                        />
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-                {detailQuery.data?.findings.length ? (
-                  <div className="mt-6 space-y-3">
-                    <h2 className={eyebrow}>Session findings ({detailQuery.data.findings.length})</h2>
-                    {detailQuery.data.findings.map((finding) => (
-                      <div key={finding.id} className="rounded-sm border-l-2 border-primary bg-background p-3">
-                        <p className="font-medium">{finding.title}</p>
-                        <FormattedMessage text={finding.summary} className="mt-1.5 text-xs text-muted-foreground" />
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </CardContent>
-            </Card>
-            );
-          })() : (
-            <Card>
-              <CardHeader>
-                <CardTitle className="font-heading text-2xl">Select or start a session</CardTitle>
-                <CardDescription>Pick a session on the left to follow its steps, approvals and findings live.</CardDescription>
-              </CardHeader>
-            </Card>
-          )}
-        </div>
-
-        {/* Right inspector: pinned sources & RevEngine inline comments */}
-        <aside className="min-w-0 space-y-4" aria-label="RevEngine comments and pinned revisions">
-          {selectedSession ? (
-            <Card>
-              <CardHeader className="pb-3">
-                <p className={eyebrow}>Pinned revisions</p>
-                <CardTitle className="font-heading text-xl">Immutable inputs</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2 text-xs">
-                {selectedSession.sources.map((src) => (
-                  <div key={src.kind} className="flex items-center justify-between gap-2 border-b pb-2 last:border-b-0">
-                    <span className="font-medium capitalize">{src.kind}</span>
-                    <code className="font-mono text-[.7rem] text-primary">
-                      {src.availability === "available" ? src.revision?.slice(0, 12) : src.availability}
-                    </code>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          ) : null}
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="font-heading text-xl">Pull requests</CardTitle>
-              <CardDescription>Open and merged pull requests in the application repository.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2.5 text-xs">
-              {(prsQuery.data?.pullRequests ?? []).slice(0, 8).map((pr) => (
-                <div key={pr.number} className="flex items-start justify-between gap-2 border-b pb-2.5 last:border-b-0">
-                  <div className="min-w-0">
-                    <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                      #{pr.number} {pr.title} ↗
-                    </a>
-                    <p className="mt-0.5 truncate font-mono text-[.65rem] text-muted-foreground">{pr.headRef} → {pr.baseRef}</p>
-                  </div>
-                  <Badge variant={pr.state === "open" ? "default" : "outline"} className="shrink-0 capitalize">{pr.state}</Badge>
-                </div>
-              ))}
-              {(prsQuery.data?.pullRequests.length ?? 0) === 0 ? (
-                <p className="text-muted-foreground">No pull requests yet.</p>
-              ) : null}
-              {prsQuery.data?.repositoryUrl ? (
-                <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)} target="_blank" rel="noreferrer" className="inline-block pt-1 text-xs text-primary underline">
-                  View all PRs in Forgejo ↗
-                </a>
-              ) : null}
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="font-heading text-xl">Inline review comments</CardTitle>
-              <CardDescription>Findings from automated code review, attached to the changed lines.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {canReview ? (
-                <div className="flex flex-wrap items-center gap-2 border-b pb-3">
-                  <NativeSelect value={revMode} onChange={(e) => setRevMode(e.target.value as "human" | "agent")} className="w-32">
-                    <NativeSelectOption value="human">Human mode</NativeSelectOption>
-                    <NativeSelectOption value="agent">Agent mode</NativeSelectOption>
-                  </NativeSelect>
-                  <NativeSelect value={revPrNumber} onChange={(e) => setRevPrNumber(e.target.value)} className="w-44">
-                    <NativeSelectOption value="">Default branch</NativeSelectOption>
-                    {(prsQuery.data?.pullRequests ?? []).map((pr) => (
-                      <NativeSelectOption key={pr.number} value={String(pr.number)}>PR #{pr.number}: {pr.title}</NativeSelectOption>
-                    ))}
-                  </NativeSelect>
-                  <Button size="sm" variant="outline" disabled={runRevEngine.isPending} onClick={() => runRevEngine.mutate()}>
-                    {runRevEngine.isPending ? "Running RevEngine..." : "Run RevEngine review"}
-                  </Button>
-                  {runRevEngine.isError ? <p className="w-full text-xs text-destructive">{runRevEngine.error.message}</p> : null}
-                </div>
-              ) : null}
-              {displayedReviews.map((review) => (
-                <div key={review.id} className="space-y-3 border-b pb-4 last:border-b-0">
-                  <div className="rounded-sm bg-muted/60 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <Badge variant="outline" >{review.mode} mode</Badge>
-                        {review.pullRequestNumber && prsQuery.data?.repositoryUrl ? (
-                          <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls/${review.pullRequestNumber}`)} target="_blank" rel="noreferrer" className="font-mono text-xs text-primary underline">
-                            PR #{review.pullRequestNumber} ↗
-                          </a>
-                        ) : null}
-                      </div>
-                      <code className="font-mono text-[.62rem] text-muted-foreground">{review.headRevision.slice(0, 8)}</code>
-                    </div>
-                    <p className="mt-2 text-xs font-semibold">{review.mergeAdvice}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">{review.summary}</p>
-                    {workspace?.actions.includes("engineering.use") && review.findings.some((f) => f.decision === "open") ? (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="mt-2.5"
-                        disabled={startFollowUp.isPending}
-                        onClick={() => {
-                          const openItems = review.findings.filter((f) => f.decision === "open");
-                          const prompt = [
-                            `Address open RevEngine findings on head ${review.headRevision.slice(0, 12)}:`,
-                            ...openItems.map((f) => `- [${f.severity}] ${f.filePath}:${f.startLine}-${f.endLine} — ${f.title}: ${f.body}`),
-                          ].join("\n");
-                          const enabledAgent = (agentsQuery.data ?? []).find((a) => a.enabled);
-                          startFollowUp.mutate({
-                            origin: { kind: "task", taskId: `rev-engine-${review.id.slice(0, 8)}` },
-                            instruction: prompt,
-                            capabilities: (workspace?.capabilities ?? ["core"]) as Capability[],
-                            ...(enabledAgent ? { agentProfileId: enabledAgent.id } : {}),
-                          });
-                        }}
-                      >
-                        {startFollowUp.isPending ? "Queuing follow-up..." : "Send open findings to agent"}
-                      </Button>
-                    ) : null}
-                  </div>
-                  {review.findings.map((finding) => (
-                    <div key={finding.id} className="rounded-sm border p-3 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <Badge variant={severityVariant(finding.severity)} >{finding.severity}</Badge>
-                        <Badge variant="outline" >{finding.decision}</Badge>
-                      </div>
-                      <p className="mt-1.5 font-mono text-[.68rem] text-primary">
-                        {finding.filePath}:{finding.startLine}-{finding.endLine}
-                      </p>
-                      <p className="mt-1 font-medium">{finding.title}</p>
-                      <p className="mt-1 text-muted-foreground">{finding.body}</p>
-                      {canReview && finding.decision === "open" ? (
-                        <div className="mt-2.5 flex gap-2">
-                          <Button size="sm" variant="outline" disabled={decideFinding.isPending} onClick={() => decideFinding.mutate({ findingId: finding.id, decision: "fixed" })}>
-                            Mark fixed
-                          </Button>
-                          <Button size="sm" variant="ghost" disabled={decideFinding.isPending} onClick={() => decideFinding.mutate({ findingId: finding.id, decision: "dismissed" })}>
-                            Dismiss
-                          </Button>
-                        </div>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              ))}
-              {displayedReviews.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No reviews yet.</p>
-              ) : null}
-            </CardContent>
-          </Card>
-        </aside>
-      </div>
-      )}
+      <InteractiveWorkbenchPanel
+        workspaceId={workspaceId}
+        initialThreadId={initialThreadId}
+        initialSessionId={initialSessionId}
+        canEdit={Boolean(workspace?.actions.includes("engineering.use"))}
+        api={api}
+      />
     </section>
   );
 }
+
 
 // ==================== 2. WORKSPACE BOT & USER-SPECIFIC AGENTS + MCP (ISSUE 26 + 27) ====================
 
@@ -1120,174 +685,35 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
 // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
 
 export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
-  const [searchQuery, setSearchQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
   const agentsViewUrl = `http://${typeof window !== "undefined" ? window.location.hostname || "localhost" : "localhost"}:8090`;
-  const analyticsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "agentsview", "analytics"],
-    queryFn: () => api<AgentsViewAnalytics>(`/api/workspaces/${workspaceId}/agentsview/analytics`),
-  });
-  const searchResults = useQuery({
-    queryKey: ["workspaces", workspaceId, "agentsview", "search", submittedQuery],
-    queryFn: () => api<AgentsViewSearchHit[]>(`/api/workspaces/${workspaceId}/agentsview/search?q=${encodeURIComponent(submittedQuery)}`),
-    enabled: submittedQuery.length > 0,
-  });
+  const [syncState, setSyncState] = useState<string | null>(null);
 
-  const downloadExport = async () => {
-    const data = await api<unknown>(`/api/workspaces/${workspaceId}/agentsview/export`);
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `concord-agentsview-${workspaceId.slice(0, 8)}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const data = analyticsQuery.data;
+  useEffect(() => {
+    void api<{ synced: number }>(`/api/workspaces/${workspaceId}/agentsview/sync`, { method: "POST", body: "{}" })
+      .then((res) => setSyncState(`Synced ${res.synced} workspace sessions into AgentsView`))
+      .catch(() => {});
+  }, [workspaceId, api]);
 
   return (
     <section className={pagePad}>
       <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
         <div>
           <h1 className={pageTitle}>AgentsView</h1>
+          {syncState ? <p className="mt-1 font-mono text-xs text-muted-foreground">{syncState}</p> : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <a href={agentsViewUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-sm bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">
-            Open AgentsView ↗
-          </a>
-          <Button size="sm" variant="outline" onClick={() => void downloadExport()}>
-            Export as JSON
-          </Button>
-        </div>
+        <a href={agentsViewUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
+          Open in new tab ↗
+        </a>
       </div>
       <Separator />
 
-      <Card className="mt-6">
-        <CardHeader className="pb-4">
-          <CardTitle className="font-heading text-2xl">AgentsView live archive</CardTitle>
-          <CardDescription>
-            Real <code className="font-mono">agentsview.io</code> server running at <code className="font-mono">{agentsViewUrl}</code>, watching Concord&apos;s Pi Durable sessions (<code className="font-mono">PI_DIR</code>) for full-text search, activity heatmaps, token/cost tracking, and tool analytics.
-          </CardDescription>
-          <CardAction>
-            <a href={agentsViewUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
-              Open dashboard ↗
-            </a>
-          </CardAction>
-        </CardHeader>
-      </Card>
-
-      {data ? (
-        <div className="mt-8 space-y-8">
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-            {[
-              ["Total sessions", data.totals.sessions],
-              ["Completed / Failed", `${data.totals.completed} / ${data.totals.failed}`],
-              ["Commands approved / denied", `${data.totals.commandsApproved} / ${data.totals.commandsDenied}`],
-              ["RevEngine open / fixed", `${data.totals.revEngineOpenFindings} / ${data.totals.revEngineFixedFindings}`],
-            ].map(([label, value]) => (
-              <Card key={String(label)} >
-                <CardHeader className="pb-2">
-                  <CardDescription >{label}</CardDescription>
-                  <CardTitle className="font-heading text-3xl">{value}</CardTitle>
-                </CardHeader>
-              </Card>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            <Card>
-              <CardHeader>
-                <CardTitle className="font-heading text-2xl">Outcomes by agent &amp; model</CardTitle>
-              </CardHeader>
-              <CardContent>
-                {data.byModel.length ? (
-                  <div className="space-y-2 text-sm">
-                    {data.byModel.map((row) => (
-                      <div key={`${row.agent}:${row.provider}:${row.model}`} className="flex items-center justify-between border-b pb-2 last:border-b-0">
-                        <div>
-                          <p className="font-medium">{row.agent}</p>
-                          <p className="font-mono text-xs text-muted-foreground">{row.provider}, {row.model}</p>
-                        </div>
-                        <span className="font-mono text-xs">{row.completed}/{row.sessions} ok ({row.failed} failed)</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">Results by agent and model appear after the first analysis session.</p>
-                )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="font-heading text-2xl">Behavior hotspots</CardTitle>
-                <CardDescription>Repeated failures, denied commands and open high-severity review findings.</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {data.hotspots.map((hotspot) => (
-                  <div key={hotspot.kind} className="rounded-sm border p-3">
-                    <div className="flex items-center justify-between">
-                      <p className="text-sm font-medium">{hotspot.label}</p>
-                      <Badge variant="destructive" className="rounded-sm font-mono text-xs">{hotspot.count}</Badge>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-2">
-                      {hotspot.sessionIds.map((sid) => (
-                        <Link key={sid} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: sid }} className="font-mono text-xs text-primary underline">
-                          {sid.slice(0, 8)}
-                        </Link>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-                {data.hotspots.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">No hotspots detected yet.</p>
-                ) : null}
-              </CardContent>
-            </Card>
-          </div>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="font-heading text-2xl">Search session transcripts</CardTitle>
-              <CardDescription>Search instructions, streamed events, and findings across this workspace with direct citations.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <form
-                className="flex gap-2"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  setSubmittedQuery(searchQuery.trim());
-                }}
-              >
-                <Input value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} placeholder="Search transcripts, errors, tool calls, or findings..." />
-                <Button type="submit" variant="outline">Search</Button>
-              </form>
-              {submittedQuery ? (
-                <div className="space-y-2">
-                  {(searchResults.data ?? []).map((hit, idx) => (
-                    <div key={`${hit.sessionId}-${hit.source}-${hit.sequence ?? idx}`} className="rounded-sm border p-3 text-xs">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <Badge variant="outline">{hit.source}</Badge>
-                          <span className="font-mono text-muted-foreground">{hit.agent} · {hit.model}</span>
-                        </div>
-                        <Link to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: hit.sessionId }} className="font-mono text-primary underline">
-                          Session {hit.sessionId.slice(0, 8)} →
-                        </Link>
-                      </div>
-                      <p className="mt-1.5 text-sm">{hit.snippet}</p>
-                    </div>
-                  ))}
-                  {!searchResults.isPending && (searchResults.data?.length ?? 0) === 0 ? (
-                    <p className="text-sm text-muted-foreground">No matching transcript entries found for "{submittedQuery}".</p>
-                  ) : null}
-                </div>
-              ) : null}
-            </CardContent>
-          </Card>
-        </div>
-      ) : null}
+      <div className="mt-6 overflow-hidden rounded-lg border bg-background">
+        <iframe
+          title="AgentsView"
+          src={agentsViewUrl}
+          className="h-[calc(100dvh-13rem)] min-h-[640px] w-full border-0 bg-background"
+        />
+      </div>
     </section>
   );
 }
