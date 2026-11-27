@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import type {
   AgentProfile,
   AgentSkill,
@@ -58,55 +59,6 @@ type WorkspacePullRequestList = {
 
 function browserForgejoUrl(url: string): string {
   return url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`);
-}
-
-function splitInstruction(text: string): { headline: string; details: string } {
-  const lines = text.split(/\r?\n/);
-  const firstIdx = lines.findIndex((line) => line.trim().length > 0);
-  if (firstIdx === -1) return { headline: text, details: "" };
-  const headline = lines[firstIdx]!.trim();
-  const details = lines.slice(firstIdx + 1).join("\n").trim();
-  return { headline, details };
-}
-
-function FormattedMessage({ text, className = "" }: { text: string; className?: string }) {
-  const lines = text.split(/\r?\n/);
-  const blocks: Array<{ kind: "paragraph"; lines: string[] } | { kind: "list"; items: string[] }> = [];
-  for (const rawLine of lines) {
-    const trimmed = rawLine.trim();
-    if (!trimmed) continue;
-    const bulletMatch = /^[-*•]\s+(.*)$/.exec(trimmed);
-    if (bulletMatch) {
-      const last = blocks[blocks.length - 1];
-      if (last && last.kind === "list") {
-        last.items.push(bulletMatch[1]!);
-      } else {
-        blocks.push({ kind: "list", items: [bulletMatch[1]!] });
-      }
-    } else {
-      const last = blocks[blocks.length - 1];
-      if (last && last.kind === "paragraph") {
-        last.lines.push(trimmed);
-      } else {
-        blocks.push({ kind: "paragraph", lines: [trimmed] });
-      }
-    }
-  }
-  return (
-    <div className={`space-y-2 wrap-anywhere leading-relaxed ${className}`}>
-      {blocks.map((block, idx) =>
-        block.kind === "list" ? (
-          <ul key={idx} className="list-disc space-y-1.5 pl-5">
-            {block.items.map((item, itemIdx) => (
-              <li key={itemIdx} className="whitespace-pre-wrap">{item}</li>
-            ))}
-          </ul>
-        ) : (
-          <p key={idx} className="whitespace-pre-wrap">{block.lines.join("\n")}</p>
-        ),
-      )}
-    </div>
-  );
 }
 
 const eyebrow = "text-sm font-medium text-muted-foreground";
