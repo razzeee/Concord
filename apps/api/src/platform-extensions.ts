@@ -138,9 +138,10 @@ function publicAgentSkill(row: typeof workspaceAgentSkills.$inferSelect) {
 }
 
 function extractJsonObject(text: string): Record<string, unknown> {
-  const trimmed = text.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = (fenced ? fenced[1]! : trimmed).trim();
+  let candidate = text.trim();
+  if (candidate.startsWith("```")) {
+    candidate = candidate.replace(/^```(?:json)?\s*\r?\n?/i, "").replace(/\r?\n?```\s*$/, "").trim();
+  }
   try {
     return JSON.parse(candidate) as Record<string, unknown>;
   } catch {
@@ -151,6 +152,55 @@ function extractJsonObject(text: string): Record<string, unknown> {
     }
     throw new Error("invalid_json");
   }
+}
+
+function parseImplementationPlan(text: string): {
+  summary?: string;
+  commitMessage?: string;
+  pullRequestTitle?: string;
+  pullRequestBody?: string;
+  changes: Array<{ path?: string; action?: string; content?: string }>;
+} {
+  const fileTagRegex = /<file\s+[^>]*path="([^"]+)"[^>]*>([\s\S]*?)<\/file>/gi;
+  const tagMatches = [...text.matchAll(fileTagRegex)];
+  if (tagMatches.length > 0) {
+    const extractTag = (name: string) => {
+      const m = text.match(new RegExp(`<${name}>([\\s\\S]*?)<\\/${name}>`, "i"));
+      return m ? m[1]!.trim() : undefined;
+    };
+    const changes = tagMatches.map((m) => {
+      const openTag = m[0]!.slice(0, m[0]!.indexOf(">") + 1);
+      const actionMatch = openTag.match(/action="(create|update|delete)"/i);
+      const rawContent = m[2]!.replace(/^\r?\n/, "").replace(/\r?\n$/, "");
+      return {
+        path: m[1]!.trim(),
+        action: actionMatch ? actionMatch[1]!.toLowerCase() : "create",
+        content: rawContent + "\n",
+      };
+    });
+    return {
+      summary: extractTag("summary"),
+      commitMessage: extractTag("commit_message"),
+      pullRequestTitle: extractTag("pr_title"),
+      pullRequestBody: extractTag("pr_body"),
+      changes,
+    };
+  }
+  const parsed = extractJsonObject(text) as {
+    summary?: string;
+    commitMessage?: string;
+    pullRequestTitle?: string;
+    pullRequestBody?: string;
+    changes?: Array<{ path?: string; action?: string; content?: string }>;
+    files?: Array<{ path?: string; action?: string; content?: string }>;
+  };
+  return {
+    summary: parsed.summary,
+    commitMessage: parsed.commitMessage,
+    pullRequestTitle: parsed.pullRequestTitle,
+    pullRequestBody: parsed.pullRequestBody,
+    changes: Array.isArray(parsed.changes) ? parsed.changes : Array.isArray(parsed.files) ? parsed.files : [],
+  };
 }
 
 function formatSkillsBlock(skills: Array<typeof workspaceAgentSkills.$inferSelect>): string {
@@ -1147,10 +1197,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       "You are implementing a product story on a dedicated branch of the application repository.",
       ...(implSkills ? [implSkills] : []),
       "Propose clean, minimal, complete file changes to implement the story cleanly and idiomatically.",
-      "If the repository is empty or only contains a starter README, scaffold a clean, working starter implementation (for example HTML/CSS/JS or TypeScript/Node files) in `changes` rather than returning an empty `changes` array.",
-      "Return ONLY valid JSON with this exact shape:",
-      '{"summary":"...","commitMessage":"...","pullRequestTitle":"...","pullRequestBody":"...","changes":[{"path":"relative/path.ts","action":"create|update|delete","content":"full file content for create/update"}]}',
-      "Rules: between 1 and 40 file changes, relative paths only, never touch .git/, provide complete file content for create/update.",
+      "If the repository is empty or only contains a starter README, scaffold a clean, working starter implementation (for example HTML/CSS/JS or TypeScript/Node files) rather than returning zero files.",
+      "Format your response using these exact XML tags (do NOT wrap code in JSON strings):",
+      "<summary>Short summary of what was implemented</summary>",
+      "<commit_message>Concise git commit message</commit_message>",
+      "<pr_title>Pull request title</pr_title>",
+      "<pr_body>Pull request description</pr_body>",
+      '<file path="relative/path.ext" action="create">',
+      "full raw file content here",
+      "</file>",
+      "Rules: emit between 1 and 40 <file> blocks, relative paths only, never touch .git/, use action=\"create\", \"update\", or \"delete\".",
       promptData,
     ].join("\n\n");
 
@@ -1172,20 +1228,14 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       throw new ExtensionHttpError(502, "implementation_failed", `Implementation agent did not complete (${turn.errorCode ?? turn.phase})`);
     }
 
-    let plan: {
-      summary?: string;
-      commitMessage?: string;
-      pullRequestTitle?: string;
-      pullRequestBody?: string;
-      changes?: Array<{ path?: string; action?: string; content?: string }>;
-      files?: Array<{ path?: string; action?: string; content?: string }>;
-    };
+    let plan: ReturnType<typeof parseImplementationPlan>;
     try {
-      plan = extractJsonObject(turn.output.text) as typeof plan;
+      plan = parseImplementationPlan(turn.output.text);
     } catch {
-      throw new ExtensionHttpError(502, "implementation_invalid_json", "The model did not return valid JSON for implementation changes");
+      const preview = turn.output.text.trim().slice(0, 220);
+      throw new ExtensionHttpError(502, "implementation_invalid_output", `Could not parse file changes from model output. Preview: ${preview}`);
     }
-    const rawChanges = Array.isArray(plan.changes) ? plan.changes : Array.isArray(plan.files) ? plan.files : [];
+    const rawChanges = plan.changes;
     if (rawChanges.length === 0) {
       const reason = typeof plan.summary === "string" && plan.summary.trim() ? `: ${plan.summary.trim()}` : "";
       throw new ExtensionHttpError(422, "implementation_no_changes", `Agent proposed 0 file changes${reason}`);
