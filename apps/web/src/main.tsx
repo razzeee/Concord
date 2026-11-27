@@ -849,7 +849,7 @@ function ArtifactPage() {
     {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
     {detail.isError && revision ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ ...navigation, path }}>Open current artifact</Link> : null}
     {detail.data && artifact ? <>
-      <div className="flex flex-wrap items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{artifact.type?.replaceAll("-", " ") ?? "Invalid artifact"}</p><h1 className={`${pageTitle} pb-8`}>{artifact.title ?? "Invalid artifact"}</h1></div><div className="flex flex-wrap items-end gap-3">{artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.some((a) => a === "product.use" || a === "engineering.use") ? <ValidateArtifactButton workspaceId={workspaceId} artifactId={artifact.id} title={artifact.title ?? artifact.path} capabilities={workspace.capabilities} /> : null}{(artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status)) && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? <StartDraftButton workspaceId={workspaceId} path={artifact.path} baseRevision={detail.data.indexedRevision} /> : null}</div></div><Separator />
+      <div className="flex flex-wrap items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{artifact.type?.replaceAll("-", " ") ?? "Invalid artifact"}</p><h1 className={`${pageTitle} pb-8`}>{artifact.title ?? "Invalid artifact"}</h1></div><div className="flex flex-wrap items-end gap-3">{artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.some((a) => a === "product.use" || a === "engineering.use") ? <ValidateArtifactButton workspaceId={workspaceId} artifactId={artifact.id} title={artifact.title ?? artifact.path} capabilities={workspace.capabilities} /> : null}{(artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status)) && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? <StartDraftButton workspaceId={workspaceId} path={artifact.path} baseRevision={detail.data.indexedRevision} /> : null}{artifact.type === "story" && artifact.path.startsWith("context/product/stories/") && workspace?.actions.includes("product.use") ? <DeleteStoryButton workspaceId={workspaceId} path={artifact.path} title={artifact.title ?? artifact.path} /> : null}</div></div><Separator />
       <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} />
       {artifact.type === "story" ? <StoryFeatureLink artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} /> : null}
       {!artifact.authoritative ? <Alert variant="destructive" className="my-8 rounded-sm border-l-4"><AlertTitle className="font-heading text-2xl">Not authoritative</AlertTitle><AlertDescription><p>Fix these validation errors in the context repository before relying on this artifact.</p><ul className="mt-3 flex list-disc flex-col gap-2 pl-5">{artifact.errors.map((item, index) => <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : null}
@@ -917,6 +917,38 @@ function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities }
     onSuccess: ({ session }) => router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } }),
   });
   return <div className="flex flex-col items-end gap-2"><Button variant="outline" disabled={validate.isPending} onClick={() => validate.mutate()}>{validate.isPending ? "Validating..." : "Validate with AI"}</Button>{validate.isError ? <small className="text-destructive">{validate.error.message}</small> : null}</div>;
+}
+
+function DeleteStoryButton({ workspaceId, path, title }: { workspaceId: string; path: string; title: string }) {
+  const client = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api<{ deleted: boolean }>(`/api/workspaces/${workspaceId}/stories/delete`, {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    }),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "artifacts"] }),
+        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "story-drafts"] }),
+      ]);
+      await router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: {} });
+    },
+  });
+  if (confirming) {
+    return (
+      <div className="flex flex-col items-end gap-2">
+        <div className="flex items-center gap-2">
+          <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            {remove.isPending ? "Deleting..." : `Confirm delete "${title.slice(0, 24)}"`}
+          </Button>
+          <Button variant="outline" size="sm" disabled={remove.isPending} onClick={() => setConfirming(false)}>Cancel</Button>
+        </div>
+        {remove.isError ? <small className="text-destructive">{remove.error.message}</small> : null}
+      </div>
+    );
+  }
+  return <Button variant="destructive" onClick={() => setConfirming(true)}>Delete story</Button>;
 }
 
 function artifactInput(data: FormData): DraftArtifactInput {
@@ -989,7 +1021,7 @@ function DraftPage() {
     <PageHeading>{current.artifact.title || "New story"}</PageHeading><p role="status" className="my-4 text-sm">{draftGuidance(current)}</p><details className="mb-6 text-xs"><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Version details</summary><p className="mt-2 break-all">Base revision: {current.baseRevision}</p></details>
     {error || saveStory.error || previewStory.error ? <ErrorAlert message={(error ?? saveStory.error ?? previewStory.error)!.message} /> : null}
     {current.status === "draft" ? <><PublicationIntent mode={workspace?.contextPublicationMode} /><div className="mt-8 grid grid-cols-1 gap-10 2xl:grid-cols-2"><StoryForm key={`${current.id}:${current.baseRevision}`} draft={current} publicationMode={workspace?.contextPublicationMode} features={features.data} featureError={features.error} pending={saveStory.isPending || previewStory.isPending || publish.isPending} preview={preview} onChange={() => setPreview(undefined)} onSave={(artifact) => saveStory.mutateAsync(artifact)} onPreview={() => previewStory.mutate()} onPublish={() => publish.mutate()} /><div className="min-w-0"><StoryPreview draft={current} preview={preview} /><DraftAiReviewCard workspaceId={workspaceId} draftId={current.id} draftUpdatedAt={current.updatedAt} api={api} /></div></div></> : current.status === "published" ? <><Link className={buttonVariants()} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(current.path, current.publishedRevision!, { ...returnFilters, product: true })}>View published story</Link><PublishedDraft draft={current} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : <Alert className="mt-8"><AlertTitle>{current.status === "stale" ? "The source changed since you started" : current.status === "publishing" ? "Publishing your changes" : "Draft closed without publishing"}</AlertTitle><AlertDescription><p>Your saved content is preserved. {current.status === "publishing" ? "Concord is processing your request. This page updates automatically." : "Update your draft to compare your work with the latest source. If changes overlap, you will choose what to keep."}</p>{current.status === "stale" ? <Button disabled={rebase.isPending} onClick={() => { setPreview(undefined); rebase.mutate(); }}>{rebase.isPending ? "Updating..." : "Update draft to latest version"}</Button> : null}</AlertDescription></Alert>}
-    {current.status === "stale" ? <Button className="mt-4" variant="outline" disabled={rebase.isPending || abandon.isPending} onClick={() => { setPreview(undefined); abandon.mutate(); }}>Abandon draft</Button> : null}
+    {current.status === "stale" || current.status === "draft" ? <Button className="mt-4" variant="outline" disabled={rebase.isPending || abandon.isPending} onClick={() => { setPreview(undefined); abandon.mutate(); }}>{current.status === "draft" ? "Delete draft" : "Abandon draft"}</Button> : null}
     {current.status === "reviewing" && (current.review?.state === "closed" || current.review?.state === "stale") ? <RestartStoryReview draft={current} /> : null}
     <Link className="mt-8 inline-block text-primary underline" to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link>
   </section></WorkspaceShell>;

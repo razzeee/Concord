@@ -1616,6 +1616,90 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }));
   });
 
+  // ==================== 2D. DELETE PUBLISHED STORY ====================
+
+  app.post("/api/workspaces/:workspaceId/stories/delete", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "product.use permission is required to delete stories");
+    }
+    const body = (request.body ?? {}) as { path?: string };
+    const safePath = assertSafeRelativeRepoPath(String(body.path ?? ""));
+    if (!safePath.startsWith("context/product/stories/") || !safePath.endsWith(".md")) {
+      throw new ExtensionHttpError(400, "invalid_story_path", "Only stories under context/product/stories/*.md can be deleted here");
+    }
+
+    const [contextRepo] = await db.select().from(repositoryConnections)
+      .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "context")))
+      .limit(1);
+    if (!contextRepo || !contextRepo.forgejoConnectionId || !contextRepo.fullName) {
+      throw new ExtensionHttpError(400, "forgejo_context_repo_required", "A Forgejo-backed context repository is required to delete published stories");
+    }
+    const [forgejo] = await db.select().from(forgejoConnections)
+      .where(and(eq(forgejoConnections.id, contextRepo.forgejoConnectionId), eq(forgejoConnections.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!forgejo) {
+      throw new ExtensionHttpError(400, "forgejo_connection_missing", "Forgejo connection for the context repository was not found");
+    }
+    const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
+    if (!forgejoToken) throw new ExtensionHttpError(400, "forgejo_token_missing", "Forgejo credential is missing");
+
+    const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
+    const branch = contextRepo.ref || contextRepo.defaultBranch || "main";
+    const encodedPath = safePath.split("/").map(encodeURIComponent).join("/");
+    const headers = { Authorization: `token ${forgejoToken}`, "Content-Type": "application/json", Accept: "application/json" };
+
+    const getRes = await fetch(`${forgejoBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`, {
+      method: "GET",
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (getRes.status === 404) {
+      throw new ExtensionHttpError(404, "story_not_found", "Story file was not found in the context repository");
+    }
+    if (!getRes.ok) {
+      throw new ExtensionHttpError(502, "forgejo_lookup_failed", `Could not inspect story in Forgejo (HTTP ${getRes.status})`);
+    }
+    const fileInfo = (await getRes.json()) as { sha?: string };
+    if (!fileInfo.sha) throw new ExtensionHttpError(502, "forgejo_lookup_failed", "Forgejo did not return a file SHA");
+
+    const delRes = await fetch(`${forgejoBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}`, {
+      method: "DELETE",
+      headers,
+      body: JSON.stringify({ branch, sha: fileInfo.sha, message: `Delete story ${safePath.split("/").pop()}` }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!delRes.ok) {
+      throw new ExtensionHttpError(502, "forgejo_delete_failed", `Could not delete story in Forgejo (HTTP ${delRes.status})`);
+    }
+
+    const ctxRun = await latestContextRun(ctx.workspaceId);
+    await db.transaction(async (tx) => {
+      if (ctxRun) {
+        await tx.delete(indexedContextArtifacts)
+          .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.path, safePath)));
+      }
+      await tx.insert(jobOutbox).values({
+        id: crypto.randomUUID(),
+        queue: "repository-synchronize",
+        payload: { workspaceId: ctx.workspaceId, connectionId: contextRepo.id, kind: "context", operationId: crypto.randomUUID(), requestedByUserId: ctx.user.id },
+      });
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "story.deleted",
+        targetType: "repository_connection",
+        targetId: contextRepo.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { path: safePath, branch },
+      });
+    });
+
+    return reply.code(200).send({ deleted: true, path: safePath });
+  });
+
   // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
 
   app.get("/api/workspaces/:workspaceId/agentsview/analytics", async (request, reply) => {
