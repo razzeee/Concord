@@ -1160,8 +1160,32 @@ export const agentSkillSchema = z.object({
   instructions: z.string().trim().min(1).max(40_000),
   useCases: z.array(agentSkillUseCaseSchema).min(1),
   enabled: z.boolean(),
+  source: z.string().trim().max(500).nullable(),
+  sourceType: z.enum(["manual", "github", "url"]).nullable(),
+  skillPath: z.string().trim().max(500).nullable(),
+  computedHash: z.string().regex(/^[0-9a-f]{64}$/).nullable(),
+  syncedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
+}).strict();
+export const importAgentSkillSchema = z.object({
+  reference: z.string().trim().min(1).max(500),
+  skillPath: z.string().trim().max(500).optional(),
+  useCases: z.array(agentSkillUseCaseSchema).min(1),
+  enabled: z.boolean().optional().default(true),
+}).strict();
+export const skillsLockEntrySchema = z.object({
+  source: z.string().trim().min(1).max(500),
+  sourceType: z.string().trim().min(1).max(40).default("github"),
+  skillPath: z.string().trim().min(1).max(500),
+  computedHash: z.string().trim().optional(),
+});
+export const syncSkillsLockSchema = z.object({
+  lockfile: z.object({
+    version: z.literal(1),
+    skills: z.record(z.string(), skillsLockEntrySchema),
+  }).optional(),
+  useCases: z.array(agentSkillUseCaseSchema).min(1).optional().default(["implementation", "review"]),
 }).strict();
 export const createAgentSkillSchema = z.object({
   name: z.string().trim().min(1).max(120),

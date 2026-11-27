@@ -22,9 +22,11 @@ import {
   idSchema,
   implementStoryRequestSchema,
   implementStoryResponseSchema,
+  importAgentSkillSchema,
   mcpTokenSchema,
   revEngineFindingSchema,
   revEngineReviewSchema,
+  syncSkillsLockSchema,
   updateAgentProfileSchema,
   updateAgentSkillSchema,
   type AgentSkillUseCase,
@@ -132,9 +134,92 @@ function publicAgentSkill(row: typeof workspaceAgentSkills.$inferSelect) {
     instructions: row.instructions,
     useCases: row.useCases,
     enabled: row.enabled,
+    source: row.source,
+    sourceType: row.sourceType,
+    skillPath: row.skillPath,
+    computedHash: row.computedHash,
+    syncedAt: row.syncedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   });
+}
+
+function parseSkillMarkdown(raw: string, fallbackName: string) {
+  const computedHash = createHash("sha256").update(raw, "utf8").digest("hex");
+  let name = fallbackName;
+  let description = "";
+  let instructions = raw.trim();
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (fm) {
+    const frontmatter = fm[1]!;
+    instructions = fm[2]!.trim() || raw.trim();
+    const nameMatch = frontmatter.match(/^name:\s*["']?(.+?)["']?\s*$/m);
+    const descMatch = frontmatter.match(/^description:\s*["']?(.+?)["']?\s*$/m);
+    if (nameMatch?.[1]) name = nameMatch[1].trim().slice(0, 120);
+    if (descMatch?.[1]) description = descMatch[1].trim().slice(0, 500);
+  }
+  return { name: name.slice(0, 120), description: description.slice(0, 500), instructions: instructions.slice(0, 40_000), computedHash };
+}
+
+async function fetchUpstreamSkill(reference: string, explicitSkillPath?: string) {
+  const ref = reference.trim();
+  // Direct raw URL (non-skills.sh)
+  if (/^https?:\/\//i.test(ref) && !/^https?:\/\/(?:www\.)?skills\.sh\//i.test(ref)) {
+    const parsed = new URL(ref);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new ExtensionHttpError(400, "invalid_skill_url", "Skill URL must use http or https");
+    const res = await fetch(ref, { headers: { Accept: "text/plain, text/markdown, */*" }, signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new ExtensionHttpError(502, "skill_fetch_failed", `Could not fetch skill from ${ref} (HTTP ${res.status})`);
+    const raw = await res.text();
+    const fallbackName = parsed.pathname.split("/").filter(Boolean).slice(-2, -1)[0] || "imported-skill";
+    return { source: ref, sourceType: "url" as const, skillPath: parsed.pathname, ...parseSkillMarkdown(raw, fallbackName) };
+  }
+
+  // Parse skills.sh URL or owner/repo[/skill]
+  let owner = "";
+  let repo = "";
+  let skillSlug = "";
+  const skillsShMatch = ref.match(/^https?:\/\/(?:www\.)?skills\.sh\/([^/\s]+)\/([^/\s]+)(?:\/([^/\s?#]+))?/i);
+  if (skillsShMatch) {
+    owner = skillsShMatch[1]!;
+    repo = skillsShMatch[2]!;
+    skillSlug = skillsShMatch[3] ?? "";
+  } else {
+    const parts = ref.replace(/^github:/i, "").split("/").filter(Boolean);
+    if (parts.length < 2) throw new ExtensionHttpError(400, "invalid_skill_reference", "Use https://skills.sh/owner/repo/skill, owner/repo, or a raw SKILL.md URL");
+    owner = parts[0]!;
+    repo = parts[1]!;
+    skillSlug = parts.slice(2).join("/");
+  }
+
+  const candidates = explicitSkillPath?.trim()
+    ? [explicitSkillPath.trim().replace(/^\/+/, "")]
+    : skillSlug
+      ? [
+          `skills/${skillSlug}/SKILL.md`,
+          `${skillSlug}/SKILL.md`,
+          `skills/engineering/${skillSlug}/SKILL.md`,
+          `skills/productivity/${skillSlug}/SKILL.md`,
+          ...(skillSlug.endsWith(".md") ? [skillSlug] : []),
+          "SKILL.md",
+        ]
+      : ["SKILL.md"];
+
+  for (const pathCandidate of candidates) {
+    const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/HEAD/${pathCandidate}`;
+    try {
+      const res = await fetch(rawUrl, { headers: { Accept: "text/plain, text/markdown" }, signal: AbortSignal.timeout(12_000) });
+      if (res.ok) {
+        const raw = await res.text();
+        return {
+          source: `${owner}/${repo}`,
+          sourceType: "github" as const,
+          skillPath: pathCandidate,
+          ...parseSkillMarkdown(raw, skillSlug || repo),
+        };
+      }
+    } catch { /* try next candidate */ }
+  }
+  throw new ExtensionHttpError(404, "skill_not_found", `Could not find SKILL.md in ${owner}/${repo}${skillSlug ? ` for "${skillSlug}"` : ""}. Specify an explicit skillPath if nested.`);
 }
 
 function extractJsonObject(text: string): Record<string, unknown> {
@@ -279,6 +364,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         instructions: input.instructions,
         useCases: uniqueUseCases,
         enabled: input.enabled,
+        sourceType: "manual",
+        computedHash: createHash("sha256").update(input.instructions, "utf8").digest("hex"),
         createdByUserId: ctx.user.id,
       }).returning();
       await recordAudit(tx, {
@@ -358,6 +445,169 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       });
     });
     return reply.code(204).send();
+  });
+
+  app.post("/api/workspaces/:workspaceId/skills/import", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot import agent skills");
+    const input = importAgentSkillSchema.parse(request.body);
+    const fetched = await fetchUpstreamSkill(input.reference, input.skillPath);
+    const uniqueUseCases = [...new Set(input.useCases)];
+    const now = new Date();
+    const created = await db.transaction(async (tx) => {
+      const [row] = await tx.insert(workspaceAgentSkills).values({
+        workspaceId: ctx.workspaceId,
+        name: fetched.name,
+        description: fetched.description,
+        instructions: fetched.instructions,
+        useCases: uniqueUseCases,
+        enabled: input.enabled,
+        source: fetched.source,
+        sourceType: fetched.sourceType,
+        skillPath: fetched.skillPath,
+        computedHash: fetched.computedHash,
+        syncedAt: now,
+        createdByUserId: ctx.user.id,
+      }).returning();
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "agent_skill.imported",
+        targetType: "agent_skill",
+        targetId: row!.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { source: fetched.source, skillPath: fetched.skillPath, computedHash: fetched.computedHash },
+      });
+      return row!;
+    });
+    return reply.code(201).send(publicAgentSkill(created));
+  });
+
+  app.post("/api/workspaces/:workspaceId/skills/:skillId/refresh", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot refresh agent skills");
+    const skillId = idSchema.parse((request.params as { skillId: string }).skillId);
+    const [existing] = await db.select().from(workspaceAgentSkills)
+      .where(and(eq(workspaceAgentSkills.id, skillId), eq(workspaceAgentSkills.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!existing) throw new ExtensionHttpError(404, "not_found", "Agent skill was not found");
+    if (!existing.source || existing.sourceType === "manual") {
+      throw new ExtensionHttpError(400, "skill_not_upstream", "This skill was created manually and has no upstream source to refresh");
+    }
+    const fetched = await fetchUpstreamSkill(existing.source, existing.skillPath ?? undefined);
+    const changed = fetched.computedHash !== existing.computedHash;
+    const now = new Date();
+    const [updated] = await db.update(workspaceAgentSkills).set({
+      description: fetched.description || existing.description,
+      instructions: fetched.instructions,
+      computedHash: fetched.computedHash,
+      syncedAt: now,
+      updatedAt: now,
+    }).where(eq(workspaceAgentSkills.id, existing.id)).returning();
+    return { updated: changed, skill: publicAgentSkill(updated!) };
+  });
+
+  app.post("/api/workspaces/:workspaceId/skills/sync-lock", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot sync skills-lock.json");
+
+    const input = syncSkillsLockSchema.parse(request.body ?? {});
+    let lockfile = input.lockfile;
+    if (!lockfile) {
+      const appRun = await latestApplicationRun(ctx.workspaceId);
+      const [lockRow] = appRun
+        ? await db.select({ content: indexedApplicationFiles.content }).from(indexedApplicationFiles)
+          .where(and(eq(indexedApplicationFiles.runId, appRun.id), eq(indexedApplicationFiles.path, "skills-lock.json")))
+          .limit(1)
+        : [];
+      if (!lockRow) {
+        throw new ExtensionHttpError(404, "skills_lock_not_found", "No skills-lock.json found in the indexed application repository. Paste a lockfile or commit skills-lock.json first.");
+      }
+      lockfile = syncSkillsLockSchema.shape.lockfile.unwrap().parse(JSON.parse(lockRow.content));
+    }
+
+    const existingRows = await db.select().from(workspaceAgentSkills).where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId));
+    const uniqueUseCases = [...new Set(input.useCases)];
+    let created = 0;
+    let updated = 0;
+    let unchanged = 0;
+    const failed: Array<{ name: string; reason: string }> = [];
+
+    for (const [skillKey, entry] of Object.entries(lockfile.skills)) {
+      try {
+        const fetched = await fetchUpstreamSkill(entry.source, entry.skillPath);
+        const match = existingRows.find(r => (r.source === fetched.source && r.skillPath === fetched.skillPath) || r.name === skillKey || r.name === fetched.name);
+        const now = new Date();
+        if (!match) {
+          await db.insert(workspaceAgentSkills).values({
+            workspaceId: ctx.workspaceId,
+            name: fetched.name || skillKey,
+            description: fetched.description,
+            instructions: fetched.instructions,
+            useCases: uniqueUseCases,
+            enabled: true,
+            source: fetched.source,
+            sourceType: fetched.sourceType,
+            skillPath: fetched.skillPath,
+            computedHash: fetched.computedHash,
+            syncedAt: now,
+            createdByUserId: ctx.user.id,
+          });
+          created += 1;
+        } else if (match.computedHash !== fetched.computedHash) {
+          await db.update(workspaceAgentSkills).set({
+            description: fetched.description || match.description,
+            instructions: fetched.instructions,
+            source: fetched.source,
+            sourceType: fetched.sourceType,
+            skillPath: fetched.skillPath,
+            computedHash: fetched.computedHash,
+            syncedAt: now,
+            updatedAt: now,
+          }).where(eq(workspaceAgentSkills.id, match.id));
+          updated += 1;
+        } else {
+          unchanged += 1;
+        }
+      } catch (err) {
+        failed.push({ name: skillKey, reason: err instanceof Error ? err.message : "Failed to fetch" });
+      }
+    }
+    return { created, updated, unchanged, failed };
+  });
+
+  app.get("/api/workspaces/:workspaceId/skills/lockfile", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const rows = await db.select().from(workspaceAgentSkills)
+      .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId))
+      .orderBy(asc(workspaceAgentSkills.name));
+    const skills: Record<string, { source: string; sourceType: string; skillPath: string; computedHash: string }> = {};
+    for (const row of rows) {
+      if (row.source && row.skillPath && row.computedHash && row.sourceType !== "manual") {
+        const slug = row.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || row.id;
+        skills[slug] = {
+          source: row.source,
+          sourceType: row.sourceType ?? "github",
+          skillPath: row.skillPath,
+          computedHash: row.computedHash,
+        };
+      }
+    }
+    return { version: 1, skills };
   });
 
   // ==================== 1. WORKSPACE BOT & USER-SPECIFIC AGENTS (ISSUE 27) ====================

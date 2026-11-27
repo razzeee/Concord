@@ -432,6 +432,8 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
   const [modelInput, setModelInput] = useState("");
   const [discoveredModels, setDiscoveredModels] = useState<Array<{ id: string; name: string }>>([]);
   const [skillUseCases, setSkillUseCases] = useState<AgentSkillUseCase[]>(["po", "implementation", "review"]);
+  const [skillMode, setSkillMode] = useState<"import" | "manual">("import");
+  const [skillSyncMsg, setSkillSyncMsg] = useState<string | null>(null);
   const agentsKey = ["workspaces", workspaceId, "agents"] as const;
   const mcpTokensKey = ["workspaces", workspaceId, "mcp", "tokens"] as const;
   const skillsKey = ["workspaces", workspaceId, "skills"] as const;
@@ -447,6 +449,38 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
     mutationFn: (input: CreateAgentSkill) => api<AgentSkill>(`/api/workspaces/${workspaceId}/skills`, { method: "POST", body: JSON.stringify(input) }),
     onSuccess: async () => { await client.invalidateQueries({ queryKey: skillsKey }); },
   });
+  const importSkill = useMutation({
+    mutationFn: (input: { reference: string; skillPath?: string; useCases: AgentSkillUseCase[] }) =>
+      api<AgentSkill>(`/api/workspaces/${workspaceId}/skills/import`, { method: "POST", body: JSON.stringify({ ...input, enabled: true }) }),
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: skillsKey }); },
+  });
+  const refreshSkill = useMutation({
+    mutationFn: (id: string) => api<{ updated: boolean; skill: AgentSkill }>(`/api/workspaces/${workspaceId}/skills/${id}/refresh`, { method: "POST", body: "{}" }),
+    onSuccess: async (res) => {
+      setSkillSyncMsg(res.updated ? `Updated "${res.skill.name}" to latest upstream hash.` : `"${res.skill.name}" is already up to date.`);
+      await client.invalidateQueries({ queryKey: skillsKey });
+    },
+  });
+  const syncSkillsLock = useMutation({
+    mutationFn: () => api<{ created: number; updated: number; unchanged: number; failed: Array<{ name: string; reason: string }> }>(`/api/workspaces/${workspaceId}/skills/sync-lock`, {
+      method: "POST",
+      body: JSON.stringify({ useCases: skillUseCases }),
+    }),
+    onSuccess: async (res) => {
+      setSkillSyncMsg(`Synced skills-lock.json: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`);
+      await client.invalidateQueries({ queryKey: skillsKey });
+    },
+  });
+  const downloadSkillsLock = async () => {
+    const lock = await api<unknown>(`/api/workspaces/${workspaceId}/skills/lockfile`);
+    const blob = new Blob([JSON.stringify(lock, null, 2) + "\n"], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "skills-lock.json";
+    a.click();
+    URL.revokeObjectURL(url);
+  };
   const toggleSkill = useMutation({
     mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
       api<AgentSkill>(`/api/workspaces/${workspaceId}/skills/${id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }),
@@ -766,75 +800,152 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
         <Card>
           <CardHeader>
             <CardTitle className="font-heading text-2xl">Add agent skill</CardTitle>
-            <CardDescription>Attach reusable instructions to one or more agent use cases (PO story review, implementation, code review, analysis, or design).</CardDescription>
+            <CardDescription>Import skills from skills.sh / GitHub (tracked with SHA-256 hashes for updates) or write custom Markdown instructions.</CardDescription>
+            <CardAction className="flex gap-1.5">
+              <Button type="button" size="sm" variant={skillMode === "import" ? "default" : "outline"} onClick={() => setSkillMode("import")}>skills.sh / GitHub</Button>
+              <Button type="button" size="sm" variant={skillMode === "manual" ? "default" : "outline"} onClick={() => setSkillMode("manual")}>Manual</Button>
+            </CardAction>
           </CardHeader>
           <CardContent>
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                if (skillUseCases.length === 0) return;
-                const form = event.currentTarget;
-                const data = new FormData(form);
-                createSkill.mutate(
-                  {
-                    name: String(data.get("skillName")),
-                    description: String(data.get("skillDescription") ?? ""),
-                    instructions: String(data.get("skillInstructions")),
-                    useCases: skillUseCases,
-                    enabled: true,
-                  },
-                  { onSuccess: () => form.reset() },
-                );
-              }}
-            >
-              <FieldGroup>
-                <Field>
-                  <FieldLabel htmlFor="skill-name">Skill name</FieldLabel>
-                  <Input id="skill-name" name="skillName" placeholder="Acceptance Criteria & Security Standards" required />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="skill-description">Short description</FieldLabel>
-                  <Input id="skill-description" name="skillDescription" placeholder="When and why agents should apply this skill" />
-                </Field>
-                <Field>
-                  <FieldLabel>Applies to use cases</FieldLabel>
-                  <div className="mt-1 flex flex-wrap gap-4">
-                    {([
-                      ["po", "PO / Stories"],
-                      ["implementation", "Implementation"],
-                      ["review", "Code review"],
-                      ["analysis", "Analysis"],
-                      ["design", "Design"],
-                    ] as const).map(([value, label]) => (
-                      <label key={value} className="flex items-center gap-2 text-sm">
-                        <Checkbox
-                          checked={skillUseCases.includes(value)}
-                          onCheckedChange={(checked) =>
-                            setSkillUseCases((current) => checked ? [...new Set([...current, value])] : current.filter((item) => item !== value))
-                          }
-                        />
-                        <span>{label}</span>
-                      </label>
-                    ))}
-                  </div>
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="skill-instructions">Instructions (Markdown)</FieldLabel>
-                  <Textarea id="skill-instructions" name="skillInstructions" rows={5} placeholder="- Every story must include observable failure-mode acceptance criteria.&#10;- Validate all inputs with Zod schemas." required />
-                </Field>
-                {createSkill.isError ? (
-                  <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription>{createSkill.error.message}</AlertDescription></Alert>
-                ) : null}
-                <Button type="submit" disabled={createSkill.isPending || skillUseCases.length === 0} className="w-fit">
-                  {createSkill.isPending ? "Saving skill..." : "Save skill"}
-                </Button>
-              </FieldGroup>
-            </form>
+            {skillMode === "import" ? (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (skillUseCases.length === 0) return;
+                  const form = event.currentTarget;
+                  const data = new FormData(form);
+                  const sp = String(data.get("skillPath") ?? "").trim();
+                  importSkill.mutate(
+                    {
+                      reference: String(data.get("skillReference")),
+                      ...(sp ? { skillPath: sp } : {}),
+                      useCases: skillUseCases,
+                    },
+                    { onSuccess: () => form.reset() },
+                  );
+                }}
+              >
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel htmlFor="skill-reference">skills.sh URL, GitHub repo, or raw SKILL.md URL</FieldLabel>
+                    <Input id="skill-reference" name="skillReference" placeholder="https://skills.sh/mattpocock/skills/code-review" required />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="skill-path">Skill path (optional, e.g. skills/engineering/code-review/SKILL.md)</FieldLabel>
+                    <Input id="skill-path" name="skillPath" placeholder="Leave blank to auto-resolve SKILL.md" />
+                  </Field>
+                  <Field>
+                    <FieldLabel>Applies to use cases</FieldLabel>
+                    <div className="mt-1 flex flex-wrap gap-4">
+                      {([
+                        ["po", "PO / Stories"],
+                        ["implementation", "Implementation"],
+                        ["review", "Code review"],
+                        ["analysis", "Analysis"],
+                        ["design", "Design"],
+                      ] as const).map(([value, label]) => (
+                        <label key={value} className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={skillUseCases.includes(value)}
+                            onCheckedChange={(checked) =>
+                              setSkillUseCases((current) => checked ? [...new Set([...current, value])] : current.filter((item) => item !== value))
+                            }
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                  {importSkill.isError ? (
+                    <Alert variant="destructive"><AlertTitle>Import failed</AlertTitle><AlertDescription>{importSkill.error.message}</AlertDescription></Alert>
+                  ) : null}
+                  <Button type="submit" disabled={importSkill.isPending || skillUseCases.length === 0} className="w-fit">
+                    {importSkill.isPending ? "Importing..." : "Import skill"}
+                  </Button>
+                </FieldGroup>
+              </form>
+            ) : (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (skillUseCases.length === 0) return;
+                  const form = event.currentTarget;
+                  const data = new FormData(form);
+                  createSkill.mutate(
+                    {
+                      name: String(data.get("skillName")),
+                      description: String(data.get("skillDescription") ?? ""),
+                      instructions: String(data.get("skillInstructions")),
+                      useCases: skillUseCases,
+                      enabled: true,
+                    },
+                    { onSuccess: () => form.reset() },
+                  );
+                }}
+              >
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel htmlFor="skill-name">Skill name</FieldLabel>
+                    <Input id="skill-name" name="skillName" placeholder="Acceptance Criteria & Security Standards" required />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="skill-description">Short description</FieldLabel>
+                    <Input id="skill-description" name="skillDescription" placeholder="When and why agents should apply this skill" />
+                  </Field>
+                  <Field>
+                    <FieldLabel>Applies to use cases</FieldLabel>
+                    <div className="mt-1 flex flex-wrap gap-4">
+                      {([
+                        ["po", "PO / Stories"],
+                        ["implementation", "Implementation"],
+                        ["review", "Code review"],
+                        ["analysis", "Analysis"],
+                        ["design", "Design"],
+                      ] as const).map(([value, label]) => (
+                        <label key={value} className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={skillUseCases.includes(value)}
+                            onCheckedChange={(checked) =>
+                              setSkillUseCases((current) => checked ? [...new Set([...current, value])] : current.filter((item) => item !== value))
+                            }
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="skill-instructions">Instructions (Markdown)</FieldLabel>
+                    <Textarea id="skill-instructions" name="skillInstructions" rows={5} placeholder="- Every story must include observable failure-mode acceptance criteria.&#10;- Validate all inputs with Zod schemas." required />
+                  </Field>
+                  {createSkill.isError ? (
+                    <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription>{createSkill.error.message}</AlertDescription></Alert>
+                  ) : null}
+                  <Button type="submit" disabled={createSkill.isPending || skillUseCases.length === 0} className="w-fit">
+                    {createSkill.isPending ? "Saving skill..." : "Save skill"}
+                  </Button>
+                </FieldGroup>
+              </form>
+            )}
           </CardContent>
         </Card>
 
         <section>
-          <h2 className="border-b pb-2 font-heading text-2xl">Configured skills ({skillsQuery.data?.length ?? 0})</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
+            <h2 className="font-heading text-2xl">Configured skills ({skillsQuery.data?.length ?? 0})</h2>
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={syncSkillsLock.isPending} onClick={() => syncSkillsLock.mutate()}>
+                {syncSkillsLock.isPending ? "Syncing..." : "Sync repo skills-lock.json"}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => void downloadSkillsLock()}>
+                Export skills-lock.json
+              </Button>
+            </div>
+          </div>
+          {skillSyncMsg ? <p className="mt-2 font-mono text-xs text-muted-foreground">{skillSyncMsg}</p> : null}
+          {syncSkillsLock.isError ? (
+            <Alert variant="destructive" className="mt-3"><AlertTitle>Lockfile sync failed</AlertTitle><AlertDescription>{syncSkillsLock.error.message}</AlertDescription></Alert>
+          ) : null}
           <div className="mt-4 space-y-3">
             {(skillsQuery.data ?? []).map((skill) => (
               <Card key={skill.id}>
@@ -850,9 +961,19 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
                     {skill.useCases.map((uc) => (
                       <Badge key={uc} variant="outline" className="font-mono text-[.68rem] uppercase">{uc}</Badge>
                     ))}
+                    {skill.source ? (
+                      <Badge variant="outline" className="font-mono text-[.65rem]">
+                        {skill.source}{skill.computedHash ? ` · ${skill.computedHash.slice(0, 8)}` : ""}
+                      </Badge>
+                    ) : null}
                   </div>
                   <p className="line-clamp-3 whitespace-pre-wrap text-xs text-muted-foreground">{skill.instructions}</p>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
+                    {skill.source && skill.sourceType !== "manual" ? (
+                      <Button size="sm" variant="outline" disabled={refreshSkill.isPending} onClick={() => refreshSkill.mutate(skill.id)}>
+                        Check for update
+                      </Button>
+                    ) : null}
                     <Button size="sm" variant="outline" onClick={() => toggleSkill.mutate({ id: skill.id, enabled: !skill.enabled })}>
                       {skill.enabled ? "Disable" : "Enable"}
                     </Button>
@@ -862,7 +983,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
               </Card>
             ))}
             {(skillsQuery.data?.length ?? 0) === 0 ? (
-              <p className="text-sm text-muted-foreground">No workspace skills configured yet. Skills are injected automatically into matching PO, implementation, review, and analysis runs.</p>
+              <p className="text-sm text-muted-foreground">No workspace skills configured yet. Import from skills.sh, sync from skills-lock.json, or add custom Markdown skills.</p>
             ) : null}
           </div>
         </section>

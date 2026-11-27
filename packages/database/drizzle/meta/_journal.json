@@ -204,6 +204,13 @@
       "when": 1795804135205,
       "tag": "0028_smart_dragon_man",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1795806916132,
+      "tag": "0029_sweet_korg",
+      "breakpoints": true
     }
   ]
 }

@@ -464,5 +464,61 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     });
     expect(mcpSkills.statusCode).toBe(200);
     expect(JSON.parse(mcpSkills.json().result.content[0].text).skills.map((s: { id: string }) => s.id)).toContain(skill.id);
+
+    // Import upstream SKILL.md, refresh when upstream changes, and export skills-lock.json
+    let skillBody = "---\nname: Upstream Skill\ndescription: Version 1\n---\nFollow rule v1.\n";
+    const mockSkillHost = createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/markdown" });
+      res.end(skillBody);
+    });
+    await new Promise<void>((resolve) => mockSkillHost.listen(0, "127.0.0.1", resolve));
+    const port = (mockSkillHost.address() as { port: number }).port;
+    try {
+      const imported = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/skills/import`,
+        headers: { cookie: ownerCookie },
+        payload: { reference: `http://127.0.0.1:${port}/skills/demo/SKILL.md`, useCases: ["implementation", "review"] },
+      });
+      expect(imported.statusCode).toBe(201);
+      const imp = imported.json();
+      expect(imp.name).toBe("Upstream Skill");
+      expect(imp.computedHash).toMatch(/^[0-9a-f]{64}$/);
+
+      // Unchanged refresh
+      const refreshSame = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/skills/${imp.id}/refresh`,
+        headers: { cookie: ownerCookie },
+        payload: {},
+      });
+      expect(refreshSame.statusCode).toBe(200);
+      expect(refreshSame.json().updated).toBe(false);
+
+      // Upstream updates -> refresh detects hash change
+      skillBody = "---\nname: Upstream Skill\ndescription: Version 2\n---\nFollow rule v2.\n";
+      const refreshUpdated = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/skills/${imp.id}/refresh`,
+        headers: { cookie: ownerCookie },
+        payload: {},
+      });
+      expect(refreshUpdated.statusCode).toBe(200);
+      expect(refreshUpdated.json().updated).toBe(true);
+      expect(refreshUpdated.json().skill.instructions).toContain("Follow rule v2.");
+      expect(refreshUpdated.json().skill.computedHash).not.toBe(imp.computedHash);
+
+      // Export skills-lock.json
+      const lockRes = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/skills/lockfile`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(lockRes.statusCode).toBe(200);
+      expect(lockRes.json().version).toBe(1);
+      expect(lockRes.json().skills["upstream-skill"].computedHash).toBe(refreshUpdated.json().skill.computedHash);
+    } finally {
+      mockSkillHost.close();
+    }
   });
 });
