@@ -228,6 +228,7 @@ function SampleReceipt() {
 }
 
 function LoginPage() {
+  useDocumentTitle("Sign in");
   const [message, setMessage] = useState("");
   const login = useMutation({
     mutationFn: (credentials: { email: string; password: string }) => api<Session>("/api/auth/login", { method: "POST", body: JSON.stringify(credentials) }),
@@ -314,6 +315,7 @@ function ThemeControl({ preference, onError }: { preference: ThemePreference; on
 }
 
 function WorkspacesPage() {
+  useDocumentTitle("Workspaces");
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
@@ -652,12 +654,39 @@ function Revision({ time, title, description, code, muted = false }: { time: str
   return <article className={`group/revision grid grid-cols-[4.5rem_1fr] sm:grid-cols-[5.5rem_1fr] ${muted ? "text-muted-foreground" : ""}`}><time className="pt-1 text-sm text-muted-foreground">{time}</time><div className="relative border-l pb-9 pl-6 group-last/revision:border-l-transparent group-last/revision:pb-0 sm:pl-8"><span aria-hidden className={`absolute top-2 -left-[5px] size-[9px] rounded-full ring-4 ring-background ${muted ? "border border-input bg-background" : "bg-primary"}`} /><h3 className="text-[1.0625rem] leading-7 font-semibold">{title}</h3><FormattedMessage text={description} className="mt-1 max-w-[68ch] text-sm text-muted-foreground" />{code ? <p className="mt-2 text-xs text-muted-foreground tabular-nums">{code}</p> : null}</div></article>;
 }
 
-function PageHeading({ children }: { children: React.ReactNode }) {
-  return <h1 className={`${pageTitle} break-words`}>{children}</h1>;
+function useDocumentTitle(page: string | undefined, workspaceName?: string) {
+  useEffect(() => {
+    const parts = [page?.trim(), workspaceName?.trim(), "Concord"].filter(Boolean);
+    document.title = parts.join(" | ");
+  }, [page, workspaceName]);
 }
 
-function WorkspaceShell({ workspace, active, children }: { workspace: Workspace | undefined; active: string; children: React.ReactNode }) {
+function PageHeading({ children, description }: { children: React.ReactNode; description?: React.ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1">
+      <h1 className={`${pageTitle} break-words`}>{children}</h1>
+      {description ? <p className="text-sm text-muted-foreground">{description}</p> : null}
+    </div>
+  );
+}
+
+function WorkspaceShell({ workspace, active, title, children }: { workspace: Workspace | undefined; active: string; title?: string; children: React.ReactNode }) {
   const workspaceId = workspace?.id ?? "";
+  const defaultTitles: Record<string, string> = {
+    activity: "Overview",
+    product: "Stories",
+    design: "Design",
+    code: "Code",
+    workbench: "Workbench",
+    delivery: "Delivery",
+    agentsview: "AgentsView",
+    repositories: "Sources",
+    agents: "Agents & skills",
+    members: "Members",
+    sessions: "Analysis sessions",
+    artifacts: "Documents",
+  };
+  useDocumentTitle(title ?? defaultTitles[active], workspace?.name);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try { return window.localStorage.getItem("concord.sidebar.collapsed") === "true"; } catch { return false; }
   });
@@ -952,8 +981,8 @@ function RepositoriesPage() {
   const savePublicationMode = useMutation({ mutationFn: (contextPublicationMode: Workspace["contextPublicationMode"]) => api<Workspace>(`/api/workspaces/${workspaceId}`, { method: "PATCH", body: JSON.stringify({ contextPublicationMode }) }), onSuccess: async () => { await client.invalidateQueries({ queryKey: ["workspaces"] }); } });
   const error = repositories.error ?? save.error ?? synchronize.error ?? remove.error;
   const forgejoMissing = forgejo.error instanceof ApiError && forgejo.error.status === 404;
-  return <WorkspaceShell workspace={workspace} active="repositories"><section className={pagePad}>
-    <PageHeading>Sources</PageHeading>
+  return <WorkspaceShell workspace={workspace} active="repositories"><section className={`${pagePad} mx-auto max-w-6xl`}>
+    <PageHeading description="Manage Forgejo repositories, publication rules, and Penpot connections.">Sources</PageHeading>
     <p className="mt-6 max-w-[650px] leading-7 text-muted-foreground">Each operation uses the recorded commit, even if its branch moves later.</p>
     <p className="mt-3 max-w-[650px] text-sm leading-6 text-muted-foreground">Automatically provisioned repositories are platform-owned. Replacing or removing one leaves it in place. A replacement uses only the credentials you enter.</p>
     {error ? <div className="mt-6"><RequestErrorAlert error={error} /></div> : null}
@@ -1093,7 +1122,7 @@ function CodePage() {
   const hasFilters = Boolean(search.q || search.scope !== "all" || search.symbolKind.length);
   const notIndexed = code.isError && code.error instanceof ApiError && code.error.code === "application_not_indexed";
   return <WorkspaceShell workspace={workspace} active="code"><section className={`${pagePad} mx-auto max-w-6xl`}>
-    <PageHeading>Code</PageHeading>
+    <PageHeading description={code.data?.repository.fullName ? `Search indexed files and symbols in ${code.data.repository.fullName}.` : "Search indexed files and symbols in your application repository."}>Code</PageHeading>
     <form className="border-b py-5" aria-label="Search and filter code" onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
@@ -1145,7 +1174,7 @@ function CodeFilePage() {
     const query = new URLSearchParams({ ...search, sourceGeneration: String(search.sourceGeneration) });
     return api<ApplicationFileDetail>(`/api/workspaces/${workspaceId}/code/file?${query}`);
   }, enabled: validSearch });
-  return <WorkspaceShell workspace={workspace} active="code"><section className={pagePad}>
+  return <WorkspaceShell workspace={workspace} active="code" title={detail.data?.path ?? search.path}><section className={pagePad}>
     <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className="mb-8 inline-block text-xs">← All code</Link>
     {!validSearch ? <ErrorAlert message="This file link is broken." /> : null}
     {detail.isError ? <RequestErrorAlert error={detail.error} /> : null}
@@ -1229,7 +1258,7 @@ function ArtifactPage() {
   const navigation = { ...productNavigation(router.state.location.search), ...(inProduct ? { product: true as const } : {}) };
   const [depth, setDepth] = useState(1);
   const neighborhood = useQuery({ queryKey: ["workspaces", workspaceId, "artifact-neighborhood", artifact?.artifactId, depth], queryFn: () => api<ArtifactNeighborhood>(`/api/workspaces/${workspaceId}/artifacts/${artifact!.artifactId}/neighborhood?depth=${depth}`), enabled: Boolean(artifact?.artifactId) });
-  return <WorkspaceShell workspace={workspace} active={inProduct ? "product" : "artifacts"}><section className={pagePad}>
+  return <WorkspaceShell workspace={workspace} active={inProduct ? "product" : "artifacts"} title={artifact?.title ?? artifact?.path}><section className={pagePad}>
     {inProduct ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(router.state.location.search)} className="mb-8 inline-block text-xs">← Product stories</Link> : <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="mb-8 inline-block text-xs">← All artifacts</Link>}
     {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
     {detail.isError && revision ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ ...navigation, path }}>Open current artifact</Link> : null}
@@ -1411,7 +1440,7 @@ function DraftPage() {
     {current.status === "reviewing" && (current.review?.state === "closed" || current.review?.state === "stale") ? <RestartStoryReview draft={current} /> : null}
     <Link className="mt-8 inline-block text-primary underline" to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link>
   </section></WorkspaceShell>;
-  return <WorkspaceShell workspace={workspace} active="product"><section className={pagePad}><Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="mb-8 inline-block text-xs">← Stories</Link>{error ? <ErrorAlert message={error.message} /> : null}{current ? <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{current.status} draft</p><h1 className={`${pageTitle} pb-8`}>{current.artifact.title}</h1></div><code className="mb-8 max-w-full wrap-anywhere font-mono text-xs">base {current.baseRevision}</code></div><Separator />
+  return <WorkspaceShell workspace={workspace} active="product" title={current.artifact.title || "New story draft"}><section className={pagePad}><Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="mb-8 inline-block text-xs">← Stories</Link>{error ? <ErrorAlert message={error.message} /> : null}{current ? <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{current.status} draft</p><h1 className={`${pageTitle} pb-8`}>{current.artifact.title}</h1></div><code className="mb-8 max-w-full wrap-anywhere font-mono text-xs">base {current.baseRevision}</code></div><Separator />
     {current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "abandoned" ? <Alert className="mt-8"><AlertTitle>Draft abandoned</AlertTitle><AlertDescription>Decision recorded. Git was not changed.</AlertDescription></Alert> : current.status === "stale" ? <Alert variant="destructive" className="mt-8"><AlertTitle>Context repository changed</AlertTitle><AlertDescription><p>Your content is preserved. The source moved from <code>{current.baseRevision}</code>{current.conflictRevision ? <> to <code>{current.conflictRevision}</code></> : null} after this draft started.</p><div className="mt-4 flex flex-wrap gap-3"><Button disabled={rebase.isPending} onClick={() => rebase.mutate()}>{rebase.isPending ? "Comparing revisions..." : "Rebase draft"}</Button><Button variant="outline" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon draft</Button></div></AlertDescription></Alert> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : current.status === "publishing" ? <><Alert className="mt-8"><AlertTitle>Publication queued</AlertTitle><AlertDescription>Checking settings before creating the draft branch.</AlertDescription></Alert><PublicationIntent mode={workspace?.contextPublicationMode} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]"><form key={current.updatedAt} onSubmit={(event) => { event.preventDefault(); save.mutate(artifactInput(new FormData(event.currentTarget))); }}><ArtifactFields artifact={current.artifact} /><PublicationIntent mode={workspace?.contextPublicationMode} /><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={save.isPending}>{save.isPending ? "Preparing preview..." : "Save and preview"}</Button><Button type="button" variant="outline" disabled={!preview || preview.errors.length > 0 || publish.isPending} onClick={() => publish.mutate()}>{publish.isPending ? "Queuing..." : workspace?.contextPublicationMode === "forgejo_review" ? "Send for Forgejo review" : "Publish validated draft"}</Button><Button type="button" variant="ghost" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon</Button></div></form><DraftPreview preview={preview} /></div>}
   </> : null}</section></WorkspaceShell>;
 }
@@ -1500,8 +1529,8 @@ function MembersPage() {
   const changeRole = useMutation({ mutationFn: ({ userId, role }: { userId: string; role: WorkspaceRole }) => api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "PATCH", body: JSON.stringify({ role }) }), onSuccess: async (_member, input) => { await refreshAccess(); if (input.userId === session.data?.user.id && input.role !== "owner") await router.navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } }); } });
   const remove = useMutation({ mutationFn: (userId: string) => api<void>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "DELETE" }), onSuccess: async (_result, userId) => { await refreshAccess(); if (userId === session.data?.user.id) await router.navigate({ to: "/" }); } });
   const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
-  return <WorkspaceShell workspace={workspace} active="members"><section className={pagePad}>
-    <PageHeading>Members</PageHeading>
+  return <WorkspaceShell workspace={workspace} active="members"><section className={`${pagePad} mx-auto max-w-5xl`}>
+    <PageHeading description="Manage workspace access and reviewer roles.">Members</PageHeading>
     {workspaces.isSuccess && !canManageMembers ? <div className="mt-6"><ErrorAlert message="You do not have permission to manage this workspace." /></div> : null}
     {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
     {canManageMembers ? <><form className="py-8" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); add.mutate({ email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole }, { onSuccess: () => form.reset() }); }}><FieldGroup className="grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_220px_auto]"><Field><FieldLabel htmlFor="member-email">Email</FieldLabel><Input id="member-email" name="email" type="email" required /></Field><Field><FieldLabel htmlFor="member-role">Role</FieldLabel><NativeSelect id="member-role" name="role" defaultValue="viewer" className="w-full"><RoleOptions /></NativeSelect></Field><Button type="submit" disabled={add.isPending}>Add member</Button></FieldGroup></form><Separator />
@@ -1933,9 +1962,14 @@ function ModulePage() {
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const availability = useQuery({ queryKey: ["workspaces", workspaceId, "modules", module], queryFn: () => api<{ module: string; status: "available" }>(`/api/workspaces/${workspaceId}/modules/${module}`), enabled: module !== "design" });
-  return <WorkspaceShell workspace={workspace} active={module}>
+  const moduleMeta = module === "product"
+    ? { title: "Stories", description: "Write product requirements, link Penpot boards, and start coding threads." }
+    : module === "design"
+      ? { title: "Design", description: "Edit Penpot files and sync boards into stories and coding agents." }
+      : { title: "Delivery", description: "Review pull requests by story and merge code together with story status." };
+  return <WorkspaceShell workspace={workspace} active={module} title={moduleMeta.title}>
     <section className={pagePad}>
-      <PageHeading>{module === "product" ? "Stories" : `${module[0]?.toUpperCase()}${module.slice(1)}`}</PageHeading>
+      <PageHeading description={moduleMeta.description}>{moduleMeta.title}</PageHeading>
       {module === "product" ? availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <ProductStories key={workspaceId} workspaceId={workspaceId} /> : <p role="status">Checking Product access...</p> : module === "design" ? <>
         {workspaces.isError ? <><ErrorAlert message={workspaces.error.message} /><Button onClick={() => void workspaces.refetch()}>Retry</Button></> : workspaces.isPending ? <p role="status" className="mt-6">Checking workspace access...</p> : workspace?.capabilities.includes("design") ? <PenpotArea key={`${workspaceId}-${workspace.role}`} workspace={workspace} request={api} /> : <Alert className="mt-6"><AlertTitle>Design unavailable</AlertTitle><AlertDescription>Design is not enabled or this workspace is not accessible.</AlertDescription></Alert>}
       </> : <div className="mt-6">{availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <DeliveryHubView workspaceId={workspaceId} api={api} /> : <p role="status">Checking workspace access...</p>}</div>}

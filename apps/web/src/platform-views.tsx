@@ -88,8 +88,9 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
   return (
     <section className={pagePad}>
       <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
-        <div>
-          <h1 className={pageTitle}>Agent workbench</h1>
+        <div className="flex flex-col gap-1">
+          <h1 className={pageTitle}>Workbench</h1>
+          <p className="text-sm text-muted-foreground">Run coding agents in isolated git worktrees, steer mid-run, and push pull requests.</p>
         </div>
         <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
           Configure agents
@@ -249,7 +250,10 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
 
   return (
     <section className={pagePad}>
-      <h1 className={`${pageTitle} pb-6`}>Agents &amp; MCP</h1>
+      <div className="flex flex-col gap-1 pb-5">
+        <h1 className={pageTitle}>Agents &amp; skills</h1>
+        <p className="text-sm text-muted-foreground">Configure AI models, workspace skills, and MCP tokens.</p>
+      </div>
       <Separator />
 
       <div className="mt-8 grid grid-cols-1 gap-8 xl:grid-cols-2">
@@ -697,9 +701,11 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
   return (
     <section className={pagePad}>
       <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
-        <div>
+        <div className="flex flex-col gap-1">
           <h1 className={pageTitle}>AgentsView</h1>
-          {syncState ? <p className="mt-1 font-mono text-xs text-muted-foreground">{syncState}</p> : null}
+          <p className="text-sm text-muted-foreground">
+            {syncState ?? "Inspect transcripts, tool calls, and token usage across workspace sessions."}
+          </p>
         </div>
         <a href={agentsViewUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
           Open in new tab
