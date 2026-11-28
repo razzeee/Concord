@@ -5,6 +5,7 @@ import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
   ForgejoError,
+  ForgejoRepositoryNameConflict,
   normalizeForgejoBranchEvent,
   normalizeForgejoPullRequestEvent,
   normalizeForgejoPullRequestReviewEvent,
@@ -125,6 +126,19 @@ describe("createForgejoProvider", () => {
         default_branch: "main",
       }),
     });
+  });
+
+  it("identifies an occupied repository name without writing to that repository", async () => {
+    const request = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ id: 42, login: "concord" }))
+      .mockResolvedValueOnce(Response.json({
+        id: 73, full_name: "concord/billing-context", clone_url: "https://forge.example.test/concord/billing-context.git",
+        default_branch: "main", permissions: { admin: true, push: true }, private: true, description: "Another workspace",
+      }));
+    const provider = createForgejoProvider("https://forge.example.test", "token", request);
+    await expect(provider.ensureWorkspaceRepository({ name: "billing-context", marker: "concord-workspace:billing:context" }))
+      .rejects.toBeInstanceOf(ForgejoRepositoryNameConflict);
+    expect(request.mock.calls.map(([, options]) => options?.method)).toEqual(["GET", "GET"]);
   });
 
   it("recovers a concurrent repository creation conflict by adopting only the matching marker", async () => {

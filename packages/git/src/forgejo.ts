@@ -100,6 +100,10 @@ export class ForgejoError extends Error {
   }
 }
 
+export class ForgejoRepositoryNameConflict extends ForgejoError {
+  constructor() { super("forgejo_unavailable"); }
+}
+
 export function verifyForgejoWebhook(rawBody: string | Uint8Array, signatureHeader: string | null | undefined, secret: string): boolean {
   const match = /^(?:sha256=)?([0-9a-f]{64})$/i.exec(signatureHeader ?? "");
   if (!match) return false;
@@ -391,10 +395,9 @@ export function createForgejoProvider(baseUrl: string, token: string, fetchImple
 }
 
 function parseManagedRepository(value: unknown, marker: string): ForgejoRepository {
-  if (!isRecord(value) || value.private !== true || value.description !== marker) {
-    throw new ForgejoError("forgejo_unavailable");
-  }
   const repository = parseRepository(value);
+  if (!isRecord(value)) throw new ForgejoError("forgejo_unavailable");
+  if (value.private !== true || value.description !== marker) throw new ForgejoRepositoryNameConflict();
   if (!repository.permissions.admin || !repository.permissions.push) throw new ForgejoError("forgejo_credential_revoked");
   return repository;
 }

@@ -25,7 +25,7 @@ import { loadWorkspaceAccess } from "@concord/auth";
 import { analysisExecutionProvenanceSchema, analysisSessionFindingSchema, analysisSessionJobSchema, applicationReindexJobSchema, contextDraftPublicationJobSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, forgejoWebhookJobSchema, repositorySynchronizationJobSchema, workspaceJobSchema, type AnalysisExecutionProvenance, type AnalysisSessionEventPayload, type AnalysisSessionFinding, type AnalysisSessionJob, type ApplicationReindexJob, type Capability, type ContextDraftPublicationJob, type ContextReindexJob, type ContextReviewOpeningJob, type ForgejoErrorCode, type ForgejoWebhookJob, type RepositorySynchronizationJob, type WorkspaceJob } from "@concord/contracts";
 import { parseContextSnapshot, validateContextDraft } from "@concord/context";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceProvisioning, workspaces } from "@concord/database";
-import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, normalizeForgejoBranchEvent, normalizeForgejoPullRequestEvent, normalizeForgejoPullRequestReviewEvent, normalizeForgejoPushEvent, RepositoryPublicationError, type ApplicationRepositorySnapshotReader, type ForgejoProvider, type ForgejoPullRequestEvent, type ForgejoPullRequestReviewEvent, type ForgejoWorkspaceRepository, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
+import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, ForgejoRepositoryNameConflict, normalizeForgejoBranchEvent, normalizeForgejoPullRequestEvent, normalizeForgejoPullRequestReviewEvent, normalizeForgejoPushEvent, RepositoryPublicationError, type ApplicationRepositorySnapshotReader, type ForgejoProvider, type ForgejoPullRequestEvent, type ForgejoPullRequestReviewEvent, type ForgejoWorkspaceRepository, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
 import { deriveApplicationIndex, deriveContextIndex } from "@concord/index";
 import { decideContextPublication, decideSystemAction, decideWorkspaceAction } from "@concord/policy";
 
@@ -575,7 +575,7 @@ async function processWorkspaceProvisioning(db: Database, data: WorkspaceJob, jo
           marker,
         });
       } catch (err) {
-        if (err instanceof ForgejoError && err.code === "forgejo_unavailable") {
+        if (err instanceof ForgejoRepositoryNameConflict) {
           repository = await provider.ensureWorkspaceRepository({
             name: `${safeSlug}-${data.workspaceId.slice(0, 8)}-${suffix}`,
             marker,

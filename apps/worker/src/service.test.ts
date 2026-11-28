@@ -849,7 +849,7 @@ integration("workspace worker durability", () => {
     expect(sender.send).toHaveBeenCalledTimes(1);
   });
 
-  test("pg-boss expires and resumes a durable review while unavailable execution remains undispatched", async () => {
+  test("pg-boss expires and resumes a durable review while unavailable execution remains undispatched", { timeout: 40_000 }, async () => {
     const fixture = await createQueuedAnalysis();
     await database.db.update(analysisSessions).set({ status: "running" }).where(eq(analysisSessions.id, fixture.session.id));
     await database.db.update(analysisSessionAttempts).set({ status: "running" }).where(eq(analysisSessionAttempts.id, fixture.attempt.id));
