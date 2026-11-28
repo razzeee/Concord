@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import Markdown from "react-markdown";
 import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection } from "@concord/contracts";
 import {
   AlertCircleIcon,
   ArrowUpIcon,
   BookOpenIcon,
+  FileDiffIcon,
   GitBranchIcon,
   GitForkIcon,
   GitMergeIcon,
@@ -231,6 +233,7 @@ export function InteractiveWorkbenchPanel({
   const [mergeNotice, setMergeNotice] = useState<string | null>(null);
   const [pushNotice, setPushNotice] = useState<string | null>(null);
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
+  const [diffOpen, setDiffOpen] = useState(false);
 
   const storiesQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "workbench", "stories"],
@@ -438,13 +441,15 @@ export function InteractiveWorkbenchPanel({
     },
   });
 
+  const assistantProse = "prose-sm max-w-none text-sm leading-relaxed text-foreground [&>:first-child]:mt-0 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-sm [&_h3]:font-medium [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[.8em] [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-primary [&_a]:underline";
+
   return (
     <div
       className={cn(
-        "mt-6 grid grid-cols-1 gap-6",
-        thread
-          ? "lg:grid-cols-[240px_minmax(0,1fr)] 2xl:grid-cols-[240px_minmax(0,1fr)_340px]"
-          : "lg:grid-cols-[260px_minmax(0,1fr)]",
+        "mt-4 grid grid-cols-1 gap-5",
+        thread && diffOpen
+          ? "lg:grid-cols-[240px_minmax(0,1fr)] 2xl:grid-cols-[240px_minmax(0,1fr)_380px]"
+          : "lg:grid-cols-[240px_minmax(0,1fr)]",
       )}
     >
       {/* Left rail: work grouped by story */}
@@ -598,36 +603,50 @@ export function InteractiveWorkbenchPanel({
         ) : null}
       </aside>
 
-      {/* Center pane: shadcn MessageScroller + Message + Bubble + Trace + InputGroup */}
+      {/* Center pane: T3 Code-style open canvas + docked composer */}
       <div className="min-w-0">
         {thread ? (
-          <Card className="flex h-[700px] flex-col">
-            <CardHeader className="shrink-0 border-b pb-4">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <GitBranchIcon className="size-3.5" />
-                <code className="font-mono">{thread.branch}</code>
-                <span>into</span>
-                <code className="font-mono">{thread.baseBranch}</code>
-                {thread.storyPath ? <span className="truncate font-mono">{thread.storyPath}</span> : null}
+          <div className="flex h-[calc(100dvh-11.5rem)] min-h-[600px] flex-col overflow-hidden rounded-lg border bg-background">
+            {/* Compact top bar */}
+            <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-2.5">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <div className="flex items-center gap-2">
+                  <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{thread.title}</h2>
+                  <Badge variant={view?.busy ? "default" : "outline"} className="h-5 px-1.5 text-[.65rem]">
+                    {view?.busy ? "Running" : thread.status === "merged" ? "Merged" : "Idle"}
+                  </Badge>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 font-mono text-[.7rem] text-muted-foreground">
+                  <GitBranchIcon className="size-3" />
+                  <span className="truncate">{thread.branch}</span>
+                  <span>into</span>
+                  <span>{thread.baseBranch}</span>
+                </div>
               </div>
-              <CardTitle className="text-lg font-semibold tracking-tight">{thread.title}</CardTitle>
-              <CardAction className="flex flex-wrap items-center gap-2">
-                <Badge variant={view?.busy ? "default" : "outline"}>
-                  {view?.busy ? "Running" : thread.status === "merged" ? "Merged" : "Idle"}
-                </Badge>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant={diffOpen ? "secondary" : "ghost"}
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => setDiffOpen((open) => !open)}
+                >
+                  <FileDiffIcon data-icon="inline-start" />
+                  Diff{diff?.changedFiles.length ? ` (${diff.changedFiles.length})` : ""}
+                </Button>
                 {canEdit && thread.status === "active" ? (
                   <>
-                    <Button size="sm" variant="ghost" disabled={compactThread.isPending} onClick={() => compactThread.mutate()}>
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={compactThread.isPending} onClick={() => compactThread.mutate()}>
                       {compactThread.isPending ? <Spinner data-icon="inline-start" /> : <Minimize2Icon data-icon="inline-start" />}
                       Compact
                     </Button>
-                    <Button size="sm" variant="ghost" disabled={forkThread.isPending} onClick={() => forkThread.mutate()}>
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={forkThread.isPending} onClick={() => forkThread.mutate()}>
                       {forkThread.isPending ? <Spinner data-icon="inline-start" /> : <GitForkIcon data-icon="inline-start" />}
                       Fork
                     </Button>
-                    <Button size="sm" variant="outline" disabled={pushPr.isPending} onClick={() => pushPr.mutate()}>
+                    <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={pushPr.isPending} onClick={() => pushPr.mutate()}>
                       {pushPr.isPending ? <Spinner data-icon="inline-start" /> : <GitPullRequestIcon data-icon="inline-start" />}
-                      {pushPr.isPending ? "Pushing..." : thread.pullRequestNumber ? "Push to PR" : "Commit & Push PR"}
+                      {pushPr.isPending ? "Pushing..." : thread.pullRequestNumber ? "Push to PR" : "Push PR"}
                     </Button>
                   </>
                 ) : null}
@@ -636,7 +655,7 @@ export function InteractiveWorkbenchPanel({
                     href={browserForgejoUrl(thread.pullRequestUrl)}
                     target="_blank"
                     rel="noreferrer"
-                    className="font-mono text-xs text-primary underline"
+                    className="px-1.5 font-mono text-xs text-primary hover:underline"
                   >
                     PR #{thread.pullRequestNumber}
                   </a>
@@ -644,6 +663,7 @@ export function InteractiveWorkbenchPanel({
                 {canEdit && thread.status === "active" && thread.pullRequestNumber ? (
                   <Button
                     size="sm"
+                    className="h-7 px-2.5 text-xs"
                     disabled={mergePr.isPending}
                     onClick={() => mergePr.mutate(thread.pullRequestNumber!)}
                   >
@@ -651,42 +671,45 @@ export function InteractiveWorkbenchPanel({
                     {mergePr.isPending ? "Merging..." : "Merge PR and update story"}
                   </Button>
                 ) : null}
-              </CardAction>
-            </CardHeader>
+              </div>
+            </header>
 
-            <CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-4">
-              {pushNotice ? (
-                <Alert className="shrink-0"><AlertTitle>Branch pushed</AlertTitle><AlertDescription>{pushNotice}</AlertDescription></Alert>
-              ) : null}
-              {mergeNotice ? (
-                <Alert className="shrink-0"><AlertTitle>Merged in tandem</AlertTitle><AlertDescription>{mergeNotice}</AlertDescription></Alert>
-              ) : null}
-              {pushPr.isError ? (
-                <Alert variant="destructive" className="shrink-0"><AlertTitle>Push failed</AlertTitle><AlertDescription>{pushPr.error.message}</AlertDescription></Alert>
-              ) : null}
-              {mergePr.isError ? (
-                <Alert variant="destructive" className="shrink-0"><AlertTitle>Merge failed</AlertTitle><AlertDescription>{mergePr.error.message}</AlertDescription></Alert>
-              ) : null}
-              {view?.runFailure ? (
-                <Alert variant="destructive" className="shrink-0">
-                  <AlertTitle>Run ended: {view.runFailure.reason}</AlertTitle>
-                  {view.runFailure.detail ? <AlertDescription>{view.runFailure.detail}</AlertDescription> : null}
-                </Alert>
+            <div className="flex min-h-0 flex-1 flex-col">
+              {(pushNotice || mergeNotice || pushPr.isError || mergePr.isError || view?.runFailure) ? (
+                <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-4 pt-3">
+                  {pushNotice ? (
+                    <Alert><AlertTitle>Branch pushed</AlertTitle><AlertDescription>{pushNotice}</AlertDescription></Alert>
+                  ) : null}
+                  {mergeNotice ? (
+                    <Alert><AlertTitle>Merged in tandem</AlertTitle><AlertDescription>{mergeNotice}</AlertDescription></Alert>
+                  ) : null}
+                  {pushPr.isError ? (
+                    <Alert variant="destructive"><AlertTitle>Push failed</AlertTitle><AlertDescription>{pushPr.error.message}</AlertDescription></Alert>
+                  ) : null}
+                  {mergePr.isError ? (
+                    <Alert variant="destructive"><AlertTitle>Merge failed</AlertTitle><AlertDescription>{mergePr.error.message}</AlertDescription></Alert>
+                  ) : null}
+                  {view?.runFailure ? (
+                    <Alert variant="destructive">
+                      <AlertTitle>Run ended: {view.runFailure.reason}</AlertTitle>
+                      {view.runFailure.detail ? <AlertDescription>{view.runFailure.detail}</AlertDescription> : null}
+                    </Alert>
+                  ) : null}
+                </div>
               ) : null}
 
               <div className="min-h-0 flex-1">
                 <MessageScrollerProvider autoScroll>
                   <MessageScroller>
-                    <MessageScrollerViewport className="pr-2">
-                      <MessageScrollerContent className="gap-4 pb-4">
+                    <MessageScrollerViewport className="px-4 py-5">
+                      <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
                         {groupedTurns.map((turn) => {
                           if (turn.kind === "user") {
                             return (
                               <MessageScrollerItem key={turn.item.id} messageId={turn.item.id} scrollAnchor>
                                 <Message align="end">
-                                  <MessageContent>
-                                    <MessageHeader>You</MessageHeader>
-                                    <Bubble variant="default" align="end">
+                                  <MessageContent className="max-w-[85%]">
+                                    <Bubble variant="secondary" align="end" className="rounded-2xl px-4 py-2.5 text-sm">
                                       <BubbleContent>
                                         <FormattedMessage text={turn.item.text} />
                                       </BubbleContent>
@@ -700,7 +723,7 @@ export function InteractiveWorkbenchPanel({
                           if (turn.kind === "trace") {
                             return (
                               <MessageScrollerItem key={turn.id} messageId={turn.id}>
-                                <Trace>
+                                <Trace className="gap-1.5 pl-1">
                                   {turn.steps.map((step) => {
                                     const isBash = step.toolName === "bash";
                                     const Icon = isBash ? TerminalIcon : WrenchIcon;
@@ -711,7 +734,7 @@ export function InteractiveWorkbenchPanel({
                                     return (
                                       <TraceCollapsible key={step.id}>
                                         <TraceCollapsibleTrigger>
-                                          <TraceLine status={step.isError ? "error" : undefined}>
+                                          <TraceLine status={step.isError ? "error" : undefined} className="text-xs">
                                             <TraceIcon>
                                               {step.isError ? <AlertCircleIcon /> : <Icon />}
                                             </TraceIcon>
@@ -746,28 +769,21 @@ export function InteractiveWorkbenchPanel({
 
                           return (
                             <MessageScrollerItem key={turn.item.id} messageId={turn.item.id}>
-                              <Message align="start">
-                                <MessageContent>
-                                  <MessageHeader>Agent</MessageHeader>
-                                  <Bubble variant="muted" align="start">
-                                    <BubbleContent>
-                                      <FormattedMessage text={turn.item.text} />
-                                    </BubbleContent>
-                                  </Bubble>
-                                </MessageContent>
-                              </Message>
+                              <div className={assistantProse}>
+                                <Markdown>{turn.item.text}</Markdown>
+                              </div>
                             </MessageScrollerItem>
                           );
                         })}
 
                         {view?.activeTools.length ? (
                           <MessageScrollerItem messageId="active-tools">
-                            <Trace>
+                            <Trace className="gap-1.5 pl-1">
                               {view.activeTools.map((tool) => (
                                 tool.output ? (
                                   <TraceCollapsible key={tool.id} defaultOpen>
                                     <TraceCollapsibleTrigger>
-                                      <TraceLine status="running">
+                                      <TraceLine status="running" className="text-xs">
                                         <TraceIcon><TerminalIcon /></TraceIcon>
                                         <TraceTitle>Running {tool.name}</TraceTitle>
                                         <TraceDescription>{tool.status}</TraceDescription>
@@ -780,7 +796,7 @@ export function InteractiveWorkbenchPanel({
                                     </TraceCollapsibleContent>
                                   </TraceCollapsible>
                                 ) : (
-                                  <TraceLine key={tool.id} status="running">
+                                  <TraceLine key={tool.id} status="running" className="text-xs">
                                     <TraceIcon><WrenchIcon /></TraceIcon>
                                     <TraceTitle>Running {tool.name}</TraceTitle>
                                     <TraceDescription>{tool.status}</TraceDescription>
@@ -793,22 +809,15 @@ export function InteractiveWorkbenchPanel({
 
                         {view?.streamingText ? (
                           <MessageScrollerItem messageId="streaming-reply">
-                            <Message align="start">
-                              <MessageContent>
-                                <MessageHeader>Agent</MessageHeader>
-                                <Bubble variant="outline" align="start">
-                                  <BubbleContent>
-                                    <FormattedMessage text={view.streamingText} />
-                                  </BubbleContent>
-                                </Bubble>
-                              </MessageContent>
-                            </Message>
+                            <div className={assistantProse}>
+                              <Markdown>{view.streamingText}</Markdown>
+                            </div>
                           </MessageScrollerItem>
                         ) : view?.busy && view.activeTools.length === 0 ? (
                           <MessageScrollerItem messageId="thinking-marker">
-                            <Marker>
+                            <Marker className="pl-1">
                               <MarkerIcon><Spinner /></MarkerIcon>
-                              <MarkerContent className="shimmer">Thinking…</MarkerContent>
+                              <MarkerContent className="shimmer text-xs">Thinking…</MarkerContent>
                             </Marker>
                           </MessageScrollerItem>
                         ) : null}
@@ -820,11 +829,11 @@ export function InteractiveWorkbenchPanel({
               </div>
 
               {canEdit && thread.status === "active" ? (
-                <div className="shrink-0">
-                  <InputGroup>
+                <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2">
+                  <InputGroup className="rounded-xl bg-card shadow-xs">
                     <InputGroupTextarea
-                      rows={3}
-                      placeholder={view?.busy ? "Steer the agent mid-run or queue a follow-up prompt..." : "Send a follow-up instruction to iterate on this worktree..."}
+                      rows={2}
+                      placeholder={view?.busy ? "Steer the agent or press Stop to interrupt..." : "Ask a follow-up or request changes in this worktree..."}
                       value={composer}
                       onChange={(e) => setComposer(e.target.value)}
                       onKeyDown={(e) => {
@@ -839,8 +848,8 @@ export function InteractiveWorkbenchPanel({
                         {view?.queuedInputs
                           ? `${view.queuedInputs} queued`
                           : view?.busy
-                            ? composer.trim() ? "Enter to steer now" : "Press Stop to interrupt"
-                            : "Enter to send, Shift+Enter for newline"}
+                            ? composer.trim() ? "Enter to steer" : "Running"
+                            : "Enter to send"}
                       </InputGroupText>
                       <div className="flex items-center gap-1.5">
                         {view?.busy && composer.trim() ? (
@@ -882,8 +891,8 @@ export function InteractiveWorkbenchPanel({
                   ) : null}
                 </div>
               ) : null}
-            </CardContent>
-          </Card>
+            </div>
+          </div>
         ) : activeAnalysisId && analysisDetailQuery.data ? (() => {
           const s = analysisDetailQuery.data.session;
           const findings = analysisDetailQuery.data.findings;
@@ -1001,8 +1010,8 @@ export function InteractiveWorkbenchPanel({
         )}
       </div>
 
-      {/* Right pane: live worktree diff with shadcn CodeBlock */}
-      {thread ? (
+      {/* Right pane: toggleable live worktree diff */}
+      {thread && diffOpen ? (
       <aside className="flex min-w-0 flex-col gap-4 lg:col-span-2 2xl:col-span-1" aria-label="Worktree diff">
         <Card>
           <CardHeader className="pb-3">
