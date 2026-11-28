@@ -1,6 +1,6 @@
 # 41. Audit codebase for loose ends and clean them up
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 
