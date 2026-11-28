@@ -3,17 +3,17 @@ import type { ArtifactCollection, ContextDraft, ContextDraftPreview, DraftArtifa
 import { artifactStatusSchema } from "@concord/contracts";
 import { createContextTargetResolver, projectStoryMarkdown, updateStoryMarkdown } from "@concord/context/story";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { StorySteps } from "@/story-guidance";
 
-export function StoryForm({ draft, features, featureError, pending, preview, publicationMode, onChange, onSave, onPreview, onPublish }: {
+export function StoryForm({ draft, features, featureError, pending, preview, publicationMode, onChange, onDraftChange, onSave, onPreview, onPublish, onDelete }: {
   publicationMode?: "direct" | "forgejo_review";
   draft: ContextDraft; features?: ArtifactCollection; featureError?: Error | null; pending: boolean; preview?: ContextDraftPreview;
-  onChange: () => void; onSave: (artifact: DraftArtifactInput) => Promise<unknown>; onPreview: () => void; onPublish: () => void;
+  onChange: () => void; onDraftChange?: (artifact: DraftArtifactInput) => void; onSave: (artifact: DraftArtifactInput) => Promise<unknown>; onPreview: () => void; onPublish: () => void; onDelete?: () => void;
 }) {
   const [artifact, setArtifact] = useState(draft.artifact);
   const [ownerText, setOwnerText] = useState(draft.artifact.owners.join(", "));
@@ -24,13 +24,22 @@ export function StoryForm({ draft, features, featureError, pending, preview, pub
   const projection = projectStoryMarkdown(artifact.markdown);
   const review = publicationMode === "forgejo_review";
   const ready = !dirty && Boolean(preview && !preview.errors.length);
+  const hasErrors = !dirty && Boolean(preview && preview.errors.length > 0);
   const feature = artifact.relationships.find((item) => item.type === "part-of")?.target ?? "";
   const featureCurrent = features?.indexedRevision === draft.baseRevision && features.indexStatus === "current";
   const featureOptions = featureCurrent ? features.artifacts.filter((item) => item.type === "feature" && item.authoritative && item.id) : [];
   const resolveTarget = useMemo(() => createContextTargetResolver(features?.artifacts ?? []), [features?.artifacts]);
   const selectedOption = featureOptions.find((item) => item.path === resolveTarget(draft.path, feature));
   const displayedFeature = selectedOption?.id ?? feature;
-  const change = (patch: Partial<DraftArtifactInput>) => { setArtifact((current) => ({ ...current, ...patch })); setDirty(true); onChange(); };
+  const change = (patch: Partial<DraftArtifactInput>) => {
+    setArtifact((current) => {
+      const next = { ...current, ...patch };
+      onDraftChange?.(next);
+      return next;
+    });
+    setDirty(true);
+    onChange();
+  };
   const errors = (field: string) => preview?.errors.filter((item) => item.field === `${draft.path}:${field}` || (field === "relationships" && item.field?.startsWith(`${draft.path}:relationships`))) ?? [];
   const markdownChange = (field: "description" | "acceptanceCriteria", value: string) => {
     setBodyFields((current) => ({ ...current, [field]: value }));
@@ -39,19 +48,41 @@ export function StoryForm({ draft, features, featureError, pending, preview, pub
     try { change({ markdown: updateStoryMarkdown(artifact.markdown, { ...bodyFields, [field]: value }) }); setLocalError(undefined); }
     catch (error) { setLocalError((error as Error).message); }
   };
-  return <form className="flex min-w-0 flex-col gap-8" onSubmit={async (event) => { event.preventDefault(); if (pending || localError) return; try { await onSave(artifact); setDirty(false); } catch { /* The parent displays the request error; keep the buffer. */ } }}>
-    <StorySteps stage={dirty ? 0 : ready ? 2 : 1} review={review} />
+  const stateBadge = dirty
+    ? { label: "Unsaved changes", variant: "secondary" as const }
+    : hasErrors
+      ? { label: `${preview!.errors.length} ${preview!.errors.length === 1 ? "issue" : "issues"}`, variant: "destructive" as const }
+      : ready
+        ? { label: review ? "Ready for review" : "Ready to publish", variant: "default" as const }
+        : { label: "Draft saved", variant: "outline" as const };
+  return <form className="flex min-w-0 flex-col gap-6" onSubmit={async (event) => { event.preventDefault(); if (pending || localError) return; try { await onSave(artifact); setDirty(false); } catch { /* The parent displays the request error; keep the buffer. */ } }}>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <Badge variant={stateBadge.variant}>{stateBadge.label}</Badge>
+        <span className="text-xs text-muted-foreground">
+          {!publicationMode
+            ? "Loading publication settings..."
+            : review
+              ? "Publishing opens a pull request for review in Forgejo."
+              : "Publishes directly to the context repository."}
+        </span>
+      </div>
+      {onDelete ? (
+        <Button type="button" size="sm" variant="ghost" className="text-destructive hover:text-destructive" disabled={pending} onClick={onDelete}>
+          Delete draft
+        </Button>
+      ) : null}
+    </div>
     <FieldSet disabled={pending}>
-      <FieldLegend className="text-lg font-semibold tracking-tight">Story details</FieldLegend>
-      <FieldDescription className="max-w-2xl text-[.95rem] leading-6">{dirty ? "Unsaved changes. Save before leaving this page." : "Draft saved. It is not published yet."} You can save unfinished work. Before publication, complete the title, description, acceptance criteria and owner.</FieldDescription>
+      <FieldLegend className="sr-only">Story details</FieldLegend>
       <FieldGroup>
         <Field data-invalid={errors("title").length > 0}><FieldLabel htmlFor="story-title">Title</FieldLabel><Input id="story-title" value={artifact.title} onChange={(event) => change({ title: event.target.value })} aria-invalid={errors("title").length > 0} /><FieldError errors={errors("title")} /></Field>
         {projection.errors.length ? <Alert variant="destructive"><AlertTitle>Repair story sections</AlertTitle><AlertDescription>{projection.errors.map((item) => item.message).join(" ")}</AlertDescription></Alert> : null}
         {repair ? <Field><FieldLabel htmlFor="story-markdown">Markdown body</FieldLabel><Textarea id="story-markdown" className="min-h-72" value={artifact.markdown} onChange={(event) => change({ markdown: event.target.value })} /><FieldDescription>Fix these headings. Other sections are left as they are.</FieldDescription></Field> : <>
-          <Field data-invalid={errors("description").length > 0}><FieldLabel htmlFor="story-description">Description</FieldLabel><Textarea id="story-description" className="min-h-40" disabled={projection.errors.length > 0} value={bodyFields.description} onChange={(event) => markdownChange("description", event.target.value)} aria-invalid={errors("description").length > 0} /><FieldDescription>Markdown is supported.</FieldDescription><FieldError errors={errors("description")} /></Field>
-          <Field data-invalid={errors("acceptanceCriteria").length > 0}><FieldLabel htmlFor="story-criteria">Acceptance criteria</FieldLabel><Textarea id="story-criteria" className="min-h-40" disabled={projection.errors.length > 0} value={bodyFields.acceptanceCriteria} onChange={(event) => markdownChange("acceptanceCriteria", event.target.value)} aria-invalid={errors("acceptanceCriteria").length > 0} /><FieldDescription>What must be true when this is done. Markdown lists work.</FieldDescription><FieldError errors={errors("acceptanceCriteria")} /></Field>
+          <Field data-invalid={errors("description").length > 0}><FieldLabel htmlFor="story-description">Description</FieldLabel><Textarea id="story-description" className="min-h-36" disabled={projection.errors.length > 0} value={bodyFields.description} onChange={(event) => markdownChange("description", event.target.value)} aria-invalid={errors("description").length > 0} /><FieldDescription>Markdown is supported.</FieldDescription><FieldError errors={errors("description")} /></Field>
+          <Field data-invalid={errors("acceptanceCriteria").length > 0}><FieldLabel htmlFor="story-criteria">Acceptance criteria</FieldLabel><Textarea id="story-criteria" className="min-h-36" disabled={projection.errors.length > 0} value={bodyFields.acceptanceCriteria} onChange={(event) => markdownChange("acceptanceCriteria", event.target.value)} aria-invalid={errors("acceptanceCriteria").length > 0} /><FieldDescription>What must be true when this is done. Markdown lists work.</FieldDescription><FieldError errors={errors("acceptanceCriteria")} /></Field>
         </>}
-         <Button type="button" variant="ghost" className="justify-start px-0 text-primary hover:bg-transparent hover:underline" onClick={() => {
+         <Button type="button" variant="ghost" size="sm" className="w-fit justify-start px-0 text-primary hover:bg-transparent hover:underline" onClick={() => {
           if (localError && !repair) { change({ markdown: updateStoryMarkdown(artifact.markdown, bodyFields, { allowSectionBreaks: true }) }); setLocalError(undefined); }
           else setBodyFields(projectStoryMarkdown(artifact.markdown));
           setRepair(!repair);
@@ -72,8 +103,8 @@ export function StoryForm({ draft, features, featureError, pending, preview, pub
        <Button type="submit" variant={dirty ? "default" : "outline"} disabled={pending || Boolean(localError)}>Save draft</Button>
        <Button type="button" variant={!dirty && !ready ? "default" : "outline"} disabled={dirty || pending} onClick={onPreview}>Check changes</Button>
        <Button type="button" variant={ready ? "default" : "outline"} disabled={!ready || pending || !publicationMode} onClick={onPublish}>{review ? "Request review" : "Publish story"}</Button>
-       {preview ? <a href="#story-preview" className="text-sm text-primary underline">Read saved story preview</a> : null}
-       <p role="status" className="w-full text-sm text-muted-foreground">{pending ? "Working. Please wait..." : localError ? "Repair the story sections before saving." : dirty ? "Next: save your changes, then check them before publishing." : !preview ? "Next: check your saved changes to see a preview and any issues." : preview.errors.length ? "Fix the issues shown above, save, then check again." : !publicationMode ? "Loading publication settings..." : review ? "Checks passed. Request a review; the story publishes only after the pull request is merged." : "Checks passed. Review the preview, then publish the story for your team."}</p>
+       {preview ? <a href="#story-preview" className="text-sm text-primary underline">Jump to preview</a> : null}
+       <p role="status" className="w-full text-xs text-muted-foreground">{pending ? "Working. Please wait..." : localError ? "Repair the story sections before saving." : dirty ? "Save your changes before checking or publishing." : !preview ? "Run Check changes to validate format and links before publishing." : preview.errors.length ? "Fix the issues shown above, save, then check again." : !publicationMode ? "Loading publication settings..." : review ? "Checks passed. Request a review; the story publishes after the pull request is merged." : "Checks passed. Ready to publish for your team."}</p>
      </div>
   </form>;
 }

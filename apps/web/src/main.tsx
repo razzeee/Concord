@@ -4,6 +4,8 @@ import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
 import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, codeSearchScopeSchema, idSchema, type IndexedContextArtifact } from "@concord/contracts";
 import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import { AccountSettingsDialog } from "@/account-settings";
+import { AiSourcesTrace } from "@/components/ai-elements";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { StoryForm } from "@/story-form";
 import { draftGuidance } from "@/story-guidance";
@@ -12,15 +14,16 @@ import { projectStoryMarkdown } from "@concord/context/story";
 import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
 import { PenpotArea, PenpotSettingsCard } from "@/penpot";
 import { AgentWorkbenchView, AgentsViewAnalyticsView, DeliveryHubView, DraftAiReviewCard, ImplementStoryCard, StoryDesignLinksCard, WorkspaceAgentsView } from "@/platform-views";
-import { FormattedMessage } from "@/formatted-message";
+import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
 import type { CommandReceipt } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@/components/ui/code-block";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSeparator, FieldSet } from "@/components/ui/field";
@@ -40,11 +43,11 @@ import {
   BookOpenIcon,
   BotIcon,
   Code2Icon,
+  FileTextIcon,
+  GitBranchIcon,
   GitPullRequestIcon,
   LayoutGridIcon,
   LogOutIcon,
-  MonitorIcon,
-  MoonIcon,
   PanelLeftCloseIcon,
   PanelLeftOpenIcon,
   PenToolIcon,
@@ -52,7 +55,8 @@ import {
   PlugIcon,
   PlusIcon,
   SearchIcon,
-  SunIcon,
+  SettingsIcon,
+  SparklesIcon,
   TerminalSquareIcon,
   UsersIcon,
   XIcon,
@@ -266,20 +270,33 @@ function LoginPage() {
 
 function AppLayout() {
   const { data } = useQuery(sessionQuery());
-  const [themeError, setThemeError] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const initials = (data?.user.name ?? "U").split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
+  useLayoutEffect(() => {
+    if (data?.user.themePreference) {
+      themeController.apply(data.user.themePreference);
+    }
+  }, [data?.user.themePreference]);
   return <div className="min-h-dvh overflow-x-hidden">
     <header className="sticky top-0 z-20 flex h-13 items-center gap-4 border-b bg-card/95 px-4 backdrop-blur sm:px-6">
       <Link to="/" className="mr-auto flex items-center rounded-sm no-underline"><Wordmark /></Link>
-      <div className="flex items-center gap-3 text-sm">
-        {data ? <ThemeControl preference={data.user.themePreference} onError={setThemeError} /> : null}
+      <div className="flex items-center gap-2 text-sm">
         {data ? (
-          <div className="hidden items-center gap-2 border-l pl-3 sm:flex">
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-label="Account settings"
+            onClick={() => setSettingsOpen(true)}
+            className="gap-2 px-2"
+          >
             <Avatar className="size-7">
+              {data.user.avatarUrl ? <AvatarImage src={data.user.avatarUrl} alt={data.user.name} /> : null}
               <AvatarFallback className="bg-primary/10 text-xs font-medium text-primary">{initials}</AvatarFallback>
             </Avatar>
-            <span className="text-xs font-medium text-foreground">{data.user.name}</span>
-          </div>
+            <span className="hidden text-xs font-medium text-foreground sm:inline">{data.user.name}</span>
+            <SettingsIcon className="size-3.5 text-muted-foreground" />
+          </Button>
         ) : null}
         <Button
           variant="ghost"
@@ -291,27 +308,17 @@ function AppLayout() {
         </Button>
       </div>
     </header>
-    {themeError ? <Alert variant="destructive"><AlertTitle>Could not save theme</AlertTitle><AlertDescription>{themeError} Your saved preference has been restored. Try again.</AlertDescription></Alert> : null}
+    {data ? (
+      <AccountSettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
+        user={data.user}
+        api={api}
+        onApplyTheme={(preference) => themeController.apply(preference)}
+      />
+    ) : null}
     <Outlet />
   </div>;
-}
-
-function ThemeControl({ preference, onError }: { preference: ThemePreference; onError: (message: string) => void }) {
-  const client = useQueryClient();
-  const update = useMutation({
-    mutationFn: (next: ThemePreference) => api<{ themePreference: ThemePreference }>("/api/account/theme", { method: "PATCH", body: JSON.stringify({ themePreference: next }) }),
-    onMutate: () => onError(""),
-    onSuccess: async ({ themePreference }) => {
-      await client.cancelQueries({ queryKey: ["session"] });
-      client.setQueryData<Session>(["session"], (session) => session ? { user: { ...session.user, themePreference } } : session);
-    },
-    onError: (error) => onError(error.message),
-  });
-  const selected = update.isPending ? update.variables : preference;
-  useLayoutEffect(() => themeController.apply(selected), [selected]);
-  return <ToggleGroup aria-label="Color theme" value={[selected]} onValueChange={(value) => { const next = value[0] as ThemePreference | undefined; if (next) update.mutate(next); }} variant="outline" size="sm" spacing={0} disabled={update.isPending}>
-    {(["system", "light", "dark"] as const).map((theme) => <ToggleGroupItem key={theme} value={theme} aria-label={`Use ${theme} theme`} className="capitalize aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary aria-pressed:hover:text-primary-foreground aria-pressed:focus-visible:border-primary-foreground"><span className="hidden md:inline">{theme}</span>{(() => { const Icon = theme === "system" ? MonitorIcon : theme === "light" ? SunIcon : MoonIcon; return <Icon aria-hidden className="size-3.5 md:hidden" />; })()}</ToggleGroupItem>)}
-  </ToggleGroup>;
 }
 
 function WorkspacesPage() {
@@ -469,23 +476,18 @@ function WorkspacePage() {
   const openPrs = (prsSummary.data?.pullRequests ?? []).filter((pr) => pr.state === "open");
 
   return <WorkspaceShell workspace={workspace} active="activity"><section className={`${pagePad} mx-auto max-w-6xl`}>
-    <div className="flex flex-wrap items-end justify-between gap-4 pb-6">
-      <div className="flex flex-col gap-1">
-        <PageHeading>{workspace?.name ?? "Workspace"}</PageHeading>
-        <p className="text-sm text-muted-foreground">Stories, Penpot designs, coding threads, and pull requests in one workspace.</p>
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {workspace?.actions.includes("product.use") ? (
-          <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} hash="start-story" className={buttonVariants({ size: "sm" })}>
-            <PlusIcon data-icon="inline-start" />
-            New story
-          </Link>
-        ) : null}
-        <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={buttonVariants({ size: "sm", variant: "outline" })}>
-          <TerminalSquareIcon data-icon="inline-start" />
-          Open workbench
+    <h1 className="sr-only">{workspace?.name ?? "Workspace"}</h1>
+    <div className="flex flex-wrap items-center justify-end gap-2 pb-5">
+      {workspace?.actions.includes("product.use") ? (
+        <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} hash="start-story" className={buttonVariants({ size: "sm" })}>
+          <PlusIcon data-icon="inline-start" />
+          New story
         </Link>
-      </div>
+      ) : null}
+      <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={buttonVariants({ size: "sm", variant: "outline" })}>
+        <TerminalSquareIcon data-icon="inline-start" />
+        Open workbench
+      </Link>
     </div>
 
     {/* 4-stage delivery pipeline */}
@@ -583,8 +585,8 @@ function WorkspacePage() {
               "workbench.thread_started": "started coding in a worktree",
               "analysis_session.created": "started an analysis session",
               "pull_request.merged_in_tandem": "merged a PR and updated the story",
-              "rev_engine.review_executed": "ran a RevEngine code review",
-              "rev_engine.review_recorded": "recorded a RevEngine review",
+              "rev_engine.review_executed": "ran an AI code review",
+              "rev_engine.review_recorded": "recorded a code review",
               "rev_engine.finding_decided": "updated a review finding",
               "rev_engine.findings_auto_closed": "auto-closed fixed review findings",
               "command.approved": "approved a command",
@@ -893,20 +895,237 @@ function AnalysisSessionPage() {
     onSettled: async () => { await client.invalidateQueries({ queryKey: detailKey }); },
   });
   const origin = current?.origin.kind === "task" ? current.origin.taskId : current?.origin.artifactId;
-  return <WorkspaceShell workspace={workspace} active="sessions"><section className={pagePad}>
-    <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="mb-8 inline-block text-xs">← All sessions</Link>
+  const originArtifactPath = current?.origin.kind === "artifact" && current.origin.artifactId.startsWith("story-")
+    ? `context/product/stories/${current.origin.artifactId}.md`
+    : null;
+  const contextSource = current?.sources.find((s) => s.kind === "context" && s.availability === "available");
+  const contextRevision = contextSource && contextSource.availability === "available" ? contextSource.revision : "";
+  const parsedInstruction = current ? splitInstruction(current.instruction) : null;
+  const findings = detail.data?.findings ?? [];
+  const latestProgress = events.find((ev) => ev.type === "progress" || ev.type === "lifecycle");
+  const isActive = Boolean(current && ["queued", "running", "waiting_for_approval"].includes(current.status));
+  const continueInWorktree = useMutation({
+    mutationFn: () => api<{ id: string }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/continue`, { method: "POST", body: "{}" }),
+    onSuccess: (res) => {
+      void router.navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
+    },
+  });
+
+  return <WorkspaceShell workspace={workspace} active="sessions" title={parsedInstruction?.headline ?? origin}><section className={`${pagePad} mx-auto max-w-6xl`}>
+    <nav aria-label="Breadcrumb" className="mb-6 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="inline-flex items-center gap-1 hover:text-foreground">
+        <ArrowLeftIcon className="size-3.5" />
+        All sessions
+      </Link>
+      {originArtifactPath ? (
+        <>
+          <span aria-hidden>/</span>
+          <Link
+            to="/workspaces/$workspaceId/artifact"
+            params={{ workspaceId }}
+            search={artifactNavigationSearch(originArtifactPath, contextRevision, { product: true })}
+            className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+          >
+            <BookOpenIcon className="size-3.5" />
+            Open source story
+          </Link>
+        </>
+      ) : null}
+    </nav>
+
     {detail.isError ? <RequestErrorAlert error={detail.error} /> : null}
-    {current ? <><div className="flex flex-wrap items-end justify-between gap-6"><div className="min-w-0"><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{current.origin.kind} analysis, attempt {current.attemptCount}</p><h1 className={`${pageTitle} wrap-anywhere pb-8`}>{origin}</h1></div><div className="mb-8 flex flex-wrap items-center gap-2" role="status" aria-label="Analysis status"><Badge variant={analysisStatusVariant(current.status)} >{analysisStatusLabel(current.status)}</Badge>{current.stale ? <Badge variant="outline" >Stale inputs</Badge> : null}</div></div><Separator />
-      <div className="mt-8 flex flex-wrap items-start justify-between gap-5"><FormattedMessage text={current.instruction} className="max-w-3xl text-base leading-7" /><div className="flex gap-3">{workspace?.actions.includes("engineering.use") && ["queued", "running", "waiting_for_approval"].includes(current.status) && !current.cancellation ? <Button variant="outline" disabled={transition.isPending} onClick={() => transition.mutate("cancel")}>Cancel analysis</Button> : null}{workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.retryable ? <Button disabled={transition.isPending} onClick={() => transition.mutate("retry")}>Retry analysis</Button> : null}</div></div>
-      {detail.data?.commands.length ? <section className="mt-10 flex min-w-0 flex-col gap-5" aria-label="Command receipts">{detail.data.commands.map((receipt) => <CommandReceiptCard key={receipt.id} receipt={receipt} userId={account.data?.user.id ?? ""} canReview={Boolean(account.data && workspace?.actions.includes("reviews.manage"))} stale={current.stale} cancelled={Boolean(current.cancellation)} onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note })} />)}</section> : null}
-      {transition.isError ? <div className="mt-5"><RequestErrorAlert error={transition.error} /></div> : null}
-      {current.stale ? <Alert className="mt-6 rounded-sm" role="status"><AlertTitle>Pinned inputs are stale</AlertTitle><AlertDescription>Sources have changed since this ran. The findings refer to the commits below.</AlertDescription></Alert> : null}
-      {current.cancellation ? <Alert className="mt-6 rounded-sm"><AlertTitle>Cancellation recorded</AlertTitle><AlertDescription>{current.cancellation.reason ?? "No reason was provided."} Requested {new Date(current.cancellation.requestedAt).toLocaleString()}.</AlertDescription></Alert> : null}
-      {current.error ? <Alert variant="destructive" className="mt-6 rounded-sm"><AlertTitle>{current.error.code}</AlertTitle><AlertDescription>{current.error.message}{current.error.retryable ? " This failure can be retried." : " This failure is not retryable."}</AlertDescription></Alert> : null}
-      <section className="mt-12" aria-labelledby="pinned-inputs-heading"><h2 id="pinned-inputs-heading" className={sectionTitle}>Pinned inputs</h2><p className="mt-2 font-mono text-xs text-muted-foreground">Run by {current.executionProvenance.agent} ({current.executionProvenance.provider}/{current.executionProvenance.model}) via {current.executionProvenance.adapter}</p><div className="mt-5 grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2">{current.sources.map((source) => <Card key={source.kind} className="min-w-0 "><CardHeader><CardTitle className="text-base font-semibold tracking-tight capitalize">{source.kind}</CardTitle><CardAction><Badge variant={source.availability === "available" ? "default" : "outline"} >{source.availability}</Badge></CardAction></CardHeader><CardContent>{source.availability === "available" ? <dl className="text-xs"><ReceiptRow term="Pinned revision" value={source.revision} accent /><ReceiptRow term="Snapshot" value={source.snapshotId} /><ReceiptRow term="Connection" value={source.connectionId} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <><p className="text-sm leading-6 text-muted-foreground">{source.reason}</p>{source.revision ? <dl className="mt-4 text-xs"><ReceiptRow term="Last known revision" value={source.revision} /><ReceiptRow term="Connection" value={source.connectionId!} /><ReceiptRow term="Source generation" value={String(source.sourceGeneration)} /></dl> : <p className="mt-4 font-mono text-xs text-muted-foreground">No source provenance was available.</p>}</>}</CardContent></Card>)}</div></section>
-      <section className="mt-14" aria-labelledby="replay-heading"><h2 id="replay-heading" className={sectionTitle}>Replay</h2><div className="mt-6 max-w-4xl">{events.map((event) => <AnalysisEventRevision event={event} key={event.id} />)}{events.length === 0 ? <Revision time="Now" title="Loading replay" description="Loading events..." /> : null}</div></section>
-      <section className="mt-14" aria-labelledby="findings-heading"><div className={ledgerHead}><h2 id="findings-heading" className={sectionTitle}>Findings</h2><span className={ledgerCount}>{detail.data?.findings.length ?? 0} recorded</span></div><div className="mt-6 grid min-w-0 grid-cols-1 gap-6">{detail.data?.findings.map((finding) => <AnalysisFindingCard key={finding.id} workspaceId={workspaceId} session={current} finding={finding} />)}{detail.data?.findings.length === 0 ? <p className="text-sm text-muted-foreground">No findings have been recorded.</p> : null}</div></section>
-    </> : <p role="status" className="text-sm text-muted-foreground">Loading analysis receipt...</p>}
+    {current ? (
+      <div className="flex flex-col gap-6">
+        <header className="flex flex-col gap-4 border-b pb-6">
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div className="flex min-w-0 flex-1 flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-2" role="status" aria-label="Analysis status">
+                <Badge variant={analysisStatusVariant(current.status)}>
+                  {isActive ? <Spinner data-icon="inline-start" /> : null}
+                  {analysisStatusLabel(current.status)}
+                </Badge>
+                <Badge variant="outline" className="font-mono text-xs">
+                  {current.executionProvenance.provider}/{current.executionProvenance.model}
+                </Badge>
+                {current.attemptCount > 1 ? (
+                  <Badge variant="secondary">Attempt {current.attemptCount}</Badge>
+                ) : null}
+                {current.stale ? <Badge variant="destructive">Stale inputs</Badge> : null}
+              </div>
+              <h1 className={`${pageTitle} break-words`}>{parsedInstruction?.headline || origin}</h1>
+              {parsedInstruction?.details ? (
+                <FormattedMessage text={parsedInstruction.details} className="max-w-3xl text-sm leading-6 text-muted-foreground" />
+              ) : null}
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {workspace?.actions.includes("engineering.use") && current.status === "completed" ? (
+                <Button size="sm" disabled={continueInWorktree.isPending} onClick={() => continueInWorktree.mutate()}>
+                  {continueInWorktree.isPending ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+                  {continueInWorktree.isPending ? "Starting worktree..." : "Continue in worktree"}
+                </Button>
+              ) : null}
+              {workspace?.actions.includes("engineering.use") && isActive && !current.cancellation ? (
+                <Button size="sm" variant="outline" disabled={transition.isPending} onClick={() => transition.mutate("cancel")}>
+                  Cancel analysis
+                </Button>
+              ) : null}
+              {workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.retryable ? (
+                <Button size="sm" disabled={transition.isPending} onClick={() => transition.mutate("retry")}>
+                  Retry analysis
+                </Button>
+              ) : null}
+            </div>
+          </div>
+        </header>
+
+        {transition.isError ? <RequestErrorAlert error={transition.error} /> : null}
+        {continueInWorktree.isError ? <RequestErrorAlert error={continueInWorktree.error} /> : null}
+        {current.stale ? (
+          <Alert role="status">
+            <AlertTitle>Pinned inputs are stale</AlertTitle>
+            <AlertDescription>Sources have changed since this ran. Findings below refer to the pinned revisions in Pinned inputs.</AlertDescription>
+          </Alert>
+        ) : null}
+        {current.cancellation ? (
+          <Alert>
+            <AlertTitle>Cancellation recorded</AlertTitle>
+            <AlertDescription>{current.cancellation.reason ?? "No reason was provided."} Requested {new Date(current.cancellation.requestedAt).toLocaleString()}.</AlertDescription>
+          </Alert>
+        ) : null}
+        {current.error ? (
+          <Alert variant="destructive">
+            <AlertTitle>{current.error.code}</AlertTitle>
+            <AlertDescription>{current.error.message}{current.error.retryable ? " This failure can be retried." : " This failure is not retryable."}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        {detail.data?.commands.length ? (
+          <section className="flex min-w-0 flex-col gap-4" aria-label="Command receipts">
+            {detail.data.commands.map((receipt) => (
+              <CommandReceiptCard
+                key={receipt.id}
+                receipt={receipt}
+                userId={account.data?.user.id ?? ""}
+                canReview={Boolean(account.data && workspace?.actions.includes("reviews.manage"))}
+                stale={current.stale}
+                cancelled={Boolean(current.cancellation)}
+                onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note })}
+              />
+            ))}
+          </section>
+        ) : null}
+
+        <Tabs defaultValue="findings" className="flex flex-col gap-5">
+          <TabsList className="w-fit">
+            <TabsTrigger value="findings">
+              Findings
+              <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{findings.length}</Badge>
+            </TabsTrigger>
+            <TabsTrigger value="activity">
+              Activity
+              <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{events.length}</Badge>
+            </TabsTrigger>
+            <TabsTrigger value="inputs">
+              Pinned inputs
+              <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{current.sources.length}</Badge>
+            </TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="findings" className="mt-0 flex flex-col gap-5">
+            {isActive && findings.length === 0 ? (
+              <Card>
+                <CardContent className="flex items-start gap-3 py-6">
+                  <Spinner className="mt-0.5 shrink-0" />
+                  <div className="flex flex-col gap-1">
+                    <p className="text-sm font-medium text-foreground">
+                      {latestProgress && "message" in latestProgress ? latestProgress.message : "Analyzing pinned sources..."}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      Findings will appear here automatically as they are recorded.
+                    </p>
+                  </div>
+                </CardContent>
+              </Card>
+            ) : null}
+
+            {findings.length > 0 ? (
+              <div className="flex min-w-0 flex-col gap-5">
+                {findings.map((finding) => (
+                  <AnalysisFindingCard key={finding.id} workspaceId={workspaceId} session={current} finding={finding} />
+                ))}
+              </div>
+            ) : !isActive ? (
+              <Empty className="border py-12">
+                <EmptyHeader>
+                  <EmptyTitle>No findings recorded</EmptyTitle>
+                  <EmptyDescription>This analysis finished without recording structured findings. Check the Activity tab for the full transcript.</EmptyDescription>
+                </EmptyHeader>
+              </Empty>
+            ) : null}
+          </TabsContent>
+
+          <TabsContent value="activity" className="mt-0">
+            <Card>
+              <CardHeader className="border-b pb-4">
+                <CardTitle className="text-base font-semibold">Activity replay</CardTitle>
+                <CardDescription>Live lifecycle, progress, and conversation events for this analysis run.</CardDescription>
+              </CardHeader>
+              <CardContent className="pt-6">
+                <div className="max-w-4xl">
+                  {events.map((event) => <AnalysisEventRevision event={event} key={event.id} />)}
+                  {events.length === 0 ? <Revision time="Now" title="Loading replay" description="Loading events..." /> : null}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="inputs" className="mt-0 flex flex-col gap-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span className="font-mono">
+                {current.executionProvenance.agent} ({current.executionProvenance.provider}/{current.executionProvenance.model}) via {current.executionProvenance.adapter}
+              </span>
+              {origin ? <span className="font-mono">Origin: {origin}</span> : null}
+            </div>
+            <div className="grid min-w-0 grid-cols-1 gap-5 lg:grid-cols-2">
+              {current.sources.map((source) => (
+                <Card key={source.kind} className="min-w-0">
+                  <CardHeader>
+                    <CardTitle className="text-base font-semibold tracking-tight capitalize">{source.kind}</CardTitle>
+                    <CardAction>
+                      <Badge variant={source.availability === "available" ? "default" : "outline"}>{source.availability}</Badge>
+                    </CardAction>
+                  </CardHeader>
+                  <CardContent>
+                    {source.availability === "available" ? (
+                      <dl className="text-xs">
+                        <ReceiptRow term="Pinned revision" value={source.revision} accent />
+                        <ReceiptRow term="Snapshot" value={source.snapshotId} />
+                        <ReceiptRow term="Connection" value={source.connectionId} />
+                        <ReceiptRow term="Source generation" value={String(source.sourceGeneration)} />
+                      </dl>
+                    ) : (
+                      <>
+                        <p className="text-sm leading-6 text-muted-foreground">{source.reason}</p>
+                        {source.revision ? (
+                          <dl className="mt-4 text-xs">
+                            <ReceiptRow term="Last known revision" value={source.revision} />
+                            <ReceiptRow term="Connection" value={source.connectionId!} />
+                            <ReceiptRow term="Source generation" value={String(source.sourceGeneration)} />
+                          </dl>
+                        ) : (
+                          <p className="mt-4 font-mono text-xs text-muted-foreground">No source provenance was available.</p>
+                        )}
+                      </>
+                    )}
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+          </TabsContent>
+        </Tabs>
+      </div>
+    ) : <p role="status" className="text-sm text-muted-foreground">Loading analysis receipt...</p>}
   </section></WorkspaceShell>;
 }
 
@@ -927,13 +1146,76 @@ function AnalysisEventRevision({ event }: { event: AnalysisSessionEvent }) {
 }
 
 function AnalysisFindingCard({ workspaceId, session, finding }: { workspaceId: string; session: AnalysisSession; finding: AnalysisSessionFinding }) {
-  return <Card className="min-w-0 bg-card"><CardHeader className="border-b"><CardTitle><h3 className="text-lg font-semibold tracking-tight">{finding.title}</h3></CardTitle><CardAction className="flex flex-wrap gap-2"><Badge variant="outline">Coverage {finding.evidenceCoverage.level}</Badge><Badge variant="outline">Uncertainty {finding.uncertainty}</Badge></CardAction><div className="col-span-full mt-2"><FormattedMessage text={finding.summary} className="text-sm text-muted-foreground" /></div></CardHeader><CardContent className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-2"><section aria-label="Evidence references"><h4 className="text-sm font-semibold">Evidence</h4><p className="mt-1 text-xs text-muted-foreground">{finding.evidenceCoverage.evidenceCount} references across {finding.evidenceCoverage.availableSources.length} available sources.</p><ul className="mt-4 flex min-w-0 flex-col gap-3">{finding.evidenceReferences.map((evidence, index) => <li key={`${evidence.source}-${evidence.reference}-${index}`} className="min-w-0 border-l-2 border-primary pl-4"><p className="wrap-anywhere text-xs font-medium text-muted-foreground">{evidence.source} at {evidence.revision}</p><EvidenceLink workspaceId={workspaceId} session={session} evidence={evidence} /></li>)}</ul>{finding.evidenceCoverage.unavailableSources.map((source) => <p key={source.source} className="mt-4 text-xs text-muted-foreground"><strong className="capitalize">{source.source} unavailable:</strong> {source.reason}</p>)}</section><section aria-label="Finding relationships"><h4 className="text-sm font-semibold">Relationships</h4>{finding.relationships.length ? <ul className="mt-4 flex min-w-0 flex-col gap-4">{finding.relationships.map((relationship, index) => <li key={`${relationship.source}-${relationship.target}-${index}`} className="min-w-0 border-b pb-4"><div className="flex flex-wrap gap-2"><Badge variant="outline" className="rounded-sm font-mono text-[.62rem]">{relationship.type}</Badge><Badge variant={relationship.provenance === "human_confirmed" ? "default" : "outline"} className="rounded-sm font-mono text-[.62rem]">{relationship.provenance === "human_confirmed" ? "Human-confirmed" : "Agent-discovered"}</Badge></div><p className="mt-2 wrap-anywhere text-sm"><code>{relationship.source}</code> → <code>{relationship.target}</code></p></li>)}</ul> : <p className="mt-4 text-sm text-muted-foreground">No relationships were identified.</p>}</section></CardContent></Card>;
+  const uncertaintyVariant = finding.uncertainty === "high" ? "destructive" : finding.uncertainty === "medium" ? "secondary" : "outline";
+  return (
+    <Card className="min-w-0 bg-card">
+      <CardHeader className="border-b pb-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <CardTitle className="text-base font-semibold tracking-tight leading-snug">{finding.title}</CardTitle>
+          <div className="flex shrink-0 flex-wrap gap-1.5">
+            <Badge variant="outline" className="capitalize">Coverage: {finding.evidenceCoverage.level}</Badge>
+            <Badge variant={uncertaintyVariant} className="capitalize">Uncertainty: {finding.uncertainty}</Badge>
+          </div>
+        </div>
+        <div className="pt-2">
+          <FormattedMessage text={finding.summary} className="max-w-[76ch] text-sm leading-6 text-foreground/90" />
+        </div>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-5 pt-4">
+        {finding.evidenceReferences.length > 0 ? (
+          <section aria-label="Evidence references" className="flex flex-col gap-2">
+            <AiSourcesTrace
+              sources={finding.evidenceReferences}
+              workspaceId={workspaceId}
+              sessionId={session.id}
+              codeAvailable={Boolean(session.sources.find((item) => item.kind === "code" && item.availability === "available"))}
+              defaultOpen
+            />
+            {finding.evidenceCoverage.unavailableSources.map((source) => (
+              <p key={source.source} className="text-xs text-muted-foreground">
+                <strong className="capitalize">{source.source} unavailable:</strong> {source.reason}
+              </p>
+            ))}
+          </section>
+        ) : null}
+
+        {finding.relationships.length > 0 ? (
+          <section aria-label="Finding relationships" className="flex flex-col gap-2 border-t pt-4">
+            <h4 className="text-xs font-semibold text-muted-foreground">Relationships</h4>
+            <ul className="flex flex-wrap gap-2">
+              {finding.relationships.map((relationship, index) => (
+                <li key={`${relationship.source}-${relationship.target}-${index}`} className="flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-1 text-xs">
+                  <Badge variant="outline" className="font-mono text-[.62rem]">{relationship.type}</Badge>
+                  <span className="font-mono text-muted-foreground">{relationship.source}</span>
+                  <span aria-hidden className="text-muted-foreground">→</span>
+                  <span className="font-mono text-foreground">{relationship.target}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
 }
 
 function EvidenceLink({ workspaceId, session, evidence }: { workspaceId: string; session: AnalysisSession; evidence: AnalysisSessionFinding["evidenceReferences"][number] }) {
   const source = session.sources.find((item) => item.kind === "code" && item.availability === "available");
-  if (evidence.source === "code" && (!source || source.availability !== "available")) return <span className="wrap-anywhere text-sm">{evidence.reference}</span>;
-  return <Link className="wrap-anywhere text-sm" to="/workspaces/$workspaceId/sessions/$sessionId/evidence" params={{ workspaceId, sessionId: session.id }} search={{ source: evidence.source, reference: evidence.reference }}>{evidence.reference}</Link>;
+  if (evidence.source === "code" && (!source || source.availability !== "available")) {
+    return <span className="truncate font-mono text-xs text-foreground" title={evidence.reference}>{evidence.reference}</span>;
+  }
+  return (
+    <Link
+      className="inline-flex min-w-0 items-center gap-1 truncate font-mono text-xs text-primary hover:underline"
+      title={evidence.reference}
+      to="/workspaces/$workspaceId/sessions/$sessionId/evidence"
+      params={{ workspaceId, sessionId: session.id }}
+      search={{ source: evidence.source, reference: evidence.reference }}
+    >
+      <FileTextIcon className="size-3 shrink-0" />
+      <span className="truncate">{evidence.reference}</span>
+    </Link>
+  );
 }
 
 function AnalysisEvidencePage() {
@@ -982,9 +1264,8 @@ function RepositoriesPage() {
   const error = repositories.error ?? save.error ?? synchronize.error ?? remove.error;
   const forgejoMissing = forgejo.error instanceof ApiError && forgejo.error.status === 404;
   return <WorkspaceShell workspace={workspace} active="repositories"><section className={`${pagePad} mx-auto max-w-6xl`}>
-    <PageHeading description="Manage Forgejo repositories, publication rules, and Penpot connections.">Sources</PageHeading>
-    <p className="mt-6 max-w-[650px] leading-7 text-muted-foreground">Each operation uses the recorded commit, even if its branch moves later.</p>
-    <p className="mt-3 max-w-[650px] text-sm leading-6 text-muted-foreground">Automatically provisioned repositories are platform-owned. Replacing or removing one leaves it in place. A replacement uses only the credentials you enter.</p>
+    <h1 className="sr-only">Sources</h1>
+    <p className="max-w-[68ch] text-sm leading-6 text-muted-foreground">Each operation uses the recorded commit, even if its branch moves later. Platform-owned repositories stay in place if replaced or removed.</p>
     {error ? <div className="mt-6"><RequestErrorAlert error={error} /></div> : null}
     <ForgejoCard connection={forgejo.data} loadError={!forgejoMissing ? forgejo.error : null} canManage={canManage} loading={forgejo.isPending} test={testForgejo} save={saveForgejo} repositories={accessibleRepositories} onLoadRepositories={async () => { await accessibleRepositories.refetch(); await client.invalidateQueries({ queryKey: forgejoKey }); }} />
     <PublicationPolicyCard workspace={workspace} forgejo={forgejo.data} contextRepository={repositories.data?.find((item) => item.kind === "context")} save={savePublicationMode} />
@@ -1106,6 +1387,12 @@ function RepositoryProvenance({ data }: { data: Pick<CodeSearchCollection, "repo
   </Card>;
 }
 
+function formatByteCount(bytes: number) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function CodePage() {
   const { workspaceId } = codeRoute.useParams();
   const search = codeRoute.useSearch();
@@ -1121,47 +1408,159 @@ function CodePage() {
   }, refetchInterval: (query) => query.state.status === "error" || query.state.data?.indexStatus === "current" ? false : 2_000 });
   const hasFilters = Boolean(search.q || search.scope !== "all" || search.symbolKind.length);
   const notIndexed = code.isError && code.error instanceof ApiError && code.error.code === "application_not_indexed";
-  return <WorkspaceShell workspace={workspace} active="code"><section className={`${pagePad} mx-auto max-w-6xl`}>
-    <PageHeading description={code.data?.repository.fullName ? `Search indexed files and symbols in ${code.data.repository.fullName}.` : "Search indexed files and symbols in your application repository."}>Code</PageHeading>
-    <form className="border-b py-5" aria-label="Search and filter code" onSubmit={(event) => {
+  const isHealthy = code.data?.indexStatus === "current" && code.data?.sourceStatus === "current";
+  const showFiles = search.scope !== "symbols";
+  const showSymbols = search.scope !== "files";
+
+  return <WorkspaceShell workspace={workspace} active="code"><section className={`${pagePad} mx-auto flex max-w-6xl flex-col gap-5`}>
+    <h1 className="sr-only">Code</h1>
+    {code.data ? (
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <span className="font-medium text-foreground">{code.data.repository.fullName ?? "Primary application"}</span>
+        <span className="inline-flex items-center gap-1 font-mono">
+          <GitBranchIcon className="size-3" />
+          {code.data.repository.ref}
+        </span>
+        <code className="font-mono">{code.data.indexedRevision.slice(0, 7)}</code>
+        <Badge variant="secondary" className="tabular-nums">{code.data.coverage.indexedFileCount} indexed</Badge>
+        {code.data.coverage.excludedFileCount > 0 ? (
+          <Badge variant="outline" className="tabular-nums">{code.data.coverage.excludedFileCount} excluded</Badge>
+        ) : null}
+      </div>
+    ) : null}
+
+    <form aria-label="Search and filter code" onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
       void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: String(data.get("q") ?? "").trim(), scope: codeSearchScopeSchema.safeParse(data.get("scope")).data ?? "all", symbolKind: normalizedEnumValues(selectedKinds, applicationSymbolKinds) } });
     }}>
-      <FieldGroup key={JSON.stringify(search)} className="flex flex-col gap-4">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_12rem]">
-          <Field><FieldLabel htmlFor="code-search">Search code</FieldLabel><Input id="code-search" name="q" type="search" defaultValue={search.q} maxLength={200} placeholder="Path, source, or symbol" /></Field>
-          <Field><FieldLabel htmlFor="code-scope">Scope</FieldLabel><NativeSelect id="code-scope" name="scope" defaultValue={search.scope} className="w-full">{codeScopes.map((scope) => <NativeSelectOption key={scope} value={scope}>{scope[0]?.toUpperCase()}{scope.slice(1)}</NativeSelectOption>)}</NativeSelect></Field>
+      <FieldGroup key={JSON.stringify(search)} className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <InputGroup className="min-w-[240px] flex-1">
+            <InputGroupAddon align="inline-start">
+              <SearchIcon />
+            </InputGroupAddon>
+            <InputGroupInput id="code-search" name="q" type="search" aria-label="Search code" defaultValue={search.q} maxLength={200} placeholder="Search paths, source, or symbols..." />
+          </InputGroup>
+          <NativeSelect id="code-scope" name="scope" aria-label="Scope" defaultValue={search.scope} className="w-36">
+            {codeScopes.map((scope) => <NativeSelectOption key={scope} value={scope}>{scope[0]?.toUpperCase()}{scope.slice(1)}</NativeSelectOption>)}
+          </NativeSelect>
+          <Button type="submit" size="sm">Apply</Button>
+          {hasFilters ? (
+            <Button type="button" size="sm" variant="ghost" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: "", scope: "all", symbolKind: [] } })}>
+              <XIcon data-icon="inline-start" />
+              Clear
+            </Button>
+          ) : null}
         </div>
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <Field className="min-w-0 flex-1">
-            <FieldLabel>Symbol kinds</FieldLabel>
-            <ToggleGroup multiple variant="outline" size="sm" value={selectedKinds} onValueChange={setSelectedKinds} className="flex-wrap justify-start">
-              {applicationSymbolKinds.map((kind) => (
-                <ToggleGroupItem key={kind} value={kind}>{kind.replace("_", " ")}</ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          </Field>
-          <div className="flex shrink-0 flex-wrap gap-2"><Button type="submit" size="sm">Apply</Button>{hasFilters ? <Button type="button" size="sm" variant="outline" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/code", params: { workspaceId }, search: { q: "", scope: "all", symbolKind: [] } })}>Clear</Button> : null}</div>
-        </div>
+        {showSymbols ? (
+          <ToggleGroup multiple variant="outline" size="sm" aria-label="Symbol kinds" value={selectedKinds} onValueChange={setSelectedKinds} className="flex-wrap justify-start">
+            {applicationSymbolKinds.map((kind) => (
+              <ToggleGroupItem key={kind} value={kind}>{kind.replace("_", " ")}</ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        ) : null}
       </FieldGroup>
     </form>
+
     {notIndexed ? (
-      <Empty className="mt-8 border py-14">
+      <Empty className="border py-14">
         <EmptyHeader>
           <EmptyTitle>No application repository indexed yet</EmptyTitle>
-          <EmptyDescription>Connect a primary application repository in Connected sources (or wait a moment if indexing just started) to search files and symbols here.</EmptyDescription>
+          <EmptyDescription>Connect a primary application repository in Connected sources (or wait a moment if indexing just started) to browse files and symbols here.</EmptyDescription>
         </EmptyHeader>
         <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={buttonVariants({ size: "sm" })}>
           Open Connected sources
         </Link>
       </Empty>
-    ) : code.isError ? <div className="mt-6"><RequestErrorAlert error={code.error} /></div> : null}
-    {code.isPending ? <p role="status" className="mt-6 text-sm text-muted-foreground">Loading application index...</p> : null}
-    {code.data ? <><SourceNotice sourceStatus={code.data.sourceStatus} errorCode={code.data.sourceErrorCode} indexedRevision={code.data.indexedRevision} sourceRevision={code.data.sourceRevision} indexStatus={code.data.indexStatus} subject="application" /><RepositoryProvenance data={code.data} />
-      <section className="mt-10" aria-labelledby="file-results-heading"><div className={ledgerHead}><h2 id="file-results-heading" className={sectionTitle}>Files</h2><span className={ledgerCount}>{code.data.files.length < code.data.fileMatchCount ? `${code.data.files.length} of ${code.data.fileMatchCount}` : code.data.files.length} results</span></div>{code.data.files.length ? <ul>{code.data.files.map((file) => <li key={file.path} className="border-b"><Link to="/workspaces/$workspaceId/code/file" params={{ workspaceId }} search={codeFileSearch(file)} className="grid min-w-0 grid-cols-1 gap-2 px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><span className="wrap-anywhere text-sm font-semibold">{file.path}</span><span className="font-mono text-[.67rem] text-muted-foreground">{file.language ?? "text"}, {file.byteCount} bytes</span></Link></li>)}</ul> : <p className="py-8 text-sm text-muted-foreground">No files match these filters.</p>}</section>
-      <section className="mt-10" aria-labelledby="symbol-results-heading"><div className={ledgerHead}><h2 id="symbol-results-heading" className={sectionTitle}>Symbols</h2><span className={ledgerCount}>{code.data.symbols.length < code.data.symbolMatchCount ? `${code.data.symbols.length} of ${code.data.symbolMatchCount}` : code.data.symbols.length} results</span></div>{code.data.symbols.length ? <ul>{code.data.symbols.map((symbol) => <li key={`${symbol.path}:${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`} className="border-b"><Link to="/workspaces/$workspaceId/code/file" params={{ workspaceId }} search={codeFileSearch(symbol)} className="grid min-w-0 grid-cols-1 gap-3 px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="text-sm text-muted-foreground">{symbol.kind}</p><h3 className="wrap-anywhere text-base font-semibold tracking-tight font-medium">{symbol.name}</h3><p className="wrap-anywhere font-mono text-[.67rem] text-muted-foreground">{symbol.path}</p></div><span className={ledgerCount}>line {symbol.startLine}, column {symbol.startColumn}</span></Link></li>)}</ul> : <p className="py-8 text-sm text-muted-foreground">No symbols match these filters.</p>}</section>
-    </> : null}
+    ) : code.isError ? <RequestErrorAlert error={code.error} /> : null}
+    {code.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading application index...</p> : null}
+
+    {code.data ? (
+      <div className="flex flex-col gap-6">
+        {!isHealthy ? (
+          <SourceNotice sourceStatus={code.data.sourceStatus} errorCode={code.data.sourceErrorCode} indexedRevision={code.data.indexedRevision} sourceRevision={code.data.sourceRevision} indexStatus={code.data.indexStatus} subject="application" />
+        ) : null}
+
+        {showFiles ? (
+          <Card>
+            <CardHeader className="border-b py-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle id="file-results-heading" className="text-sm font-semibold">Files</CardTitle>
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {code.data.files.length < code.data.fileMatchCount ? `${code.data.files.length} of ${code.data.fileMatchCount}` : code.data.files.length}
+                </span>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              {code.data.files.length ? (
+                <ul className="divide-y">
+                  {code.data.files.map((file) => (
+                    <li key={file.path}>
+                      <Link
+                        to="/workspaces/$workspaceId/code/file"
+                        params={{ workspaceId }}
+                        search={codeFileSearch(file)}
+                        className="flex items-center justify-between gap-4 px-4 py-3 text-sm no-underline transition-colors hover:bg-muted/50"
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <FileTextIcon className="size-4 shrink-0 text-muted-foreground" />
+                          <span className="truncate font-mono text-xs font-medium text-foreground">{file.path}</span>
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          {file.language ? <Badge variant="outline" className="font-mono text-[.65rem]">{file.language}</Badge> : null}
+                          <span className="font-mono text-xs text-muted-foreground tabular-nums">{formatByteCount(file.byteCount)}</span>
+                        </span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="px-4 py-8 text-sm text-muted-foreground">No files match these filters.</p>
+              )}
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {showSymbols && (code.data.symbols.length > 0 || search.scope === "symbols" || search.symbolKind.length > 0 || Boolean(search.q)) ? (
+          <Card>
+            <CardHeader className="border-b py-3">
+              <div className="flex items-center justify-between gap-2">
+                <CardTitle id="symbol-results-heading" className="text-sm font-semibold">Symbols</CardTitle>
+                <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                  {code.data.symbols.length < code.data.symbolMatchCount ? `${code.data.symbols.length} of ${code.data.symbolMatchCount}` : code.data.symbols.length}
+                </span>
+              </div>
+            </CardHeader>
+            <CardContent className="p-0">
+              {code.data.symbols.length ? (
+                <ul className="divide-y">
+                  {code.data.symbols.map((symbol) => (
+                    <li key={`${symbol.path}:${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`}>
+                      <Link
+                        to="/workspaces/$workspaceId/code/file"
+                        params={{ workspaceId }}
+                        search={codeFileSearch(symbol)}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm no-underline transition-colors hover:bg-muted/50"
+                      >
+                        <div className="flex min-w-0 items-center gap-2.5">
+                          <Badge variant="secondary" className="shrink-0 font-mono text-[.65rem]">{symbol.kind}</Badge>
+                          <span className="truncate font-mono text-xs font-semibold text-foreground">{symbol.name}</span>
+                          <span className="truncate font-mono text-xs text-muted-foreground">{symbol.path}</span>
+                        </div>
+                        <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">L{symbol.startLine}:{symbol.startColumn}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="px-4 py-8 text-sm text-muted-foreground">No symbols match these filters.</p>
+              )}
+            </CardContent>
+          </Card>
+        ) : null}
+      </div>
+    ) : null}
   </section></WorkspaceShell>;
 }
 
@@ -1174,16 +1573,93 @@ function CodeFilePage() {
     const query = new URLSearchParams({ ...search, sourceGeneration: String(search.sourceGeneration) });
     return api<ApplicationFileDetail>(`/api/workspaces/${workspaceId}/code/file?${query}`);
   }, enabled: validSearch });
-  return <WorkspaceShell workspace={workspace} active="code" title={detail.data?.path ?? search.path}><section className={pagePad}>
-    <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className="mb-8 inline-block text-xs">← All code</Link>
+
+  const file = detail.data;
+  const isHealthy = file?.indexStatus === "current" && file?.sourceStatus === "current";
+  const lineCount = file ? (file.content ? file.content.replace(/\n$/, "").split("\n").length : 0) : 0;
+  const hasSymbols = Boolean(file && file.symbols.length > 0);
+
+  return <WorkspaceShell workspace={workspace} active="code" title={file?.path ?? search.path}><section className={`${pagePad} mx-auto flex max-w-6xl flex-col gap-5`}>
+    <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className="inline-flex items-center gap-1 hover:text-foreground">
+        <ArrowLeftIcon className="size-3.5" />
+        All code
+      </Link>
+      {file?.repository.fullName ? (
+        <>
+          <span aria-hidden>/</span>
+          <span className="truncate font-medium text-foreground">{file.repository.fullName}</span>
+        </>
+      ) : null}
+    </nav>
+
     {!validSearch ? <ErrorAlert message="This file link is broken." /> : null}
     {detail.isError ? <RequestErrorAlert error={detail.error} /> : null}
-    {detail.data ? <><p className={`${eyebrow} mb-3`}>Primary application</p><h1 className={`${pageTitle} wrap-anywhere pb-8`}>{detail.data.path}</h1><Separator />
-      <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} subject="application" />
-      <RepositoryProvenance data={detail.data} />
-      <section className="mt-10" aria-labelledby="file-symbols-heading"><h2 id="file-symbols-heading" className={`${sectionTitle} border-b pb-3`}>Symbols</h2>{detail.data.symbols.length ? <ul className="divide-y">{detail.data.symbols.map((symbol) => <li key={`${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`} className="grid min-w-0 grid-cols-1 gap-2 py-4 sm:grid-cols-[minmax(0,1fr)_auto]"><div className="min-w-0"><p className="text-sm text-muted-foreground">{symbol.kind}</p><h3 className="wrap-anywhere text-sm font-semibold">{symbol.name}</h3></div><span className={ledgerCount}>line {symbol.startLine}, column {symbol.startColumn}</span></li>)}</ul> : <p className="py-6 text-sm text-muted-foreground">No supported symbols in this file.</p>}</section>
-      <section className="mt-10 min-w-0" aria-labelledby="source-code-heading"><h2 id="source-code-heading" className={`${sectionTitle} border-b pb-3`}>Source</h2><pre className="mt-5 max-w-full overflow-x-auto bg-secondary p-5 text-xs"><code aria-label="Source code" className="block w-max min-w-full whitespace-pre font-mono">{detail.data.content}</code></pre></section>
-    </> : null}
+
+    {file ? (
+      <>
+        <header className="flex flex-wrap items-baseline justify-between gap-3">
+          <h1 className="min-w-0 break-all font-mono text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{file.path}</h1>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+            {file.language ? <Badge variant="secondary" className="font-mono">{file.language}</Badge> : null}
+            <span className="inline-flex items-center gap-1 font-mono">
+              <GitBranchIcon className="size-3" />
+              {file.repository.ref}
+            </span>
+            <code className="font-mono">{file.indexedRevision.slice(0, 7)}</code>
+            <span className="tabular-nums">{lineCount} {lineCount === 1 ? "line" : "lines"}</span>
+            <span className="tabular-nums">{formatByteCount(file.byteCount)}</span>
+          </div>
+        </header>
+
+        {!isHealthy ? (
+          <SourceNotice sourceStatus={file.sourceStatus} errorCode={file.sourceErrorCode} indexedRevision={file.indexedRevision} sourceRevision={file.sourceRevision} indexStatus={file.indexStatus} subject="application" />
+        ) : null}
+
+        <div className={hasSymbols ? "grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_260px]" : "min-w-0"}>
+          <section className="min-w-0" aria-labelledby="source-code-heading">
+            <h2 id="source-code-heading" className="sr-only">Source</h2>
+            <CodeBlock className="bg-card">
+              <CodeBlockHeader className="border-b pb-2.5">
+                <CodeBlockTitle className="font-mono text-xs text-muted-foreground">{file.path}</CodeBlockTitle>
+                <CodeBlockActions>
+                  <CodeBlockCopyButton value={file.content} />
+                </CodeBlockActions>
+              </CodeBlockHeader>
+              <CodeBlockContent aria-label="Source code" lineNumbers className="max-h-[75dvh] text-xs">
+                {file.content}
+              </CodeBlockContent>
+            </CodeBlock>
+          </section>
+
+          {hasSymbols ? (
+            <aside className="min-w-0 xl:sticky xl:top-6 xl:self-start" aria-labelledby="file-symbols-heading">
+              <Card>
+                <CardHeader className="border-b py-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <CardTitle id="file-symbols-heading" className="text-sm font-semibold">Symbols</CardTitle>
+                    <Badge variant="secondary" className="tabular-nums">{file.symbols.length}</Badge>
+                  </div>
+                </CardHeader>
+                <CardContent className="p-0">
+                  <ul className="max-h-[68dvh] divide-y overflow-auto">
+                    {file.symbols.map((symbol) => (
+                      <li key={`${symbol.kind}:${symbol.name}:${symbol.startLine}:${symbol.startColumn}`} className="flex items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                        <div className="flex min-w-0 flex-col gap-0.5">
+                          <span className="truncate font-mono font-medium text-foreground">{symbol.name}</span>
+                          <span className="text-[.68rem] text-muted-foreground">{symbol.kind}</span>
+                        </div>
+                        <span className="shrink-0 font-mono text-[.68rem] text-muted-foreground tabular-nums">L{symbol.startLine}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </CardContent>
+              </Card>
+            </aside>
+          ) : null}
+        </div>
+      </>
+    ) : null}
   </section></WorkspaceShell>;
 }
 
@@ -1209,7 +1685,8 @@ function ArtifactsPage() {
     ...search.capability.map((value) => ["Capability", value] as [string, string]),
   ];
   return <WorkspaceShell workspace={workspace} active="artifacts"><section className={pagePad}>
-    <div className="flex flex-wrap items-end justify-between gap-6 pb-8"><div><h1 className={pageTitle}>Artifacts</h1></div>{workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use") ? <Button render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>New draft</Button> : null}</div><Separator />
+    <h1 className="sr-only">Artifacts</h1>
+    {workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use") ? <div className="mb-4 flex justify-end"><Button size="sm" render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>New draft</Button></div> : null}
     <form className="border-b py-6" aria-label="Search and filter artifacts" onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
@@ -1258,24 +1735,174 @@ function ArtifactPage() {
   const navigation = { ...productNavigation(router.state.location.search), ...(inProduct ? { product: true as const } : {}) };
   const [depth, setDepth] = useState(1);
   const neighborhood = useQuery({ queryKey: ["workspaces", workspaceId, "artifact-neighborhood", artifact?.artifactId, depth], queryFn: () => api<ArtifactNeighborhood>(`/api/workspaces/${workspaceId}/artifacts/${artifact!.artifactId}/neighborhood?depth=${depth}`), enabled: Boolean(artifact?.artifactId) });
-  return <WorkspaceShell workspace={workspace} active={inProduct ? "product" : "artifacts"} title={artifact?.title ?? artifact?.path}><section className={pagePad}>
-    {inProduct ? <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(router.state.location.search)} className="mb-8 inline-block text-xs">← Product stories</Link> : <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="mb-8 inline-block text-xs">← All artifacts</Link>}
+
+  const owners = Array.isArray(artifact?.properties?.owners) ? (artifact.properties.owners as string[]) : [];
+  const capabilities = Array.isArray(artifact?.properties?.capabilities) ? (artifact.properties.capabilities as string[]) : [];
+  const hasTraceability = Boolean(
+    detail.data && (
+      detail.data.backlinks.length > 0
+      || detail.data.incomingRelationships.length > 0
+      || detail.data.outgoingRelationships.length > 0
+    ),
+  );
+  const isSourceHealthy = detail.data?.indexStatus === "current" && detail.data?.sourceStatus === "current";
+
+  return <WorkspaceShell workspace={workspace} active={inProduct ? "product" : "artifacts"} title={artifact?.title ?? artifact?.path}><section className={`${pagePad} mx-auto max-w-6xl`}>
+    {inProduct ? (
+      <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(router.state.location.search)} className="mb-6 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+        ← Product stories
+      </Link>
+    ) : (
+      <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="mb-6 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+        ← All artifacts
+      </Link>
+    )}
     {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
     {detail.isError && revision ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ ...navigation, path }}>Open current artifact</Link> : null}
-    {detail.data && artifact ? <>
-      <div className="flex flex-wrap items-end justify-between gap-6"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{artifact.type?.replaceAll("-", " ") ?? "Invalid artifact"}</p><h1 className={`${pageTitle} pb-8`}>{artifact.title ?? "Invalid artifact"}</h1></div><div className="flex flex-wrap items-end gap-3">{artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.some((a) => a === "product.use" || a === "engineering.use") ? <ValidateArtifactButton workspaceId={workspaceId} artifactId={artifact.id} title={artifact.title ?? artifact.path} capabilities={workspace.capabilities} /> : null}{(artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status)) && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? <StartDraftButton workspaceId={workspaceId} path={artifact.path} baseRevision={detail.data.indexedRevision} /> : null}{artifact.type === "story" && artifact.path.startsWith("context/product/stories/") && workspace?.actions.includes("product.use") ? <DeleteStoryButton workspaceId={workspaceId} path={artifact.path} title={artifact.title ?? artifact.path} /> : null}</div></div><Separator />
-      <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} />
-      {artifact.type === "story" ? <StoryFeatureLink artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} /> : null}
-      {!artifact.authoritative ? <Alert variant="destructive" className="my-8 rounded-sm border-l-4"><AlertTitle className="text-base font-semibold tracking-tight">Not authoritative</AlertTitle><AlertDescription><p>Fix these validation errors in the context repository before relying on this artifact.</p><ul className="mt-3 flex list-disc flex-col gap-2 pl-5">{artifact.errors.map((item, index) => <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : null}
-      <div className="mt-12 grid min-w-0 grid-cols-1 gap-[clamp(2rem,5vw,5rem)] xl:grid-cols-[minmax(0,1.7fr)_minmax(260px,.7fr)]"><article className={`${markdownBody} min-w-0`}><ArtifactMarkdown artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} /></article><Card className="h-fit rounded-sm">
-        <CardHeader><CardTitle className="text-sm font-semibold">Properties</CardTitle></CardHeader><CardContent><dl><div className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">Source path</dt><dd className="wrap-anywhere font-mono text-xs">{artifact.path}</dd></div>{Object.entries(artifact.properties).map(([term, value]) => <div key={term} className="border-b py-3"><dt className="mb-1 text-xs text-muted-foreground">{term}</dt><dd className="wrap-anywhere whitespace-pre-wrap text-xs">{propertyValue(value)}</dd></div>)}</dl></CardContent>
-        <section aria-labelledby="incoming-traceability-heading"><CardHeader className="pt-4"><CardTitle><h2 id="incoming-traceability-heading" className="text-sm font-semibold">Incoming traceability</h2></CardTitle></CardHeader><CardContent><TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} backlinks={detail.data.backlinks} relationships={detail.data.incomingRelationships} direction="incoming" /></CardContent></section>
-        <section aria-labelledby="outgoing-relationships-heading"><CardHeader className="pt-4"><CardTitle><h2 id="outgoing-relationships-heading" className="text-sm font-semibold">Outgoing relationships</h2></CardTitle></CardHeader><CardContent><TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} relationships={detail.data.outgoingRelationships} direction="outgoing" /></CardContent></section>
-      </Card></div>
-      <RelatedContext workspaceId={workspaceId} depth={depth} onDepthChange={setDepth} neighborhood={neighborhood} navigation={navigation} />
-      {artifact.id && (artifact.type === "story" || artifact.type === "feature") ? <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} canEdit={Boolean(workspace?.actions.includes("product.use"))} api={api} /> : null}
-      {artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.includes("engineering.use") ? <ImplementStoryCard workspaceId={workspaceId} artifactId={artifact.id} path={artifact.path} title={artifact.title ?? artifact.path} api={api} /> : null}
-    </> : null}
+    {detail.data && artifact ? (
+      <div className="flex flex-col gap-6">
+        {/* Focused Story Header */}
+        <header className="flex flex-wrap items-start justify-between gap-4 border-b pb-6">
+          <div className="flex min-w-0 flex-1 flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="outline" className="capitalize">{artifact.type?.replaceAll("-", " ") ?? "Artifact"}</Badge>
+              {artifact.status ? <Badge variant="secondary" className="capitalize">{artifact.status}</Badge> : null}
+              {artifact.type === "story" ? <StoryFeatureLink artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} /> : null}
+            </div>
+            <h1 className={`${pageTitle} break-words`}>{artifact.title ?? "Invalid artifact"}</h1>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            {artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.some((a) => a === "product.use" || a === "engineering.use") ? (
+              <ValidateArtifactButton workspaceId={workspaceId} artifactId={artifact.id} title={artifact.title ?? artifact.path} capabilities={workspace.capabilities} />
+            ) : null}
+            {(artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status)) && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? (
+              <StartDraftButton workspaceId={workspaceId} path={artifact.path} baseRevision={detail.data.indexedRevision} />
+            ) : null}
+            {artifact.type === "story" && artifact.path.startsWith("context/product/stories/") && workspace?.actions.includes("product.use") ? (
+              <DeleteStoryButton workspaceId={workspaceId} path={artifact.path} title={artifact.title ?? artifact.path} />
+            ) : null}
+          </div>
+        </header>
+
+        {/* Only surface sync banner when something actually needs attention */}
+        {!isSourceHealthy ? (
+          <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} />
+        ) : null}
+
+        {!artifact.authoritative ? (
+          <Alert variant="destructive">
+            <AlertTitle>Not authoritative</AlertTitle>
+            <AlertDescription>
+              <p>Fix these validation errors in the context repository before relying on this artifact.</p>
+              <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5">
+                {artifact.errors.map((item, index) => (
+                  <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>
+                ))}
+              </ul>
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        {/* Primary 2-column layout: Story + Most-used Actions on left, Clean Metadata on right */}
+        <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_310px]">
+          <div className="flex min-w-0 flex-col gap-8">
+            <article className={`${markdownBody} max-w-[68ch] min-w-0`}>
+              <ArtifactMarkdown artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} />
+            </article>
+
+            {artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.includes("engineering.use") ? (
+              <ImplementStoryCard workspaceId={workspaceId} artifactId={artifact.id} path={artifact.path} title={artifact.title ?? artifact.path} api={api} />
+            ) : null}
+
+            {artifact.id && (artifact.type === "story" || artifact.type === "feature") ? (
+              <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} canEdit={Boolean(workspace?.actions.includes("product.use"))} api={api} />
+            ) : null}
+          </div>
+
+          <aside className="flex min-w-0 flex-col gap-5 xl:sticky xl:top-6 xl:self-start">
+            <Card>
+              <CardHeader className="border-b pb-3">
+                <CardTitle className="text-sm font-semibold">Details</CardTitle>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4 pt-4 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Status</span>
+                  <Badge variant="secondary" className="capitalize">{artifact.status ?? "unknown"}</Badge>
+                </div>
+
+                {owners.length > 0 ? (
+                  <div className="flex flex-col gap-1.5 border-t pt-3">
+                    <span className="text-muted-foreground">Owners</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {owners.map((owner) => (
+                        <Badge key={owner} variant="outline" className="font-normal">{owner}</Badge>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {capabilities.length > 0 ? (
+                  <div className="flex flex-col gap-1.5 border-t pt-3">
+                    <span className="text-muted-foreground">Capabilities</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {capabilities.map((cap) => (
+                        <Badge key={cap} variant="outline" className="capitalize">{cap}</Badge>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                <details className="border-t pt-3">
+                  <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Technical details</summary>
+                  <dl className="mt-3 flex flex-col gap-2.5">
+                    <div>
+                      <dt className="text-muted-foreground">Source path</dt>
+                      <dd className="mt-0.5 wrap-anywhere font-mono">{artifact.path}</dd>
+                    </div>
+                    {artifact.id ? (
+                      <div>
+                        <dt className="text-muted-foreground">Stable ID</dt>
+                        <dd className="mt-0.5 wrap-anywhere font-mono">{artifact.id}</dd>
+                      </div>
+                    ) : null}
+                    <div>
+                      <dt className="text-muted-foreground">Indexed revision</dt>
+                      <dd className="mt-0.5 font-mono">{detail.data.indexedRevision.slice(0, 7)}</dd>
+                    </div>
+                  </dl>
+                </details>
+              </CardContent>
+            </Card>
+
+            {hasTraceability ? (
+              <Card>
+                <CardHeader className="border-b pb-3">
+                  <CardTitle className="text-sm font-semibold">Traceability</CardTitle>
+                </CardHeader>
+                <CardContent className="flex flex-col gap-4 pt-4">
+                  {(detail.data.backlinks.length > 0 || detail.data.incomingRelationships.length > 0) ? (
+                    <section aria-labelledby="incoming-traceability-heading">
+                      <h2 id="incoming-traceability-heading" className="mb-2 text-xs font-semibold text-muted-foreground">Incoming</h2>
+                      <TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} backlinks={detail.data.backlinks} relationships={detail.data.incomingRelationships} direction="incoming" />
+                    </section>
+                  ) : null}
+                  {detail.data.outgoingRelationships.length > 0 ? (
+                    <section aria-labelledby="outgoing-relationships-heading">
+                      <h2 id="outgoing-relationships-heading" className="mb-2 text-xs font-semibold text-muted-foreground">Outgoing</h2>
+                      <TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} relationships={detail.data.outgoingRelationships} direction="outgoing" />
+                    </section>
+                  ) : null}
+                </CardContent>
+              </Card>
+            ) : null}
+          </aside>
+        </div>
+
+        {(neighborhood.data?.edges.length ?? 0) > 0 ? (
+          <RelatedContext workspaceId={workspaceId} depth={depth} onDepthChange={setDepth} neighborhood={neighborhood} navigation={navigation} />
+        ) : null}
+      </div>
+    ) : null}
   </section></WorkspaceShell>;
 }
 
@@ -1318,7 +1945,11 @@ function StartDraftButton({ workspaceId, path, baseRevision }: { workspaceId: st
 
 function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities }: { workspaceId: string; artifactId: string; title: string; capabilities: Capability[] }) {
   const agents = useQuery({ queryKey: ["workspaces", workspaceId, "agents"], queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`) });
-  const preferredAgent = (agents.data ?? []).find((a) => a.enabled);
+  const enabledAgents = (agents.data ?? []).filter((a) => a.enabled);
+  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [modelOverride, setModelOverride] = useState("");
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const preferredAgent = enabledAgents.find((a) => a.id === selectedAgentId) ?? enabledAgents[0];
   const validate = useMutation({
     mutationFn: () => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions`, {
       method: "POST",
@@ -1327,11 +1958,56 @@ function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities }
         instruction: `Validate "${title}" for feasibility, acceptance criteria gaps, affected code, and risks against pinned sources.`,
         capabilities,
         ...(preferredAgent ? { agentProfileId: preferredAgent.id } : {}),
+        ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
       }),
     }),
     onSuccess: ({ session }) => router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } }),
   });
-  return <div className="flex flex-col items-end gap-2"><Button variant="outline" disabled={validate.isPending} onClick={() => validate.mutate()}>{validate.isPending ? "Validating..." : "Validate with AI"}</Button>{validate.isError ? <small className="text-destructive">{validate.error.message}</small> : null}</div>;
+  return (
+    <div className="relative flex flex-col items-end gap-1.5">
+      <div className="flex items-center gap-1">
+        <Button variant="outline" size="sm" disabled={validate.isPending} onClick={() => validate.mutate()}>
+          {validate.isPending ? <Spinner data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
+          {validate.isPending ? "Validating..." : "Validate with AI"}
+        </Button>
+        {enabledAgents.length > 0 ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="px-2 text-xs text-muted-foreground"
+            aria-label="Choose model for validation"
+            onClick={() => setPickerOpen((open) => !open)}
+          >
+            Model
+          </Button>
+        ) : null}
+      </div>
+      {pickerOpen && enabledAgents.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card p-2 shadow-sm">
+          <NativeSelect
+            aria-label="Validation agent"
+            value={selectedAgentId}
+            onChange={(e) => { setSelectedAgentId(e.target.value); setModelOverride(""); }}
+            className="h-7 max-w-[180px] text-xs"
+          >
+            <NativeSelectOption value="">Default ({enabledAgents[0]!.name})</NativeSelectOption>
+            {enabledAgents.map((a) => (
+              <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.model})</NativeSelectOption>
+            ))}
+          </NativeSelect>
+          <Input
+            aria-label="Validation model override"
+            value={modelOverride}
+            onChange={(e) => setModelOverride(e.target.value)}
+            placeholder="Model override..."
+            className="h-7 w-36 font-mono text-xs"
+          />
+        </div>
+      ) : null}
+      {validate.isError ? <small className="text-destructive">{validate.error.message}</small> : null}
+    </div>
+  );
 }
 
 function DeleteStoryButton({ workspaceId, path, title }: { workspaceId: string; path: string; title: string }) {
@@ -1409,6 +2085,7 @@ function DraftPage() {
   const client = useQueryClient();
   const draft = useQuery({ queryKey: ["workspaces", workspaceId, "drafts", draftId], queryFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`), refetchInterval: (query) => query.state.data?.status === "publishing" || query.state.data?.status === "reviewing" || query.state.data?.review?.state === "unavailable" ? 1_500 : false });
   const [preview, setPreview] = useState<ContextDraftPreview>();
+  const [liveArtifact, setLiveArtifact] = useState<DraftArtifactInput>();
   const draftKey = ["workspaces", workspaceId, "drafts", draftId] as const;
   const previewStory = useMutation({ mutationFn: () => api<ContextDraftPreview>(`/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, { method: "POST" }), onMutate: () => setPreview(undefined), onSuccess: setPreview, onError: () => client.invalidateQueries({ queryKey: draftKey }) });
   const save = useMutation({ mutationFn: async (artifact: DraftArtifactInput) => { await api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`, { method: "PATCH", body: JSON.stringify(artifact) }); return api<ContextDraftPreview>(`/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, { method: "POST" }); }, onSuccess: async (result) => { setPreview(result); await client.invalidateQueries({ queryKey: draftKey }); }, onError: () => client.invalidateQueries({ queryKey: draftKey }) });
@@ -1431,14 +2108,61 @@ function DraftPage() {
   if (denied || accessRevoked) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10"><Alert variant="destructive"><AlertTitle>Draft access unavailable</AlertTitle><AlertDescription>You no longer have access. Reload once access is restored.</AlertDescription></Alert></section></WorkspaceShell>;
   if (!current) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10">{draft.error ? <><ErrorAlert message={draft.error.message} /><Button variant="outline" className="w-fit" onClick={() => void draft.refetch()}>Retry draft</Button></> : <p role="status">Loading draft...</p>}</section></WorkspaceShell>;
   if (current.artifact.type === "story" && current.status === "abandoned") return <WorkspaceShell workspace={workspace} active="product"><section className="min-w-0 p-6 sm:p-10"><PageHeading>{current.artifact.title || "Untitled story"}</PageHeading><Alert className="my-6"><AlertTitle>Draft closed without publishing</AlertTitle><AlertDescription>Nothing was published. Your saved work stays in history.</AlertDescription></Alert><Link className={buttonVariants({ variant: "outline" })} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link></section></WorkspaceShell>;
-  if (current?.artifact.type === "story") return <WorkspaceShell workspace={workspace} active="product"><section className={pagePad}>
-    <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)} className="mb-8 inline-block text-xs">← Product stories</Link>
-    <PageHeading>{current.artifact.title || "New story"}</PageHeading><p role="status" className="my-4 text-sm">{draftGuidance(current)}</p><details className="mb-6 text-xs"><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Version details</summary><p className="mt-2 break-all">Base revision: {current.baseRevision}</p></details>
-    {error || saveStory.error || previewStory.error ? <ErrorAlert message={(error ?? saveStory.error ?? previewStory.error)!.message} /> : null}
-    {current.status === "draft" ? <><PublicationIntent mode={workspace?.contextPublicationMode} /><div className="mt-8 grid grid-cols-1 gap-10 2xl:grid-cols-2"><StoryForm key={`${current.id}:${current.baseRevision}`} draft={current} publicationMode={workspace?.contextPublicationMode} features={features.data} featureError={features.error} pending={saveStory.isPending || previewStory.isPending || publish.isPending} preview={preview} onChange={() => setPreview(undefined)} onSave={(artifact) => saveStory.mutateAsync(artifact)} onPreview={() => previewStory.mutate()} onPublish={() => publish.mutate()} /><div className="min-w-0"><StoryPreview draft={current} preview={preview} /><DraftAiReviewCard workspaceId={workspaceId} draftId={current.id} draftUpdatedAt={current.updatedAt} api={api} /></div></div></> : current.status === "published" ? <><Link className={buttonVariants()} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(current.path, current.publishedRevision!, { ...returnFilters, product: true })}>View published story</Link><PublishedDraft draft={current} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : <Alert className="mt-8"><AlertTitle>{current.status === "stale" ? "The source changed since you started" : current.status === "publishing" ? "Publishing your changes" : "Draft closed without publishing"}</AlertTitle><AlertDescription><p>Your saved content is preserved. {current.status === "publishing" ? "Concord is processing your request. This page updates automatically." : "Update your draft to compare your work with the latest source. If changes overlap, you will choose what to keep."}</p>{current.status === "stale" ? <Button disabled={rebase.isPending} onClick={() => { setPreview(undefined); rebase.mutate(); }}>{rebase.isPending ? "Updating..." : "Update draft to latest version"}</Button> : null}</AlertDescription></Alert>}
-    {current.status === "stale" || current.status === "draft" ? <Button className="mt-4" variant="outline" disabled={rebase.isPending || abandon.isPending} onClick={() => { setPreview(undefined); abandon.mutate(); }}>{current.status === "draft" ? "Delete draft" : "Abandon draft"}</Button> : null}
+  if (current?.artifact.type === "story") return <WorkspaceShell workspace={workspace} active="product" title={current.artifact.title || "Story draft"}><section className={`${pagePad} mx-auto max-w-6xl`}>
+    <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)} className="mb-6 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">← Product stories</Link>
+    <div className="flex flex-wrap items-baseline justify-between gap-3">
+      <PageHeading description={draftGuidance(current)}>{(liveArtifact?.title ?? current.artifact.title) || "New story"}</PageHeading>
+      <details className="text-xs"><summary className="cursor-pointer text-muted-foreground hover:text-foreground">Version details</summary><p className="mt-1.5 font-mono text-muted-foreground">Base revision: {current.baseRevision.slice(0, 7)}</p></details>
+    </div>
+    {error || saveStory.error || previewStory.error ? <div className="mt-4"><ErrorAlert message={(error ?? saveStory.error ?? previewStory.error)!.message} /></div> : null}
+    {current.status === "draft" ? (
+      <div className="mt-6 grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+        <StoryForm
+          key={`${current.id}:${current.baseRevision}`}
+          draft={current}
+          publicationMode={workspace?.contextPublicationMode}
+          features={features.data}
+          featureError={features.error}
+          pending={saveStory.isPending || previewStory.isPending || publish.isPending || abandon.isPending}
+          preview={preview}
+          onChange={() => setPreview(undefined)}
+          onDraftChange={setLiveArtifact}
+          onSave={async (artifact) => { setLiveArtifact(artifact); return saveStory.mutateAsync(artifact); }}
+          onPreview={() => previewStory.mutate()}
+          onPublish={() => publish.mutate()}
+          onDelete={() => { setPreview(undefined); abandon.mutate(); }}
+        />
+        <div className="flex min-w-0 flex-col gap-6">
+          <StoryPreview draft={current} liveArtifact={liveArtifact} preview={preview} />
+          <DraftAiReviewCard workspaceId={workspaceId} draftId={current.id} draftUpdatedAt={current.updatedAt} api={api} />
+        </div>
+      </div>
+    ) : current.status === "published" ? (
+      <div className="mt-6 flex flex-col gap-4">
+        <Link className={`${buttonVariants()} w-fit`} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(current.path, current.publishedRevision!, { ...returnFilters, product: true })}>View published story</Link>
+        <PublishedDraft draft={current} />
+      </div>
+    ) : current.status === "reviewing" && current.review ? (
+      <ReviewDraft draft={current} />
+    ) : current.status === "conflicted" ? (
+      <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} />
+    ) : (
+      <div className="mt-6 flex flex-col gap-4">
+        <Alert>
+          <AlertTitle>{current.status === "stale" ? "The source changed since you started" : current.status === "publishing" ? "Publishing your changes" : "Draft closed without publishing"}</AlertTitle>
+          <AlertDescription>
+            <p>Your saved content is preserved. {current.status === "publishing" ? "Concord is processing your request. This page updates automatically." : "Update your draft to compare your work with the latest source. If changes overlap, you will choose what to keep."}</p>
+            {current.status === "stale" ? (
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button size="sm" disabled={rebase.isPending} onClick={() => { setPreview(undefined); rebase.mutate(); }}>{rebase.isPending ? "Updating..." : "Update draft to latest version"}</Button>
+                <Button size="sm" variant="outline" disabled={rebase.isPending || abandon.isPending} onClick={() => { setPreview(undefined); abandon.mutate(); }}>Abandon draft</Button>
+              </div>
+            ) : null}
+          </AlertDescription>
+        </Alert>
+      </div>
+    )}
     {current.status === "reviewing" && (current.review?.state === "closed" || current.review?.state === "stale") ? <RestartStoryReview draft={current} /> : null}
-    <Link className="mt-8 inline-block text-primary underline" to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link>
   </section></WorkspaceShell>;
   return <WorkspaceShell workspace={workspace} active="product" title={current.artifact.title || "New story draft"}><section className={pagePad}><Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="mb-8 inline-block text-xs">← Stories</Link>{error ? <ErrorAlert message={error.message} /> : null}{current ? <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{current.status} draft</p><h1 className={`${pageTitle} pb-8`}>{current.artifact.title}</h1></div><code className="mb-8 max-w-full wrap-anywhere font-mono text-xs">base {current.baseRevision}</code></div><Separator />
     {current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "abandoned" ? <Alert className="mt-8"><AlertTitle>Draft abandoned</AlertTitle><AlertDescription>Decision recorded. Git was not changed.</AlertDescription></Alert> : current.status === "stale" ? <Alert variant="destructive" className="mt-8"><AlertTitle>Context repository changed</AlertTitle><AlertDescription><p>Your content is preserved. The source moved from <code>{current.baseRevision}</code>{current.conflictRevision ? <> to <code>{current.conflictRevision}</code></> : null} after this draft started.</p><div className="mt-4 flex flex-wrap gap-3"><Button disabled={rebase.isPending} onClick={() => rebase.mutate()}>{rebase.isPending ? "Comparing revisions..." : "Rebase draft"}</Button><Button variant="outline" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon draft</Button></div></AlertDescription></Alert> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : current.status === "publishing" ? <><Alert className="mt-8"><AlertTitle>Publication queued</AlertTitle><AlertDescription>Checking settings before creating the draft branch.</AlertDescription></Alert><PublicationIntent mode={workspace?.contextPublicationMode} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]"><form key={current.updatedAt} onSubmit={(event) => { event.preventDefault(); save.mutate(artifactInput(new FormData(event.currentTarget))); }}><ArtifactFields artifact={current.artifact} /><PublicationIntent mode={workspace?.contextPublicationMode} /><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={save.isPending}>{save.isPending ? "Preparing preview..." : "Save and preview"}</Button><Button type="button" variant="outline" disabled={!preview || preview.errors.length > 0 || publish.isPending} onClick={() => publish.mutate()}>{publish.isPending ? "Queuing..." : workspace?.contextPublicationMode === "forgejo_review" ? "Send for Forgejo review" : "Publish validated draft"}</Button><Button type="button" variant="ghost" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon</Button></div></form><DraftPreview preview={preview} /></div>}
@@ -1449,15 +2173,47 @@ function PublicationIntent({ mode }: { mode: Workspace["contextPublicationMode"]
   return <Alert className="mt-6"><AlertTitle>{!mode ? "Loading publication settings" : mode === "forgejo_review" ? "This workspace requires a review" : "You can publish directly"}</AlertTitle><AlertDescription>{!mode ? "Wait for workspace settings before publishing." : mode === "forgejo_review" ? "After checking your changes, request a review. Concord opens a pull request in Forgejo. A reviewer with merge permission must merge it before your story is published." : "Save your draft and check the preview. Publishing then adds the story to your team's repository without a pull request."}</AlertDescription></Alert>;
 }
 
-function StoryPreview({ draft, preview }: { draft: ContextDraft; preview?: ContextDraftPreview }) {
-  if (!preview) return <Empty className="h-fit"><EmptyHeader><EmptyTitle>Check your changes next</EmptyTitle><EmptyDescription>Save your draft, then choose Check changes. Your story preview and any issues will appear here.</EmptyDescription></EmptyHeader></Empty>;
-  const body = projectStoryMarkdown(draft.artifact.markdown);
-  return <section id="story-preview" className="min-w-0 scroll-mt-6" aria-label="Story preview"><h2 className={sectionTitle}>Review your saved story</h2>
-    <Alert className="my-4" variant={preview.errors.length ? "destructive" : "default"}><AlertTitle>{preview.errors.length ? "Changes need attention" : "Publication checks passed"}</AlertTitle><AlertDescription>{preview.errors.length ? <ul className="list-disc pl-4">{preview.errors.map((error, index) => <li key={index}>{error.message}</li>)}</ul> : "Read the story below before continuing. Checks cover format and links only."}</AlertDescription></Alert>
-    <article className={`${markdownBody} rounded-lg border bg-card p-5`}><h3>{draft.artifact.title || "Untitled story"}</h3><h4>Description</h4><Markdown skipHtml components={{ img: () => null }}>{body.description}</Markdown><h4>Acceptance criteria</h4><Markdown skipHtml components={{ img: () => null }}>{body.acceptanceCriteria}</Markdown></article>
-    <details className="mt-5"><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline text-sm">Technical details: checks, Git diff and Markdown</summary><DraftPreview preview={preview} /><p className="mt-3 break-all text-xs">Preview content hash: {preview.contentHash}</p></details>
-    <a className="mt-5 inline-block text-sm text-primary underline" href="#story-actions">Back to publication actions</a>
-  </section>;
+function StoryPreview({ draft, liveArtifact, preview }: { draft: ContextDraft; liveArtifact?: DraftArtifactInput; preview?: ContextDraftPreview }) {
+  const shown = liveArtifact ?? draft.artifact;
+  const body = projectStoryMarkdown(shown.markdown);
+  return (
+    <section id="story-preview" className="flex min-w-0 scroll-mt-6 flex-col gap-4" aria-label="Story preview">
+      <div className="flex items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-muted-foreground">Live preview</h2>
+        {preview ? (
+          <Badge variant={preview.errors.length ? "destructive" : "default"}>
+            {preview.errors.length ? `${preview.errors.length} ${preview.errors.length === 1 ? "issue" : "issues"}` : "Checks passed"}
+          </Badge>
+        ) : (
+          <Badge variant="outline">Not checked yet</Badge>
+        )}
+      </div>
+      {preview ? (
+        <Alert variant={preview.errors.length ? "destructive" : "default"}>
+          <AlertTitle>{preview.errors.length ? "Changes need attention" : "Publication checks passed"}</AlertTitle>
+          <AlertDescription>
+            {preview.errors.length ? (
+              <ul className="list-disc pl-4">{preview.errors.map((error, index) => <li key={index}>{error.message}</li>)}</ul>
+            ) : "Format and links look good. You can publish when ready."}
+          </AlertDescription>
+        </Alert>
+      ) : null}
+      <article className={`${markdownBody} rounded-lg border bg-card p-5`}>
+        <h3>{shown.title || "Untitled story"}</h3>
+        <h4>Description</h4>
+        {body.description.trim() ? <Markdown skipHtml components={{ img: () => null }}>{body.description}</Markdown> : <p className="text-sm text-muted-foreground">No description yet.</p>}
+        <h4>Acceptance criteria</h4>
+        {body.acceptanceCriteria.trim() ? <Markdown skipHtml components={{ img: () => null }}>{body.acceptanceCriteria}</Markdown> : <p className="text-sm text-muted-foreground">No acceptance criteria yet.</p>}
+      </article>
+      {preview ? (
+        <details className="text-sm">
+          <summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Technical details: checks, Git diff and Markdown</summary>
+          <DraftPreview preview={preview} />
+          <p className="mt-3 break-all text-xs">Preview content hash: {preview.contentHash}</p>
+        </details>
+      ) : null}
+    </section>
+  );
 }
 
 const reviewStateCopy = {
@@ -1530,7 +2286,7 @@ function MembersPage() {
   const remove = useMutation({ mutationFn: (userId: string) => api<void>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "DELETE" }), onSuccess: async (_result, userId) => { await refreshAccess(); if (userId === session.data?.user.id) await router.navigate({ to: "/" }); } });
   const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
   return <WorkspaceShell workspace={workspace} active="members"><section className={`${pagePad} mx-auto max-w-5xl`}>
-    <PageHeading description="Manage workspace access and reviewer roles.">Members</PageHeading>
+    <h1 className="sr-only">Members</h1>
     {workspaces.isSuccess && !canManageMembers ? <div className="mt-6"><ErrorAlert message="You do not have permission to manage this workspace." /></div> : null}
     {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
     {canManageMembers ? <><form className="py-8" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); add.mutate({ email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole }, { onSuccess: () => form.reset() }); }}><FieldGroup className="grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_220px_auto]"><Field><FieldLabel htmlFor="member-email">Email</FieldLabel><Input id="member-email" name="email" type="email" required /></Field><Field><FieldLabel htmlFor="member-role">Role</FieldLabel><NativeSelect id="member-role" name="role" defaultValue="viewer" className="w-full"><RoleOptions /></NativeSelect></Field><Button type="submit" disabled={add.isPending}>Add member</Button></FieldGroup></form><Separator />
@@ -1619,7 +2375,7 @@ function ProductStories({ workspaceId }: { workspaceId: string }) {
 
   const allDrafts = drafts.data?.drafts ?? [];
   const activeDrafts = allDrafts.filter((d) => !["published", "abandoned"].includes(d.status));
-  const archivedDrafts = allDrafts.filter((d) => ["published", "abandoned"].includes(d.status));
+  const abandonedDrafts = allDrafts.filter((d) => d.status === "abandoned");
   const storyList = stories.data?.artifacts ?? [];
   const threads = threadsQuery.data ?? [];
   const prs = prsQuery.data?.pullRequests ?? [];
@@ -1632,7 +2388,7 @@ function ProductStories({ workspaceId }: { workspaceId: string }) {
   };
 
   return (
-    <div className="mx-auto mt-6 flex max-w-6xl flex-col gap-6">
+    <div className="mx-auto flex max-w-6xl flex-col gap-6">
       {/* Top action + tabs bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Tabs value={tab} onValueChange={(v) => setTab(v as "stories" | "drafts")}>
@@ -1921,13 +2677,13 @@ function ProductStories({ workspaceId }: { workspaceId: string }) {
                 </Empty>
               )}
 
-              {archivedDrafts.length > 0 ? (
+              {abandonedDrafts.length > 0 ? (
                 <details className="rounded-md border bg-card/40 px-4 py-3 text-sm">
                   <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
-                    Completed draft history ({archivedDrafts.length})
+                    Abandoned drafts ({abandonedDrafts.length})
                   </summary>
                   <ul className="mt-3 flex flex-col gap-2 border-t pt-3">
-                    {archivedDrafts.map((draft) => (
+                    {abandonedDrafts.map((draft) => (
                       <li key={draft.id} className="flex items-center justify-between gap-3 text-xs">
                         <Link
                           className="font-medium text-primary hover:underline"
@@ -1969,10 +2725,10 @@ function ModulePage() {
       : { title: "Delivery", description: "Review pull requests by story and merge code together with story status." };
   return <WorkspaceShell workspace={workspace} active={module} title={moduleMeta.title}>
     <section className={pagePad}>
-      <PageHeading description={moduleMeta.description}>{moduleMeta.title}</PageHeading>
+      <h1 className="sr-only">{moduleMeta.title}</h1>
       {module === "product" ? availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <ProductStories key={workspaceId} workspaceId={workspaceId} /> : <p role="status">Checking Product access...</p> : module === "design" ? <>
-        {workspaces.isError ? <><ErrorAlert message={workspaces.error.message} /><Button onClick={() => void workspaces.refetch()}>Retry</Button></> : workspaces.isPending ? <p role="status" className="mt-6">Checking workspace access...</p> : workspace?.capabilities.includes("design") ? <PenpotArea key={`${workspaceId}-${workspace.role}`} workspace={workspace} request={api} /> : <Alert className="mt-6"><AlertTitle>Design unavailable</AlertTitle><AlertDescription>Design is not enabled or this workspace is not accessible.</AlertDescription></Alert>}
-      </> : <div className="mt-6">{availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <DeliveryHubView workspaceId={workspaceId} api={api} /> : <p role="status">Checking workspace access...</p>}</div>}
+        {workspaces.isError ? <><ErrorAlert message={workspaces.error.message} /><Button onClick={() => void workspaces.refetch()}>Retry</Button></> : workspaces.isPending ? <p role="status">Checking workspace access...</p> : workspace?.capabilities.includes("design") ? <PenpotArea key={`${workspaceId}-${workspace.role}`} workspace={workspace} request={api} /> : <Alert><AlertTitle>Design unavailable</AlertTitle><AlertDescription>Design is not enabled or this workspace is not accessible.</AlertDescription></Alert>}
+      </> : <div>{availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <DeliveryHubView workspaceId={workspaceId} api={api} /> : <p role="status">Checking workspace access...</p>}</div>}
     </section>
   </WorkspaceShell>;
 }

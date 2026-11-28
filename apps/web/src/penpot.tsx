@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { addPenpotSourceSchema, savePenpotConnectionSchema } from "@concord/contracts";
-import type { PenpotConnection, PenpotSource, PenpotSnapshotMetadata, Workspace } from "@concord/contracts";
+import type { PenpotConnection, PenpotSource, PenpotSnapshotMetadata, UserPenpotAccountResponse, Workspace } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -10,6 +10,7 @@ import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle }
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 
 type Request = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -63,7 +64,8 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
   const primarySourceUrl = sources.data?.sources.find((s) => s.sourceUrl)?.sourceUrl ?? null;
   const externalUrl = connected ? browserPenpotUrl(primarySourceUrl ?? connected.baseUrl) : null;
 
-  return <div className="mt-8 flex min-w-0 flex-col gap-8 wrap-anywhere">
+  return <div className="flex min-w-0 flex-col gap-6 wrap-anywhere">
+    <UserPenpotCounterpartCard workspaceId={workspace.id} workspacePenpotUrl={connected?.baseUrl ?? null} request={request} />
     {connection.isPending ? <p role="status">Loading Penpot workspace...</p> : null}
     {connection.isError ? <Failure title="Could not load Penpot connection" retry={() => void connection.refetch()} /> : null}
 
@@ -141,6 +143,209 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
 
 function Failure({ title, retry }: { title: string; retry?: () => void }) {
   return <Alert variant="destructive"><AlertTitle>{title}</AlertTitle><AlertDescription><p>Check access and service availability, then try again.</p>{retry ? <Button variant="outline" className="mt-3 w-fit" onClick={retry}>Retry</Button> : null}</AlertDescription></Alert>;
+}
+
+function UserPenpotCounterpartCard({
+  workspaceId,
+  workspacePenpotUrl,
+  request,
+}: {
+  workspaceId: string;
+  workspacePenpotUrl: string | null;
+  request: Request;
+}) {
+  const client = useQueryClient();
+  const queryKey = ["account", "penpot", workspaceId] as const;
+  const accountQuery = useQuery({
+    queryKey,
+    queryFn: () => request<UserPenpotAccountResponse>(`/api/account/penpot?workspaceId=${workspaceId}`),
+  });
+  const [showCredentials, setShowCredentials] = useState(false);
+  const [credentials, setCredentials] = useState<{ email: string; password: string | null; baseUrl: string } | null>(null);
+  const [showManual, setShowManual] = useState(false);
+  const [manualToken, setManualToken] = useState("");
+  const [copiedField, setCopiedField] = useState<"email" | "password" | null>(null);
+
+  const effectiveBaseUrl = accountQuery.data?.account?.baseUrl ?? workspacePenpotUrl ?? accountQuery.data?.defaultBaseUrl ?? "";
+
+  const provision = useMutation({
+    mutationFn: () =>
+      request<{ account: UserPenpotAccountResponse["account"]; credentials: { email: string; password: string; baseUrl: string } | null }>(
+        `/api/account/penpot/provision?workspaceId=${workspaceId}`,
+        { method: "POST", body: JSON.stringify(effectiveBaseUrl ? { baseUrl: effectiveBaseUrl } : {}) },
+      ),
+    onSuccess: async (res) => {
+      if (res.credentials) {
+        setCredentials(res.credentials);
+        setShowCredentials(true);
+      }
+      await client.invalidateQueries({ queryKey });
+    },
+  });
+
+  const revealCredentials = useMutation({
+    mutationFn: () =>
+      request<{ email: string; password: string | null; baseUrl: string }>("/api/account/penpot/credentials", {
+        method: "POST",
+        body: "{}",
+      }),
+    onSuccess: (res) => {
+      setCredentials(res);
+      setShowCredentials(true);
+    },
+  });
+
+  const connectToken = useMutation({
+    mutationFn: () =>
+      request("/api/account/penpot", {
+        method: "PUT",
+        body: JSON.stringify({ baseUrl: effectiveBaseUrl, token: manualToken.trim() }),
+      }),
+    onSuccess: async () => {
+      setManualToken("");
+      setShowManual(false);
+      await client.invalidateQueries({ queryKey });
+    },
+  });
+
+  const account = accountQuery.data?.account ?? null;
+  const copy = (field: "email" | "password", value: string) => {
+    void navigator.clipboard.writeText(value);
+    setCopiedField(field);
+    setTimeout(() => setCopiedField((cur) => (cur === field ? null : cur)), 1500);
+  };
+
+  if (accountQuery.isPending) return null;
+
+  return (
+    <Card className="bg-card">
+      <CardHeader className="pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <CardTitle className="text-base font-semibold">Your Penpot account</CardTitle>
+          {account ? (
+            <Badge variant={account.status === "active" ? "default" : "destructive"} className="capitalize">
+              {account.status}
+            </Badge>
+          ) : (
+            <Badge variant="outline">Not linked</Badge>
+          )}
+        </div>
+        <CardDescription>
+          {account
+            ? `Signed in to Penpot as ${account.penpotFullname} (${account.penpotEmail}). Every Concord user uses their own Penpot counterpart.`
+            : "Create your personal Penpot counterpart account so your edits and comments in Penpot are attributed to you."}
+        </CardDescription>
+        <CardAction className="flex flex-wrap items-center gap-2">
+          {!account || account.status === "error" ? (
+            <Button
+              size="sm"
+              disabled={provision.isPending || !effectiveBaseUrl}
+              onClick={() => provision.mutate()}
+            >
+              {provision.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {provision.isPending ? "Creating account..." : "Create my Penpot account"}
+            </Button>
+          ) : null}
+          {account?.hasPassword ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={revealCredentials.isPending}
+              onClick={() => {
+                if (showCredentials) setShowCredentials(false);
+                else if (credentials) setShowCredentials(true);
+                else revealCredentials.mutate();
+              }}
+            >
+              {showCredentials ? "Hide login details" : "Penpot login details"}
+            </Button>
+          ) : null}
+          <Button size="sm" variant="ghost" onClick={() => setShowManual((v) => !v)}>
+            {showManual ? "Cancel" : "Use existing token"}
+          </Button>
+        </CardAction>
+      </CardHeader>
+      {(provision.isError || revealCredentials.isError || connectToken.isError || account?.errorMessage || (showCredentials && credentials) || showManual) ? (
+        <CardContent className="flex flex-col gap-3 border-t pt-4">
+          {provision.isError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not create Penpot account</AlertTitle>
+              <AlertDescription>{provision.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          {revealCredentials.isError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not load credentials</AlertTitle>
+              <AlertDescription>{revealCredentials.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          {connectToken.isError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not link Penpot token</AlertTitle>
+              <AlertDescription>{connectToken.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          {account?.errorMessage ? (
+            <Alert variant="destructive">
+              <AlertTitle>Account sync error</AlertTitle>
+              <AlertDescription>{account.errorMessage}</AlertDescription>
+            </Alert>
+          ) : null}
+          {showCredentials && credentials ? (
+            <div className="flex flex-wrap items-center gap-4 rounded-md border bg-muted/40 px-3.5 py-2.5 text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-muted-foreground">Email:</span>
+                <code className="font-mono">{credentials.email}</code>
+                <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => copy("email", credentials.email)}>
+                  {copiedField === "email" ? "Copied" : "Copy"}
+                </Button>
+              </div>
+              {credentials.password ? (
+                <div className="flex items-center gap-2">
+                  <span className="text-muted-foreground">Password:</span>
+                  <code className="font-mono">{credentials.password}</code>
+                  <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => copy("password", credentials.password!)}>
+                    {copiedField === "password" ? "Copied" : "Copy"}
+                  </Button>
+                </div>
+              ) : null}
+              <a
+                href={browserPenpotUrl(credentials.baseUrl)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ml-auto text-primary underline"
+              >
+                Sign in to Penpot
+              </a>
+            </div>
+          ) : null}
+          {showManual ? (
+            <form
+              className="flex flex-wrap items-end gap-3"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (manualToken.trim() && effectiveBaseUrl) connectToken.mutate();
+              }}
+            >
+              <Field className="min-w-60 flex-1">
+                <FieldLabel htmlFor="user-penpot-token">Personal Penpot access token</FieldLabel>
+                <Input
+                  id="user-penpot-token"
+                  type="password"
+                  value={manualToken}
+                  onChange={(e) => setManualToken(e.target.value)}
+                  placeholder="Paste your Penpot personal access token..."
+                />
+              </Field>
+              <Button type="submit" size="sm" disabled={!manualToken.trim() || !effectiveBaseUrl || connectToken.isPending}>
+                {connectToken.isPending ? "Linking..." : "Save token"}
+              </Button>
+            </form>
+          ) : null}
+        </CardContent>
+      ) : null}
+    </Card>
+  );
 }
 
 function ConnectionControls({ base, connection, request }: { base: string; connection: PenpotConnection | null; request: Request }) {

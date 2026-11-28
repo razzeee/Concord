@@ -28,6 +28,7 @@ export const users = pgTable("users", {
   passwordHash: text("password_hash").notNull(),
   isAdministrator: boolean("is_administrator").notNull().default(false),
   themePreference: themePreference("theme_preference").notNull().default("system"),
+  avatarDataUrl: text("avatar_data_url"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [uniqueIndex("users_email_unique").on(sql`lower(${table.email})`)]);
 
@@ -1004,6 +1005,7 @@ export const interactiveThreads = pgTable("interactive_threads", {
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   createdByUserId: uuid("created_by_user_id").notNull().references(() => users.id),
   agentProfileId: uuid("agent_profile_id").notNull().references(() => workspaceAgentProfiles.id, { onDelete: "cascade" }),
+  modelOverride: text("model_override"),
   title: text("title").notNull(),
   storyArtifactId: text("story_artifact_id"),
   storyPath: text("story_path"),
@@ -1019,3 +1021,16 @@ export const interactiveThreads = pgTable("interactive_threads", {
 }, (table) => [
   index("interactive_thread_workspace_idx").on(table.workspaceId, table.createdAt),
 ]);
+
+export const userPenpotAccounts = pgTable("user_penpot_accounts", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  baseUrl: text("base_url").notNull(),
+  penpotProfileId: text("penpot_profile_id"),
+  penpotEmail: text("penpot_email").notNull(),
+  penpotFullname: text("penpot_fullname").notNull(),
+  credentialEncrypted: text("credential_encrypted"),
+  status: text("status").$type<"active" | "error">().notNull().default("active"),
+  errorMessage: text("error_message"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

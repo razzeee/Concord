@@ -27,7 +27,7 @@ export async function createSession(db: Database, userId: string) {
 
 export async function getSessionUser(db: Database, token: string | undefined) {
   if (!token) return null;
-  const [result] = await db.select({ id: users.id, email: users.email, name: users.name, isAdministrator: users.isAdministrator, themePreference: users.themePreference })
+  const [result] = await db.select({ id: users.id, email: users.email, name: users.name, isAdministrator: users.isAdministrator, themePreference: users.themePreference, avatarUrl: users.avatarDataUrl })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.tokenHash, hashToken(token)), gt(sessions.expiresAt, new Date())))

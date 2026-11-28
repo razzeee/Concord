@@ -6,12 +6,16 @@ import * as openaiCompletionsApi from "@earendil-works/pi-ai/api/openai-completi
 import { createRegistry, Harness, MemoryStorage, type RegistryReader, type Storage, type ToolRegistration } from "@earendil-works/pi-durable";
 export { createModels };
 
-export async function createConfiguredModels(config: {
-  provider: string;
-  model: string;
-  baseUrl?: string | null;
-  apiKey?: string | null;
-}): Promise<Models> {
+export async function registerConfiguredModel(
+  models: ReturnType<typeof createModels>,
+  credentials: InMemoryCredentialStore,
+  config: {
+    provider: string;
+    model: string;
+    baseUrl?: string | null;
+    apiKey?: string | null;
+  },
+): Promise<void> {
   const isAnthropic = config.provider.toLowerCase() === "anthropic";
   const defaultBaseUrl = isAnthropic
     ? "https://api.anthropic.com"
@@ -22,11 +26,9 @@ export async function createConfiguredModels(config: {
   const api = isAnthropic ? "anthropic-messages" as const : "openai-completions" as const;
   const streams = isAnthropic ? anthropicApi : openaiCompletionsApi;
 
-  const credentials = new InMemoryCredentialStore();
   if (config.apiKey) {
     await credentials.modify(config.provider, async () => ({ type: "api_key", key: config.apiKey! }));
   }
-  const models = createModels({ credentials });
   const provider = createProvider({
     id: config.provider,
     baseUrl,
@@ -48,6 +50,27 @@ export async function createConfiguredModels(config: {
     }],
   });
   models.setProvider(provider);
+}
+
+export async function createConfiguredModelsWithStore(config: {
+  provider: string;
+  model: string;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+}): Promise<{ models: ReturnType<typeof createModels>; credentials: InMemoryCredentialStore }> {
+  const credentials = new InMemoryCredentialStore();
+  const models = createModels({ credentials });
+  await registerConfiguredModel(models, credentials, config);
+  return { models, credentials };
+}
+
+export async function createConfiguredModels(config: {
+  provider: string;
+  model: string;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+}): Promise<Models> {
+  const { models } = await createConfiguredModelsWithStore(config);
   return models;
 }
 

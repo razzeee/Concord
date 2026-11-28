@@ -225,6 +225,20 @@
       "when": 1795817941304,
       "tag": "0031_foamy_hammerhead",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1795826451529,
+      "tag": "0032_wonderful_spacker_dave",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1795827922898,
+      "tag": "0033_graceful_firebrand",
+      "breakpoints": true
     }
   ]
 }

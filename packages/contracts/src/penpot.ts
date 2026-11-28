@@ -32,8 +32,29 @@ export const penpotSnapshotSchema = z.object({
 export const penpotSnapshotsResponseSchema = z.object({ snapshots: z.array(penpotSnapshotSchema) });
 export const penpotWebhookResponseSchema = z.object({ url: z.string().url() });
 export const penpotSynchronizationJobSchema = z.object({ sourceId: z.string().uuid(), generation: z.number().int().positive(), connectionGeneration: z.number().int().positive(), operationId: z.string().uuid() });
+export const userPenpotAccountSchema = z.object({
+  userId: z.string().uuid(),
+  baseUrl: z.string().url(),
+  penpotProfileId: z.string().nullable(),
+  penpotEmail: z.string().email(),
+  penpotFullname: z.string(),
+  status: z.enum(["active", "error"]),
+  errorMessage: z.string().nullable(),
+  hasPassword: z.boolean(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+export const userPenpotAccountResponseSchema = z.object({
+  account: userPenpotAccountSchema.nullable(),
+  defaultBaseUrl: z.string().url().nullable(),
+});
+export const provisionUserPenpotSchema = z.object({
+  baseUrl: z.string().url().max(2048).optional(),
+}).strict();
 export type PenpotConnection = z.infer<typeof penpotConnectionSchema>;
 export type PenpotSource = z.infer<typeof penpotSourceSchema>;
 export type PenpotObject = z.infer<typeof penpotObjectSchema>;
 export type PenpotSnapshotMetadata = z.infer<typeof penpotSnapshotSchema>;
 export type PenpotSynchronizationJob = z.infer<typeof penpotSynchronizationJobSchema>;
+export type UserPenpotAccount = z.infer<typeof userPenpotAccountSchema>;
+export type UserPenpotAccountResponse = z.infer<typeof userPenpotAccountResponseSchema>;

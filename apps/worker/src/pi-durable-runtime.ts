@@ -4,7 +4,7 @@ import type { AnalysisSessionJob } from "@concord/contracts";
 import type { AgentAnalysisAdapter } from "@concord/agents";
 import { createConfiguredModels, createPiDurableDriver } from "@concord/agents/pi-durable";
 import { createPiDurableAnalysisAdapter } from "@concord/agents/pi-durable-analysis";
-import { createDatabase, workspaceAgentProfiles } from "@concord/database";
+import { analysisSessions, createDatabase, workspaceAgentProfiles } from "@concord/database";
 import { decryptRepositoryCredential } from "@concord/git";
 import { createPiDurableJournal } from "./pi-durable-journal.js";
 
@@ -24,12 +24,21 @@ export async function resolvePiDurableAdapter(
   if (!profile || !profile.enabled) return null;
   if (profile.scope === "user_agent" && profile.ownerUserId !== job.requestedByUserId) return null;
 
+  const [sessionRow] = await db.select({ executionProvenance: analysisSessions.executionProvenance })
+    .from(analysisSessions)
+    .where(and(eq(analysisSessions.id, job.analysisSessionId), eq(analysisSessions.workspaceId, job.workspaceId)))
+    .limit(1);
+  const requestedModel = sessionRow?.executionProvenance?.model;
+  const effectiveModel = requestedModel && requestedModel !== "unconfigured" && requestedModel !== "deterministic-v1"
+    ? requestedModel
+    : profile.model;
+
   const apiKey = profile.encryptedCredential
     ? decryptRepositoryCredential(profile.encryptedCredential, encryptionKey).token
     : null;
   const models = await createConfiguredModels({
     provider: profile.provider,
-    model: profile.model,
+    model: effectiveModel,
     baseUrl: profile.baseUrl,
     apiKey,
   });
@@ -56,7 +65,7 @@ export async function resolvePiDurableAdapter(
 
   return createPiDurableAnalysisAdapter({
     providerID: profile.provider,
-    modelID: profile.model,
+    modelID: effectiveModel,
     bind: async () => ({
       driver,
       retainForReconciliation: async () => {},

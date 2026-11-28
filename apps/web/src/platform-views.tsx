@@ -28,7 +28,7 @@ import type {
 } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
 import { Badge } from "./components/ui/badge.js";
-import { Button } from "./components/ui/button.js";
+import { Button, buttonVariants } from "./components/ui/button.js";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "./components/ui/card.js";
 import { Checkbox } from "./components/ui/checkbox.js";
 import { Field, FieldGroup, FieldLabel } from "./components/ui/field.js";
@@ -87,16 +87,12 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
 
   return (
     <section className={pagePad}>
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
-        <div className="flex flex-col gap-1">
-          <h1 className={pageTitle}>Workbench</h1>
-          <p className="text-sm text-muted-foreground">Run coding agents in isolated git worktrees, steer mid-run, and push pull requests.</p>
-        </div>
-        <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
+      <h1 className="sr-only">Workbench</h1>
+      <div className="mb-3 flex items-center justify-end">
+        <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className={buttonVariants({ size: "sm", variant: "ghost" })}>
           Configure agents
         </Link>
       </div>
-      <Separator />
 
       <InteractiveWorkbenchPanel
         workspaceId={workspaceId}
@@ -250,13 +246,9 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
 
   return (
     <section className={pagePad}>
-      <div className="flex flex-col gap-1 pb-5">
-        <h1 className={pageTitle}>Agents &amp; skills</h1>
-        <p className="text-sm text-muted-foreground">Configure AI models, workspace skills, and MCP tokens.</p>
-      </div>
-      <Separator />
+      <h1 className="sr-only">Agents &amp; skills</h1>
 
-      <div className="mt-8 grid grid-cols-1 gap-8 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-8 xl:grid-cols-2">
         {/* Add agent profile */}
         <Card>
           <CardHeader>
@@ -699,25 +691,22 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
   }, [workspaceId, api]);
 
   return (
-    <section className={pagePad}>
-      <div className="flex flex-wrap items-end justify-between gap-4 pb-5">
-        <div className="flex flex-col gap-1">
-          <h1 className={pageTitle}>AgentsView</h1>
-          <p className="text-sm text-muted-foreground">
-            {syncState ?? "Inspect transcripts, tool calls, and token usage across workspace sessions."}
-          </p>
-        </div>
-        <a href={agentsViewUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-sm border px-3 text-xs hover:bg-accent">
+    <section className={`${pagePad} flex flex-col gap-3`}>
+      <h1 className="sr-only">AgentsView</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          {syncState ?? "Syncing workspace sessions..."}
+        </p>
+        <a href={agentsViewUrl} target="_blank" rel="noreferrer" className={buttonVariants({ size: "sm", variant: "outline" })}>
           Open in new tab
         </a>
       </div>
-      <Separator />
 
-      <div className="mt-6 overflow-hidden rounded-lg border bg-background">
+      <div className="overflow-hidden rounded-lg border bg-background">
         <iframe
           title="AgentsView"
           src={agentsViewUrl}
-          className="h-[calc(100dvh-13rem)] min-h-[640px] w-full border-0 bg-background"
+          className="h-[calc(100dvh-9.5rem)] min-h-[640px] w-full border-0 bg-background"
         />
       </div>
     </section>
@@ -728,6 +717,7 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
 
 export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }: { workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn }) {
   const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [modelOverride, setModelOverride] = useState("");
   const agentsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "agents"],
     queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
@@ -736,7 +726,10 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
   const reviewMutation = useMutation({
     mutationFn: () => api<DraftAiReviewResponse>(`/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`, {
       method: "POST",
-      body: JSON.stringify(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
+      body: JSON.stringify({
+        ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
+        ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
+      }),
     }),
   });
   const result = reviewMutation.data;
@@ -748,15 +741,22 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
         <CardTitle className="text-base font-semibold tracking-tight">AI story review</CardTitle>
         <CardDescription>Review your saved draft against the workspace's codebase and existing product context for feasibility and recommendations.</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="flex flex-col gap-4">
         {enabledAgents.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
-            <NativeSelect value={selectedAgentId} onChange={(e) => setSelectedAgentId(e.target.value)} className="min-w-[200px] flex-1">
+            <NativeSelect value={selectedAgentId} onChange={(e) => { setSelectedAgentId(e.target.value); setModelOverride(""); }} className="min-w-[180px] flex-1">
               <NativeSelectOption value="">Default workspace agent ({enabledAgents[0]!.name})</NativeSelectOption>
               {enabledAgents.map((a) => (
                 <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.provider}/{a.model})</NativeSelectOption>
               ))}
             </NativeSelect>
+            <Input
+              aria-label="Model override for AI story review"
+              value={modelOverride}
+              onChange={(e) => setModelOverride(e.target.value)}
+              placeholder="Model override..."
+              className="w-40 font-mono text-xs"
+            />
             <Button type="button" variant="outline" disabled={reviewMutation.isPending} onClick={() => reviewMutation.mutate()}>
               {reviewMutation.isPending ? "Reviewing draft..." : "Review with AI"}
             </Button>
@@ -839,6 +839,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
   const client = useQueryClient();
   const navigate = useNavigate();
   const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [modelOverride, setModelOverride] = useState("");
   const [extraInstruction, setExtraInstruction] = useState("");
   const agentsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "agents"],
@@ -862,6 +863,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
           ...(extraInstruction.trim() ? [`Additional guidance: ${extraInstruction.trim()}`] : []),
         ].join("\n\n"),
         ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
+        ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
       }),
     }),
     onSuccess: (res) => {
@@ -876,6 +878,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
         path,
         ...(extraInstruction.trim() ? { instruction: extraInstruction.trim() } : {}),
         ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
+        ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
       }),
     }),
     onSuccess: async () => {
@@ -889,36 +892,46 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
   const displayPrs = relatedPrs.length > 0 ? relatedPrs : (prsQuery.data?.pullRequests ?? []).slice(0, 5);
 
   return (
-    <Card className="mt-8">
+    <Card>
       <CardHeader className="pb-3">
-        <CardTitle className="text-base font-semibold tracking-tight">Implement story (Forgejo PR)</CardTitle>
-        <CardDescription>Generate code changes for "{title}" on a new branch of the connected Forgejo application repository and open a pull request for human review.</CardDescription>
+        <CardTitle className="text-base font-semibold tracking-tight">Implementation &amp; pull requests</CardTitle>
+        <CardDescription>Start an interactive coding thread in a worktree or generate a one-shot pull request for "{title}".</CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="flex flex-col gap-4">
         {enabledAgents.length > 0 ? (
-          <div className="space-y-3">
+          <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <NativeSelect value={selectedAgentId} onChange={(e) => setSelectedAgentId(e.target.value)} className="min-w-[220px] flex-1">
-                <NativeSelectOption value="">Default workspace agent ({enabledAgents[0]!.name})</NativeSelectOption>
+              <NativeSelect value={selectedAgentId} onChange={(e) => { setSelectedAgentId(e.target.value); setModelOverride(""); }} className="min-w-[200px] flex-1">
+                <NativeSelectOption value="">Default agent ({enabledAgents[0]!.name} · {enabledAgents[0]!.model})</NativeSelectOption>
                 {enabledAgents.map((a) => (
                   <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.provider}/{a.model})</NativeSelectOption>
                 ))}
               </NativeSelect>
+              <Input
+                aria-label="Model override for implementation run"
+                value={modelOverride}
+                onChange={(e) => setModelOverride(e.target.value)}
+                placeholder="Model override..."
+                className="w-44 font-mono text-xs"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                value={extraInstruction}
+                onChange={(e) => setExtraInstruction(e.target.value)}
+                placeholder="Optional guidance (target module, test style, constraints)..."
+                className="min-w-[220px] flex-1"
+              />
               <Button type="button" disabled={startInteractiveMutation.isPending} onClick={() => startInteractiveMutation.mutate()}>
                 {startInteractiveMutation.isPending ? "Creating worktree..." : "Start coding in worktree"}
               </Button>
               <Button type="button" variant="outline" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
-                {implementMutation.isPending ? "Implementing & opening PR..." : "One-shot PR"}
+                {implementMutation.isPending ? "Opening PR..." : "One-shot PR"}
               </Button>
             </div>
             {startInteractiveMutation.isError ? (
               <p className="text-xs text-destructive">{startInteractiveMutation.error.message}</p>
             ) : null}
-            <Input
-              value={extraInstruction}
-              onChange={(e) => setExtraInstruction(e.target.value)}
-              placeholder="Optional engineering guidance (e.g. target module, test style, constraints)..."
-            />
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">
@@ -1071,7 +1084,7 @@ export function StoryDesignLinksCard({
   if (available.length === 0 && links.length === 0) return null;
 
   return (
-    <Card className="mt-8 bg-card">
+    <Card className="bg-card">
       <CardHeader className="border-b pb-4">
         <CardTitle className="text-base font-semibold tracking-tight">Linked Penpot designs</CardTitle>
         <CardDescription>
@@ -1160,13 +1173,21 @@ export function StoryDesignLinksCard({
   );
 }
 
-// ==================== 7. DELIVERY HUB (PRS & REVENGINE REVIEWS) ====================
+// ==================== 7. DELIVERY HUB (PRS & ATTACHED CODE REVIEWS) ====================
 
 export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
   const client = useQueryClient();
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
   const [mergeResult, setMergeResult] = useState<string | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState("");
+  const [modelOverride, setModelOverride] = useState("");
+
+  const agentsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "agents"],
+    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
   const storiesQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "delivery", "stories"],
     queryFn: () => api<{ artifacts: Array<{ id: string | null; path: string; title: string | null; status: string | null }> }>(`/api/workspaces/${workspaceId}/artifacts?type=story`),
@@ -1186,13 +1207,28 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
       setReviewingPr(pullRequestNumber);
       return api<RevEngineReview>(`/api/workspaces/${workspaceId}/rev-engine/run`, {
         method: "POST",
-        body: JSON.stringify({ mode: "human", pullRequestNumber }),
+        body: JSON.stringify({
+          mode: "human",
+          pullRequestNumber,
+          ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
+          ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
+        }),
       });
     },
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
     },
     onSettled: () => setReviewingPr(null),
+  });
+  const decideFindingMutation = useMutation({
+    mutationFn: ({ findingId, decision }: { findingId: string; decision: "fixed" | "dismissed" | "open" }) =>
+      api(`/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`, {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+    },
   });
   const mergePrMutation = useMutation({
     mutationFn: (pullRequestNumber: number) => {
@@ -1219,6 +1255,20 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
   const prs = prsQuery.data?.pullRequests ?? [];
   const reviews = reviewsQuery.data ?? [];
   const stories = storiesQuery.data?.artifacts ?? [];
+
+  const reviewsByPr = new Map<number, RevEngineReview[]>();
+  const unattachedReviews: RevEngineReview[] = [];
+  const knownPrNumbers = new Set(prs.map((p) => p.number));
+  for (const review of reviews) {
+    if (review.pullRequestNumber && knownPrNumbers.has(review.pullRequestNumber)) {
+      const list = reviewsByPr.get(review.pullRequestNumber) ?? [];
+      list.push(review);
+      reviewsByPr.set(review.pullRequestNumber, list);
+    } else {
+      unattachedReviews.push(review);
+    }
+  }
+
   const prGroups = stories
     .map((story) => ({
       story,
@@ -1232,58 +1282,177 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
   const groupedPrNumbers = new Set(prGroups.flatMap((g) => g.prs.map((p) => p.number)));
   const ungroupedPrs = prs.filter((pr) => !groupedPrNumbers.has(pr.number));
 
-  const renderPrRow = (pr: WorkspacePullRequest) => (
-    <div key={pr.number} className="flex flex-wrap items-start justify-between gap-3 rounded-md border p-3 text-sm">
-      <div className="min-w-0">
-        <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-          #{pr.number} {pr.title}
-        </a>
-        <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {pr.state === "open" ? (
-          <>
-            <Button
-              size="sm"
-              variant="outline"
-              disabled={reviewPrMutation.isPending}
-              onClick={() => reviewPrMutation.mutate(pr.number)}
-            >
-              {reviewingPr === pr.number ? "Reviewing..." : "Review PR"}
-            </Button>
-            <Button
-              size="sm"
-              disabled={mergePrMutation.isPending}
-              onClick={() => mergePrMutation.mutate(pr.number)}
-            >
-              {mergingPr === pr.number ? "Merging..." : "Merge PR and update story"}
-            </Button>
-          </>
+  const renderReviewBlock = (review: RevEngineReview) => {
+    const openCount = review.findings.filter((f) => f.decision === "open").length;
+    const fixedCount = review.findings.filter((f) => f.decision === "fixed").length;
+    return (
+      <div key={review.id} className="flex flex-col gap-2.5 rounded-md border bg-muted/30 p-3 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant={openCount > 0 ? "destructive" : "secondary"}>
+              {openCount > 0 ? `${openCount} open` : "No open findings"}
+            </Badge>
+            {fixedCount > 0 ? <Badge variant="outline">{fixedCount} fixed</Badge> : null}
+            <span className="font-mono text-xs text-muted-foreground">{review.model}</span>
+          </div>
+          <span className="text-xs text-muted-foreground">{new Date(review.createdAt).toLocaleString()}</span>
+        </div>
+        <p className="font-medium leading-snug">{review.mergeAdvice}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">{review.summary}</p>
+        {review.findings.length > 0 ? (
+          <details className="pt-1">
+            <summary className="cursor-pointer text-xs font-medium text-primary hover:underline">
+              Show {review.findings.length} review {review.findings.length === 1 ? "finding" : "findings"}
+            </summary>
+            <div className="mt-2.5 flex flex-col gap-2">
+              {review.findings.map((finding) => (
+                <div key={finding.id} className="flex flex-col gap-1.5 rounded-md border bg-card p-2.5 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge variant={severityVariant(finding.severity)} className="capitalize">{finding.severity}</Badge>
+                      <span className="font-medium text-foreground">{finding.title}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant="outline" className="capitalize">{finding.decision}</Badge>
+                      {finding.decision === "open" ? (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-xs"
+                            disabled={decideFindingMutation.isPending}
+                            onClick={() => decideFindingMutation.mutate({ findingId: finding.id, decision: "fixed" })}
+                          >
+                            Mark fixed
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-6 px-2 text-xs"
+                            disabled={decideFindingMutation.isPending}
+                            onClick={() => decideFindingMutation.mutate({ findingId: finding.id, decision: "dismissed" })}
+                          >
+                            Dismiss
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
+                  </div>
+                  <code className="font-mono text-[.7rem] text-muted-foreground">
+                    {finding.filePath}:{finding.startLine}{finding.endLine !== finding.startLine ? `-${finding.endLine}` : ""}
+                  </code>
+                  <p className="leading-relaxed text-muted-foreground">{finding.body}</p>
+                </div>
+              ))}
+            </div>
+          </details>
         ) : null}
-        <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
       </div>
-    </div>
-  );
+    );
+  };
+
+  const renderPrRow = (pr: WorkspacePullRequest) => {
+    const attached = reviewsByPr.get(pr.number) ?? [];
+    const latestReview = attached[0] ?? null;
+    return (
+      <div key={pr.number} className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-semibold text-foreground hover:text-primary hover:underline">
+                #{pr.number} {pr.title}
+              </a>
+              <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
+            </div>
+            <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {pr.state === "open" ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={reviewPrMutation.isPending}
+                  onClick={() => reviewPrMutation.mutate(pr.number)}
+                >
+                  {reviewingPr === pr.number ? "Reviewing..." : latestReview ? "Re-run review" : "Review PR"}
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={mergePrMutation.isPending}
+                  onClick={() => mergePrMutation.mutate(pr.number)}
+                >
+                  {mergingPr === pr.number ? "Merging..." : "Merge PR and update story"}
+                </Button>
+              </>
+            ) : null}
+          </div>
+        </div>
+        {latestReview ? (
+          <div className="flex flex-col gap-2">
+            {renderReviewBlock(latestReview)}
+            {attached.length > 1 ? (
+              <details className="text-xs">
+                <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+                  {attached.length - 1} earlier {attached.length - 1 === 1 ? "review" : "reviews"}
+                </summary>
+                <div className="mt-2 flex flex-col gap-2">
+                  {attached.slice(1).map(renderReviewBlock)}
+                </div>
+              </details>
+            ) : null}
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">No AI code review on this pull request yet.</p>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <div className="mt-8 grid grid-cols-1 gap-8 xl:grid-cols-2">
+    <div className="flex flex-col gap-8">
       <Card>
-        <CardHeader>
-          <CardTitle className="text-base font-semibold tracking-tight">Pull requests by story ({prs.length})</CardTitle>
+        <CardHeader className="border-b pb-4">
+          <CardTitle className="text-base font-semibold tracking-tight">Pull requests &amp; reviews ({prs.length})</CardTitle>
           <CardDescription>
             {prsQuery.data?.repositoryFullName
-              ? `Forgejo repository: ${prsQuery.data.repositoryFullName}`
+              ? `Repository: ${prsQuery.data.repositoryFullName}`
               : "Connect a Forgejo application repository in Sources to track pull requests."}
           </CardDescription>
-          {prsQuery.data?.repositoryUrl ? (
-            <CardAction>
-              <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)} target="_blank" rel="noreferrer" className="text-sm text-primary underline">
+          <CardAction className="flex flex-wrap items-center gap-2">
+            {enabledAgents.length > 0 ? (
+              <>
+                <NativeSelect
+                  aria-label="Review agent"
+                  value={selectedAgentId}
+                  onChange={(e) => { setSelectedAgentId(e.target.value); setModelOverride(""); }}
+                  className="h-8 max-w-[180px] text-xs"
+                >
+                  <NativeSelectOption value="">Default ({enabledAgents[0]!.name})</NativeSelectOption>
+                  {enabledAgents.map((a) => (
+                    <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.model})</NativeSelectOption>
+                  ))}
+                </NativeSelect>
+                <Input
+                  aria-label="Review model override"
+                  value={modelOverride}
+                  onChange={(e) => setModelOverride(e.target.value)}
+                  placeholder="Model override..."
+                  className="h-8 w-36 font-mono text-xs"
+                />
+              </>
+            ) : null}
+            <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={buttonVariants({ size: "sm", variant: "outline" })}>
+              Open workbench
+            </Link>
+            {prsQuery.data?.repositoryUrl ? (
+              <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)} target="_blank" rel="noreferrer" className={buttonVariants({ size: "sm", variant: "ghost" })}>
                 Open in Forgejo
               </a>
-            </CardAction>
-          ) : null}
+            ) : null}
+          </CardAction>
         </CardHeader>
-        <CardContent className="flex flex-col gap-5">
+        <CardContent className="flex flex-col gap-6 pt-5">
           {mergeResult ? (
             <Alert><AlertTitle>PR merged in tandem</AlertTitle><AlertDescription>{mergeResult}</AlertDescription></Alert>
           ) : null}
@@ -1291,21 +1460,21 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
             <Alert variant="destructive"><AlertTitle>PR merge failed</AlertTitle><AlertDescription>{mergePrMutation.error.message}</AlertDescription></Alert>
           ) : null}
           {reviewPrMutation.isError ? (
-            <Alert variant="destructive"><AlertTitle>RevEngine review failed</AlertTitle><AlertDescription>{reviewPrMutation.error.message}</AlertDescription></Alert>
+            <Alert variant="destructive"><AlertTitle>Code review failed</AlertTitle><AlertDescription>{reviewPrMutation.error.message}</AlertDescription></Alert>
           ) : null}
           {prGroups.map(({ story, prs: storyPrs }) => (
-            <div key={story.path} className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground">{story.title ?? story.path}</span>
+            <div key={story.path} className="flex flex-col gap-3">
+              <div className="flex items-center justify-between gap-2 border-b pb-2">
+                <span className="text-sm font-semibold text-foreground">{story.title ?? story.path}</span>
                 {story.status ? <Badge variant="secondary" className="capitalize">{story.status}</Badge> : null}
               </div>
-              <div className="flex flex-col gap-2">
+              <div className="flex flex-col gap-3">
                 {storyPrs.map(renderPrRow)}
               </div>
             </div>
           ))}
           {ungroupedPrs.length > 0 ? (
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-3">
               {prGroups.length > 0 ? <span className="text-xs font-medium text-muted-foreground">Other pull requests</span> : null}
               {ungroupedPrs.map(renderPrRow)}
             </div>
@@ -1314,41 +1483,17 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
         </CardContent>
       </Card>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base font-semibold tracking-tight">RevEngine reviews ({reviews.length})</CardTitle>
-          <CardDescription>Automated code review summaries, merge advice, and open finding counts.</CardDescription>
-          <CardAction>
-            <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className="text-sm text-primary underline">
-              Open workbench
-            </Link>
-          </CardAction>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {reviews.map((review) => {
-            const openCount = review.findings.filter((f) => f.decision === "open").length;
-            const fixedCount = review.findings.filter((f) => f.decision === "fixed").length;
-            return (
-              <div key={review.id} className="rounded-sm border p-3 text-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Badge variant="outline">{review.mode} mode</Badge>
-                    {review.pullRequestNumber && prsQuery.data?.repositoryUrl ? (
-                      <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls/${review.pullRequestNumber}`)} target="_blank" rel="noreferrer" className="font-mono text-xs text-primary underline">
-                        PR #{review.pullRequestNumber}
-                      </a>
-                    ) : null}
-                  </div>
-                  <span className="font-mono text-xs text-muted-foreground">{openCount} open · {fixedCount} fixed</span>
-                </div>
-                <p className="mt-2 font-medium">{review.mergeAdvice}</p>
-                <p className="mt-1 text-xs text-muted-foreground">{review.summary}</p>
-              </div>
-            );
-          })}
-          {reviews.length === 0 ? <p className="text-sm text-muted-foreground">No RevEngine reviews recorded yet.</p> : null}
-        </CardContent>
-      </Card>
+      {unattachedReviews.length > 0 ? (
+        <Card>
+          <CardHeader className="border-b pb-4">
+            <CardTitle className="text-base font-semibold tracking-tight">Other code reviews ({unattachedReviews.length})</CardTitle>
+            <CardDescription>Reviews recorded outside an open pull request.</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-3 pt-4">
+            {unattachedReviews.map(renderReviewBlock)}
+          </CardContent>
+        </Card>
+      ) : null}
     </div>
   );
 }

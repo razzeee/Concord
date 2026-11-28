@@ -16,7 +16,7 @@ export function draftGuidance(draft: ContextDraft) {
       default: return "Waiting for review. Open the pull request in Forgejo to review and merge it.";
     }
   }
-  return "Continue writing, save your draft, then check your changes.";
+  return "Edit your story below, save when ready, and check changes before publishing.";
 }
 
 export function StorySteps({ stage, review }: { stage: number; review: boolean }) {

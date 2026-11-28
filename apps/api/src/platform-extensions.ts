@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, ilike, isNull, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, isNotNull, isNull, ne, notInArray, or } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import {
@@ -395,7 +395,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           const [foundUser] = await db.select().from(users).where(eq(users.id, tokenRow.userId)).limit(1);
           if (foundUser) {
             await db.update(mcpTokens).set({ lastUsedAt: new Date() }).where(eq(mcpTokens.id, tokenRow.id));
-            user = foundUser;
+            user = { ...foundUser, avatarUrl: foundUser.avatarDataUrl ?? null };
           }
         }
       }
@@ -1130,10 +1130,11 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "reviews.manage").outcome === "allow";
     if (!canRun) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot run RevEngine reviews");
 
-    const body = (request.body ?? {}) as { analysisSessionId?: string; mode?: "human" | "agent"; agentProfileId?: string; pullRequestNumber?: number };
+    const body = (request.body ?? {}) as { analysisSessionId?: string; mode?: "human" | "agent"; agentProfileId?: string; model?: string; pullRequestNumber?: number };
     const mode = body.mode === "agent" ? "agent" : "human";
     const sessionId = body.analysisSessionId ? idSchema.parse(body.analysisSessionId) : null;
     const requestedProfileId = body.agentProfileId ? idSchema.parse(body.agentProfileId) : null;
+    const modelOverride = typeof body.model === "string" && body.model.trim() ? body.model.trim().slice(0, 160) : null;
 
     // Resolve an enabled workspace bot or personal agent profile
     const profiles = await db.select().from(workspaceAgentProfiles)
@@ -1261,12 +1262,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       note: f.decisionNote,
     }));
 
+    const effectiveModel = modelOverride ?? profile.model;
     const apiKey = profile.encryptedCredential
       ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
       : null;
     const models = await createConfiguredModels({
       provider: profile.provider,
-      model: profile.model,
+      model: effectiveModel,
       baseUrl: profile.baseUrl,
       apiKey,
     });
@@ -1313,7 +1315,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       runtimeId: crypto.randomUUID(),
       directory: "/workspace",
       providerID: profile.provider,
-      modelID: profile.model,
+      modelID: effectiveModel,
       agent: "rev-engine",
       instruction,
       inputHash: createHash("sha256").update(promptPayload).digest("hex"),
@@ -1331,8 +1333,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       baseRevision,
       headRevision,
       pullRequestNumber: body.pullRequestNumber ?? null,
-      model: `${profile.provider}/${profile.model}`,
-      verifierModel: `${profile.provider}/${profile.model}`,
+      model: `${profile.provider}/${effectiveModel}`,
+      verifierModel: `${profile.provider}/${effectiveModel}`,
     });
 
     const created = await db.transaction(async (tx) => {
@@ -1450,12 +1452,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         .limit(25)
       : [];
 
+    const effectiveReviewModel = input.model?.trim() || profile.model;
     const apiKey = profile.encryptedCredential
       ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
       : null;
     const models = await createConfiguredModels({
       provider: profile.provider,
-      model: profile.model,
+      model: effectiveReviewModel,
       baseUrl: profile.baseUrl,
       apiKey,
     });
@@ -1504,7 +1507,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       runtimeId: crypto.randomUUID(),
       directory: "/workspace",
       providerID: profile.provider,
-      modelID: profile.model,
+      modelID: effectiveReviewModel,
       agent: "story-reviewer",
       instruction,
       inputHash: createHash("sha256").update(promptData).digest("hex"),
@@ -1527,7 +1530,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       draftId: draft.id,
       draftUpdatedAt: draft.updatedAt.toISOString(),
       provider: profile.provider,
-      model: profile.model,
+      model: effectiveReviewModel,
       contextRevision: ctxRun?.revision ?? null,
       codeRevision: appRun?.revision ?? null,
       feasibility: parsedBody.feasibility ?? "needs_clarification",
@@ -1639,12 +1642,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       : [];
 
     // 4. Run Pi Durable implementation turn
+    const effectiveImplModel = input.model?.trim() || profile.model;
     const apiKey = profile.encryptedCredential
       ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
       : null;
     const models = await createConfiguredModels({
       provider: profile.provider,
-      model: profile.model,
+      model: effectiveImplModel,
       baseUrl: profile.baseUrl,
       apiKey,
     });
@@ -1691,7 +1695,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       runtimeId: crypto.randomUUID(),
       directory: "/workspace",
       providerID: profile.provider,
-      modelID: profile.model,
+      modelID: effectiveImplModel,
       agent: "story-implementer",
       instruction,
       inputHash: createHash("sha256").update(promptData).digest("hex"),
@@ -1834,7 +1838,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       commitMessage,
       changedFiles: validatedChanges.map(c => ({ path: c.path, action: c.action })),
       provider: profile.provider,
-      model: profile.model,
+      model: effectiveImplModel,
       contextRevision: ctxRun?.revision ?? null,
       codeRevision: appRun?.revision ?? codeRepo.currentRevision ?? null,
     }));
@@ -2346,7 +2350,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       storageDir: thread.storagePath,
       worktreeDir: thread.worktreePath,
       provider: profile.provider,
-      model: profile.model,
+      model: thread.modelOverride || profile.model,
       baseUrl: profile.baseUrl,
       apiKey,
       systemContext,
@@ -2361,16 +2365,22 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       thread: interactiveThreads,
       creatorName: users.name,
       creatorEmail: users.email,
+      profileProvider: workspaceAgentProfiles.provider,
+      profileModel: workspaceAgentProfiles.model,
     })
       .from(interactiveThreads)
       .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
+      .leftJoin(workspaceAgentProfiles, eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id))
       .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
       .orderBy(desc(interactiveThreads.updatedAt))
       .limit(30);
-    return rows.map(({ thread: r, creatorName, creatorEmail }) => ({
+    return rows.map(({ thread: r, creatorName, creatorEmail, profileProvider, profileModel }) => ({
       id: r.id,
       workspaceId: r.workspaceId,
       agentProfileId: r.agentProfileId,
+      activeProvider: profileProvider ?? null,
+      activeModel: r.modelOverride || profileModel || null,
+      modelOverride: r.modelOverride ?? null,
       title: r.title,
       storyArtifactId: r.storyArtifactId,
       storyPath: r.storyPath,
@@ -2389,6 +2399,20 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }));
   });
 
+  const AUTOMATED_ACTIVITY_ACTIONS = [
+    "penpot.reconciliation_requested",
+    "penpot.webhook_received",
+    "penpot.webhook_processed",
+    "penpot.synchronized",
+    "forgejo.webhook_received",
+    "forgejo.webhook_processed",
+    "forgejo.webhook_rejected",
+    "repository.synchronized",
+    "repository.poll_requested",
+    "context_index.completed",
+    "application_index.completed",
+  ];
+
   app.get("/api/workspaces/:workspaceId/activity", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
@@ -2406,7 +2430,11 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     })
       .from(auditEvents)
       .leftJoin(users, eq(auditEvents.actorId, users.id))
-      .where(eq(auditEvents.workspaceId, ctx.workspaceId))
+      .where(and(
+        eq(auditEvents.workspaceId, ctx.workspaceId),
+        isNotNull(auditEvents.actorId),
+        notInArray(auditEvents.action, AUTOMATED_ACTIVITY_ACTIONS),
+      ))
       .orderBy(desc(auditEvents.createdAt), desc(auditEvents.id))
       .limit(40);
 
@@ -2437,10 +2465,12 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       storyArtifactId?: string;
       storyPath?: string;
       agentProfileId?: string;
+      model?: string;
       branch?: string;
     };
     const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim() : null;
     if (!prompt) throw new ExtensionHttpError(400, "invalid_request", "Initial prompt is required");
+    const modelOverride = typeof body.model === "string" && body.model.trim() ? body.model.trim().slice(0, 160) : null;
 
     const [codeRepo] = await db.select().from(repositoryConnections)
       .where(and(eq(repositoryConnections.workspaceId, ctx.workspaceId), eq(repositoryConnections.kind, "primary_application")))
@@ -2493,6 +2523,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       workspaceId: ctx.workspaceId,
       createdByUserId: ctx.user.id,
       agentProfileId: profile.id,
+      modelOverride,
       title,
       storyArtifactId: body.storyArtifactId ?? null,
       storyPath: body.storyPath ?? null,
@@ -2557,11 +2588,15 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       view,
     });
 
+    const activeModel = handle.getModel();
     return {
       thread: {
         id: thread.id,
         workspaceId: thread.workspaceId,
         agentProfileId: thread.agentProfileId,
+        activeProvider: activeModel.provider ?? profileRow?.provider ?? null,
+        activeModel: activeModel.model ?? thread.modelOverride ?? profileRow?.model ?? null,
+        modelOverride: thread.modelOverride ?? null,
         title: thread.title,
         storyArtifactId: thread.storyArtifactId,
         storyPath: thread.storyPath,
@@ -2646,15 +2681,53 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       .limit(1);
     if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
 
-    const body = (request.body ?? {}) as { content?: string; mode?: "steer" | "follow-up" };
+    const body = (request.body ?? {}) as { content?: string; mode?: "steer" | "follow-up"; agentProfileId?: string; model?: string };
     const content = typeof body.content === "string" && body.content.trim() ? body.content.trim() : null;
     if (!content) throw new ExtensionHttpError(400, "invalid_request", "Message content is required");
     const mode = body.mode === "steer" ? "steer" : "follow-up";
+    const requestedProfileId = typeof body.agentProfileId === "string" && body.agentProfileId.trim()
+      ? idSchema.parse(body.agentProfileId.trim())
+      : null;
+    const requestedModel = typeof body.model === "string" && body.model.trim()
+      ? body.model.trim().slice(0, 160)
+      : null;
 
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
+    let activeProvider = handle.getModel().provider;
+    let activeModel = handle.getModel().model;
+
+    if (requestedProfileId || requestedModel) {
+      const targetProfileId = requestedProfileId ?? thread.agentProfileId;
+      const [profile] = await db.select().from(workspaceAgentProfiles)
+        .where(and(eq(workspaceAgentProfiles.id, targetProfileId), eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId)))
+        .limit(1);
+      if (!profile || !profile.enabled || (profile.scope === "user_agent" && profile.ownerUserId !== ctx.user.id)) {
+        throw new ExtensionHttpError(400, "agent_profile_required", "Selected agent profile is unavailable");
+      }
+      const nextModel = requestedModel ?? profile.model;
+      if (profile.provider !== activeProvider || nextModel !== activeModel || targetProfileId !== thread.agentProfileId) {
+        const apiKey = profile.encryptedCredential
+          ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
+          : null;
+        await handle.setModel({
+          provider: profile.provider,
+          model: nextModel,
+          baseUrl: profile.baseUrl,
+          apiKey,
+        });
+        activeProvider = profile.provider;
+        activeModel = nextModel;
+        await db.update(interactiveThreads).set({
+          agentProfileId: profile.id,
+          modelOverride: nextModel === profile.model ? null : nextModel,
+          updatedAt: new Date(),
+        }).where(eq(interactiveThreads.id, thread.id));
+      }
+    }
+
     const result = await handle.submit(content, mode);
     await db.update(interactiveThreads).set({ updatedAt: new Date() }).where(eq(interactiveThreads.id, thread.id));
-    return reply.code(202).send({ submissionId: result.submissionId, mode });
+    return reply.code(202).send({ submissionId: result.submissionId, mode, provider: activeProvider, model: activeModel });
   });
 
   app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/abort", async (request, reply) => {

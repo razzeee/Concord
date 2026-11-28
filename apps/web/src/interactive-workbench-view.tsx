@@ -2,17 +2,19 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import Markdown from "react-markdown";
-import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection } from "@concord/contracts";
+import type { AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection } from "@concord/contracts";
 import {
   AlertCircleIcon,
   ArrowUpIcon,
   BookOpenIcon,
+  BotIcon,
+  ChevronRightIcon,
   FileDiffIcon,
+  FilePenIcon,
+  FileTextIcon,
   GitBranchIcon,
-  GitForkIcon,
   GitMergeIcon,
   GitPullRequestIcon,
-  Minimize2Icon,
   PlayIcon,
   RefreshCwIcon,
   SquareIcon,
@@ -51,6 +53,14 @@ import {
   MessageScrollerProvider,
   MessageScrollerViewport,
 } from "@/components/ui/message-scroller";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Trace,
@@ -62,6 +72,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
+import { AiPromptSuggestions, ChangedFilesTree, ModelSelectorMenu } from "@/components/ai-elements";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { cn } from "@/lib/utils";
 
@@ -71,6 +82,9 @@ export type InteractiveThreadSummary = {
   id: string;
   workspaceId: string;
   agentProfileId: string;
+  activeProvider?: string | null;
+  activeModel?: string | null;
+  modelOverride?: string | null;
   title: string;
   storyArtifactId: string | null;
   storyPath: string | null;
@@ -321,6 +335,21 @@ export function InteractiveWorkbenchPanel({
   const diff = detailQuery.data?.diff ?? null;
   const groupedTurns = groupTranscriptItems(view?.items ?? []);
 
+  const agentsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "agents"],
+    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
+  });
+  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
+  const [composerAgentId, setComposerAgentId] = useState<string>("");
+  const [composerModelOverride, setComposerModelOverride] = useState<string>("");
+  const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
+
+  useEffect(() => {
+    setComposerAgentId(thread?.agentProfileId ?? "");
+    setComposerModelOverride(thread?.modelOverride ?? "");
+    setSelectedDiffFile(null);
+  }, [thread?.id, thread?.agentProfileId, thread?.modelOverride]);
+
   const startForStory = useMutation({
     mutationFn: (story: { id: string; path: string; title: string }) => {
       setStartingStoryId(story.id);
@@ -331,6 +360,8 @@ export function InteractiveWorkbenchPanel({
           storyArtifactId: story.id,
           storyPath: story.path,
           prompt: `Implement the product story "${story.title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
+          ...(composerAgentId ? { agentProfileId: composerAgentId } : {}),
+          ...(composerModelOverride.trim() ? { model: composerModelOverride.trim() } : {}),
         }),
       });
     },
@@ -360,11 +391,19 @@ export function InteractiveWorkbenchPanel({
     mutationFn: ({ content, mode }: { content: string; mode: "steer" | "follow-up" }) =>
       api(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}/messages`, {
         method: "POST",
-        body: JSON.stringify({ content, mode }),
+        body: JSON.stringify({
+          content,
+          mode,
+          ...(composerAgentId ? { agentProfileId: composerAgentId } : {}),
+          ...(composerModelOverride.trim() ? { model: composerModelOverride.trim() } : {}),
+        }),
       }),
     onSuccess: async () => {
       setComposer("");
-      await client.invalidateQueries({ queryKey: detailKey });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: detailKey }),
+        client.invalidateQueries({ queryKey: threadsKey }),
+      ]);
     },
   });
 
@@ -378,27 +417,20 @@ export function InteractiveWorkbenchPanel({
     },
   });
 
-  const compactThread = useMutation({
-    mutationFn: () => api(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}/compact`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    }),
-    onSuccess: async () => {
-      setPushNotice("Context compaction started in the background.");
-      await client.invalidateQueries({ queryKey: detailKey });
-    },
-  });
-
-  const forkThread = useMutation({
-    mutationFn: () => api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}/fork`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    }),
-    onSuccess: async (res) => {
-      await client.invalidateQueries({ queryKey: threadsKey });
-      setSelectedId(res.id);
-    },
-  });
+  const renderThreadStatus = (status: InteractiveThreadSummary["status"], isBusy: boolean, compact = false) => {
+    const cls = compact ? "h-5 px-1.5 text-[.65rem]" : undefined;
+    if (status === "merged") return <Badge variant="outline" className={cls}>Merged</Badge>;
+    if (status === "archived") return <Badge variant="outline" className={cls}>Archived</Badge>;
+    if (isBusy) {
+      return (
+        <Badge variant="default" className={cls}>
+          <Spinner data-icon="inline-start" />
+          Running
+        </Badge>
+      );
+    }
+    return <Badge variant="secondary" className={cls}>Open</Badge>;
+  };
 
   const pushPr = useMutation({
     mutationFn: () => api<{ committed: boolean; headSha: string; pullRequestNumber: number; pullRequestUrl: string }>(
@@ -494,9 +526,7 @@ export function InteractiveWorkbenchPanel({
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <Badge variant={t.status === "merged" ? "outline" : "default"} className="capitalize">
-                    {t.status}
-                  </Badge>
+                  {renderThreadStatus(t.status, activeId === t.id && Boolean(view?.busy))}
                   {t.pullRequestNumber ? (
                     <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
                   ) : null}
@@ -557,9 +587,7 @@ export function InteractiveWorkbenchPanel({
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <Badge variant={t.status === "merged" ? "outline" : "default"} className="capitalize">
-                    {t.status}
-                  </Badge>
+                  {renderThreadStatus(t.status, activeId === t.id && Boolean(view?.busy))}
                   {t.pullRequestNumber ? (
                     <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
                   ) : null}
@@ -610,11 +638,14 @@ export function InteractiveWorkbenchPanel({
             {/* Compact top bar */}
             <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-2.5">
               <div className="flex min-w-0 flex-col gap-0.5">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{thread.title}</h2>
-                  <Badge variant={view?.busy ? "default" : "outline"} className="h-5 px-1.5 text-[.65rem]">
-                    {view?.busy ? "Running" : thread.status === "merged" ? "Merged" : "Idle"}
-                  </Badge>
+                  {renderThreadStatus(thread.status, Boolean(view?.busy), true)}
+                  {thread.activeModel ? (
+                    <Badge variant="secondary" className="h-5 px-1.5 font-mono text-[.65rem]">
+                      {thread.activeProvider ? `${thread.activeProvider}/${thread.activeModel}` : thread.activeModel}
+                    </Badge>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5 font-mono text-[.7rem] text-muted-foreground">
                   <GitBranchIcon className="size-3" />
@@ -635,20 +666,10 @@ export function InteractiveWorkbenchPanel({
                   Diff{diff?.changedFiles.length ? ` (${diff.changedFiles.length})` : ""}
                 </Button>
                 {canEdit && thread.status === "active" ? (
-                  <>
-                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={compactThread.isPending} onClick={() => compactThread.mutate()}>
-                      {compactThread.isPending ? <Spinner data-icon="inline-start" /> : <Minimize2Icon data-icon="inline-start" />}
-                      Compact
-                    </Button>
-                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" disabled={forkThread.isPending} onClick={() => forkThread.mutate()}>
-                      {forkThread.isPending ? <Spinner data-icon="inline-start" /> : <GitForkIcon data-icon="inline-start" />}
-                      Fork
-                    </Button>
-                    <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={pushPr.isPending} onClick={() => pushPr.mutate()}>
-                      {pushPr.isPending ? <Spinner data-icon="inline-start" /> : <GitPullRequestIcon data-icon="inline-start" />}
-                      {pushPr.isPending ? "Pushing..." : thread.pullRequestNumber ? "Push to PR" : "Push PR"}
-                    </Button>
-                  </>
+                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={pushPr.isPending} onClick={() => pushPr.mutate()}>
+                    {pushPr.isPending ? <Spinner data-icon="inline-start" /> : <GitPullRequestIcon data-icon="inline-start" />}
+                    {pushPr.isPending ? "Pushing..." : thread.pullRequestNumber ? "Push to PR" : "Push PR"}
+                  </Button>
                 ) : null}
                 {thread.pullRequestUrl && thread.pullRequestNumber ? (
                   <a
@@ -725,12 +746,53 @@ export function InteractiveWorkbenchPanel({
                               <MessageScrollerItem key={turn.id} messageId={turn.id}>
                                 <Trace className="gap-1.5 pl-1">
                                   {turn.steps.map((step) => {
-                                    const isBash = step.toolName === "bash";
-                                    const Icon = isBash ? TerminalIcon : WrenchIcon;
+                                    const Icon = step.toolName === "bash"
+                                      ? TerminalIcon
+                                      : step.toolName === "read"
+                                        ? FileTextIcon
+                                        : step.toolName === "write" || step.toolName === "edit"
+                                          ? FilePenIcon
+                                          : step.toolName === "subagent"
+                                            ? BotIcon
+                                            : WrenchIcon;
                                     const combinedOutput = [
                                       step.argsText ? `$ ${step.toolName}\n${step.argsText}` : null,
                                       step.resultText !== undefined ? step.resultText || "(empty output)" : null,
                                     ].filter(Boolean).join("\n\n---\n\n");
+                                    const isLongOutput = combinedOutput.length > 900 || combinedOutput.split("\n").length > 24;
+                                    if (isLongOutput) {
+                                      return (
+                                        <Sheet key={step.id}>
+                                          <SheetTrigger>
+                                            <TraceLine status={step.isError ? "error" : undefined} className="text-xs">
+                                              <TraceIcon>
+                                                {step.isError ? <AlertCircleIcon /> : <Icon />}
+                                              </TraceIcon>
+                                              <TraceTitle>{step.label}</TraceTitle>
+                                              <TraceIcon>
+                                                <ChevronRightIcon />
+                                              </TraceIcon>
+                                            </TraceLine>
+                                          </SheetTrigger>
+                                          <SheetContent className="sm:max-w-xl">
+                                            <SheetHeader>
+                                              <SheetTitle className="font-mono text-sm">{step.label}</SheetTitle>
+                                              <SheetDescription>
+                                                {combinedOutput.split("\n").length} lines · {step.toolName}
+                                              </SheetDescription>
+                                            </SheetHeader>
+                                            <CodeBlock size="sm" variant={step.isError ? "destructive" : "default"} className="mx-4 mb-4 w-auto">
+                                              <CodeBlockActions>
+                                                <CodeBlockCopyButton value={step.resultText ?? step.argsText ?? ""} />
+                                              </CodeBlockActions>
+                                              <CodeBlockContent lineNumbers wrap className="max-h-[75dvh]">
+                                                {combinedOutput}
+                                              </CodeBlockContent>
+                                            </CodeBlock>
+                                          </SheetContent>
+                                        </Sheet>
+                                      );
+                                    }
                                     return (
                                       <TraceCollapsible key={step.id}>
                                         <TraceCollapsibleTrigger>
@@ -746,7 +808,7 @@ export function InteractiveWorkbenchPanel({
                                             <CodeBlockActions>
                                               <CodeBlockCopyButton value={step.resultText ?? step.argsText ?? ""} />
                                             </CodeBlockActions>
-                                            <CodeBlockContent wrap>{combinedOutput || "(no details)"}</CodeBlockContent>
+                                            <CodeBlockContent wrap className="max-h-64">{combinedOutput || "(no details)"}</CodeBlockContent>
                                           </CodeBlock>
                                         </TraceCollapsibleContent>
                                       </TraceCollapsible>
@@ -829,7 +891,18 @@ export function InteractiveWorkbenchPanel({
               </div>
 
               {canEdit && thread.status === "active" ? (
-                <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4 pt-2">
+                <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-4 pb-4 pt-2">
+                  {!view?.busy && !composer.trim() ? (
+                    <AiPromptSuggestions
+                      disabled={sendMessage.isPending}
+                      suggestions={[
+                        "Run tests and fix any failures",
+                        "Review the current diff for edge cases",
+                        "Summarize what changed so far",
+                      ]}
+                      onSelect={(prompt) => sendMessage.mutate({ content: prompt, mode: "follow-up" })}
+                    />
+                  ) : null}
                   <InputGroup className="rounded-xl bg-card shadow-xs">
                     <InputGroupTextarea
                       rows={2}
@@ -843,14 +916,24 @@ export function InteractiveWorkbenchPanel({
                         }
                       }}
                     />
-                    <InputGroupAddon align="block-end" className="justify-between">
-                      <InputGroupText className="font-mono text-[.68rem]">
-                        {view?.queuedInputs
-                          ? `${view.queuedInputs} queued`
-                          : view?.busy
-                            ? composer.trim() ? "Enter to steer" : "Running"
-                            : "Enter to send"}
-                      </InputGroupText>
+                    <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <ModelSelectorMenu
+                          agents={enabledAgents}
+                          selectedAgentId={composerAgentId}
+                          modelOverride={composerModelOverride}
+                          onSelectAgent={setComposerAgentId}
+                          onChangeModelOverride={setComposerModelOverride}
+                          disabled={sendMessage.isPending}
+                        />
+                        <InputGroupText className="font-mono text-[.68rem]">
+                          {view?.queuedInputs
+                            ? `${view.queuedInputs} queued`
+                            : view?.busy
+                              ? composer.trim() ? "Enter to steer" : "Running"
+                              : "Enter to send"}
+                        </InputGroupText>
+                      </div>
                       <div className="flex items-center gap-1.5">
                         {view?.busy && composer.trim() ? (
                           <InputGroupButton
@@ -865,29 +948,31 @@ export function InteractiveWorkbenchPanel({
                         {view?.busy && !composer.trim() ? (
                           <InputGroupButton
                             variant="destructive"
-                            size="sm"
+                            size="icon-sm"
+                            className="rounded-full"
+                            aria-label="Stop run"
                             disabled={abortRun.isPending}
                             onClick={() => abortRun.mutate()}
                           >
-                            <SquareIcon data-icon="inline-start" />
-                            Stop
+                            <SquareIcon className="size-3.5" />
                           </InputGroupButton>
                         ) : (
                           <InputGroupButton
                             variant="default"
-                            size="sm"
+                            size="icon-sm"
+                            className="rounded-full"
+                            aria-label={view?.busy ? "Steer agent" : "Send message"}
                             disabled={!composer.trim() || sendMessage.isPending}
                             onClick={() => sendMessage.mutate({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" })}
                           >
-                            {sendMessage.isPending ? <Spinner data-icon="inline-start" /> : <ArrowUpIcon data-icon="inline-start" />}
-                            {sendMessage.isPending ? "Sending..." : view?.busy ? "Steer" : "Send"}
+                            {sendMessage.isPending ? <Spinner /> : <ArrowUpIcon className="size-4" />}
                           </InputGroupButton>
                         )}
                       </div>
                     </InputGroupAddon>
                   </InputGroup>
                   {sendMessage.isError ? (
-                    <p className="mt-1.5 text-xs text-destructive">{sendMessage.error.message}</p>
+                    <p className="text-xs text-destructive">{sendMessage.error.message}</p>
                   ) : null}
                 </div>
               ) : null}
@@ -1010,56 +1095,64 @@ export function InteractiveWorkbenchPanel({
         )}
       </div>
 
-      {/* Right pane: toggleable live worktree diff */}
-      {thread && diffOpen ? (
-      <aside className="flex min-w-0 flex-col gap-4 lg:col-span-2 2xl:col-span-1" aria-label="Worktree diff">
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base font-semibold tracking-tight">
-              Worktree diff ({diff?.changedFiles.length ?? 0})
-            </CardTitle>
-            <CardDescription>
-              Live file changes inside this thread&apos;s isolated git worktree.
-            </CardDescription>
-            {activeId ? (
-              <CardAction>
-                <Button size="sm" variant="ghost" onClick={() => void detailQuery.refetch()}>
-                  <RefreshCwIcon data-icon="inline-start" />
-                  Refresh
-                </Button>
-              </CardAction>
-            ) : null}
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3 text-xs">
-            {diff?.changedFiles.length ? (
-              <ul className="flex flex-col gap-1.5 font-mono">
-                {diff.changedFiles.map((f, idx) => (
-                  <li key={idx} className="flex items-center gap-2 truncate">
-                    <Badge variant="outline" className="w-7 justify-center px-1 text-[.6rem]">{f.status}</Badge>
-                    <span className="truncate">{f.path}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-muted-foreground">No file edits yet.</p>
-            )}
-            {diff?.diff ? (
-              <CodeBlock size="sm">
-                <CodeBlockHeader>
-                  <CodeBlockTitle>git diff</CodeBlockTitle>
-                  <CodeBlockActions>
-                    <CodeBlockCopyButton value={diff.diff} />
-                  </CodeBlockActions>
-                </CodeBlockHeader>
-                <CodeBlockContent className="max-h-[480px]" lineNumbers>
-                  {diff.diff}
-                </CodeBlockContent>
-              </CodeBlock>
-            ) : null}
-          </CardContent>
-        </Card>
-      </aside>
-      ) : null}
+      {/* Right pane: toggleable live worktree diff with AI Elements File Tree */}
+      {thread && diffOpen ? (() => {
+        const filteredDiff = (() => {
+          if (!diff?.diff) return "";
+          if (!selectedDiffFile) return diff.diff;
+          const chunks = diff.diff.split(/(?=^diff --git )/m);
+          const matching = chunks.filter((chunk) => chunk.includes(`a/${selectedDiffFile} `) || chunk.includes(`b/${selectedDiffFile}`));
+          return matching.length > 0 ? matching.join("\n").trim() : diff.diff;
+        })();
+        return (
+          <aside className="flex min-w-0 flex-col gap-4 lg:col-span-2 2xl:col-span-1" aria-label="Worktree diff">
+            <Card className="flex h-[calc(100dvh-11.5rem)] min-h-[600px] flex-col overflow-hidden">
+              <CardHeader className="shrink-0 border-b py-3">
+                <CardTitle className="text-sm font-semibold tracking-tight">
+                  Changes ({diff?.changedFiles.length ?? 0})
+                </CardTitle>
+                {activeId ? (
+                  <CardAction>
+                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => void detailQuery.refetch()}>
+                      <RefreshCwIcon data-icon="inline-start" />
+                      Refresh
+                    </Button>
+                  </CardAction>
+                ) : null}
+              </CardHeader>
+              <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto pt-3 text-xs">
+                {diff?.changedFiles.length ? (
+                  <ChangedFilesTree
+                    files={diff.changedFiles}
+                    selectedPath={selectedDiffFile}
+                    onSelect={setSelectedDiffFile}
+                  />
+                ) : (
+                  <p className="text-muted-foreground">No file edits yet.</p>
+                )}
+                {filteredDiff ? (
+                  <CodeBlock size="sm" className="min-h-0 flex-1">
+                    <CodeBlockHeader className="border-b pb-2">
+                      <CodeBlockTitle className="font-mono text-xs">{selectedDiffFile ?? "git diff"}</CodeBlockTitle>
+                      <CodeBlockActions>
+                        {selectedDiffFile ? (
+                          <Button size="sm" variant="ghost" className="h-6 px-2 text-[.68rem]" onClick={() => setSelectedDiffFile(null)}>
+                            All files
+                          </Button>
+                        ) : null}
+                        <CodeBlockCopyButton value={filteredDiff} />
+                      </CodeBlockActions>
+                    </CodeBlockHeader>
+                    <CodeBlockContent className="max-h-[420px]" lineNumbers>
+                      {filteredDiff}
+                    </CodeBlockContent>
+                  </CodeBlock>
+                ) : null}
+              </CardContent>
+            </Card>
+          </aside>
+        );
+      })() : null}
     </div>
   );
 }

@@ -30,10 +30,17 @@ export const userSchema = z.object({
   name: z.string().min(1),
   isAdministrator: z.boolean(),
   themePreference: themePreferenceSchema,
+  avatarUrl: z.string().nullable().optional(),
 });
 
 export const sessionSchema = z.object({ user: userSchema });
 export const updateThemePreferenceSchema = z.object({ themePreference: themePreferenceSchema }).strict();
+export const updateAvatarSchema = z.object({
+  avatarDataUrl: z.string().max(400_000).refine(
+    (value) => /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(value),
+    "Avatar must be a base64-encoded PNG, JPEG, or WebP image",
+  ).nullable(),
+}).strict();
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(12).max(256),
@@ -689,6 +696,7 @@ export const createAnalysisSessionRequestSchema = z.object({
   instruction: z.string().trim().min(1).max(20_000),
   capabilities: capabilitiesSchema,
   agentProfileId: idSchema.optional(),
+  model: z.string().trim().min(1).max(160).optional(),
 }).strict();
 export const cancelAnalysisSessionRequestSchema = z.object({
   reason: z.string().trim().min(1).max(1_000).optional(),
@@ -1100,6 +1108,7 @@ export type AgentsViewSearchHit = z.infer<typeof agentsViewSearchHitSchema>;
 // Story Draft AI Review with Repo Context
 export const draftAiReviewRequestSchema = z.object({
   agentProfileId: idSchema.optional(),
+  model: z.string().trim().min(1).max(160).optional(),
 }).strict();
 export const draftAiReviewResponseSchema = z.object({
   draftId: idSchema,
@@ -1130,6 +1139,7 @@ export const implementStoryRequestSchema = z.object({
   path: z.string().trim().min(1).max(1000).optional(),
   instruction: z.string().trim().max(10_000).optional(),
   agentProfileId: idSchema.optional(),
+  model: z.string().trim().min(1).max(160).optional(),
 }).strict();
 export const implementStoryResponseSchema = z.object({
   branch: z.string(),

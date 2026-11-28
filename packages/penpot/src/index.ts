@@ -430,3 +430,102 @@ export function formatDesignBriefsForPrompt(briefs: PenpotDesignBrief[]): string
   });
   return `Linked & Workspace Penpot Designs:\n${sections.join("\n\n")}`;
 }
+
+export interface ProvisionPenpotUserResult {
+  profileId: string;
+  email: string;
+  fullname: string;
+  token: string;
+  password: string;
+}
+
+/**
+ * Provisions a Penpot counterpart user account via Penpot's RPC API
+ * (prepare-register-profile -> register-profile -> login-with-password -> create-access-token).
+ */
+export async function provisionPenpotUser(input: {
+  baseUrl: string;
+  email: string;
+  fullname: string;
+  password?: string;
+  tokenName?: string;
+  fetchImplementation?: typeof fetch;
+}): Promise<ProvisionPenpotUserResult> {
+  let base: URL;
+  try { base = new URL(input.baseUrl); } catch { invalid(); }
+  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password) invalid();
+  const prefix = base.href.replace(/\/+$/, "");
+  const fetcher = input.fetchImplementation ?? fetch;
+  const password = input.password ?? `concord-${createHash("sha256").update(`${input.email}:${Date.now()}:${Math.random()}`).digest("hex").slice(0, 20)}`;
+  let cookie = "";
+
+  async function rpc(method: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    let response: Response;
+    try {
+      response = await fetcher(`${prefix}/api/main/methods/${method}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json",
+          "X-Client": "concord",
+          ...(cookie ? { Cookie: cookie } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(20_000),
+      });
+    } catch {
+      throw new PenpotError("penpot_unavailable");
+    }
+    const setCookies = typeof response.headers.getSetCookie === "function"
+      ? response.headers.getSetCookie()
+      : (response.headers.get("set-cookie") ? [response.headers.get("set-cookie")!] : []);
+    if (setCookies.length > 0) {
+      cookie = setCookies.map((c) => c.split(";", 1)[0]).join("; ");
+    }
+    const raw = await response.text();
+    if (!response.ok) {
+      const err = new Error(`Penpot RPC ${method} failed (HTTP ${response.status}): ${raw.slice(0, 300)}`) as Error & { status?: number; raw?: string };
+      err.status = response.status;
+      err.raw = raw;
+      throw err;
+    }
+    if (!raw) return {};
+    try {
+      return JSON.parse(raw) as Record<string, unknown>;
+    } catch {
+      throw new PenpotError("penpot_invalid_response");
+    }
+  }
+
+  let profile: Record<string, unknown>;
+  try {
+    const prepared = await rpc("prepare-register-profile", {
+      email: input.email,
+      password,
+      fullname: input.fullname,
+    });
+    if (typeof prepared.token === "string") {
+      await rpc("register-profile", { token: prepared.token });
+    }
+    profile = await rpc("login-with-password", { email: input.email, password });
+  } catch (err) {
+    // If registration failed because the email already exists, try logging in with the supplied password
+    if (input.password) {
+      profile = await rpc("login-with-password", { email: input.email, password: input.password });
+    } else {
+      throw err;
+    }
+  }
+
+  const pat = await rpc("create-access-token", { name: input.tokenName ?? "Concord user counterpart" });
+  const token = typeof pat.token === "string" ? pat.token : "";
+  if (!token) throw new PenpotError("penpot_invalid_response");
+  const profileId = typeof profile.id === "string" ? profile.id : "";
+  return {
+    profileId,
+    email: input.email,
+    fullname: typeof profile.fullname === "string" ? profile.fullname : input.fullname,
+    token,
+    password,
+  };
+}

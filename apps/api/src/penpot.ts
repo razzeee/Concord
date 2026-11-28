@@ -3,10 +3,10 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
-import { addPenpotSourceSchema, idSchema, penpotConnectionSchema, penpotSnapshotSchema, penpotSourceSchema, savePenpotConnectionSchema } from "@concord/contracts";
-import { createDatabase, jobOutbox, penpotConnections, penpotSnapshots, penpotSources, penpotWebhookDeliveries } from "@concord/database";
-import { encryptRepositoryCredential } from "@concord/git";
-import type { PenpotProvider } from "@concord/penpot";
+import { addPenpotSourceSchema, idSchema, penpotConnectionSchema, penpotSnapshotSchema, penpotSourceSchema, provisionUserPenpotSchema, savePenpotConnectionSchema, userPenpotAccountSchema } from "@concord/contracts";
+import { createDatabase, jobOutbox, penpotConnections, penpotSnapshots, penpotSources, penpotWebhookDeliveries, userPenpotAccounts } from "@concord/database";
+import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
+import { provisionPenpotUser, type PenpotProvider } from "@concord/penpot";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -139,4 +139,242 @@ export function registerPenpotRoutes(app: FastifyInstance, db: Database, options
     });
     return reply.code(204).send();
   } });
+
+  function publicUserPenpotAccount(row: typeof userPenpotAccounts.$inferSelect) {
+    let hasPassword = false;
+    if (row.credentialEncrypted) {
+      try {
+        const decrypted = decryptRepositoryCredential(row.credentialEncrypted, options.encryptionKey);
+        hasPassword = Boolean(decrypted.username && decrypted.username !== "penpot-pat");
+      } catch { hasPassword = false; }
+    }
+    return userPenpotAccountSchema.parse({
+      userId: row.userId,
+      baseUrl: row.baseUrl,
+      penpotProfileId: row.penpotProfileId,
+      penpotEmail: row.penpotEmail,
+      penpotFullname: row.penpotFullname,
+      status: row.status,
+      errorMessage: row.errorMessage,
+      hasPassword,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    });
+  }
+
+  async function resolveDefaultPenpotBaseUrl(workspaceId?: string): Promise<string | null> {
+    if (workspaceId) {
+      const [wsConn] = await db.select({ baseUrl: penpotConnections.baseUrl })
+        .from(penpotConnections)
+        .where(eq(penpotConnections.workspaceId, workspaceId))
+        .limit(1);
+      if (wsConn?.baseUrl) return wsConn.baseUrl;
+    }
+    if (process.env.PENPOT_BASE_URL) {
+      return process.env.PENPOT_BASE_URL.replace(/\/+$/, "");
+    }
+    const [anyConn] = await db.select({ baseUrl: penpotConnections.baseUrl }).from(penpotConnections).limit(1);
+    return anyConn?.baseUrl ?? null;
+  }
+
+  app.get("/api/account/penpot", async (request, reply) => {
+    const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+    if (!user) return reply.code(401).send({ error: { code: "unauthorized", message: "Sign in to continue", requestId: request.id } });
+    const query = request.query as { workspaceId?: string };
+    const workspaceId = query.workspaceId && idSchema.safeParse(query.workspaceId).success ? query.workspaceId : undefined;
+    const [existing] = await db.select().from(userPenpotAccounts).where(eq(userPenpotAccounts.userId, user.id)).limit(1);
+    const defaultBaseUrl = await resolveDefaultPenpotBaseUrl(workspaceId);
+    return {
+      account: existing ? publicUserPenpotAccount(existing) : null,
+      defaultBaseUrl,
+    };
+  });
+
+  app.post("/api/account/penpot/provision", async (request, reply) => {
+    const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+    if (!user) return reply.code(401).send({ error: { code: "unauthorized", message: "Sign in to continue", requestId: request.id } });
+    const body = provisionUserPenpotSchema.parse(request.body ?? {});
+    const query = request.query as { workspaceId?: string };
+    const workspaceId = query.workspaceId && idSchema.safeParse(query.workspaceId).success ? query.workspaceId : undefined;
+    const baseUrl = (body.baseUrl ?? (await resolveDefaultPenpotBaseUrl(workspaceId)))?.replace(/\/+$/, "");
+    if (!baseUrl) {
+      throw new PenpotHttpError(400, "penpot_unavailable", "No Penpot instance URL is configured for this workspace.");
+    }
+    const [existing] = await db.select().from(userPenpotAccounts).where(eq(userPenpotAccounts.userId, user.id)).limit(1);
+    if (existing && existing.status === "active" && existing.baseUrl === baseUrl && existing.credentialEncrypted) {
+      const decrypted = decryptRepositoryCredential(existing.credentialEncrypted, options.encryptionKey);
+      return {
+        account: publicUserPenpotAccount(existing),
+        credentials: decrypted.username && decrypted.username !== "penpot-pat"
+          ? { email: existing.penpotEmail, password: decrypted.username, baseUrl: existing.baseUrl }
+          : null,
+      };
+    }
+
+    try {
+      const provisioned = await provisionPenpotUser({
+        baseUrl,
+        email: user.email,
+        fullname: user.name,
+        tokenName: `Concord (${user.email})`,
+      });
+      const credentialEncrypted = encryptRepositoryCredential(
+        { username: provisioned.password, token: provisioned.token },
+        options.encryptionKey,
+      );
+      const now = new Date();
+      const [saved] = await db.insert(userPenpotAccounts).values({
+        userId: user.id,
+        baseUrl,
+        penpotProfileId: provisioned.profileId || null,
+        penpotEmail: provisioned.email,
+        penpotFullname: provisioned.fullname,
+        credentialEncrypted,
+        status: "active",
+        errorMessage: null,
+        createdAt: now,
+        updatedAt: now,
+      }).onConflictDoUpdate({
+        target: userPenpotAccounts.userId,
+        set: {
+          baseUrl,
+          penpotProfileId: provisioned.profileId || null,
+          penpotEmail: provisioned.email,
+          penpotFullname: provisioned.fullname,
+          credentialEncrypted,
+          status: "active",
+          errorMessage: null,
+          updatedAt: now,
+        },
+      }).returning();
+      return {
+        account: publicUserPenpotAccount(saved!),
+        credentials: { email: provisioned.email, password: provisioned.password, baseUrl },
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not provision Penpot account";
+      const now = new Date();
+      await db.insert(userPenpotAccounts).values({
+        userId: user.id,
+        baseUrl,
+        penpotProfileId: null,
+        penpotEmail: user.email,
+        penpotFullname: user.name,
+        credentialEncrypted: null,
+        status: "error",
+        errorMessage: message.slice(0, 500),
+        createdAt: now,
+        updatedAt: now,
+      }).onConflictDoUpdate({
+        target: userPenpotAccounts.userId,
+        set: {
+          baseUrl,
+          status: "error",
+          errorMessage: message.slice(0, 500),
+          updatedAt: now,
+        },
+      });
+      throw new PenpotHttpError(502, "penpot_unavailable", message);
+    }
+  });
+
+  app.put("/api/account/penpot", async (request, reply) => {
+    const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+    if (!user) return reply.code(401).send({ error: { code: "unauthorized", message: "Sign in to continue", requestId: request.id } });
+    const { input, account } = await testCredential(request.body);
+    const credentialEncrypted = encryptRepositoryCredential({ username: "penpot-pat", token: input.token }, options.encryptionKey);
+    const now = new Date();
+    const [saved] = await db.insert(userPenpotAccounts).values({
+      userId: user.id,
+      baseUrl: input.baseUrl,
+      penpotProfileId: account.id,
+      penpotEmail: user.email,
+      penpotFullname: account.name || user.name,
+      credentialEncrypted,
+      status: "active",
+      errorMessage: null,
+      createdAt: now,
+      updatedAt: now,
+    }).onConflictDoUpdate({
+      target: userPenpotAccounts.userId,
+      set: {
+        baseUrl: input.baseUrl,
+        penpotProfileId: account.id,
+        penpotEmail: user.email,
+        penpotFullname: account.name || user.name,
+        credentialEncrypted,
+        status: "active",
+        errorMessage: null,
+        updatedAt: now,
+      },
+    }).returning();
+    return { account: publicUserPenpotAccount(saved!) };
+  });
+
+  app.post("/api/account/penpot/credentials", async (request, reply) => {
+    const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+    if (!user) return reply.code(401).send({ error: { code: "unauthorized", message: "Sign in to continue", requestId: request.id } });
+    const [existing] = await db.select().from(userPenpotAccounts).where(eq(userPenpotAccounts.userId, user.id)).limit(1);
+    if (!existing || !existing.credentialEncrypted) {
+      throw new PenpotHttpError(404, "not_found", "No provisioned Penpot account found for this user.");
+    }
+    const decrypted = decryptRepositoryCredential(existing.credentialEncrypted, options.encryptionKey);
+    return {
+      email: existing.penpotEmail,
+      password: decrypted.username && decrypted.username !== "penpot-pat" ? decrypted.username : null,
+      baseUrl: existing.baseUrl,
+    };
+  });
+}
+
+export async function ensureUserPenpotCounterpart(
+  db: Database,
+  user: { id: string; email: string; name: string },
+  baseUrl: string,
+  encryptionKey: string,
+): Promise<void> {
+  const [existing] = await db.select({ userId: userPenpotAccounts.userId, status: userPenpotAccounts.status })
+    .from(userPenpotAccounts)
+    .where(eq(userPenpotAccounts.userId, user.id))
+    .limit(1);
+  if (existing?.status === "active") return;
+  try {
+    const provisioned = await provisionPenpotUser({
+      baseUrl,
+      email: user.email,
+      fullname: user.name,
+      tokenName: `Concord (${user.email})`,
+    });
+    const credentialEncrypted = encryptRepositoryCredential(
+      { username: provisioned.password, token: provisioned.token },
+      encryptionKey,
+    );
+    const now = new Date();
+    await db.insert(userPenpotAccounts).values({
+      userId: user.id,
+      baseUrl: baseUrl.replace(/\/+$/, ""),
+      penpotProfileId: provisioned.profileId || null,
+      penpotEmail: provisioned.email,
+      penpotFullname: provisioned.fullname,
+      credentialEncrypted,
+      status: "active",
+      errorMessage: null,
+      createdAt: now,
+      updatedAt: now,
+    }).onConflictDoUpdate({
+      target: userPenpotAccounts.userId,
+      set: {
+        baseUrl: baseUrl.replace(/\/+$/, ""),
+        penpotProfileId: provisioned.profileId || null,
+        penpotEmail: provisioned.email,
+        penpotFullname: provisioned.fullname,
+        credentialEncrypted,
+        status: "active",
+        errorMessage: null,
+        updatedAt: now,
+      },
+    });
+  } catch {
+    // Non-fatal: user can also provision or link manually from the Design tab.
+  }
 }

@@ -9,13 +9,13 @@ import { apiLogger } from "./logging.js";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, analysisSessionEvidenceDetailSchema, analysisSessionEvidenceQuerySchema, analysisSessionEventSchema, analysisSessionFindingSchema, analysisSessionResponseSchema, applicationFileDetailSchema, applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, cancelAnalysisSessionRequestSchema, capabilitySchema, changeWorkspaceMemberRoleSchema, codeSearchCollectionSchema, codeSearchScopeSchema, contextDraftPreviewSchema, contextDraftSchema, createAnalysisSessionRequestSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, retryAnalysisSessionRequestSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type AnalysisSessionEvent, type AnalysisSessionFinding, type AnalysisSessionPinnedSource, type AnalysisSessionSourceKind, type ApplicationSymbolKind, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type CodeSearchFilters, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { addWorkspaceMemberSchema, analysisSessionEvidenceDetailSchema, analysisSessionEvidenceQuerySchema, analysisSessionEventSchema, analysisSessionFindingSchema, analysisSessionResponseSchema, applicationFileDetailSchema, applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, cancelAnalysisSessionRequestSchema, capabilitySchema, changeWorkspaceMemberRoleSchema, codeSearchCollectionSchema, codeSearchScopeSchema, contextDraftPreviewSchema, contextDraftSchema, createAnalysisSessionRequestSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, retryAnalysisSessionRequestSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateAvatarSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type AnalysisSessionEvent, type AnalysisSessionFinding, type AnalysisSessionPinnedSource, type AnalysisSessionSourceKind, type ApplicationSymbolKind, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type CodeSearchFilters, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
 import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
-import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, loginAttempts, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceAgentProfiles, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
+import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, loginAttempts, penpotConnections, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceAgentProfiles, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
-import { registerPenpotRoutes, type PenpotApiOptions } from "./penpot.js";
+import { ensureUserPenpotCounterpart, registerPenpotRoutes, type PenpotApiOptions } from "./penpot.js";
 import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
 import { cancelPendingCommands, CommandConflict, reviewCommand } from "@concord/commands";
 import { commandReviewRequestSchema } from "@concord/contracts";
@@ -693,7 +693,7 @@ async function createOwnedApp(options: AppOptions) {
     await revokeSession(db, request.cookies[sessionCookieName]);
     const session = await createSession(db, user.id);
     reply.setCookie(sessionCookieName, session.token, { httpOnly: true, secure: options.cookieSecure, sameSite: "lax", path: "/", expires: session.expiresAt });
-    return { user: { id: user.id, email: user.email, name: user.name, isAdministrator: user.isAdministrator, themePreference: user.themePreference } };
+    return { user: { id: user.id, email: user.email, name: user.name, isAdministrator: user.isAdministrator, themePreference: user.themePreference, avatarUrl: user.avatarDataUrl ?? null } };
   });
 
   app.post("/api/auth/logout", async (request, reply) => {
@@ -719,6 +719,18 @@ async function createOwnedApp(options: AppOptions) {
     const [updated] = await db.update(users).set({ themePreference: input.themePreference }).where(eq(users.id, user.id)).returning({ themePreference: users.themePreference });
     if (!updated) throw new HttpError(404, "user_not_found", "Account was not found");
     return updated;
+  });
+
+  app.patch("/api/account/avatar", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const input = updateAvatarSchema.parse(request.body);
+    const [updated] = await db.update(users)
+      .set({ avatarDataUrl: input.avatarDataUrl })
+      .where(eq(users.id, user.id))
+      .returning({ avatarUrl: users.avatarDataUrl });
+    if (!updated) throw new HttpError(404, "user_not_found", "Account was not found");
+    return { avatarUrl: updated.avatarUrl ?? null };
   });
 
   app.get("/api/workspaces", async (request, reply) => {
@@ -821,6 +833,18 @@ async function createOwnedApp(options: AppOptions) {
       await addWorkspaceMembership(tx, { workspaceId, userId: target.id, role: input.role, actorId: user.id, requestId: request.id });
       return { ...target, role: input.role };
     });
+    if (options.penpotProviderFactory) {
+      void (async () => {
+        const [wsPenpot] = await db.select({ baseUrl: penpotConnections.baseUrl })
+          .from(penpotConnections)
+          .where(eq(penpotConnections.workspaceId, workspaceId))
+          .limit(1);
+        const penpotUrl = wsPenpot?.baseUrl ?? process.env.PENPOT_BASE_URL;
+        if (penpotUrl) {
+          await ensureUserPenpotCounterpart(db, member, penpotUrl, options.repositoryEncryptionKey);
+        }
+      })();
+    }
     return reply.code(201).send(member);
   });
 
@@ -1761,7 +1785,7 @@ async function createOwnedApp(options: AppOptions) {
           throw new HttpError(403, "agent_capability_forbidden", "Selected agent profile does not permit one of the requested capabilities");
         }
         resolvedProfileId = profile.id;
-        executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: profile.provider, model: profile.model };
+        executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: profile.provider, model: input.model?.trim() || profile.model };
       } else {
         const candidates = await tx.select().from(workspaceAgentProfiles)
           .where(and(eq(workspaceAgentProfiles.workspaceId, workspaceId), eq(workspaceAgentProfiles.enabled, true)));
@@ -1772,7 +1796,7 @@ async function createOwnedApp(options: AppOptions) {
         const defaultProfile = eligible[0];
         if (defaultProfile) {
           resolvedProfileId = defaultProfile.id;
-          executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: defaultProfile.provider, model: defaultProfile.model };
+          executionProvenance = { agent: "pi-durable", adapter: "pi-durable-1.6.1", provider: defaultProfile.provider, model: input.model?.trim() || defaultProfile.model };
         } else if (options.allowDeterministicFallback === false) {
           throw new HttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP before starting a session.");
         }

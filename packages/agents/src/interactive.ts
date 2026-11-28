@@ -23,7 +23,7 @@ import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { CodingTools, createCodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { obj, str } from "@earendil-works/pi-schema";
-import { createConfiguredModels } from "./pi-durable.js";
+import { createConfiguredModelsWithStore, registerConfiguredModel } from "./pi-durable.js";
 
 export interface RepoDiscoveredSkill {
   name: string;
@@ -344,6 +344,8 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
 export interface InteractiveSessionHandle {
   conversation: Conversation;
   submit(content: string, mode?: "steer" | "follow-up"): Promise<{ submissionId: string }>;
+  setModel(next: { provider: string; model: string; baseUrl?: string | null; apiKey?: string | null }): Promise<void>;
+  getModel(): { provider: string; model: string };
   abort(): Promise<void>;
   compact(instructions?: string): Promise<{ taskId: string }>;
   snapshot(): Promise<InteractiveThreadView>;
@@ -361,12 +363,13 @@ export async function openInteractivePiSession(config: {
   systemContext?: string;
   workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
 }): Promise<InteractiveSessionHandle> {
-  const models = await createConfiguredModels({
+  const { models, credentials } = await createConfiguredModelsWithStore({
     provider: config.provider,
     model: config.model,
     baseUrl: config.baseUrl,
     apiKey: config.apiKey,
   });
+  let activeModel = { provider: config.provider, model: config.model };
 
   const images = await getImageProcessor();
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
@@ -419,6 +422,17 @@ export async function openInteractivePiSession(config: {
         BACKGROUND_CONTEXT,
       );
       return { submissionId: String(sub.id) };
+    },
+    async setModel(next) {
+      await registerConfiguredModel(models, credentials, next);
+      await conversation.configure(
+        { model: { provider: next.provider, modelId: next.model } },
+        BACKGROUND_CONTEXT,
+      );
+      activeModel = { provider: next.provider, model: next.model };
+    },
+    getModel() {
+      return activeModel;
     },
     async abort() {
       await conversation.abort(BACKGROUND_CONTEXT);
