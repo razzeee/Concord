@@ -229,31 +229,47 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
       : typeof entry.createdAt === "string"
         ? entry.createdAt
         : undefined;
+    const modelMessages = Array.isArray(entry.model)
+      ? (entry.model as Array<Record<string, unknown>>)
+      : [];
+
     if (kind === "pi.user") {
-      const content = entry.model ?? (entry.data as Record<string, unknown> | undefined)?.content ?? "";
-      const text = extractModelText(content) || (typeof content === "string" ? content : "");
+      const textParts: string[] = [];
+      for (const msg of modelMessages) {
+        const content = msg.content ?? msg;
+        const t = extractModelText(content);
+        if (t) textParts.push(t);
+      }
+      if (textParts.length === 0) {
+        const fallback = extractModelText((entry.data as Record<string, unknown> | undefined)?.content ?? "");
+        if (fallback) textParts.push(fallback);
+      }
+      const text = textParts.join("\n\n").trim();
       if (text) items.push({ id, kind: "user", text, timestamp });
     } else if (kind === "pi.compaction") {
-      const summary = extractModelText(entry.model) || String((entry.data as Record<string, unknown> | undefined)?.summary ?? "Conversation context compacted.");
+      const summary = modelMessages.map((m) => extractModelText(m.content ?? m)).filter(Boolean).join("\n")
+        || String((entry.data as Record<string, unknown> | undefined)?.summary ?? "Conversation context compacted.");
       items.push({ id, kind: "system", text: `Compacted earlier context:\n${summary}`, timestamp });
     } else if (kind === "pi.assistant") {
-      const blocks = Array.isArray(entry.model) ? (entry.model as Array<Record<string, unknown>>) : [];
       const textParts: string[] = [];
-      for (const b of blocks) {
-        if (b.type === "text" && typeof b.text === "string" && b.text.trim()) {
-          textParts.push(b.text.trim());
-        } else if (b.type === "toolCall" || b.type === "tool_use") {
-          const toolName = String(b.name ?? "tool");
-          const toolCallId = typeof b.id === "string" ? b.id : undefined;
-          const args = b.arguments ?? b.input ?? {};
-          items.push({
-            id: `${id}-call-${toolCallId ?? items.length}`,
-            kind: "tool_call",
-            toolName,
-            toolCallId,
-            text: typeof args === "string" ? args : JSON.stringify(args, null, 2),
-            timestamp,
-          });
+      for (const msg of modelMessages) {
+        const blocks = Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : [msg];
+        for (const b of blocks) {
+          if (b.type === "text" && typeof b.text === "string" && b.text.trim()) {
+            textParts.push(b.text.trim());
+          } else if (b.type === "toolCall" || b.type === "tool_use") {
+            const toolName = String(b.name ?? "tool");
+            const toolCallId = typeof b.id === "string" ? b.id : undefined;
+            const args = b.arguments ?? b.input ?? {};
+            items.push({
+              id: `${id}-call-${toolCallId ?? items.length}`,
+              kind: "tool_call",
+              toolName,
+              toolCallId,
+              text: typeof args === "string" ? args : JSON.stringify(args, null, 2),
+              timestamp,
+            });
+          }
         }
       }
       if (textParts.length > 0) {
@@ -261,13 +277,22 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
       }
     } else if (kind === "pi.tool-result") {
       const data = (entry.data ?? {}) as Record<string, unknown>;
-      const text = extractModelText(entry.model) || (typeof data.output === "string" ? data.output : "");
+      const firstMsg = modelMessages[0];
+      const toolName = (typeof firstMsg?.toolName === "string" && firstMsg.toolName)
+        || (typeof data.toolName === "string" && data.toolName)
+        || (typeof data.name === "string" && data.name)
+        || "tool";
+      const toolCallId = (typeof firstMsg?.toolCallId === "string" && firstMsg.toolCallId)
+        || (typeof data.toolCallId === "string" ? data.toolCallId : undefined);
+      const isError = Boolean(firstMsg?.isError ?? data.isError);
+      const text = modelMessages.map((m) => extractModelText(m.content ?? m)).filter(Boolean).join("\n")
+        || (typeof data.output === "string" ? data.output : "");
       items.push({
         id,
         kind: "tool_result",
-        toolName: typeof data.toolName === "string" ? data.toolName : typeof data.name === "string" ? data.name : "tool",
-        toolCallId: typeof data.toolCallId === "string" ? data.toolCallId : undefined,
-        isError: Boolean(data.isError),
+        toolName,
+        toolCallId,
+        isError,
         text: text.slice(0, 6_000),
         timestamp,
       });

@@ -111,20 +111,86 @@ type ThreadDetailResponse = {
   };
 };
 
+type PairedToolStep = {
+  id: string;
+  toolName: string;
+  toolCallId?: string;
+  argsText?: string;
+  resultText?: string;
+  isError: boolean;
+  label: string;
+};
+
 type GroupedTurn =
   | { kind: "user"; item: NormalizedTranscriptItem }
   | { kind: "assistant"; item: NormalizedTranscriptItem }
-  | { kind: "trace"; id: string; items: NormalizedTranscriptItem[] };
+  | { kind: "trace"; id: string; steps: PairedToolStep[] };
+
+function formatToolLabel(toolName: string, argsText?: string, isError?: boolean): string {
+  let parsed: Record<string, unknown> | null = null;
+  if (argsText) {
+    try {
+      const v = JSON.parse(argsText);
+      if (v && typeof v === "object" && !Array.isArray(v)) parsed = v as Record<string, unknown>;
+    } catch { /* ignore */ }
+  }
+  const verb = isError ? "Failed" : toolName === "bash" ? "Ran" : toolName === "read" ? "Read" : toolName === "write" ? "Wrote" : toolName === "edit" ? "Edited" : toolName === "codemode" ? "Ran script" : toolName === "subagent" ? "Subagent" : `Ran ${toolName}`;
+  if (toolName === "bash" && typeof parsed?.command === "string") {
+    const cmd = parsed.command.replace(/\s+/g, " ").trim();
+    return `${verb} ${cmd.length > 72 ? `${cmd.slice(0, 72)}...` : cmd}`;
+  }
+  if ((toolName === "read" || toolName === "write" || toolName === "edit") && typeof parsed?.path === "string") {
+    return `${verb} ${parsed.path}`;
+  }
+  if (toolName === "subagent" && typeof parsed?.task === "string") {
+    const t = parsed.task.replace(/\s+/g, " ").trim();
+    return `${verb}: ${t.length > 64 ? `${t.slice(0, 64)}...` : t}`;
+  }
+  return verb;
+}
 
 function groupTranscriptItems(items: NormalizedTranscriptItem[]): GroupedTurn[] {
   const groups: GroupedTurn[] = [];
+  const stepByCallId = new Map<string, PairedToolStep>();
+
   for (const item of items) {
-    if (item.kind === "tool_call" || item.kind === "tool_result") {
+    if (item.kind === "tool_call") {
+      const step: PairedToolStep = {
+        id: item.id,
+        toolName: item.toolName ?? "tool",
+        toolCallId: item.toolCallId,
+        argsText: item.text,
+        isError: false,
+        label: formatToolLabel(item.toolName ?? "tool", item.text, false),
+      };
+      if (item.toolCallId) stepByCallId.set(item.toolCallId, step);
       const prev = groups[groups.length - 1];
       if (prev && prev.kind === "trace") {
-        prev.items.push(item);
+        prev.steps.push(step);
       } else {
-        groups.push({ kind: "trace", id: `trace-${item.id}`, items: [item] });
+        groups.push({ kind: "trace", id: `trace-${item.id}`, steps: [step] });
+      }
+    } else if (item.kind === "tool_result") {
+      const existing = item.toolCallId ? stepByCallId.get(item.toolCallId) : undefined;
+      if (existing) {
+        existing.resultText = item.text;
+        existing.isError = Boolean(item.isError);
+        existing.label = formatToolLabel(existing.toolName, existing.argsText, existing.isError);
+      } else {
+        const step: PairedToolStep = {
+          id: item.id,
+          toolName: item.toolName ?? "tool",
+          toolCallId: item.toolCallId,
+          resultText: item.text,
+          isError: Boolean(item.isError),
+          label: formatToolLabel(item.toolName ?? "tool", undefined, Boolean(item.isError)),
+        };
+        const prev = groups[groups.length - 1];
+        if (prev && prev.kind === "trace") {
+          prev.steps.push(step);
+        } else {
+          groups.push({ kind: "trace", id: `trace-${item.id}`, steps: [step] });
+        }
       }
     } else if (item.kind === "user") {
       groups.push({ kind: "user", item });
@@ -549,12 +615,6 @@ export function InteractiveWorkbenchPanel({
                 <Badge variant={view?.busy ? "default" : "outline"}>
                   {view?.busy ? "Running" : thread.status === "merged" ? "Merged" : "Idle"}
                 </Badge>
-                {view?.busy && canEdit ? (
-                  <Button size="sm" variant="destructive" disabled={abortRun.isPending} onClick={() => abortRun.mutate()}>
-                    <SquareIcon data-icon="inline-start" />
-                    Stop
-                  </Button>
-                ) : null}
                 {canEdit && thread.status === "active" ? (
                   <>
                     <Button size="sm" variant="ghost" disabled={compactThread.isPending} onClick={() => compactThread.mutate()}>
@@ -641,14 +701,13 @@ export function InteractiveWorkbenchPanel({
                             return (
                               <MessageScrollerItem key={turn.id} messageId={turn.id}>
                                 <Trace>
-                                  {turn.items.map((step) => {
+                                  {turn.steps.map((step) => {
                                     const isBash = step.toolName === "bash";
                                     const Icon = isBash ? TerminalIcon : WrenchIcon;
-                                    const label = step.kind === "tool_call"
-                                      ? `Called ${step.toolName ?? "tool"}`
-                                      : step.isError
-                                        ? `Failed ${step.toolName ?? "tool"}`
-                                        : `Result from ${step.toolName ?? "tool"}`;
+                                    const combinedOutput = [
+                                      step.argsText ? `$ ${step.toolName}\n${step.argsText}` : null,
+                                      step.resultText !== undefined ? step.resultText || "(empty output)" : null,
+                                    ].filter(Boolean).join("\n\n---\n\n");
                                     return (
                                       <TraceCollapsible key={step.id}>
                                         <TraceCollapsibleTrigger>
@@ -656,15 +715,15 @@ export function InteractiveWorkbenchPanel({
                                             <TraceIcon>
                                               {step.isError ? <AlertCircleIcon /> : <Icon />}
                                             </TraceIcon>
-                                            <TraceTitle>{label}</TraceTitle>
+                                            <TraceTitle>{step.label}</TraceTitle>
                                           </TraceLine>
                                         </TraceCollapsibleTrigger>
                                         <TraceCollapsibleContent>
                                           <CodeBlock size="sm" variant={step.isError ? "destructive" : "default"}>
                                             <CodeBlockActions>
-                                              <CodeBlockCopyButton value={step.text} />
+                                              <CodeBlockCopyButton value={step.resultText ?? step.argsText ?? ""} />
                                             </CodeBlockActions>
-                                            <CodeBlockContent wrap>{step.text || "(empty output)"}</CodeBlockContent>
+                                            <CodeBlockContent wrap>{combinedOutput || "(no details)"}</CodeBlockContent>
                                           </CodeBlock>
                                         </TraceCollapsibleContent>
                                       </TraceCollapsible>
@@ -777,37 +836,42 @@ export function InteractiveWorkbenchPanel({
                     />
                     <InputGroupAddon align="block-end" className="justify-between">
                       <InputGroupText className="font-mono text-[.68rem]">
-                        {view?.queuedInputs ? `${view.queuedInputs} queued` : "Enter to send · Shift+Enter for newline"}
+                        {view?.queuedInputs
+                          ? `${view.queuedInputs} queued`
+                          : view?.busy
+                            ? composer.trim() ? "Enter to steer now" : "Press Stop to interrupt"
+                            : "Enter to send, Shift+Enter for newline"}
                       </InputGroupText>
-                      <div className="flex items-center gap-2">
-                        {view?.busy ? (
-                          <>
-                            <InputGroupButton
-                              variant="default"
-                              size="sm"
-                              disabled={!composer.trim() || sendMessage.isPending}
-                              onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "steer" })}
-                            >
-                              Steer now
-                            </InputGroupButton>
-                            <InputGroupButton
-                              variant="outline"
-                              size="sm"
-                              disabled={!composer.trim() || sendMessage.isPending}
-                              onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "follow-up" })}
-                            >
-                              Queue follow-up
-                            </InputGroupButton>
-                          </>
+                      <div className="flex items-center gap-1.5">
+                        {view?.busy && composer.trim() ? (
+                          <InputGroupButton
+                            variant="ghost"
+                            size="sm"
+                            disabled={sendMessage.isPending}
+                            onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "follow-up" })}
+                          >
+                            Queue
+                          </InputGroupButton>
+                        ) : null}
+                        {view?.busy && !composer.trim() ? (
+                          <InputGroupButton
+                            variant="destructive"
+                            size="sm"
+                            disabled={abortRun.isPending}
+                            onClick={() => abortRun.mutate()}
+                          >
+                            <SquareIcon data-icon="inline-start" />
+                            Stop
+                          </InputGroupButton>
                         ) : (
                           <InputGroupButton
                             variant="default"
                             size="sm"
                             disabled={!composer.trim() || sendMessage.isPending}
-                            onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "follow-up" })}
+                            onClick={() => sendMessage.mutate({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" })}
                           >
                             {sendMessage.isPending ? <Spinner data-icon="inline-start" /> : <ArrowUpIcon data-icon="inline-start" />}
-                            {sendMessage.isPending ? "Sending..." : "Send"}
+                            {sendMessage.isPending ? "Sending..." : view?.busy ? "Steer" : "Send"}
                           </InputGroupButton>
                         )}
                       </div>
