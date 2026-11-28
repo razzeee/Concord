@@ -1,6 +1,6 @@
 import * as React from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type { AgentProfile } from "@concord/contracts";
 import {
   ArrowUpRightIcon,
   ChevronDownIcon,
@@ -9,11 +9,20 @@ import {
   FileIcon,
   FileTextIcon,
   FolderIcon,
-  SlidersHorizontalIcon,
   SparklesIcon,
+  WrapTextIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  CodeBlock,
+  CodeBlockActions,
+  CodeBlockContent,
+  CodeBlockCopyButton,
+  CodeBlockHeader,
+  CodeBlockLine,
+  CodeBlockTitle,
+} from "@/components/ui/code-block";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   DropdownMenu,
@@ -25,7 +34,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { InputGroupButton } from "@/components/ui/input-group";
 import {
   Trace,
@@ -38,112 +46,134 @@ import {
 } from "@/components/ui/trace";
 import { cn } from "@/lib/utils";
 
+type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+export type ProviderModelCatalog = {
+  agentId: string;
+  name: string;
+  provider: string;
+  defaultModel: string;
+  models: Array<{ id: string; name: string }>;
+};
+
+export type SelectedModel = {
+  agentProfileId: string;
+  model: string;
+};
+
 /**
- * AI Elements: Model Selector (built on shadcn DropdownMenu + InputGroupButton).
- * Groups enabled workspace agents by provider and supports an optional custom model override.
+ * Shared hook to fetch discovered models for all connected providers in a workspace.
  */
-export function ModelSelectorMenu({
-  agents,
-  selectedAgentId,
-  modelOverride,
-  onSelectAgent,
-  onChangeModelOverride,
+export function useWorkspaceModels(workspaceId: string, api: ApiFn) {
+  return useQuery({
+    queryKey: ["workspaces", workspaceId, "agents", "models"],
+    queryFn: () => api<ProviderModelCatalog[]>(`/api/workspaces/${workspaceId}/agents/models`),
+    staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * AI Elements: Model Selector (built on shadcn DropdownMenu).
+ * Lets users pick any discovered model from their connected providers — no manual model overrides.
+ */
+export function WorkspaceModelPicker({
+  workspaceId,
+  api,
+  value,
+  onChange,
+  variant = "button",
   disabled,
 }: {
-  agents: AgentProfile[];
-  selectedAgentId: string;
-  modelOverride: string;
-  onSelectAgent: (agentId: string) => void;
-  onChangeModelOverride: (model: string) => void;
+  workspaceId: string;
+  api: ApiFn;
+  value: SelectedModel | null;
+  onChange: (next: SelectedModel) => void;
+  variant?: "composer" | "button";
   disabled?: boolean;
 }) {
-  const [customOpen, setCustomOpen] = React.useState(false);
-  const currentAgent = agents.find((a) => a.id === selectedAgentId) ?? agents[0];
-  const displayLabel = modelOverride.trim() || currentAgent?.model || currentAgent?.name || "Select model";
+  const catalogQuery = useWorkspaceModels(workspaceId, api);
+  const providers = catalogQuery.data ?? [];
 
-  const byProvider = React.useMemo(() => {
-    const groups = new Map<string, AgentProfile[]>();
-    for (const agent of agents) {
-      const list = groups.get(agent.provider) ?? [];
-      list.push(agent);
-      groups.set(agent.provider, list);
-    }
-    return [...groups.entries()];
-  }, [agents]);
+  const resolved: SelectedModel | null = React.useMemo(() => {
+    if (value?.agentProfileId && value?.model) return value;
+    const first = providers[0];
+    if (!first) return null;
+    const model = first.defaultModel || first.models[0]?.id || "";
+    return model ? { agentProfileId: first.agentId, model } : null;
+  }, [value, providers]);
 
-  if (agents.length === 0) return null;
+  if (providers.length === 0) return null;
+
+  const encodedValue = resolved ? `${resolved.agentProfileId}::${resolved.model}` : "";
+  const activeProvider = providers.find((p) => p.agentId === resolved?.agentProfileId) ?? providers[0];
+  const activeModelObj = activeProvider?.models.find((m) => m.id === resolved?.model);
+  const displayLabel = activeModelObj?.name || resolved?.model || activeProvider?.defaultModel || "Select model";
+
+  const triggerElement = variant === "composer" ? (
+    <InputGroupButton
+      size="sm"
+      variant="ghost"
+      disabled={disabled}
+      aria-label={`Model: ${displayLabel}`}
+      className="h-7 max-w-[240px] gap-1.5 px-2 font-mono text-xs text-muted-foreground hover:text-foreground"
+    />
+  ) : (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      disabled={disabled}
+      aria-label={`Model: ${displayLabel}`}
+      className="h-8 max-w-[240px] gap-1.5 font-mono text-xs font-normal"
+    />
+  );
 
   return (
-    <div className="flex items-center gap-1">
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <InputGroupButton
-              size="sm"
-              variant="ghost"
-              disabled={disabled}
-              aria-label={`Model: ${displayLabel}`}
-              className="h-7 max-w-[220px] gap-1.5 px-2 font-mono text-xs text-muted-foreground hover:text-foreground"
-            />
-          }
-        >
-          <SparklesIcon className="size-3.5 shrink-0" />
-          <span className="truncate">{displayLabel}</span>
-          <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-64">
-          <DropdownMenuRadioGroup
-            value={currentAgent?.id ?? ""}
-            onValueChange={(value) => {
-              onSelectAgent(value);
-              onChangeModelOverride("");
-            }}
-          >
-            {byProvider.map(([provider, list], index) => (
-              <React.Fragment key={provider}>
-                {index > 0 ? <DropdownMenuSeparator /> : null}
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel className="capitalize">{provider}</DropdownMenuLabel>
-                  {list.map((agent) => (
-                    <DropdownMenuRadioItem key={agent.id} value={agent.id} closeOnClick>
-                      <div className="flex min-w-0 flex-col">
-                        <span className="truncate text-xs font-medium">{agent.name}</span>
-                        <span className="truncate font-mono text-[.68rem] text-muted-foreground">{agent.model}</span>
-                      </div>
-                    </DropdownMenuRadioItem>
-                  ))}
-                </DropdownMenuGroup>
-              </React.Fragment>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
-
-      {customOpen || modelOverride.trim() ? (
-        <Input
-          aria-label="Custom model ID override"
-          value={modelOverride}
-          onChange={(e) => onChangeModelOverride(e.target.value)}
-          onBlur={() => {
-            if (!modelOverride.trim()) setCustomOpen(false);
+    <DropdownMenu>
+      <DropdownMenuTrigger render={triggerElement}>
+        <SparklesIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="truncate">{displayLabel}</span>
+        <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
+        <DropdownMenuRadioGroup
+          value={encodedValue}
+          onValueChange={(nextEncoded) => {
+            const sep = nextEncoded.indexOf("::");
+            if (sep <= 0) return;
+            const agentProfileId = nextEncoded.slice(0, sep);
+            const model = nextEncoded.slice(sep + 2);
+            onChange({ agentProfileId, model });
           }}
-          placeholder="Custom model ID..."
-          className="h-7 w-40 font-mono text-xs"
-        />
-      ) : (
-        <InputGroupButton
-          type="button"
-          size="icon-xs"
-          variant="ghost"
-          aria-label="Override model ID"
-          title="Override model ID"
-          onClick={() => setCustomOpen(true)}
-          className="text-muted-foreground hover:text-foreground"
         >
-          <SlidersHorizontalIcon className="size-3.5" />
-        </InputGroupButton>
-      )}
-    </div>
+          {providers.map((provider, index) => (
+            <React.Fragment key={provider.agentId}>
+              {index > 0 ? <DropdownMenuSeparator /> : null}
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="flex items-center justify-between gap-2">
+                  <span className="truncate">{provider.name}</span>
+                  <span className="font-mono text-[.65rem] font-normal text-muted-foreground">{provider.provider}</span>
+                </DropdownMenuLabel>
+                {provider.models.map((m) => (
+                  <DropdownMenuRadioItem
+                    key={`${provider.agentId}::${m.id}`}
+                    value={`${provider.agentId}::${m.id}`}
+                    closeOnClick
+                  >
+                    <div className="flex w-full min-w-0 items-center justify-between gap-2">
+                      <span className="truncate font-mono text-xs">{m.name || m.id}</span>
+                      {m.id === provider.defaultModel ? (
+                        <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[.6rem]">default</Badge>
+                      ) : null}
+                    </div>
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuGroup>
+            </React.Fragment>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -257,7 +287,7 @@ function FileTreeItem({
         <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate">{node.name}</span>
       </span>
-      <Badge variant="outline" className="h-4 px-1 font-mono text-[.6rem] shrink-0">
+      <Badge variant="outline" className="h-4 shrink-0 px-1 font-mono text-[.6rem]">
         {node.status}
       </Badge>
     </Button>
@@ -279,6 +309,107 @@ export function ChangedFilesTree({
     <div className="flex flex-col gap-0.5">
       {tree.map((node) => (
         <FileTreeItem key={node.path} node={node} selectedPath={selectedPath} onSelect={onSelect} />
+      ))}
+    </div>
+  );
+}
+
+/**
+ * shadcn CodeBlock Diff Viewer.
+ * Splits a unified git diff into per-file CodeBlocks with added/removed line variants, +N/-M stats, wrap toggle, and copy.
+ */
+type ParsedFileDiff = {
+  path: string;
+  raw: string;
+  additions: number;
+  deletions: number;
+  lines: Array<{ variant: "default" | "added" | "removed" | "highlighted"; text: string }>;
+};
+
+function parseUnifiedDiff(diffText: string): ParsedFileDiff[] {
+  if (!diffText.trim()) return [];
+  const chunks = diffText.split(/(?=^diff --git )/m).map((c) => c.trim()).filter(Boolean);
+  return chunks.map((chunk) => {
+    const rawLines = chunk.split("\n");
+    const headerMatch = /^diff --git a\/(.+?) b\/(.+)$/.exec(rawLines[0] ?? "");
+    const path = headerMatch?.[2] ?? headerMatch?.[1] ?? "diff";
+    let additions = 0;
+    let deletions = 0;
+    const lines: ParsedFileDiff["lines"] = [];
+
+    for (const line of rawLines) {
+      if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("new file")) {
+        continue;
+      }
+      if (line.startsWith("@@")) {
+        lines.push({ variant: "highlighted", text: line });
+      } else if (line.startsWith("+")) {
+        additions++;
+        lines.push({ variant: "added", text: line.slice(1) });
+      } else if (line.startsWith("-")) {
+        deletions++;
+        lines.push({ variant: "removed", text: line.slice(1) });
+      } else {
+        lines.push({ variant: "default", text: line.startsWith(" ") ? line.slice(1) : line });
+      }
+    }
+
+    return { path, raw: chunk, additions, deletions, lines };
+  });
+}
+
+export function UnifiedDiffViewer({
+  diff,
+  selectedFile,
+}: {
+  diff: string;
+  selectedFile: string | null;
+}) {
+  const [wrap, setWrap] = React.useState(false);
+  const parsed = React.useMemo(() => parseUnifiedDiff(diff), [diff]);
+  const visible = selectedFile
+    ? parsed.filter((f) => f.path === selectedFile || f.path.endsWith(`/${selectedFile}`))
+    : parsed;
+
+  if (visible.length === 0) {
+    return <p className="py-8 text-center text-xs text-muted-foreground">No diff lines to display.</p>;
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {visible.map((file) => (
+        <CodeBlock key={file.path} size="sm" className="bg-card">
+          <CodeBlockHeader className="border-b pb-2">
+            <CodeBlockTitle className="flex items-center gap-2 font-mono text-xs">
+              <FileCodeIcon className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{file.path}</span>
+              <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[.68rem]">
+                {file.additions > 0 ? <span className="text-[var(--success)]">+{file.additions}</span> : null}
+                {file.deletions > 0 ? <span className="text-destructive">-{file.deletions}</span> : null}
+              </span>
+            </CodeBlockTitle>
+            <CodeBlockActions>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-xs"
+                aria-label="Wrap lines"
+                aria-pressed={wrap}
+                onClick={() => setWrap((w) => !w)}
+              >
+                <WrapTextIcon />
+              </Button>
+              <CodeBlockCopyButton value={file.raw} />
+            </CodeBlockActions>
+          </CodeBlockHeader>
+          <CodeBlockContent wrap={wrap} className="max-h-[60dvh] text-xs">
+            {file.lines.map((line, index) => (
+              <CodeBlockLine key={index} variant={line.variant}>
+                {line.text}
+              </CodeBlockLine>
+            ))}
+          </CodeBlockContent>
+        </CodeBlock>
       ))}
     </div>
   );
@@ -318,7 +449,6 @@ export function AiPromptSuggestions({
 
 /**
  * AI Elements: Sources (built on shadcn Trace + TraceCollapsible).
- * Displays evidence sources cleanly as a collapsible trace list.
  */
 export function AiSourcesTrace({
   sources,

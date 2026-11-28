@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
+import { WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { InteractiveWorkbenchPanel } from "@/interactive-workbench-view";
 import type {
   AgentProfile,
@@ -249,11 +250,11 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
       <h1 className="sr-only">Agents &amp; skills</h1>
 
       <div className="grid grid-cols-1 gap-8 xl:grid-cols-2">
-        {/* Add agent profile */}
+        {/* Connect AI provider */}
         <Card>
           <CardHeader>
-            <CardTitle className="text-base font-semibold tracking-tight">Add AI agent profile</CardTitle>
-            <CardDescription>Owners can add a shared workspace bot. Anyone can add a personal agent only they can use. Keys are encrypted and never shown again.</CardDescription>
+            <CardTitle className="text-base font-semibold tracking-tight">Connect AI provider</CardTitle>
+            <CardDescription>Connect an AI provider once and choose from all of its models when running workflows. Owners can add shared workspace providers; members can add personal ones. Keys are encrypted.</CardDescription>
           </CardHeader>
           <CardContent>
             <form
@@ -334,7 +335,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
                     <Input id="agent-provider" name="provider" value={providerInput} onChange={(e) => setProviderInput(e.target.value)} placeholder="Discover or enter provider" required />
                   </Field>
                   <Field>
-                    <FieldLabel htmlFor="agent-model">Model</FieldLabel>
+                    <FieldLabel htmlFor="agent-model">Default model</FieldLabel>
                     {discoveredModels.length > 0 ? (
                       <NativeSelect id="agent-model" value={modelInput} onChange={(e) => setModelInput(e.target.value)}>
                         {discoveredModels.map((m) => (
@@ -342,7 +343,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
                         ))}
                       </NativeSelect>
                     ) : (
-                      <Input id="agent-model" name="model" value={modelInput} onChange={(e) => setModelInput(e.target.value)} placeholder="Discover or enter model ID" required />
+                      <Input id="agent-model" name="model" value={modelInput} onChange={(e) => setModelInput(e.target.value)} placeholder="Default model ID" required />
                     )}
                   </Field>
                 </div>
@@ -350,7 +351,7 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
                   <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription>{createAgent.error.message}</AlertDescription></Alert>
                 ) : null}
                 <Button type="submit" disabled={createAgent.isPending} className="w-fit">
-                  {createAgent.isPending ? "Saving..." : "Save agent profile"}
+                  {createAgent.isPending ? "Saving..." : "Save provider"}
                 </Button>
               </FieldGroup>
             </form>
@@ -716,8 +717,7 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
 // ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
 export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }: { workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn }) {
-  const [selectedAgentId, setSelectedAgentId] = useState("");
-  const [modelOverride, setModelOverride] = useState("");
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const agentsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "agents"],
     queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
@@ -726,10 +726,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
   const reviewMutation = useMutation({
     mutationFn: () => api<DraftAiReviewResponse>(`/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`, {
       method: "POST",
-      body: JSON.stringify({
-        ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
-        ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
-      }),
+      body: JSON.stringify(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
     }),
   });
   const result = reviewMutation.data;
@@ -744,20 +741,14 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
       <CardContent className="flex flex-col gap-4">
         {enabledAgents.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2">
-            <NativeSelect value={selectedAgentId} onChange={(e) => { setSelectedAgentId(e.target.value); setModelOverride(""); }} className="min-w-[180px] flex-1">
-              <NativeSelectOption value="">Default workspace agent ({enabledAgents[0]!.name})</NativeSelectOption>
-              {enabledAgents.map((a) => (
-                <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.provider}/{a.model})</NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <Input
-              aria-label="Model override for AI story review"
-              value={modelOverride}
-              onChange={(e) => setModelOverride(e.target.value)}
-              placeholder="Model override..."
-              className="w-40 font-mono text-xs"
+            <WorkspaceModelPicker
+              workspaceId={workspaceId}
+              api={api}
+              value={selectedModel}
+              onChange={setSelectedModel}
+              disabled={reviewMutation.isPending}
             />
-            <Button type="button" variant="outline" disabled={reviewMutation.isPending} onClick={() => reviewMutation.mutate()}>
+            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending} onClick={() => reviewMutation.mutate()}>
               {reviewMutation.isPending ? "Reviewing draft..." : "Review with AI"}
             </Button>
           </div>
@@ -838,8 +829,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
 export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }: { workspaceId: string; artifactId: string; path: string; title: string; api: ApiFn }) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const [selectedAgentId, setSelectedAgentId] = useState("");
-  const [modelOverride, setModelOverride] = useState("");
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const [extraInstruction, setExtraInstruction] = useState("");
   const agentsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "agents"],
@@ -862,8 +852,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
           "Match any linked Penpot design boards and verify your changes before finishing.",
           ...(extraInstruction.trim() ? [`Additional guidance: ${extraInstruction.trim()}`] : []),
         ].join("\n\n"),
-        ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
-        ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
+        ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
       }),
     }),
     onSuccess: (res) => {
@@ -877,8 +866,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
         artifactId,
         path,
         ...(extraInstruction.trim() ? { instruction: extraInstruction.trim() } : {}),
-        ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
-        ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
+        ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
       }),
     }),
     onSuccess: async () => {
@@ -901,31 +889,23 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
         {enabledAgents.length > 0 ? (
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center gap-2">
-              <NativeSelect value={selectedAgentId} onChange={(e) => { setSelectedAgentId(e.target.value); setModelOverride(""); }} className="min-w-[200px] flex-1">
-                <NativeSelectOption value="">Default agent ({enabledAgents[0]!.name} · {enabledAgents[0]!.model})</NativeSelectOption>
-                {enabledAgents.map((a) => (
-                  <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.provider}/{a.model})</NativeSelectOption>
-                ))}
-              </NativeSelect>
-              <Input
-                aria-label="Model override for implementation run"
-                value={modelOverride}
-                onChange={(e) => setModelOverride(e.target.value)}
-                placeholder="Model override..."
-                className="w-44 font-mono text-xs"
-              />
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
               <Input
                 value={extraInstruction}
                 onChange={(e) => setExtraInstruction(e.target.value)}
                 placeholder="Optional guidance (target module, test style, constraints)..."
                 className="min-w-[220px] flex-1"
               />
-              <Button type="button" disabled={startInteractiveMutation.isPending} onClick={() => startInteractiveMutation.mutate()}>
+              <WorkspaceModelPicker
+                workspaceId={workspaceId}
+                api={api}
+                value={selectedModel}
+                onChange={setSelectedModel}
+                disabled={startInteractiveMutation.isPending || implementMutation.isPending}
+              />
+              <Button type="button" size="sm" disabled={startInteractiveMutation.isPending} onClick={() => startInteractiveMutation.mutate()}>
                 {startInteractiveMutation.isPending ? "Creating worktree..." : "Start coding in worktree"}
               </Button>
-              <Button type="button" variant="outline" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
+              <Button type="button" size="sm" variant="outline" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
                 {implementMutation.isPending ? "Opening PR..." : "One-shot PR"}
               </Button>
             </div>
@@ -1180,14 +1160,8 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
   const [mergeResult, setMergeResult] = useState<string | null>(null);
-  const [selectedAgentId, setSelectedAgentId] = useState("");
-  const [modelOverride, setModelOverride] = useState("");
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
 
-  const agentsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "agents"],
-    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
-  });
-  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
   const storiesQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "delivery", "stories"],
     queryFn: () => api<{ artifacts: Array<{ id: string | null; path: string; title: string | null; status: string | null }> }>(`/api/workspaces/${workspaceId}/artifacts?type=story`),
@@ -1210,8 +1184,7 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
         body: JSON.stringify({
           mode: "human",
           pullRequestNumber,
-          ...(selectedAgentId ? { agentProfileId: selectedAgentId } : {}),
-          ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
+          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
         }),
       });
     },
@@ -1420,28 +1393,13 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
               : "Connect a Forgejo application repository in Sources to track pull requests."}
           </CardDescription>
           <CardAction className="flex flex-wrap items-center gap-2">
-            {enabledAgents.length > 0 ? (
-              <>
-                <NativeSelect
-                  aria-label="Review agent"
-                  value={selectedAgentId}
-                  onChange={(e) => { setSelectedAgentId(e.target.value); setModelOverride(""); }}
-                  className="h-8 max-w-[180px] text-xs"
-                >
-                  <NativeSelectOption value="">Default ({enabledAgents[0]!.name})</NativeSelectOption>
-                  {enabledAgents.map((a) => (
-                    <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.model})</NativeSelectOption>
-                  ))}
-                </NativeSelect>
-                <Input
-                  aria-label="Review model override"
-                  value={modelOverride}
-                  onChange={(e) => setModelOverride(e.target.value)}
-                  placeholder="Model override..."
-                  className="h-8 w-36 font-mono text-xs"
-                />
-              </>
-            ) : null}
+            <WorkspaceModelPicker
+              workspaceId={workspaceId}
+              api={api}
+              value={selectedModel}
+              onChange={setSelectedModel}
+              disabled={reviewPrMutation.isPending}
+            />
             <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={buttonVariants({ size: "sm", variant: "outline" })}>
               Open workbench
             </Link>

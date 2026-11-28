@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import Markdown from "react-markdown";
-import type { AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection } from "@concord/contracts";
+import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection } from "@concord/contracts";
 import {
   AlertCircleIcon,
   ArrowUpIcon,
@@ -72,7 +72,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
-import { AiPromptSuggestions, ChangedFilesTree, ModelSelectorMenu } from "@/components/ai-elements";
+import { AiPromptSuggestions, ChangedFilesTree, UnifiedDiffViewer, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { cn } from "@/lib/utils";
 
@@ -335,20 +335,53 @@ export function InteractiveWorkbenchPanel({
   const diff = detailQuery.data?.diff ?? null;
   const groupedTurns = groupTranscriptItems(view?.items ?? []);
 
-  const agentsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "agents"],
-    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
-  });
-  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
-  const [composerAgentId, setComposerAgentId] = useState<string>("");
-  const [composerModelOverride, setComposerModelOverride] = useState<string>("");
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
+  const [diffSheetWidth, setDiffSheetWidth] = useState<number>(() => {
+    try {
+      const saved = Number(window.localStorage.getItem("concord.diffSheetWidth"));
+      return Number.isFinite(saved) && saved >= 520 ? saved : 980;
+    } catch {
+      return 980;
+    }
+  });
+  const [resizingDiff, setResizingDiff] = useState(false);
+
+  const startResizeDiff = (event: React.PointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setResizingDiff(true);
+    const onMove = (e: PointerEvent) => {
+      const maxWidth = Math.max(600, Math.floor(window.innerWidth * 0.96));
+      const next = Math.min(maxWidth, Math.max(520, Math.round(window.innerWidth - e.clientX)));
+      setDiffSheetWidth(next);
+    };
+    const onUp = () => {
+      setResizingDiff(false);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      try {
+        window.localStorage.setItem("concord.diffSheetWidth", String(diffSheetWidth));
+      } catch { /* ignore */ }
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
 
   useEffect(() => {
-    setComposerAgentId(thread?.agentProfileId ?? "");
-    setComposerModelOverride(thread?.modelOverride ?? "");
+    if (resizingDiff) return;
+    try {
+      window.localStorage.setItem("concord.diffSheetWidth", String(diffSheetWidth));
+    } catch { /* ignore */ }
+  }, [diffSheetWidth, resizingDiff]);
+
+  useEffect(() => {
+    if (thread?.agentProfileId && thread?.activeModel) {
+      setSelectedModel({ agentProfileId: thread.agentProfileId, model: thread.activeModel });
+    } else {
+      setSelectedModel(null);
+    }
     setSelectedDiffFile(null);
-  }, [thread?.id, thread?.agentProfileId, thread?.modelOverride]);
+  }, [thread?.id, thread?.agentProfileId, thread?.activeModel]);
 
   const startForStory = useMutation({
     mutationFn: (story: { id: string; path: string; title: string }) => {
@@ -360,8 +393,7 @@ export function InteractiveWorkbenchPanel({
           storyArtifactId: story.id,
           storyPath: story.path,
           prompt: `Implement the product story "${story.title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
-          ...(composerAgentId ? { agentProfileId: composerAgentId } : {}),
-          ...(composerModelOverride.trim() ? { model: composerModelOverride.trim() } : {}),
+          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
         }),
       });
     },
@@ -394,8 +426,7 @@ export function InteractiveWorkbenchPanel({
         body: JSON.stringify({
           content,
           mode,
-          ...(composerAgentId ? { agentProfileId: composerAgentId } : {}),
-          ...(composerModelOverride.trim() ? { model: composerModelOverride.trim() } : {}),
+          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
         }),
       }),
     onSuccess: async () => {
@@ -476,14 +507,7 @@ export function InteractiveWorkbenchPanel({
   const assistantProse = "prose-sm max-w-none text-sm leading-relaxed text-foreground [&>:first-child]:mt-0 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-sm [&_h3]:font-medium [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[.8em] [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-primary [&_a]:underline";
 
   return (
-    <div
-      className={cn(
-        "mt-4 grid grid-cols-1 gap-5",
-        thread && diffOpen
-          ? "lg:grid-cols-[240px_minmax(0,1fr)] 2xl:grid-cols-[240px_minmax(0,1fr)_380px]"
-          : "lg:grid-cols-[240px_minmax(0,1fr)]",
-      )}
-    >
+    <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
       {/* Left rail: work grouped by story */}
       <aside className="flex min-w-0 flex-col gap-4" aria-label="Stories and threads">
         {startForStory.isError ? (
@@ -774,7 +798,7 @@ export function InteractiveWorkbenchPanel({
                                               </TraceIcon>
                                             </TraceLine>
                                           </SheetTrigger>
-                                          <SheetContent className="sm:max-w-xl">
+                                          <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
                                             <SheetHeader>
                                               <SheetTitle className="font-mono text-sm">{step.label}</SheetTitle>
                                               <SheetDescription>
@@ -918,12 +942,12 @@ export function InteractiveWorkbenchPanel({
                     />
                     <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <ModelSelectorMenu
-                          agents={enabledAgents}
-                          selectedAgentId={composerAgentId}
-                          modelOverride={composerModelOverride}
-                          onSelectAgent={setComposerAgentId}
-                          onChangeModelOverride={setComposerModelOverride}
+                        <WorkspaceModelPicker
+                          workspaceId={workspaceId}
+                          api={api}
+                          value={selectedModel}
+                          onChange={setSelectedModel}
+                          variant="composer"
                           disabled={sendMessage.isPending}
                         />
                         <InputGroupText className="font-mono text-[.68rem]">
@@ -1095,32 +1119,51 @@ export function InteractiveWorkbenchPanel({
         )}
       </div>
 
-      {/* Right pane: toggleable live worktree diff with AI Elements File Tree */}
-      {thread && diffOpen ? (() => {
-        const filteredDiff = (() => {
-          if (!diff?.diff) return "";
-          if (!selectedDiffFile) return diff.diff;
-          const chunks = diff.diff.split(/(?=^diff --git )/m);
-          const matching = chunks.filter((chunk) => chunk.includes(`a/${selectedDiffFile} `) || chunk.includes(`b/${selectedDiffFile}`));
-          return matching.length > 0 ? matching.join("\n").trim() : diff.diff;
-        })();
-        return (
-          <aside className="flex min-w-0 flex-col gap-4 lg:col-span-2 2xl:col-span-1" aria-label="Worktree diff">
-            <Card className="flex h-[calc(100dvh-11.5rem)] min-h-[600px] flex-col overflow-hidden">
-              <CardHeader className="shrink-0 border-b py-3">
-                <CardTitle className="text-sm font-semibold tracking-tight">
+      {/* Slide-over Resizable Diff Sheet: file tree + shadcn CodeBlock diff viewer */}
+      {thread ? (
+        <Sheet open={diffOpen} onOpenChange={setDiffOpen}>
+          <SheetContent
+            style={{ width: `min(${diffSheetWidth}px, 96vw)` }}
+            className={cn(
+              "flex flex-col gap-0 p-0 data-[side=right]:w-auto data-[side=right]:sm:max-w-none",
+              resizingDiff && "select-none transition-none",
+            )}
+          >
+            {/* Left-edge drag handle for resizing */}
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize diff panel"
+              onPointerDown={startResizeDiff}
+              className="group absolute inset-y-0 left-0 z-20 flex w-2 -translate-x-1 cursor-col-resize items-center justify-center"
+            >
+              <div className="h-full w-0.5 bg-transparent transition-colors group-hover:bg-primary/60 group-active:bg-primary" />
+            </div>
+            <SheetHeader className="flex shrink-0 flex-row items-center justify-between gap-4 border-b px-5 py-3.5">
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <SheetTitle className="text-sm font-semibold">
                   Changes ({diff?.changedFiles.length ?? 0})
-                </CardTitle>
-                {activeId ? (
-                  <CardAction>
-                    <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => void detailQuery.refetch()}>
-                      <RefreshCwIcon data-icon="inline-start" />
-                      Refresh
-                    </Button>
-                  </CardAction>
+                </SheetTitle>
+                <SheetDescription className="truncate font-mono text-xs">
+                  {thread.branch} into {thread.baseBranch}
+                </SheetDescription>
+              </div>
+              <div className="mr-8 flex shrink-0 items-center gap-2">
+                {selectedDiffFile ? (
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setSelectedDiffFile(null)}>
+                    All files
+                  </Button>
                 ) : null}
-              </CardHeader>
-              <CardContent className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto pt-3 text-xs">
+                {activeId ? (
+                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => void detailQuery.refetch()}>
+                    <RefreshCwIcon data-icon="inline-start" />
+                    Refresh
+                  </Button>
+                ) : null}
+              </div>
+            </SheetHeader>
+            <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[210px_minmax(0,1fr)]">
+              <div className="overflow-y-auto border-b p-3 md:border-r md:border-b-0">
                 {diff?.changedFiles.length ? (
                   <ChangedFilesTree
                     files={diff.changedFiles}
@@ -1128,31 +1171,20 @@ export function InteractiveWorkbenchPanel({
                     onSelect={setSelectedDiffFile}
                   />
                 ) : (
-                  <p className="text-muted-foreground">No file edits yet.</p>
+                  <p className="px-2 py-4 text-xs text-muted-foreground">No file edits yet.</p>
                 )}
-                {filteredDiff ? (
-                  <CodeBlock size="sm" className="min-h-0 flex-1">
-                    <CodeBlockHeader className="border-b pb-2">
-                      <CodeBlockTitle className="font-mono text-xs">{selectedDiffFile ?? "git diff"}</CodeBlockTitle>
-                      <CodeBlockActions>
-                        {selectedDiffFile ? (
-                          <Button size="sm" variant="ghost" className="h-6 px-2 text-[.68rem]" onClick={() => setSelectedDiffFile(null)}>
-                            All files
-                          </Button>
-                        ) : null}
-                        <CodeBlockCopyButton value={filteredDiff} />
-                      </CodeBlockActions>
-                    </CodeBlockHeader>
-                    <CodeBlockContent className="max-h-[420px]" lineNumbers>
-                      {filteredDiff}
-                    </CodeBlockContent>
-                  </CodeBlock>
-                ) : null}
-              </CardContent>
-            </Card>
-          </aside>
-        );
-      })() : null}
+              </div>
+              <div className="min-w-0 overflow-y-auto p-4">
+                {diff?.diff ? (
+                  <UnifiedDiffViewer diff={diff.diff} selectedFile={selectedDiffFile} />
+                ) : (
+                  <p className="py-12 text-center text-xs text-muted-foreground">No diff recorded yet.</p>
+                )}
+              </div>
+            </div>
+          </SheetContent>
+        </Sheet>
+      ) : null}
     </div>
   );
 }

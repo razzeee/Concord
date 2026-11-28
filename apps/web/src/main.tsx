@@ -5,7 +5,7 @@ import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, Rou
 import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, codeSearchScopeSchema, idSchema, type IndexedContextArtifact } from "@concord/contracts";
 import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { AccountSettingsDialog } from "@/account-settings";
-import { AiSourcesTrace } from "@/components/ai-elements";
+import { AiSourcesTrace, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { ArtifactMarkdown } from "@/artifact-markdown";
 import { StoryForm } from "@/story-form";
 import { draftGuidance } from "@/story-guidance";
@@ -1944,12 +1944,7 @@ function StartDraftButton({ workspaceId, path, baseRevision }: { workspaceId: st
 }
 
 function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities }: { workspaceId: string; artifactId: string; title: string; capabilities: Capability[] }) {
-  const agents = useQuery({ queryKey: ["workspaces", workspaceId, "agents"], queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`) });
-  const enabledAgents = (agents.data ?? []).filter((a) => a.enabled);
-  const [selectedAgentId, setSelectedAgentId] = useState("");
-  const [modelOverride, setModelOverride] = useState("");
-  const [pickerOpen, setPickerOpen] = useState(false);
-  const preferredAgent = enabledAgents.find((a) => a.id === selectedAgentId) ?? enabledAgents[0];
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const validate = useMutation({
     mutationFn: () => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions`, {
       method: "POST",
@@ -1957,54 +1952,26 @@ function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities }
         origin: { kind: "artifact", artifactId },
         instruction: `Validate "${title}" for feasibility, acceptance criteria gaps, affected code, and risks against pinned sources.`,
         capabilities,
-        ...(preferredAgent ? { agentProfileId: preferredAgent.id } : {}),
-        ...(modelOverride.trim() ? { model: modelOverride.trim() } : {}),
+        ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
       }),
     }),
     onSuccess: ({ session }) => router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } }),
   });
   return (
-    <div className="relative flex flex-col items-end gap-1.5">
-      <div className="flex items-center gap-1">
+    <div className="flex flex-col items-end gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <WorkspaceModelPicker
+          workspaceId={workspaceId}
+          api={api}
+          value={selectedModel}
+          onChange={setSelectedModel}
+          disabled={validate.isPending}
+        />
         <Button variant="outline" size="sm" disabled={validate.isPending} onClick={() => validate.mutate()}>
           {validate.isPending ? <Spinner data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
           {validate.isPending ? "Validating..." : "Validate with AI"}
         </Button>
-        {enabledAgents.length > 0 ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="px-2 text-xs text-muted-foreground"
-            aria-label="Choose model for validation"
-            onClick={() => setPickerOpen((open) => !open)}
-          >
-            Model
-          </Button>
-        ) : null}
       </div>
-      {pickerOpen && enabledAgents.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-card p-2 shadow-sm">
-          <NativeSelect
-            aria-label="Validation agent"
-            value={selectedAgentId}
-            onChange={(e) => { setSelectedAgentId(e.target.value); setModelOverride(""); }}
-            className="h-7 max-w-[180px] text-xs"
-          >
-            <NativeSelectOption value="">Default ({enabledAgents[0]!.name})</NativeSelectOption>
-            {enabledAgents.map((a) => (
-              <NativeSelectOption key={a.id} value={a.id}>{a.name} ({a.model})</NativeSelectOption>
-            ))}
-          </NativeSelect>
-          <Input
-            aria-label="Validation model override"
-            value={modelOverride}
-            onChange={(e) => setModelOverride(e.target.value)}
-            placeholder="Model override..."
-            className="h-7 w-36 font-mono text-xs"
-          />
-        </div>
-      ) : null}
       {validate.isError ? <small className="text-destructive">{validate.error.message}</small> : null}
     </div>
   );

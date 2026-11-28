@@ -838,6 +838,92 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return rows.map(publicAgentProfile);
   });
 
+  app.get("/api/workspaces/:workspaceId/agents/models", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const profiles = await db.select().from(workspaceAgentProfiles)
+      .where(and(
+        eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+        eq(workspaceAgentProfiles.enabled, true),
+        or(
+          eq(workspaceAgentProfiles.scope, "workspace_bot"),
+          and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
+        ),
+      ))
+      .orderBy(asc(workspaceAgentProfiles.scope), asc(workspaceAgentProfiles.name));
+
+    const results = await Promise.all(profiles.map(async (profile) => {
+      const fallback = profile.model ? [{ id: profile.model, name: profile.model }] : [];
+      const rawBase = profile.baseUrl
+        || (profile.provider.toLowerCase() === "anthropic" ? "https://api.anthropic.com"
+          : profile.provider.toLowerCase() === "openrouter" ? "https://openrouter.ai/api/v1"
+          : profile.provider.toLowerCase() === "openai" ? "https://api.openai.com/v1"
+          : null);
+      if (!rawBase) {
+        return { agentId: profile.id, name: profile.name, provider: profile.provider, defaultModel: profile.model, models: fallback };
+      }
+      const apiKey = profile.encryptedCredential
+        ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
+        : null;
+      const cleanBase = rawBase.replace(/\/+$/, "");
+      const headers: Record<string, string> = { Accept: "application/json" };
+      if (profile.provider.toLowerCase() === "anthropic") {
+        if (apiKey) headers["x-api-key"] = apiKey;
+        headers["anthropic-version"] = "2023-06-01";
+      } else if (apiKey) {
+        headers.Authorization = `Bearer ${apiKey}`;
+      }
+      const candidates = profile.provider.toLowerCase() === "anthropic"
+        ? [cleanBase.endsWith("/v1") ? `${cleanBase}/models` : `${cleanBase}/v1/models`]
+        : [
+            `${cleanBase}/models`,
+            ...(cleanBase.endsWith("/v1") ? [] : [`${cleanBase}/v1/models`]),
+          ];
+      let discovered: Array<{ id: string; name: string }> = [];
+      for (const candidateUrl of candidates) {
+        try {
+          const res = await fetch(candidateUrl, { method: "GET", headers, signal: AbortSignal.timeout(4_500) });
+          if (!res.ok) continue;
+          const json = (await res.json()) as { data?: Array<{ id?: string; display_name?: string; name?: string }>; models?: Array<{ name?: string; model?: string; id?: string }> };
+          if (Array.isArray(json.data)) {
+            discovered = json.data
+              .filter((item): item is { id: string; display_name?: string; name?: string } => typeof item?.id === "string" && item.id.trim().length > 0)
+              .map((item) => ({ id: item.id.trim(), name: (item.display_name || item.name || item.id).trim() }));
+            break;
+          }
+          if (Array.isArray(json.models)) {
+            discovered = json.models
+              .map((item) => {
+                const id = (item.id || item.model || item.name || "").trim();
+                return id ? { id, name: (item.name || id).trim() } : null;
+              })
+              .filter((item): item is { id: string; name: string } => item !== null);
+            break;
+          }
+        } catch { /* try next candidate */ }
+      }
+      const unique = new Map<string, { id: string; name: string }>();
+      if (profile.model) unique.set(profile.model, { id: profile.model, name: profile.model });
+      for (const m of discovered) {
+        if (!unique.has(m.id)) unique.set(m.id, m);
+      }
+      const sorted = [...unique.values()].sort((a, b) => {
+        if (a.id === profile.model) return -1;
+        if (b.id === profile.model) return 1;
+        return a.id.localeCompare(b.id);
+      }).slice(0, 200);
+      return {
+        agentId: profile.id,
+        name: profile.name,
+        provider: profile.provider,
+        defaultModel: profile.model,
+        models: sorted.length > 0 ? sorted : fallback,
+      };
+    }));
+
+    return results;
+  });
+
   app.post("/api/workspaces/:workspaceId/agents", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
