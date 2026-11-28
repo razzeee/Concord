@@ -1,0 +1,169 @@
+import * as c from "@concord/contracts";
+import { z } from "zod";
+
+const string = z.string();
+const number = z.number();
+const boolean = z.boolean();
+const object = z.object;
+const jsonObject = z.record(string, z.unknown());
+const optionalString = string.optional();
+const nullableString = string.nullable();
+const actor = object({ id: string, name: string, email: string });
+const thread = object({ id: c.idSchema, title: string, branch: string, baseBranch: string, status: string,
+  storyArtifactId: nullableString.optional(), storyPath: nullableString.optional() });
+const threadDetail = thread.extend({ workspaceId: c.idSchema, agentProfileId: c.idSchema, activeProvider: nullableString,
+  activeModel: nullableString, modelOverride: nullableString, createdBy: actor.optional(), pullRequestNumber: number.nullable(),
+  pullRequestUrl: nullableString, createdAt: string, updatedAt: string });
+const penpotLogin = object({ email: string, password: nullableString, baseUrl: string });
+const sourceResponse = object({ source: c.penpotSourceSchema });
+const deleted = object({ deleted: z.literal(true) });
+const repeatedText = z.union([string, z.array(string)]).optional();
+const designObject = object({ penpotSourceId: string, penpotObjectId: string, objectKind: string, objectName: string, sourceUrl: string });
+const designLink = designObject.extend({ id: string, storyArtifactId: string, pinnedSnapshotId: nullableString });
+const pullRequest = object({ number, title: string, body: string, state: string, headRef: string, headSha: nullableString,
+  baseRef: string, url: string, createdAt: string, updatedAt: string });
+const view = z.looseObject({ busy: boolean, streamingText: string, queuedInputs: number, activeTools: z.array(jsonObject), items: z.array(jsonObject) });
+const diff = z.looseObject({ changedFiles: z.array(object({ status: string, path: string })), diff: string, headSha: nullableString });
+const eventCursor = z.looseObject({ "last-event-id": optionalString });
+const sse = { content: { "text/event-stream": { schema: string } }, description: "Server-sent event stream" };
+const binary = { content: { "application/octet-stream": { schema: string } }, description: "Verified command artifact bytes" };
+
+type HttpContract = { body?: z.ZodType; querystring?: z.ZodType; headers?: z.ZodType; response: Record<number, z.ZodType | typeof sse | typeof binary> };
+function response(code: number, schema: z.ZodType | typeof sse | typeof binary, body?: z.ZodType): HttpContract {
+  return { response: { [code]: schema }, ...(body && { body }) };
+}
+function read(schema: z.ZodType, querystring?: z.ZodType): HttpContract {
+  return { ...response(200, schema), ...(querystring && { querystring }) };
+}
+const noContent = response(204, z.null());
+const session = c.analysisSessionResponseSchema;
+const stream = { ...response(200, sse), headers: eventCursor };
+const accountQuery = object({ workspaceId: optionalString });
+const commandReview = response(200, object({ review: c.commandReceiptSchema.shape.review.unwrap().extend({ commandId: string, policyDecisionId: string, commandDigest: string }) }), c.commandReviewRequestSchema.optional());
+const rpcId = z.union([string, number, z.null()]);
+const rpcResponse = object({ jsonrpc: z.literal("2.0"), id: rpcId, result: z.unknown().optional(), error: object({ code: number, message: string }).optional() });
+const internalVerification = { 200: c.commandVerificationResponseSchema, 403: object({ verified: z.literal(false) }) };
+
+export const publicContracts: Record<string, HttpContract> = {
+  "GET /health/live": read(c.healthSchema),
+  "GET /health/ready": { response: { 200: c.healthSchema, 503: c.healthSchema } },
+  "POST /api/webhooks/forgejo/:webhookId": { ...response(202, object({ accepted: z.literal(true) }), z.unknown()), headers: z.looseObject({ "x-forgejo-delivery": string, "x-forgejo-event": string, "x-forgejo-signature": optionalString }) },
+  "POST /api/webhooks/penpot/:webhookId/:secret": { ...noContent, body: jsonObject },
+  "HEAD /api/webhooks/penpot/:webhookId/:secret": noContent,
+  "POST /api/auth/login": response(200, c.sessionSchema, c.loginSchema),
+  "POST /api/auth/logout": noContent,
+  "GET /api/session": read(c.sessionSchema),
+  "GET /api/account/theme": read(c.updateThemePreferenceSchema),
+  "PATCH /api/account/theme": response(200, c.updateThemePreferenceSchema, c.updateThemePreferenceSchema),
+  "PATCH /api/account/avatar": response(200, object({ avatarUrl: nullableString }), c.updateAvatarSchema),
+  "GET /api/account/penpot": read(c.userPenpotAccountResponseSchema, accountQuery),
+  "POST /api/account/penpot/provision": { ...response(200, object({ account: c.userPenpotAccountSchema, teamAccess: boolean, credentials: penpotLogin.nullable() }), c.provisionUserPenpotSchema.optional()), querystring: accountQuery },
+  "PUT /api/account/penpot": response(200, object({ account: c.userPenpotAccountSchema }), c.savePenpotConnectionSchema),
+  "POST /api/account/penpot/credentials": read(penpotLogin),
+  "GET /api/workspaces": read(z.array(c.workspaceSchema)),
+  "POST /api/workspaces": response(201, c.workspaceSchema, c.createWorkspaceSchema),
+  "POST /api/system/workspaces/:workspaceId/provisioning/retry": response(202, object({ workspaceId: string, operationId: string, status: string })),
+  "POST /api/internal/command-policy-decisions/:decisionId/verify": { body: c.commandVerificationRequestSchema, response: internalVerification },
+  "POST /api/internal/command-policy-decisions/:decisionId/verify-preparation": { body: c.commandPreparationVerificationSchema, response: internalVerification },
+};
+
+export const workspaceContracts: Record<string, HttpContract> = {
+  "PATCH /": response(200, c.workspaceSchema, c.updateWorkspaceSchema),
+  "GET /members": read(z.array(c.workspaceMemberSchema)),
+  "POST /members": response(201, c.workspaceMemberSchema, c.addWorkspaceMemberSchema),
+  "PATCH /members/:memberId": response(200, c.workspaceMemberSchema, c.changeWorkspaceMemberRoleSchema),
+  "DELETE /members/:memberId": noContent,
+  "GET /modules/:module": read(c.workspaceModuleResponseSchema),
+  "GET /events": stream,
+  "POST /forgejo/test": response(200, c.forgejoAccountSchema, c.testForgejoConnectionSchema),
+  "PUT /forgejo": response(200, c.forgejoConnectionSchema, c.saveForgejoConnectionSchema),
+  "GET /forgejo": read(c.forgejoConnectionSchema),
+  "GET /forgejo/repositories": read(z.array(c.forgejoRepositorySummarySchema)),
+  "POST /forgejo/repositories": response(202, c.repositoryConnectionSchema, c.forgejoRepositorySelectionSchema),
+  "GET /repositories": read(z.array(c.repositoryConnectionSchema)),
+  "PUT /repositories/:kind": response(202, c.repositoryConnectionSchema, c.saveRepositoryConnectionSchema),
+  "DELETE /repositories/:kind": noContent,
+  "POST /repositories/:kind/synchronize": response(202, c.repositoryConnectionSchema),
+  "GET /repositories/:kind/revisions": read(z.array(c.repositoryRevisionSchema)),
+  "GET /code": read(c.codeSearchCollectionSchema, object({ q: optionalString, scope: optionalString, symbolKind: repeatedText })),
+  "GET /code/file": read(c.applicationFileDetailSchema, object({ connectionId: string, sourceGeneration: string, revision: string, path: string })),
+  "GET /artifacts": read(c.artifactCollectionSchema, object({ feature: optionalString, q: optionalString, type: repeatedText, status: repeatedText, owner: repeatedText, capability: repeatedText })),
+  "GET /artifact": read(c.artifactDetailSchema, object({ path: string, revision: optionalString })),
+  "GET /artifacts/:artifactId/neighborhood": read(c.artifactNeighborhoodSchema, object({ depth: optionalString, type: repeatedText })),
+  "GET /stories/drafts": read(c.storyDraftCollectionSchema),
+  "POST /stories/drafts": response(201, c.contextDraftSchema, c.createStoryDraftSchema),
+  "POST /drafts": response(201, c.contextDraftSchema, c.createContextDraftSchema),
+  "GET /drafts/:draftId": read(c.contextDraftSchema),
+  "PATCH /drafts/:draftId": response(200, c.contextDraftSchema, c.updateContextDraftSchema),
+  "POST /drafts/:draftId/preview": read(c.contextDraftPreviewSchema),
+  "POST /drafts/:draftId/publish": response(202, c.contextDraftSchema, c.publishContextDraftSchema),
+  "POST /drafts/:draftId/rebase": read(c.contextDraftSchema),
+  "POST /drafts/:draftId/resolve": response(200, c.contextDraftSchema, c.resolveContextDraftSchema),
+  "POST /drafts/:draftId/abandon": read(c.contextDraftSchema),
+  "POST /drafts/:draftId/ai-review": response(200, c.draftAiReviewResponseSchema, c.draftAiReviewRequestSchema.optional()),
+  "GET /analysis-sessions": read(object({ sessions: z.array(c.analysisSessionSchema) })),
+  "POST /analysis-sessions": response(202, session, c.createAnalysisSessionRequestSchema),
+  "GET /analysis-sessions/:sessionId": read(session.extend({ findings: z.array(c.analysisSessionFindingSchema), events: z.array(c.analysisSessionEventSchema), commands: z.array(c.commandReceiptSchema) })),
+  "GET /analysis-sessions/:sessionId/evidence": read(c.analysisSessionEvidenceDetailSchema, c.analysisSessionEvidenceQuerySchema),
+  "POST /analysis-sessions/:sessionId/cancel": response(200, session, c.cancelAnalysisSessionRequestSchema.optional()),
+  "POST /analysis-sessions/:sessionId/retry": response(202, session, c.retryAnalysisSessionRequestSchema.optional()),
+  "POST /analysis-sessions/:sessionId/commands/:commandId/approve": commandReview,
+  "POST /analysis-sessions/:sessionId/commands/:commandId/deny": commandReview,
+  "GET /analysis-sessions/:sessionId/commands/:commandId/artifacts/:name": response(200, binary),
+  "GET /analysis-sessions/:sessionId/events": stream,
+  "GET /penpot": read(c.penpotConnectionResponseSchema),
+  "PUT /penpot": response(200, c.penpotConnectionResponseSchema, c.savePenpotConnectionSchema),
+  "POST /penpot/test": response(200, object({ account: c.penpotAccountSchema }), c.testPenpotConnectionSchema),
+  "GET /penpot/sources": read(c.penpotSourcesResponseSchema),
+  "POST /penpot/sources": response(202, sourceResponse, c.addPenpotSourceSchema),
+  "POST /penpot/sources/:sourceId/synchronize": response(202, sourceResponse),
+  "GET /penpot/sources/:sourceId/snapshots": read(c.penpotSnapshotsResponseSchema),
+  "POST /penpot/webhook": read(c.penpotWebhookResponseSchema),
+  "GET /skills": read(z.array(c.agentSkillSchema), object({ useCase: optionalString })),
+  "POST /skills": response(201, c.agentSkillSchema, c.createAgentSkillSchema),
+  "PATCH /skills/:skillId": response(200, c.agentSkillSchema, c.updateAgentSkillSchema),
+  "DELETE /skills/:skillId": noContent,
+  "POST /skills/import": response(201, c.agentSkillSchema, c.importAgentSkillSchema),
+  "POST /skills/:skillId/refresh": read(object({ updated: boolean, skill: c.agentSkillSchema })),
+  "POST /skills/sync-lock": response(200, object({ created: number, updated: number, unchanged: number, failed: z.array(object({ name: string, reason: string })) }), c.syncSkillsLockSchema.optional()),
+  "GET /skills/lockfile": read(object({ version: z.literal(1), skills: z.record(string, c.skillsLockEntrySchema) })),
+  "POST /agents/discover": response(200, c.discoveredAgentModelsSchema, c.discoverAgentModelsSchema.optional()),
+  "GET /agents": read(z.array(c.agentProfileSchema)),
+  "GET /agents/models": read(z.array(object({ agentId: string, name: string, provider: string, defaultModel: string, models: z.array(object({ id: string, name: string })) }))),
+  "POST /agents": response(201, c.agentProfileSchema, c.createAgentProfileSchema),
+  "PATCH /agents/:agentId": response(200, c.agentProfileSchema, c.updateAgentProfileSchema),
+  "DELETE /agents/:agentId": noContent,
+  "GET /rev-engine/reviews": read(z.array(c.revEngineReviewSchema), object({ sessionId: optionalString })),
+  "POST /rev-engine/reviews": response(201, c.revEngineReviewSchema, c.createRevEngineReviewSchema),
+  "POST /rev-engine/run": response(201, c.revEngineReviewSchema, object({ analysisSessionId: optionalString, mode: z.enum(["human", "agent"]).optional(), agentProfileId: optionalString, model: optionalString, pullRequestNumber: number.optional() }).optional()),
+  "POST /rev-engine/findings/:findingId/decision": response(200, c.revEngineFindingSchema, c.decideRevEngineFindingSchema),
+  "POST /stories/implement": response(201, c.implementStoryResponseSchema, c.implementStoryRequestSchema),
+  "POST /stories/delete": response(200, deleted.extend({ path: string }), object({ path: string })),
+  "GET /stories/:storyArtifactId/design-links": read(object({ links: z.array(designLink.extend({ currentSnapshotId: nullableString, stale: boolean, createdAt: string, updatedAt: string })), availableObjects: z.array(designObject.extend({ sourceName: string, currentSnapshotId: string })) })),
+  "POST /stories/:storyArtifactId/design-links": response(201, designLink.extend({ workspaceId: string, createdByUserId: string.nullable(), createdAt: z.date(), updatedAt: z.date() }), object({ penpotSourceId: string, penpotObjectId: string })),
+  "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
+  "GET /pull-requests": read(object({ repositoryFullName: nullableString, repositoryUrl: nullableString, pullRequests: z.array(pullRequest) })),
+  "POST /pull-requests/:number/merge": response(200, object({ merged: boolean, pullRequestNumber: number, mergeCommitSha: nullableString, contextUpdated: boolean, updatedStoryPath: nullableString }), object({ strategy: optionalString, deleteBranch: boolean.optional(), storyPath: optionalString }).optional()),
+  "GET /activity": read(z.array(object({ id: number, action: string, targetType: string, targetId: nullableString, outcome: string, metadata: jsonObject, createdAt: string, actor }))),
+  "GET /workbench/threads": read(z.array(threadDetail)),
+  "POST /workbench/threads": response(201, thread, object({ title: optionalString, prompt: string, storyArtifactId: optionalString, storyPath: optionalString, agentProfileId: optionalString, model: optionalString, branch: optionalString })),
+  "GET /workbench/threads/:threadId": read(object({ thread: threadDetail, view, diff })),
+  "GET /workbench/threads/:threadId/stream": stream,
+  "POST /workbench/threads/:threadId/messages": response(202, object({ submissionId: string, mode: string, provider: nullableString, model: nullableString }), object({ content: string, mode: z.enum(["steer", "follow-up"]).optional(), agentProfileId: optionalString, model: optionalString })),
+  "POST /workbench/threads/:threadId/abort": read(object({ aborted: boolean })),
+  "POST /workbench/threads/:threadId/compact": response(202, object({ compacted: boolean, taskId: string }), object({ instructions: optionalString }).optional()),
+  "POST /workbench/threads/:threadId/fork": response(201, thread),
+  "POST /workbench/threads/:threadId/push-pr": response(200, object({ committed: boolean, headSha: string, branch: string, pullRequestNumber: number.nullable(), pullRequestUrl: nullableString }), object({ commitMessage: optionalString, prTitle: optionalString, prBody: optionalString }).optional()),
+  "POST /analysis-sessions/:sessionId/continue": response(201, thread, object({ prompt: optionalString, agentProfileId: optionalString }).optional()),
+  "POST /agentsview/sync": read(object({ synced: number })),
+  "GET /agentsview/analytics": read(c.agentsViewAnalyticsSchema),
+  "GET /agentsview/export": read(object({ format: string, workspaceId: string, exportedAt: string, sessions: z.array(z.looseObject({ id: string, events: z.array(jsonObject), findings: z.array(jsonObject), revEngineReviews: z.array(jsonObject) })) })),
+  "GET /agentsview/search": read(z.array(c.agentsViewSearchHitSchema), object({ q: optionalString })),
+  "GET /mcp/tokens": read(z.array(c.mcpTokenSchema)),
+  "POST /mcp/tokens": response(201, c.createdMcpTokenSchema, c.createMcpTokenSchema),
+  "DELETE /mcp/tokens/:tokenId": noContent,
+  "POST /mcp": {
+    body: object({ jsonrpc: z.literal("2.0"), id: rpcId.optional(), method: string, params: jsonObject.optional() }),
+    response: { 200: rpcResponse, 202: z.null(), 400: z.union([rpcResponse, c.errorSchema]) },
+  },
+};

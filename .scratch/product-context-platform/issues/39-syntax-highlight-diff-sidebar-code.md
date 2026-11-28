@@ -1,6 +1,6 @@
 # 39. Style code inside the diff sidebar with proper code typography and syntax highlighting
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

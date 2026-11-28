@@ -1,6 +1,6 @@
 # 37. Add `@fastify/helmet` and `@fastify/rate-limit` to `@concord/api`
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

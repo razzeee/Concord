@@ -1,6 +1,6 @@
 # 36. Use `date-fns` for human-readable relative timestamps
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

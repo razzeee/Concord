@@ -1,3 +1,4 @@
+import remarkGfm from "remark-gfm";
 import Markdown, { type Components } from "react-markdown";
 import { Link } from "@tanstack/react-router";
 import type { IndexedContextArtifact } from "@concord/contracts";
@@ -54,5 +55,5 @@ export function ArtifactMarkdown({ artifact, workspaceId, revision, navigation }
     h3: ({ children }) => <h3 id={headingId(children)}>{children}</h3>,
     h4: ({ children }) => <h4 id={headingId(children)}>{children}</h4>,
    };
-  return <Markdown components={components}>{renderableMarkdown(artifact)}</Markdown>;
+  return <Markdown remarkPlugins={[remarkGfm]} components={components}>{renderableMarkdown(artifact)}</Markdown>;
 }

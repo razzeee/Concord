@@ -1,6 +1,6 @@
 # 34. Add global `⌘K` command palette (`cmdk` + shadcn `Command` & `Kbd`)
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

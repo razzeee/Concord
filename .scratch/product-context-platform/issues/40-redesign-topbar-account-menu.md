@@ -1,6 +1,6 @@
 # 40. Redesign top bar user/account menu with shadcn `DropdownMenu`
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

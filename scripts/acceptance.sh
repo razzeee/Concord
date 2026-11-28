@@ -61,6 +61,12 @@ docker compose exec -T runner node --input-type=module -e '
 docker compose exec -T -e RUNNER_ISOLATION_POOL_ID="$RUNNER_ISOLATION_POOL_ID" runner node node_modules/vitest/vitest.mjs run tests/isolation/command-runtime.test.ts --maxWorkers=1 --no-file-parallelism
 
 docker compose exec -T api node --input-type=module -e '
+  const reference = await fetch("http://web:8080/api/openapi.json");
+  if (!reference.ok || (await reference.json()).openapi !== "3.1.0") throw new Error("OpenAPI document unavailable");
+  for (const path of ["/api/docs", "/api/docs/static/swagger-ui-bundle.js"]) {
+    const asset = await fetch(`http://web:8080${path}`);
+    if (!asset.ok) throw new Error(`Missing API documentation asset: ${path}`);
+  }
   for (const path of ["/api/webhooks/penpot", "/%61pi/webhooks/penpot"]) {
     const response = await fetch(`http://web:8080${path}/00000000-0000-0000-0000-000000000000/acceptance-callback-redaction-probe`, { method: "HEAD" });
     if (response.status !== 401) throw new Error("Expected unauthorized Penpot callback");

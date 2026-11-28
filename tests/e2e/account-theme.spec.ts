@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAccountSettings, signOut } from "./account-menu";
 import { expectContrast } from "./contrast";
 
 test.beforeEach(async ({ page, baseURL }) => {
@@ -14,6 +15,7 @@ test.beforeEach(async ({ page, baseURL }) => {
     headers: { origin: baseURL! }, data: { themePreference: "light" },
   })).ok()).toBe(true);
   await page.goto("/");
+  await openAccountSettings(page);
   await expect(page.getByRole("button", { name: "Use light theme" })).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -57,8 +59,9 @@ test("theme choices and account screens have readable text, controls, and keyboa
     await expect(choice).toBeFocused();
     expect(await choice.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
     await expectContrast(choice, "border-top-color", 3);
-    await expectContrast(page.getByRole("button", { name: "Sign out" }));
-    await expectContrast(page.getByText("Workspace register", { exact: true }));
+    await page.keyboard.press("Escape");
+    await expectContrast(page.getByRole("button", { name: "Account menu" }));
+    await expectContrast(page.getByRole("heading", { name: "Workspaces", exact: true }));
     await expectContrast(page.getByRole("button", { name: "New workspace" }));
     await page.screenshot({ path: testInfo.outputPath(`account-${theme}.png`), fullPage: true });
     await page.getByRole("button", { name: "New workspace" }).click();
@@ -66,8 +69,9 @@ test("theme choices and account screens have readable text, controls, and keyboa
     await expectContrast(page.getByLabel("Name", { exact: true }), "border-top-color", 3);
     await expectContrast(page.getByRole("dialog").locator('[data-slot="dialog-description"]'));
     await page.keyboard.press("Escape");
+    if (theme === "dark") await openAccountSettings(page);
   }
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator("html")).toHaveCSS("color-scheme", theme);
@@ -87,7 +91,7 @@ test("a failed theme save announces the failure, restores the saved choice, and 
   });
   const dark = page.getByRole("button", { name: "Use dark theme" });
   await dark.click();
-  await expect(page.getByRole("alert")).toContainText("Could not save theme");
+  await expect(page.getByRole("alert")).toContainText("Could not update account");
   await expect(page.getByRole("alert")).toContainText("Theme storage unavailable");
   await expectContrast(page.getByRole("alert").locator('[data-slot="alert-description"]'));
   await expect(page.locator("html")).not.toHaveClass(/dark/);
@@ -100,6 +104,7 @@ test("a failed theme save announces the failure, restores the saved choice, and 
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(dark).toBeEnabled();
   await page.reload();
+  await openAccountSettings(page);
   await expect(dark).toHaveAttribute("aria-pressed", "true");
 });
 
@@ -118,7 +123,7 @@ test("a refreshed session applies an account preference changed in another sessi
     expect((await refreshed).ok()).toBe(true);
     await expect(page.getByRole("button", { name: "Use dark theme" })).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("html")).toHaveClass(/dark/);
-    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(20, 20, 21)");
+    await expect(page.locator("body")).toHaveCSS("background-color", "rgb(14, 17, 22)");
   } finally {
     await other.dispose();
   }
@@ -178,7 +183,7 @@ test("a pending theme save stays selected during refresh and failure restores th
   await page.clock.install();
   await page.clock.fastForward(11_000);
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  await expect(page.getByRole("alert")).toContainText("Could not save theme");
+  await expect(page.getByRole("alert")).toContainText("Could not update account");
   await expect(page.getByRole("button", { name: "Use system theme" })).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
 });
@@ -194,9 +199,11 @@ test("navigation does not replace a pending theme choice with the cached session
     const dark = page.getByRole("button", { name: "Use dark theme" });
     await dark.click();
     await expect(dark).toBeDisabled();
+    await page.keyboard.press("Escape");
     await page.getByRole("link", { name: "Concord", exact: true }).click();
     await expect(page.locator("html")).toHaveClass(/dark/);
     release();
+    await openAccountSettings(page);
     await expect(dark).toBeEnabled();
     await expect(dark).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator("html")).toHaveClass(/dark/);

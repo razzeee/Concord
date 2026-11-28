@@ -1,6 +1,6 @@
 # 32. Adopt `streamdown` and `remark-gfm` for Markdown & streaming AI output
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

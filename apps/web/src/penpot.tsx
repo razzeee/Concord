@@ -1,3 +1,4 @@
+import { toast } from "@/components/ui/toast";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -164,17 +165,17 @@ function UserPenpotCounterpartCard({
   const [credentials, setCredentials] = useState<{ email: string; password: string | null; baseUrl: string } | null>(null);
   const [showManual, setShowManual] = useState(false);
   const [manualToken, setManualToken] = useState("");
-  const [copiedField, setCopiedField] = useState<"email" | "password" | null>(null);
 
-  const effectiveBaseUrl = accountQuery.data?.account?.baseUrl ?? workspacePenpotUrl ?? accountQuery.data?.defaultBaseUrl ?? "";
+  const effectiveBaseUrl = workspacePenpotUrl ?? accountQuery.data?.account?.baseUrl ?? accountQuery.data?.defaultBaseUrl ?? "";
 
   const provision = useMutation({
     mutationFn: () =>
-      request<{ account: UserPenpotAccountResponse["account"]; credentials: { email: string; password: string; baseUrl: string } | null }>(
+      request<{ teamAccess: boolean; account: UserPenpotAccountResponse["account"]; credentials: { email: string; password: string; baseUrl: string } | null }>(
         `/api/account/penpot/provision?workspaceId=${workspaceId}`,
         { method: "POST", body: JSON.stringify(effectiveBaseUrl ? { baseUrl: effectiveBaseUrl } : {}) },
       ),
     onSuccess: async (res) => {
+      if (res.teamAccess) toast.add({ title: "Added to workspace Penpot team" });
       if (res.credentials) {
         setCredentials(res.credentials);
         setShowCredentials(true);
@@ -209,10 +210,9 @@ function UserPenpotCounterpartCard({
   });
 
   const account = accountQuery.data?.account ?? null;
-  const copy = (field: "email" | "password", value: string) => {
-    void navigator.clipboard.writeText(value);
-    setCopiedField(field);
-    setTimeout(() => setCopiedField((cur) => (cur === field ? null : cur)), 1500);
+  const copy = async (field: "email" | "password", value: string) => {
+    try { await navigator.clipboard.writeText(value); toast.add({ title: `Copied ${field}` }); }
+    catch { toast.add({ title: "Copy failed", description: "Select and copy the value manually." }); }
   };
 
   if (accountQuery.isPending) return null;
@@ -236,14 +236,14 @@ function UserPenpotCounterpartCard({
             : "Create your personal Penpot counterpart account so your edits and comments in Penpot are attributed to you."}
         </CardDescription>
         <CardAction className="flex flex-wrap items-center gap-2">
-          {!account || account.status === "error" ? (
+          {!account || account.status === "error" || workspacePenpotUrl ? (
             <Button
               size="sm"
               disabled={provision.isPending || !effectiveBaseUrl}
               onClick={() => provision.mutate()}
             >
               {provision.isPending ? <Spinner data-icon="inline-start" /> : null}
-              {provision.isPending ? "Creating account..." : "Create my Penpot account"}
+              {provision.isPending ? "Connecting..." : account?.status === "active" ? "Ensure workspace team access" : "Create my Penpot account"}
             </Button>
           ) : null}
           {account?.hasPassword ? (
@@ -269,7 +269,7 @@ function UserPenpotCounterpartCard({
         <CardContent className="flex flex-col gap-3 border-t pt-4">
           {provision.isError ? (
             <Alert variant="destructive">
-              <AlertTitle>Could not create Penpot account</AlertTitle>
+              <AlertTitle>Could not connect Penpot account</AlertTitle>
               <AlertDescription>{provision.error.message}</AlertDescription>
             </Alert>
           ) : null}
@@ -297,7 +297,7 @@ function UserPenpotCounterpartCard({
                 <span className="text-muted-foreground">Email:</span>
                 <code className="font-mono">{credentials.email}</code>
                 <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => copy("email", credentials.email)}>
-                  {copiedField === "email" ? "Copied" : "Copy"}
+                  Copy
                 </Button>
               </div>
               {credentials.password ? (
@@ -305,7 +305,7 @@ function UserPenpotCounterpartCard({
                   <span className="text-muted-foreground">Password:</span>
                   <code className="font-mono">{credentials.password}</code>
                   <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => copy("password", credentials.password!)}>
-                    {copiedField === "password" ? "Copied" : "Copy"}
+                    Copy
                   </Button>
                 </div>
               ) : null}

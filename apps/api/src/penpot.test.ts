@@ -109,7 +109,7 @@ describe.skipIf(!url)("Penpot API", () => {
     try {
       const secret = "do-not-log-this-callback-bearer";
       const path = `/api/webhooks/penpot/11111111-1111-4111-8111-111111111111/${secret}`;
-      logged.get("/logging-failure", async () => { throw Object.assign(new Error(`upstream request ${path} failed`), { req: { raw: { url: path } }, request: { url: path } }); });
+      logged.get("/logging-failure", { schema: { hide: true } }, async () => { throw Object.assign(new Error(`upstream request ${path} failed`), { req: { raw: { url: path } }, request: { url: path } }); });
       await logged.inject({ method: "GET", url: "/logging-failure" });
       await logged.inject({ method: "HEAD", url: path });
       await logged.inject({ method: "POST", url: path, headers: { "content-type": "application/json" }, payload: "{" });

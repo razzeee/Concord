@@ -73,10 +73,8 @@ function canonical(value: unknown, depth = 0): string {
 }
 
 export function createPenpotProvider(baseUrl: string, token: string, fetchImplementation: typeof fetch = fetch): PenpotProvider {
-  let base: URL;
-  try { base = new URL(baseUrl); } catch { invalid(); }
-  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || baseUrl.includes("?") || baseUrl.includes("#")) invalid();
-  const prefix = base.href.replace(/\/+$/, "");
+  const request = penpotRpc(baseUrl, token, fetchImplementation);
+  const prefix = new URL(baseUrl).href.replace(/\/+$/, "");
   function normalize(value: unknown, fileId: string, historical = false): PenpotSnapshot {
     const document = record(value);
     if (uuid(document.id) !== fileId) invalid();
@@ -138,52 +136,6 @@ export function createPenpotProvider(baseUrl: string, token: string, fetchImplem
     // Historical name is current file metadata; file-format version belongs to the snapshot.
     const checksum = createHash("sha256").update(canonical({ id: fileId, ...(historical ? {} : { name }), data, version: integer(document.version) })).digest("hex");
     return { fileId, name, revision, version, sourceModifiedAt, sourceUrl, checksum, objects, document };
-  }
-  async function request(method: string, body: Record<string, unknown>): Promise<unknown> {
-    const controller = new AbortController();
-    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
-    let timer: ReturnType<typeof setTimeout>;
-    const deadline = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        controller.abort();
-        reject(new PenpotError("penpot_unavailable"));
-      }, 15_000);
-    });
-    try {
-      const response = await Promise.race([deadline, fetchImplementation(`${prefix}/api/main/methods/${method}`, {
-        method: "POST", redirect: "error", signal: controller.signal,
-        headers: { Authorization: `Token ${token}`, Accept: "application/json", "Content-Type": "application/json", "X-Client": "concord" },
-        body: JSON.stringify(body),
-      })]);
-      if (!response.ok || response.redirected) {
-        void response.body?.cancel().catch(() => {});
-        throw new PenpotError(response.status === 401 || response.status === 403 ? "penpot_credential_revoked"
-          : response.status === 429 ? "penpot_rate_limited" : "penpot_unavailable");
-      }
-      if (!response.body) invalid();
-      reader = response.body.getReader();
-      const limit = 32 * 1024 * 1024;
-      if (Number(response.headers.get("content-length")) > limit) invalid();
-      const decoder = new TextDecoder("utf-8", { fatal: true });
-      const chunks: string[] = [];
-      let size = 0;
-      while (true) {
-        const { done, value } = await Promise.race([deadline, reader.read()]);
-        if (done) break;
-        size += value.byteLength;
-        if (size > limit) invalid();
-        try { chunks.push(decoder.decode(value, { stream: true })); } catch { invalid(); }
-      }
-      try { return JSON.parse(chunks.join("") + decoder.decode()) as unknown; } catch { invalid(); }
-    } catch (error) {
-      controller.abort();
-      void reader?.cancel().catch(() => {});
-      if (error instanceof PenpotError) throw error;
-      throw new PenpotError("penpot_unavailable");
-    } finally {
-      clearTimeout(timer!);
-      reader?.releaseLock();
-    }
   }
   return {
     async listSnapshots(fileId) {
@@ -528,4 +480,95 @@ export async function provisionPenpotUser(input: {
     token,
     password,
   };
+}
+
+function penpotRpc(baseUrl: string, token: string, fetchImplementation: typeof fetch) {
+  let base: URL;
+  try { base = new URL(baseUrl); } catch { invalid(); }
+  if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || baseUrl.includes("?") || baseUrl.includes("#")) invalid();
+  const prefix = base.href.replace(/\/+$/, "");
+  async function request(method: string, body: Record<string, unknown>): Promise<unknown> {
+    const controller = new AbortController();
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        reject(new PenpotError("penpot_unavailable"));
+      }, 15_000);
+    });
+    try {
+      const response = await Promise.race([deadline, fetchImplementation(`${prefix}/api/main/methods/${method}`, {
+        method: "POST", redirect: "error", signal: controller.signal,
+        headers: { Authorization: `Token ${token}`, Accept: "application/json", "Content-Type": "application/json", "X-Client": "concord" },
+        body: JSON.stringify(body),
+      })]);
+      if (!response.ok || response.redirected) {
+        void response.body?.cancel().catch(() => {});
+        throw new PenpotError(response.status === 401 || response.status === 403 ? "penpot_credential_revoked"
+          : response.status === 429 ? "penpot_rate_limited" : "penpot_unavailable");
+      }
+      if (!response.body) invalid();
+      reader = response.body.getReader();
+      const limit = 32 * 1024 * 1024;
+      if (Number(response.headers.get("content-length")) > limit) invalid();
+      const decoder = new TextDecoder("utf-8", { fatal: true });
+      const chunks: string[] = [];
+      let size = 0;
+      while (true) {
+        const { done, value } = await Promise.race([deadline, reader.read()]);
+        if (done) break;
+        size += value.byteLength;
+        if (size > limit) invalid();
+        try { chunks.push(decoder.decode(value, { stream: true })); } catch { invalid(); }
+      }
+      try { return JSON.parse(chunks.join("") + decoder.decode()) as unknown; } catch { invalid(); }
+    } catch (error) {
+      controller.abort();
+      void reader?.cancel().catch(() => {});
+      if (error instanceof PenpotError) throw error;
+      throw new PenpotError("penpot_unavailable");
+    } finally {
+      clearTimeout(timer!);
+      reader?.releaseLock();
+    }
+  }
+  return request;
+}
+
+export async function inviteUserToPenpotTeam(input: {
+  baseUrl: string; ownerToken: string; memberToken: string; email: string; role: string;
+  sources: { fileId: string; sourceUrl: string | null }[];
+}, fetchImplementation = fetch) {
+  const owner = penpotRpc(input.baseUrl, input.ownerToken, fetchImplementation);
+  const member = penpotRpc(input.baseUrl, input.memberToken, fetchImplementation);
+  const profile = record(await member("get-profile", {}));
+  if (text(profile.email).toLowerCase() !== input.email.toLowerCase()) {
+    throw new Error("Link a Penpot account with your Concord email before joining this team.");
+  }
+  const teamIds = new Set<string>();
+  for (const source of input.sources) {
+    const url = source.sourceUrl ? new URL(source.sourceUrl) : null;
+    const team = url?.searchParams.get("team-id") ?? new URLSearchParams(url?.hash.split("?")[1]).get("team-id");
+    teamIds.add(uuid(team ?? record(await owner("get-team", { fileId: source.fileId })).id));
+  }
+  if (!teamIds.size) {
+    const teams = await owner("get-teams", {});
+    if (!Array.isArray(teams) || teams.length !== 1) throw new Error("Add a workspace design file so Concord can identify its Penpot team.");
+    teamIds.add(uuid(record(teams[0]).id));
+  }
+  const role = input.role === "owner" ? "admin" : input.role === "viewer" ? "viewer" : "editor";
+  async function belongs(teamId: string) {
+    const teams = await member("get-teams", {});
+    if (!Array.isArray(teams)) invalid();
+    return teams.some(team => record(team).id === teamId);
+  }
+  for (const teamId of teamIds) {
+    if (await belongs(teamId)) continue;
+    await owner("create-team-invitations", { teamId, emails: [input.email], role });
+    if (await belongs(teamId)) continue;
+    const invitation = record(await owner("get-team-invitation-token", { teamId, email: input.email }));
+    await member("verify-token", { token: text(invitation.token) });
+    if (!await belongs(teamId)) throw new Error("Team access is still pending. Check the workspace Penpot connection and retry.");
+  }
 }

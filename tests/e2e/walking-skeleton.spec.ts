@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { openAccountSettings, signOut } from "./account-menu";
 import { expectContrast } from "./contrast";
 
 test("account theme persists, follows the system, and resets on sign-out", async ({ page }) => {
@@ -17,16 +18,17 @@ test("account theme persists, follows the system, and resets on sign-out", async
 
   await page.goto("/login");
   await expect(page.locator("html")).not.toHaveClass(/dark/);
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(247, 247, 246)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(248, 249, 251)");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
 
+  await openAccountSettings(page);
   const dark = page.getByRole("button", { name: "Use dark theme" });
   await dark.click();
   await expect(dark).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("html")).toHaveClass(/dark/);
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(20, 20, 21)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(14, 17, 22)");
   await expect(page.locator("#theme-color")).toHaveAttribute("content", "#141415");
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme-at-bootstrap", "dark");
@@ -38,6 +40,7 @@ test("account theme persists, follows the system, and resets on sign-out", async
   await expect(page.locator("html")).toHaveAttribute("data-theme-at-content", "dark");
   await expect(page.locator("html")).toHaveClass(/dark/);
 
+  await openAccountSettings(page);
   const system = page.getByRole("button", { name: "Use system theme" });
   await system.click();
   await page.emulateMedia({ colorScheme: "dark" });
@@ -56,7 +59,8 @@ test("account theme persists, follows the system, and resets on sign-out", async
   await expect(page.locator("html")).toHaveClass(/dark/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.keyboard.press("Escape");
+  await signOut(page);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await expect(page.locator("html")).not.toHaveClass(/dark/);
   await expect(page.getByRole("button", { name: "Use dark theme" })).toHaveCount(0);
@@ -66,10 +70,12 @@ test("account theme persists, follows the system, and resets on sign-out", async
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
+  await openAccountSettings(page);
   const reset = page.getByRole("button", { name: "Use system theme" });
   await reset.click();
   await expect(reset).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.keyboard.press("Escape");
+  await signOut(page);
 });
 
 test("administrator creates a workspace and replays its durable activity", async ({ page }, testInfo) => {
@@ -84,11 +90,13 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /Choose the context/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Workspaces", exact: true })).toBeVisible();
+  await openAccountSettings(page);
   const darkTheme = page.getByRole("button", { name: "Use dark theme" });
   await darkTheme.click();
   await expect(darkTheme).toHaveAttribute("aria-pressed", "true");
 
+  await page.keyboard.press("Escape");
   const newWorkspace = page.getByRole("button", { name: "New workspace" });
   await newWorkspace.focus();
   await page.keyboard.press("Enter");
@@ -174,9 +182,11 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByText(fixtureApplicationRevision!, { exact: true }).first()).toBeVisible();
   await expect(page.getByLabel("Source code")).toContainText('return `Receipt ${receiptId}`;');
   for (const theme of ["light", "dark"]) {
+    await openAccountSettings(page);
     const choice = page.getByRole("button", { name: `Use ${theme} theme` });
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
     await expectContrast(page.getByLabel("Source code"));
     await page.screenshot({ path: testInfo.outputPath(`source-${theme}.png`), fullPage: true });
   }
@@ -217,9 +227,11 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(outgoing.getByText("Unresolved", { exact: true })).toBeVisible();
   await expect(page.getByText("Unresolved: ../requirements/deleted.md", { exact: true })).toBeVisible();
   for (const theme of ["light", "dark"]) {
+    await openAccountSettings(page);
     const choice = page.getByRole("button", { name: `Use ${theme} theme` });
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
     await expectContrast(page.locator(".markdown-body p").first());
     await expectContrast(page.getByRole("link", { name: "the checkout requirement" }).first());
     await expectContrast(outgoing.getByText("Unresolved", { exact: true }));
@@ -237,7 +249,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(incoming.getByText("implements", { exact: true })).toBeVisible();
   await expect(incoming.getByText("wikilink backlink", { exact: true })).toBeVisible();
   await expect(incoming.getByRole("link", { name: "the checkout requirement" })).toBeVisible();
-  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(20, 20, 21)");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(14, 17, 22)");
   expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
 
   await page.getByRole("link", { name: "Members" }).click();
@@ -248,10 +260,12 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.getByLabel(`Role for ${memberEmail}`).selectOption("product_contributor");
   await expect(page.getByLabel(`Role for ${memberEmail}`)).toHaveValue("product_contributor");
 
+  await openAccountSettings(page);
   const systemTheme = page.getByRole("button", { name: "Use system theme" });
   await systemTheme.click();
   await expect(systemTheme).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.keyboard.press("Escape");
+  await signOut(page);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.getByLabel("Email").fill(memberEmail);
   await page.getByLabel("Password").fill(password);
@@ -262,7 +276,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Delivery" })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
@@ -275,7 +289,7 @@ test("administrator creates a workspace and replays its durable activity", async
   const hasHorizontalOverflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
   expect(hasHorizontalOverflow).toBe(false);
 
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
 
@@ -442,9 +456,11 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
   await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
   await expect(page.getByText("Reviewed through Forgejo.", { exact: false }).last()).toBeVisible();
   for (const theme of ["dark", "light"]) {
+    await openAccountSettings(page);
     const choice = page.getByRole("button", { name: `Use ${theme} theme` });
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
     await expectContrast(page.locator("pre").first());
     await expectContrast(page.locator("pre").last());
     await expectContrast(page.getByText("Snapshot valid", { exact: true }));

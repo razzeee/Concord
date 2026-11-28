@@ -1,0 +1,70 @@
+import swagger from "@fastify/swagger";
+import swaggerUi from "@fastify/swagger-ui";
+import { errorSchema } from "@concord/contracts";
+import { sessionCookieName } from "@concord/auth";
+import type { FastifyInstance } from "fastify";
+import { jsonSchemaTransform, jsonSchemaTransformObject, validatorCompiler } from "fastify-type-provider-zod";
+import { z } from "zod";
+import { publicContracts, workspaceContracts } from "./http-contracts.js";
+
+const structuredError = errorSchema.meta({ id: "ApiError" });
+
+function security(path: string): Record<string, string[]>[] {
+  if (path.startsWith("/health/") || path.startsWith("/api/auth/")) return [];
+  if (path.startsWith("/api/webhooks/forgejo/")) return [{ forgejoSignature: [] }];
+  // Penpot's credential is the :secret path parameter, not a header.
+  if (path.startsWith("/api/webhooks/penpot/")) return [];
+  if (path.startsWith("/api/internal/")) return [{ runnerBearer: [] }];
+  if (path.endsWith("/mcp")) return [{ session: [] }, { mcpBearer: [] }];
+  return [{ session: [] }];
+}
+
+export async function registerApiDocumentation(app: FastifyInstance) {
+  await app.register(swagger, {
+    openapi: {
+      openapi: "3.1.0",
+      info: { title: "Concord API", version: "1.0" },
+      components: { securitySchemes: {
+        session: { type: "apiKey", in: "cookie", name: sessionCookieName },
+        forgejoSignature: { type: "apiKey", in: "header", name: "X-Forgejo-Signature" },
+        runnerBearer: { type: "http", scheme: "bearer" },
+        mcpBearer: { type: "http", scheme: "bearer" },
+      } },
+    },
+    transform: jsonSchemaTransform,
+    transformObject: jsonSchemaTransformObject,
+  });
+  await app.register(swaggerUi, { routePrefix: "/api/docs", staticCSP: true, uiConfig: { validatorUrl: null } });
+  app.get("/api/openapi.json", { schema: { hide: true } }, async () => app.swagger());
+
+  app.addHook("onRoute", route => {
+    if (route.schema?.hide) return;
+    const path = route.url;
+    const method = Array.isArray(route.method) ? route.method[0] : route.method;
+    const prefix = "/api/workspaces/:workspaceId";
+    const contract = path.startsWith(prefix)
+      ? workspaceContracts[`${method} ${path.slice(prefix.length) || "/"}`]
+      : publicContracts[`${method} ${path}`];
+    // Fastify also synthesizes HEAD for GET. The GET schema is already attached.
+    if (method === "HEAD" && !contract) return;
+    if (!contract) throw new Error(`Missing HTTP contract for ${method} ${path}`);
+    const params = Object.fromEntries([...path.matchAll(/:(\w+)/g)].map(([, name]) => [name!, z.string()]));
+    route.schema = {
+      ...contract, security: security(path),
+      ...(path.includes(":") && { params: z.object(params) }),
+      response: {
+        "4xx": structuredError, "5xx": structuredError,
+        ...contract.response,
+      },
+    };
+    // These endpoints must authenticate the raw call before reporting malformed input.
+    if (path.startsWith("/api/internal/") || path.startsWith("/api/webhooks/") || path.startsWith(`${prefix}/penpot`) || path === `${prefix}/mcp`) route.attachValidation = true;
+    route.validatorCompiler = options => validatorCompiler({ ...options, schema: options.schema as z.ZodType });
+    route.serializerCompiler = ({ schema }) => value => {
+      // URL contracts normalize in the forward direction; they have no inverse encoder.
+      const result = (schema as z.ZodType).safeParse(value);
+      if (!result.success) throw new Error(`Invalid ${method} ${path} response`);
+      return JSON.stringify(result.data);
+    };
+  });
+}

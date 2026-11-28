@@ -1,3 +1,6 @@
+import helmet from "@fastify/helmet";
+import { registerApiDocumentation } from "./openapi.js";
+import rateLimit from "@fastify/rate-limit";
 import cookie from "@fastify/cookie";
 import { createWorkspace, addWorkspaceMembership } from "./workspace-creation.js";
 import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
@@ -31,6 +34,7 @@ declare module "fastify" {
 }
 
 export type AppOptions = {
+  rateLimitEnabled?: boolean;
   databaseUrl: string;
   runnerVerificationToken?: string;
   commandArtifacts?: CommandArtifactStore;
@@ -106,7 +110,24 @@ async function createOwnedApp(options: AppOptions) {
   });
 
   await app.register(cookie);
+  await app.register(helmet, { contentSecurityPolicy: { directives: { frameSrc: ["'self'", "https:", "http:"] } } });
+  if (options.rateLimitEnabled !== false) {
+    app.addHook("onRoute", (route) => {
+      const methods = Array.isArray(route.method) ? route.method : [route.method];
+      if (!methods.includes("POST")) return;
+      if (route.url.startsWith("/api/webhooks/")) {
+        route.config = { ...route.config, rateLimit: { max: 120 } };
+      } else if (/\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|rev-engine\/run|stories\/implement|drafts\/:draftId\/ai-review)$/.test(route.url)) {
+        route.config = { ...route.config, rateLimit: { max: 20, keyGenerator: async request => {
+          const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+          return user ? `user:${user.id}` : `ip:${request.ip}`;
+        } } };
+      }
+    });
+    await app.register(rateLimit, { max: 600, timeWindow: "1 minute" });
+  }
   await app.register(cors, { origin: options.webOrigin, credentials: true });
+  await registerApiDocumentation(app);
   registerPenpotRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, publicApiUrl, providerFactory: options.penpotProviderFactory });
   registerPlatformExtensionRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey });
   registerCommandVerification(app, db, options.runnerVerificationToken);
@@ -129,6 +150,7 @@ async function createOwnedApp(options: AppOptions) {
       : "statusCode" in knownError && typeof knownError.statusCode === "number" ? knownError.statusCode
       : 500;
     const code = "errorCode" in knownError && typeof knownError.errorCode === "string" ? knownError.errorCode
+      : "validationContext" in knownError && knownError.validationContext === "querystring" && request.routeOptions.url === "/api/workspaces/:workspaceId/code" ? "invalid_code_filters"
       : status === 500 ? "internal_error"
       : status === 409 ? "conflict"
       : "request_error";
@@ -834,16 +856,18 @@ async function createOwnedApp(options: AppOptions) {
       return { ...target, role: input.role };
     });
     if (options.penpotProviderFactory) {
-      void (async () => {
+      try {
         const [wsPenpot] = await db.select({ baseUrl: penpotConnections.baseUrl })
           .from(penpotConnections)
           .where(eq(penpotConnections.workspaceId, workspaceId))
           .limit(1);
         const penpotUrl = wsPenpot?.baseUrl ?? process.env.PENPOT_BASE_URL;
         if (penpotUrl) {
-          await ensureUserPenpotCounterpart(db, member, penpotUrl, options.repositoryEncryptionKey);
+          await ensureUserPenpotCounterpart(db, member, penpotUrl, options.repositoryEncryptionKey, workspaceId);
         }
-      })();
+      } catch {
+        request.log.warn("Workspace member can retry Penpot setup from the Design tab");
+      }
     }
     return reply.code(201).send(member);
   });

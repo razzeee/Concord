@@ -15,18 +15,29 @@
     "@concord/agents": "workspace:*",
     "@concord/audit": "workspace:*",
     "@concord/auth": "workspace:*",
-    "@concord/contracts": "workspace:*",
     "@concord/commands": "workspace:*",
     "@concord/context": "workspace:*",
+    "@concord/contracts": "workspace:*",
     "@concord/database": "workspace:*",
     "@concord/git": "workspace:*",
     "@concord/index": "workspace:*",
-    "@concord/policy": "workspace:*",
     "@concord/penpot": "workspace:*",
+    "@concord/policy": "workspace:*",
     "@fastify/cookie": "^11.0.2",
     "@fastify/cors": "^11.1.0",
+    "@fastify/helmet": "^13.2.0",
+    "@fastify/rate-limit": "^11.3.0",
+    "@fastify/swagger": "^9.9.5",
+    "@fastify/swagger-ui": "^6.1.5",
     "drizzle-orm": "^0.44.5",
-    "fastify": "^5.6.0"
+    "fastify": "^5.6.0",
+    "fastify-type-provider-zod": "^7.0.0",
+    "zod": "^4.5.4"
   },
-  "devDependencies": { "tsx": "^4.20.5", "typescript": "^5.9.2", "vitest": "^3.2.4" }
+  "devDependencies": {
+    "@seriousme/openapi-schema-validator": "^2.12.0",
+    "tsx": "^4.20.5",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
 }

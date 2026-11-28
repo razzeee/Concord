@@ -1,6 +1,6 @@
 # 31. Invite provisioned Penpot user counterparts to the workspace's Penpot team
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

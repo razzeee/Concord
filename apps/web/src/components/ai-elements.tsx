@@ -10,19 +10,9 @@ import {
   FileTextIcon,
   FolderIcon,
   SparklesIcon,
-  WrapTextIcon,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  CodeBlock,
-  CodeBlockActions,
-  CodeBlockContent,
-  CodeBlockCopyButton,
-  CodeBlockHeader,
-  CodeBlockLine,
-  CodeBlockTitle,
-} from "@/components/ui/code-block";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import {
   DropdownMenu,
@@ -309,107 +299,6 @@ export function ChangedFilesTree({
     <div className="flex flex-col gap-0.5">
       {tree.map((node) => (
         <FileTreeItem key={node.path} node={node} selectedPath={selectedPath} onSelect={onSelect} />
-      ))}
-    </div>
-  );
-}
-
-/**
- * shadcn CodeBlock Diff Viewer.
- * Splits a unified git diff into per-file CodeBlocks with added/removed line variants, +N/-M stats, wrap toggle, and copy.
- */
-type ParsedFileDiff = {
-  path: string;
-  raw: string;
-  additions: number;
-  deletions: number;
-  lines: Array<{ variant: "default" | "added" | "removed" | "highlighted"; text: string }>;
-};
-
-function parseUnifiedDiff(diffText: string): ParsedFileDiff[] {
-  if (!diffText.trim()) return [];
-  const chunks = diffText.split(/(?=^diff --git )/m).map((c) => c.trim()).filter(Boolean);
-  return chunks.map((chunk) => {
-    const rawLines = chunk.split("\n");
-    const headerMatch = /^diff --git a\/(.+?) b\/(.+)$/.exec(rawLines[0] ?? "");
-    const path = headerMatch?.[2] ?? headerMatch?.[1] ?? "diff";
-    let additions = 0;
-    let deletions = 0;
-    const lines: ParsedFileDiff["lines"] = [];
-
-    for (const line of rawLines) {
-      if (line.startsWith("diff --git ") || line.startsWith("index ") || line.startsWith("--- ") || line.startsWith("+++ ") || line.startsWith("new file")) {
-        continue;
-      }
-      if (line.startsWith("@@")) {
-        lines.push({ variant: "highlighted", text: line });
-      } else if (line.startsWith("+")) {
-        additions++;
-        lines.push({ variant: "added", text: line.slice(1) });
-      } else if (line.startsWith("-")) {
-        deletions++;
-        lines.push({ variant: "removed", text: line.slice(1) });
-      } else {
-        lines.push({ variant: "default", text: line.startsWith(" ") ? line.slice(1) : line });
-      }
-    }
-
-    return { path, raw: chunk, additions, deletions, lines };
-  });
-}
-
-export function UnifiedDiffViewer({
-  diff,
-  selectedFile,
-}: {
-  diff: string;
-  selectedFile: string | null;
-}) {
-  const [wrap, setWrap] = React.useState(false);
-  const parsed = React.useMemo(() => parseUnifiedDiff(diff), [diff]);
-  const visible = selectedFile
-    ? parsed.filter((f) => f.path === selectedFile || f.path.endsWith(`/${selectedFile}`))
-    : parsed;
-
-  if (visible.length === 0) {
-    return <p className="py-8 text-center text-xs text-muted-foreground">No diff lines to display.</p>;
-  }
-
-  return (
-    <div className="flex flex-col gap-4">
-      {visible.map((file) => (
-        <CodeBlock key={file.path} size="sm" className="bg-card">
-          <CodeBlockHeader className="border-b pb-2">
-            <CodeBlockTitle className="flex items-center gap-2 font-mono text-xs">
-              <FileCodeIcon className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="truncate">{file.path}</span>
-              <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-[.68rem]">
-                {file.additions > 0 ? <span className="text-[var(--success)]">+{file.additions}</span> : null}
-                {file.deletions > 0 ? <span className="text-destructive">-{file.deletions}</span> : null}
-              </span>
-            </CodeBlockTitle>
-            <CodeBlockActions>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Wrap lines"
-                aria-pressed={wrap}
-                onClick={() => setWrap((w) => !w)}
-              >
-                <WrapTextIcon />
-              </Button>
-              <CodeBlockCopyButton value={file.raw} />
-            </CodeBlockActions>
-          </CodeBlockHeader>
-          <CodeBlockContent wrap={wrap} className="max-h-[60dvh] text-xs">
-            {file.lines.map((line, index) => (
-              <CodeBlockLine key={index} variant={line.variant}>
-                {line.text}
-              </CodeBlockLine>
-            ))}
-          </CodeBlockContent>
-        </CodeBlock>
       ))}
     </div>
   );

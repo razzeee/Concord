@@ -1,3 +1,4 @@
+import { toast } from "@/components/ui/toast";
 import { useCallback, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import Cropper, { type Area } from "react-easy-crop";
@@ -49,13 +50,13 @@ export function AccountSettingsDialog({
   onOpenChange,
   user,
   api,
-  onApplyTheme,
+  onPreviewTheme,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   user: Session["user"];
   api: ApiFn;
-  onApplyTheme: (preference: ThemePreference) => void;
+  onPreviewTheme: (preference: ThemePreference | null) => void;
 }) {
   const client = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -77,9 +78,10 @@ export function AccountSettingsDialog({
         method: "PATCH",
         body: JSON.stringify({ themePreference: next }),
       }),
-    onMutate: () => setLocalError(null),
+    onMutate: (next) => { setLocalError(null); onPreviewTheme(next); },
+    onSettled: () => onPreviewTheme(null),
     onSuccess: async ({ themePreference }) => {
-      onApplyTheme(themePreference);
+      toast.add({ title: "Appearance updated" });
       await client.cancelQueries({ queryKey: ["session"] });
       client.setQueryData<Session>(["session"], (session) =>
         session ? { user: { ...session.user, themePreference } } : session,
@@ -96,6 +98,7 @@ export function AccountSettingsDialog({
       }),
     onMutate: () => setLocalError(null),
     onSuccess: async ({ avatarUrl }) => {
+      toast.add({ title: "Avatar updated" });
       setSourceImage(null);
       setZoom(1);
       setCrop({ x: 0, y: 0 });

@@ -1,23 +1,18 @@
+import { toast } from "@/components/ui/toast";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
-import { InteractiveWorkbenchPanel } from "@/interactive-workbench-view";
+import { lazy } from "react";
+import { RelativeTime } from "@/components/relative-time";
+const InteractiveWorkbenchPanel = lazy(() => import("@/interactive-workbench-view").then(m => ({ default: m.InteractiveWorkbenchPanel })));
 import type {
   AgentProfile,
   AgentSkill,
   AgentSkillUseCase,
-  AgentsViewAnalytics,
-  AgentsViewSearchHit,
-  AnalysisSession,
-  AnalysisSessionEvent,
-  AnalysisSessionFinding,
   Capability,
-  CommandReceipt,
   CreateAgentProfile,
   CreateAgentSkill,
-  CreateAnalysisSessionRequest,
   CreatedMcpToken,
   DiscoveredAgentModels,
   DraftAiReviewResponse,
@@ -36,7 +31,6 @@ import { Field, FieldGroup, FieldLabel } from "./components/ui/field.js";
 import { Input } from "./components/ui/input.js";
 import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.js";
 import { Separator } from "./components/ui/separator.js";
-import { Tabs, TabsList, TabsTrigger } from "./components/ui/tabs.js";
 import { Textarea } from "./components/ui/textarea.js";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
@@ -65,7 +59,6 @@ function browserForgejoUrl(url: string): string {
 }
 
 const eyebrow = "text-xs font-medium text-muted-foreground";
-const pageTitle = "text-2xl sm:text-[1.75rem] font-semibold tracking-tight leading-tight";
 const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
 
 function severityVariant(severity: RevEngineFinding["severity"]) {
@@ -74,11 +67,6 @@ function severityVariant(severity: RevEngineFinding["severity"]) {
   return "outline" as const;
 }
 
-function statusVariant(status: AnalysisSession["status"]) {
-  if (status === "failed") return "destructive" as const;
-  if (status === "completed") return "default" as const;
-  return "outline" as const;
-}
 
 // ==================== 1. LIVE MULTI-SESSION AGENT WORKBENCH (ISSUE 28 + 29) ====================
 
@@ -1159,7 +1147,6 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
   const client = useQueryClient();
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
-  const [mergeResult, setMergeResult] = useState<string | null>(null);
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
 
   const storiesQuery = useQuery({
@@ -1206,18 +1193,17 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
   const mergePrMutation = useMutation({
     mutationFn: (pullRequestNumber: number) => {
       setMergingPr(pullRequestNumber);
-      setMergeResult(null);
+
       return api<{ merged: boolean; pullRequestNumber: number; contextUpdated: boolean; updatedStoryPath: string | null }>(
         `/api/workspaces/${workspaceId}/pull-requests/${pullRequestNumber}/merge`,
         { method: "POST", body: JSON.stringify({ strategy: "merge", deleteBranch: true }) },
       );
     },
+    onError: error => toast.add({ type: "error", title: "Merge failed", description: error.message }),
     onSuccess: async (res) => {
-      setMergeResult(
-        res.contextUpdated && res.updatedStoryPath
+      toast.add({ title: res.contextUpdated && res.updatedStoryPath
           ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
-          : `Merged PR #${res.pullRequestNumber} in Forgejo.`,
-      );
+          : `Merged PR #${res.pullRequestNumber} in Forgejo.` });
       await Promise.all([
         client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "pull-requests"] }),
         client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "workbench", "threads"] }),
@@ -1268,7 +1254,7 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
             {fixedCount > 0 ? <Badge variant="outline">{fixedCount} fixed</Badge> : null}
             <span className="font-mono text-xs text-muted-foreground">{review.model}</span>
           </div>
-          <span className="text-xs text-muted-foreground">{new Date(review.createdAt).toLocaleString()}</span>
+          <RelativeTime iso={review.createdAt} className="text-xs text-muted-foreground" />
         </div>
         <p className="font-medium leading-snug">{review.mergeAdvice}</p>
         <p className="text-xs leading-relaxed text-muted-foreground">{review.summary}</p>
@@ -1411,12 +1397,6 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
           </CardAction>
         </CardHeader>
         <CardContent className="flex flex-col gap-6 pt-5">
-          {mergeResult ? (
-            <Alert><AlertTitle>PR merged in tandem</AlertTitle><AlertDescription>{mergeResult}</AlertDescription></Alert>
-          ) : null}
-          {mergePrMutation.isError ? (
-            <Alert variant="destructive"><AlertTitle>PR merge failed</AlertTitle><AlertDescription>{mergePrMutation.error.message}</AlertDescription></Alert>
-          ) : null}
           {reviewPrMutation.isError ? (
             <Alert variant="destructive"><AlertTitle>Code review failed</AlertTitle><AlertDescription>{reviewPrMutation.error.message}</AlertDescription></Alert>
           ) : null}

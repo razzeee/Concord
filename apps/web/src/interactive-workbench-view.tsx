@@ -1,7 +1,10 @@
+import { toast } from "@/components/ui/toast";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import Markdown from "react-markdown";
+import { AssistantMarkdown } from "@/components/assistant-markdown";
+import UnifiedDiffViewer from "@/components/unified-diff-viewer";
+import { RelativeTime } from "@/components/relative-time";
 import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection } from "@concord/contracts";
 import {
   AlertCircleIcon,
@@ -26,14 +29,12 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   CodeBlock,
   CodeBlockActions,
   CodeBlockContent,
   CodeBlockCopyButton,
-  CodeBlockHeader,
-  CodeBlockTitle,
 } from "@/components/ui/code-block";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import {
@@ -72,7 +73,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
-import { AiPromptSuggestions, ChangedFilesTree, UnifiedDiffViewer, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
+import { AiPromptSuggestions, ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { cn } from "@/lib/utils";
 
@@ -244,8 +245,6 @@ export function InteractiveWorkbenchPanel({
   );
   const [composer, setComposer] = useState("");
   const [liveView, setLiveView] = useState<InteractiveThreadView | null>(null);
-  const [mergeNotice, setMergeNotice] = useState<string | null>(null);
-  const [pushNotice, setPushNotice] = useState<string | null>(null);
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
 
@@ -296,7 +295,6 @@ export function InteractiveWorkbenchPanel({
     else if (initialSessionId) setSelection({ kind: "analysis", id: initialSessionId });
   }, [initialThreadId, initialSessionId]);
 
-  const setSelectedId = (id: string) => setSelection({ kind: "thread", id });
 
   const continueAnalysis = useMutation({
     mutationFn: ({ sessionId, prompt }: { sessionId: string; prompt?: string }) =>
@@ -313,8 +311,6 @@ export function InteractiveWorkbenchPanel({
 
   useEffect(() => {
     setLiveView(null);
-    setMergeNotice(null);
-    setPushNotice(null);
     if (!activeId) return;
     const source = new EventSource(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}/stream`, { withCredentials: true });
     const handle = (event: MessageEvent<string>) => {
@@ -336,6 +332,7 @@ export function InteractiveWorkbenchPanel({
   const groupedTurns = groupTranscriptItems(view?.items ?? []);
 
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
+  const [split, setSplit] = useState(false);
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
   const [diffSheetWidth, setDiffSheetWidth] = useState<number>(() => {
     try {
@@ -468,8 +465,9 @@ export function InteractiveWorkbenchPanel({
       `/api/workspaces/${workspaceId}/workbench/threads/${activeId}/push-pr`,
       { method: "POST", body: JSON.stringify({}) },
     ),
+    onError: error => toast.add({ type: "error", title: "Push failed", description: error.message }),
     onSuccess: async (res) => {
-      setPushNotice(`Pushed ${res.headSha.slice(0, 8)} to PR #${res.pullRequestNumber}.`);
+      toast.add({ title: `Pushed ${res.headSha.slice(0, 8)} to PR #${res.pullRequestNumber}.` });
       await Promise.all([
         client.invalidateQueries({ queryKey: threadsKey }),
         client.invalidateQueries({ queryKey: detailKey }),
@@ -490,12 +488,11 @@ export function InteractiveWorkbenchPanel({
         }),
       },
     ),
+    onError: error => toast.add({ type: "error", title: "Merge failed", description: error.message }),
     onSuccess: async (res) => {
-      setMergeNotice(
-        res.contextUpdated && res.updatedStoryPath
+      toast.add({ title: res.contextUpdated && res.updatedStoryPath
           ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
-          : `Merged PR #${res.pullRequestNumber} in Forgejo.`,
-      );
+          : `Merged PR #${res.pullRequestNumber} in Forgejo.` });
       await Promise.all([
         client.invalidateQueries({ queryKey: threadsKey }),
         client.invalidateQueries({ queryKey: detailKey }),
@@ -551,6 +548,7 @@ export function InteractiveWorkbenchPanel({
               >
                 <div className="flex items-center justify-between gap-2">
                   {renderThreadStatus(t.status, activeId === t.id && Boolean(view?.busy))}
+                  <RelativeTime iso={t.updatedAt} className="text-xs text-muted-foreground" />
                   {t.pullRequestNumber ? (
                     <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
                   ) : null}
@@ -612,6 +610,7 @@ export function InteractiveWorkbenchPanel({
               >
                 <div className="flex items-center justify-between gap-2">
                   {renderThreadStatus(t.status, activeId === t.id && Boolean(view?.busy))}
+                  <RelativeTime iso={t.updatedAt} className="text-xs text-muted-foreground" />
                   {t.pullRequestNumber ? (
                     <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
                   ) : null}
@@ -720,20 +719,8 @@ export function InteractiveWorkbenchPanel({
             </header>
 
             <div className="flex min-h-0 flex-1 flex-col">
-              {(pushNotice || mergeNotice || pushPr.isError || mergePr.isError || view?.runFailure) ? (
+              {view?.runFailure ? (
                 <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-4 pt-3">
-                  {pushNotice ? (
-                    <Alert><AlertTitle>Branch pushed</AlertTitle><AlertDescription>{pushNotice}</AlertDescription></Alert>
-                  ) : null}
-                  {mergeNotice ? (
-                    <Alert><AlertTitle>Merged in tandem</AlertTitle><AlertDescription>{mergeNotice}</AlertDescription></Alert>
-                  ) : null}
-                  {pushPr.isError ? (
-                    <Alert variant="destructive"><AlertTitle>Push failed</AlertTitle><AlertDescription>{pushPr.error.message}</AlertDescription></Alert>
-                  ) : null}
-                  {mergePr.isError ? (
-                    <Alert variant="destructive"><AlertTitle>Merge failed</AlertTitle><AlertDescription>{mergePr.error.message}</AlertDescription></Alert>
-                  ) : null}
                   {view?.runFailure ? (
                     <Alert variant="destructive">
                       <AlertTitle>Run ended: {view.runFailure.reason}</AlertTitle>
@@ -856,7 +843,7 @@ export function InteractiveWorkbenchPanel({
                           return (
                             <MessageScrollerItem key={turn.item.id} messageId={turn.item.id}>
                               <div className={assistantProse}>
-                                <Markdown>{turn.item.text}</Markdown>
+                                <AssistantMarkdown>{turn.item.text}</AssistantMarkdown>
                               </div>
                             </MessageScrollerItem>
                           );
@@ -896,7 +883,7 @@ export function InteractiveWorkbenchPanel({
                         {view?.streamingText ? (
                           <MessageScrollerItem messageId="streaming-reply">
                             <div className={assistantProse}>
-                              <Markdown>{view.streamingText}</Markdown>
+                              <AssistantMarkdown streaming>{view.streamingText}</AssistantMarkdown>
                             </div>
                           </MessageScrollerItem>
                         ) : view?.busy && view.activeTools.length === 0 ? (
@@ -1149,6 +1136,7 @@ export function InteractiveWorkbenchPanel({
                 </SheetDescription>
               </div>
               <div className="mr-8 flex shrink-0 items-center gap-2">
+                <Button size="sm" variant="outline" aria-label="Side-by-side diff" aria-pressed={split} onClick={() => setSplit(!split)}>{split ? "Split" : "Unified"}</Button>
                 {selectedDiffFile ? (
                   <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setSelectedDiffFile(null)}>
                     All files
@@ -1176,7 +1164,7 @@ export function InteractiveWorkbenchPanel({
               </div>
               <div className="min-w-0 overflow-y-auto p-4">
                 {diff?.diff ? (
-                  <UnifiedDiffViewer diff={diff.diff} selectedFile={selectedDiffFile} />
+                  <UnifiedDiffViewer split={split} diff={diff.diff} selectedFile={selectedDiffFile} />
                 ) : (
                   <p className="py-12 text-center text-xs text-muted-foreground">No diff recorded yet.</p>
                 )}

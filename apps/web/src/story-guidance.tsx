@@ -18,12 +18,3 @@ export function draftGuidance(draft: ContextDraft) {
   }
   return "Edit your story below, save when ready, and check changes before publishing.";
 }
-
-export function StorySteps({ stage, review }: { stage: number; review: boolean }) {
-  const labels = ["Write and save", "Check changes", review ? "Request review" : "Publish story"];
-  return <ol aria-label="Story publication steps" className="my-6 grid grid-cols-1 gap-3 sm:grid-cols-3">
-    {labels.map((label, index) => <li key={label} aria-current={stage === index ? "step" : undefined} className="flex items-center gap-3 rounded-md border px-4 py-3 text-sm aria-[current=step]:border-primary aria-[current=step]:bg-accent">
-      <span aria-hidden="true" className="text-muted-foreground">{index + 1}.</span>{label}
-    </li>)}
-  </ol>;
-}

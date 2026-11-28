@@ -1,6 +1,6 @@
 # 33. Upgrade diff viewer with `@pierre/diffs`
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

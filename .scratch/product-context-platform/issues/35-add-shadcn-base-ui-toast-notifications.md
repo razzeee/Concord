@@ -1,6 +1,6 @@
 # 35. Add shadcn Base UI `Toast` notifications for mutation feedback
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

@@ -6,7 +6,7 @@ import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord
 import { addPenpotSourceSchema, idSchema, penpotConnectionSchema, penpotSnapshotSchema, penpotSourceSchema, provisionUserPenpotSchema, savePenpotConnectionSchema, userPenpotAccountSchema } from "@concord/contracts";
 import { createDatabase, jobOutbox, penpotConnections, penpotSnapshots, penpotSources, penpotWebhookDeliveries, userPenpotAccounts } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
-import { provisionPenpotUser, type PenpotProvider } from "@concord/penpot";
+import { inviteUserToPenpotTeam, provisionPenpotUser, type PenpotProvider } from "@concord/penpot";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -30,6 +30,7 @@ export function registerPenpotRoutes(app: FastifyInstance, db: Database, options
     if (!access) throw new PenpotHttpError(404, "not_found", "Workspace was not found");
     if (!access.capabilities.includes("design")) throw new PenpotHttpError(403, "capability_disabled", "Design capability is disabled");
     if (write && access.role !== "owner") throw new PenpotHttpError(403, "role_forbidden", "Only workspace owners can manage Penpot");
+    if (request.validationError) throw request.validationError;
     return { workspaceId, userId: user.id };
   }
   function publicConnection(connection: typeof penpotConnections.$inferSelect) {
@@ -116,7 +117,7 @@ export function registerPenpotRoutes(app: FastifyInstance, db: Database, options
       return { url: `${options.publicApiUrl}/api/webhooks/penpot/${connection.webhookId}/${secret}` };
     });
   });
-  app.route({ method: ["HEAD", "POST"], url: "/api/webhooks/penpot/:webhookId/:secret", handler: async (request, reply) => {
+  for (const method of ["HEAD", "POST"] as const) app.route({ method, config: { swagger: { exposeHeadRoute: true } }, url: "/api/webhooks/penpot/:webhookId/:secret", handler: async (request, reply) => {
     const params = request.params as { webhookId: string; secret: string };
     if (!idSchema.safeParse(params.webhookId).success) throw new PenpotHttpError(401, "unauthorized", "Invalid callback credential");
     await db.transaction(async (tx) => {
@@ -195,87 +196,17 @@ export function registerPenpotRoutes(app: FastifyInstance, db: Database, options
     if (!user) return reply.code(401).send({ error: { code: "unauthorized", message: "Sign in to continue", requestId: request.id } });
     const body = provisionUserPenpotSchema.parse(request.body ?? {});
     const query = request.query as { workspaceId?: string };
-    const workspaceId = query.workspaceId && idSchema.safeParse(query.workspaceId).success ? query.workspaceId : undefined;
-    const baseUrl = (body.baseUrl ?? (await resolveDefaultPenpotBaseUrl(workspaceId)))?.replace(/\/+$/, "");
-    if (!baseUrl) {
-      throw new PenpotHttpError(400, "penpot_unavailable", "No Penpot instance URL is configured for this workspace.");
-    }
-    const [existing] = await db.select().from(userPenpotAccounts).where(eq(userPenpotAccounts.userId, user.id)).limit(1);
-    if (existing && existing.status === "active" && existing.baseUrl === baseUrl && existing.credentialEncrypted) {
-      const decrypted = decryptRepositoryCredential(existing.credentialEncrypted, options.encryptionKey);
-      return {
-        account: publicUserPenpotAccount(existing),
-        credentials: decrypted.username && decrypted.username !== "penpot-pat"
-          ? { email: existing.penpotEmail, password: decrypted.username, baseUrl: existing.baseUrl }
-          : null,
-      };
-    }
-
-    try {
-      const provisioned = await provisionPenpotUser({
-        baseUrl,
-        email: user.email,
-        fullname: user.name,
-        tokenName: `Concord (${user.email})`,
-      });
-      const credentialEncrypted = encryptRepositoryCredential(
-        { username: provisioned.password, token: provisioned.token },
-        options.encryptionKey,
-      );
-      const now = new Date();
-      const [saved] = await db.insert(userPenpotAccounts).values({
-        userId: user.id,
-        baseUrl,
-        penpotProfileId: provisioned.profileId || null,
-        penpotEmail: provisioned.email,
-        penpotFullname: provisioned.fullname,
-        credentialEncrypted,
-        status: "active",
-        errorMessage: null,
-        createdAt: now,
-        updatedAt: now,
-      }).onConflictDoUpdate({
-        target: userPenpotAccounts.userId,
-        set: {
-          baseUrl,
-          penpotProfileId: provisioned.profileId || null,
-          penpotEmail: provisioned.email,
-          penpotFullname: provisioned.fullname,
-          credentialEncrypted,
-          status: "active",
-          errorMessage: null,
-          updatedAt: now,
-        },
-      }).returning();
-      return {
-        account: publicUserPenpotAccount(saved!),
-        credentials: { email: provisioned.email, password: provisioned.password, baseUrl },
-      };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Could not provision Penpot account";
-      const now = new Date();
-      await db.insert(userPenpotAccounts).values({
-        userId: user.id,
-        baseUrl,
-        penpotProfileId: null,
-        penpotEmail: user.email,
-        penpotFullname: user.name,
-        credentialEncrypted: null,
-        status: "error",
-        errorMessage: message.slice(0, 500),
-        createdAt: now,
-        updatedAt: now,
-      }).onConflictDoUpdate({
-        target: userPenpotAccounts.userId,
-        set: {
-          baseUrl,
-          status: "error",
-          errorMessage: message.slice(0, 500),
-          updatedAt: now,
-        },
-      });
-      throw new PenpotHttpError(502, "penpot_unavailable", message);
-    }
+    const workspaceId = query.workspaceId === undefined ? undefined : idSchema.parse(query.workspaceId);
+    const access = workspaceId ? await loadWorkspaceAccess(db, user.id, workspaceId) : null;
+    if (workspaceId && !access) throw new PenpotHttpError(404, "not_found", "Workspace was not found");
+    if (access && !access.capabilities.includes("design")) throw new PenpotHttpError(403, "capability_disabled", "Design capability is disabled");
+    const baseUrl = body.baseUrl ?? await resolveDefaultPenpotBaseUrl(workspaceId);
+    if (!baseUrl) throw new PenpotHttpError(400, "penpot_unavailable", "No Penpot instance URL is configured.");
+    const { account, teamAccess } = await ensureUserPenpotCounterpart(db, user, baseUrl, options.encryptionKey, workspaceId);
+    const credential = decryptRepositoryCredential(account.credentialEncrypted!, options.encryptionKey);
+    reply.header("Cache-Control", "no-store");
+    return { account: publicUserPenpotAccount(account), teamAccess, credentials: credential.username && credential.username !== "penpot-pat"
+      ? { email: account.penpotEmail, password: credential.username, baseUrl: account.baseUrl } : null };
   });
 
   app.put("/api/account/penpot", async (request, reply) => {
@@ -318,6 +249,7 @@ export function registerPenpotRoutes(app: FastifyInstance, db: Database, options
     if (!existing || !existing.credentialEncrypted) {
       throw new PenpotHttpError(404, "not_found", "No provisioned Penpot account found for this user.");
     }
+    reply.header("Cache-Control", "no-store");
     const decrypted = decryptRepositoryCredential(existing.credentialEncrypted, options.encryptionKey);
     return {
       email: existing.penpotEmail,
@@ -332,49 +264,49 @@ export async function ensureUserPenpotCounterpart(
   user: { id: string; email: string; name: string },
   baseUrl: string,
   encryptionKey: string,
-): Promise<void> {
-  const [existing] = await db.select({ userId: userPenpotAccounts.userId, status: userPenpotAccounts.status })
-    .from(userPenpotAccounts)
-    .where(eq(userPenpotAccounts.userId, user.id))
-    .limit(1);
-  if (existing?.status === "active") return;
-  try {
-    const provisioned = await provisionPenpotUser({
-      baseUrl,
-      email: user.email,
-      fullname: user.name,
-      tokenName: `Concord (${user.email})`,
-    });
-    const credentialEncrypted = encryptRepositoryCredential(
-      { username: provisioned.password, token: provisioned.token },
-      encryptionKey,
-    );
-    const now = new Date();
-    await db.insert(userPenpotAccounts).values({
-      userId: user.id,
-      baseUrl: baseUrl.replace(/\/+$/, ""),
-      penpotProfileId: provisioned.profileId || null,
-      penpotEmail: provisioned.email,
-      penpotFullname: provisioned.fullname,
-      credentialEncrypted,
-      status: "active",
-      errorMessage: null,
-      createdAt: now,
-      updatedAt: now,
-    }).onConflictDoUpdate({
-      target: userPenpotAccounts.userId,
-      set: {
-        baseUrl: baseUrl.replace(/\/+$/, ""),
-        penpotProfileId: provisioned.profileId || null,
-        penpotEmail: provisioned.email,
-        penpotFullname: provisioned.fullname,
-        credentialEncrypted,
-        status: "active",
-        errorMessage: null,
-        updatedAt: now,
-      },
-    });
-  } catch {
-    // Non-fatal: user can also provision or link manually from the Design tab.
+  workspaceId?: string,
+) {
+  const instance = baseUrl.replace(/\/+$/, "");
+  const account = await db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`penpot-user:${user.id}`}, 0))`);
+    const [existing] = await tx.select().from(userPenpotAccounts).where(eq(userPenpotAccounts.userId, user.id));
+    if (existing?.status === "active" && existing.credentialEncrypted) {
+      if (existing.baseUrl !== instance) throw new PenpotHttpError(409, "penpot_unavailable", "Your counterpart belongs to a different Penpot instance.");
+      return existing;
+    }
+    let result;
+    try {
+      result = await provisionPenpotUser({ baseUrl: instance, email: user.email, fullname: user.name });
+    } catch {
+      const failure = { userId: user.id, baseUrl: instance, penpotEmail: user.email, penpotFullname: user.name,
+        status: "error" as const, errorMessage: "Check that registration is enabled, or link an existing Penpot access token.", updatedAt: new Date() };
+      const [saved] = await tx.insert(userPenpotAccounts).values(failure)
+        .onConflictDoUpdate({ target: userPenpotAccounts.userId, set: failure }).returning();
+      return saved!;
+    }
+    const values = { userId: user.id, baseUrl: instance, penpotProfileId: result.profileId || null, penpotEmail: result.email,
+      penpotFullname: result.fullname, status: "active" as const, errorMessage: null, updatedAt: new Date(),
+      credentialEncrypted: encryptRepositoryCredential({ username: result.password, token: result.token }, encryptionKey) };
+    const [saved] = await tx.insert(userPenpotAccounts).values(values).onConflictDoUpdate({ target: userPenpotAccounts.userId, set: values }).returning();
+    return saved!;
+  });
+  if (account.status !== "active") throw new PenpotHttpError(502, "penpot_unavailable", account.errorMessage ?? "Could not create the Penpot counterpart.");
+  if (workspaceId) {
+    const access = await loadWorkspaceAccess(db, user.id, workspaceId);
+    const [connection] = await db.select().from(penpotConnections).where(eq(penpotConnections.workspaceId, workspaceId));
+    if (access?.capabilities.includes("design") && connection) {
+      if (connection.baseUrl !== instance) throw new PenpotHttpError(409, "penpot_unavailable", "Your counterpart belongs to a different Penpot instance.");
+      const sources = await db.select({ fileId: penpotSources.fileId, sourceUrl: penpotSources.sourceUrl }).from(penpotSources)
+        .where(eq(penpotSources.connectionId, connection.id));
+      try {
+        await inviteUserToPenpotTeam({ baseUrl: connection.baseUrl, sources, email: user.email, role: access.role,
+          ownerToken: decryptRepositoryCredential(connection.apiTokenEncrypted, encryptionKey).token,
+          memberToken: decryptRepositoryCredential(account.credentialEncrypted!, encryptionKey).token });
+      } catch (err) {
+        throw new PenpotHttpError(502, "penpot_unavailable", `Could not join the workspace Penpot team: ${err instanceof Error ? err.message : "Check the connection and retry."}`);
+      }
+      return { account, teamAccess: true };
+    }
   }
+  return { account, teamAccess: false };
 }

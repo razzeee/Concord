@@ -1765,7 +1765,7 @@ integration("walking-skeleton API", () => {
     expect(concurrent.json()).toEqual(response.json());
     const draft = response.json<{ id: string; path: string; artifact: DraftArtifactInput }>();
     expect(draft.artifact.id).toMatch(/^story-[0-9a-f-]{36}$/);
-    expect(draft.path).toBe(`context/product/stories/${draft.artifact.id}.md`);
+    expect(draft.path).toBe("context/product/stories/story.md");
     expect((await create()).json()).toMatchObject({ id: draft.id, path: draft.path });
     const list = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/stories/drafts`, headers: { cookie } });
     expect(list.statusCode, list.body).toBe(200);

@@ -35,7 +35,7 @@ test.describe("retained Product story authoring", () => {
       await target.getByLabel("Email").fill(user);
       await target.getByLabel("Password").fill(secret);
       await target.getByRole("button", { name: "Sign in", exact: true }).click();
-      await expect(target.getByRole("button", { name: "Sign out" })).toBeVisible();
+      await expect(target.getByRole("button", { name: "Account menu" })).toBeVisible();
     }
     await login(page, email, password);
     const json = async (url: string) => {

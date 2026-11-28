@@ -1,0 +1,38 @@
+import { expect, test, vi } from "vitest";
+import { inviteUserToPenpotTeam } from "./index.js";
+
+const teamId = "8e8cab60-f197-4a7f-acdb-d34afa723182";
+const email = "designer@example.com";
+test.each([["owner", "admin"], ["viewer", "viewer"], ["designer", "editor"]])("adds a %s counterpart once", async (role, expectedRole) => {
+  let joined = false;
+  const calls: string[] = [];
+  const rpc = vi.fn<typeof fetch>(async (url, options) => {
+    const method = String(url).split("/").pop()!;
+    calls.push(method);
+    const body = JSON.parse(String(options?.body));
+    const token = new Headers(options?.headers).get("authorization");
+    if (method === "get-profile") return Response.json({ email });
+    if (method === "get-team") return Response.json({ id: teamId });
+    if (method === "get-teams") return Response.json(joined ? [{ id: teamId }] : []);
+    if (method === "create-team-invitations") {
+      expect(token).toBe("Token owner");
+      expect(body).toEqual({ teamId, role: expectedRole, emails: [email] });
+      joined = role !== "viewer";
+    } else if (method === "get-team-invitation-token") {
+      expect(token).toBe("Token owner");
+      return Response.json({ token: "invitation" });
+    } else if (method === "verify-token") {
+      expect(token).toBe("Token member");
+      expect(body).toEqual({ token: "invitation" });
+      joined = true;
+    } else throw new Error(method);
+    return Response.json({});
+  });
+  const input = { baseUrl: "https://penpot.test", ownerToken: "owner", memberToken: "member", email, role,
+    sources: [{ sourceUrl: role === "owner" ? null : `https://penpot.test/#/workspace?team-id=${teamId}`, fileId: crypto.randomUUID() }] };
+  await inviteUserToPenpotTeam(input, rpc);
+  await inviteUserToPenpotTeam(input, rpc);
+  expect(calls.filter(method => method === "create-team-invitations")).toHaveLength(1);
+  expect(calls.includes("get-team")).toBe(role === "owner");
+  expect(calls.includes("verify-token")).toBe(role === "viewer");
+});

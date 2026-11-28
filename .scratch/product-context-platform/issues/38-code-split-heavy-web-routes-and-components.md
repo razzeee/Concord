@@ -1,6 +1,6 @@
 # 38. Code-split heavy routes and components in `@concord/web`
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

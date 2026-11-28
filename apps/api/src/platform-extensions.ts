@@ -3497,8 +3497,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const ctx = await requireWorkspaceMember(request, reply, true);
     if (!ctx) return;
     const rpc = request.body as { jsonrpc?: string; id?: string | number | null; method?: string; params?: Record<string, unknown> };
-    if (!rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {
-      return reply.code(400).send({ jsonrpc: "2.0", id: rpc?.id ?? null, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } });
+    if (request.validationError || !rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {
+      const id = typeof rpc?.id === "string" || typeof rpc?.id === "number" ? rpc.id : null;
+      return reply.code(400).send({ jsonrpc: "2.0", id, error: { code: -32600, message: "Invalid JSON-RPC 2.0 request" } });
     }
     const id = rpc.id ?? null;
     if (rpc.method === "initialize") {

@@ -1,19 +1,31 @@
-import { StrictMode, useEffect, useLayoutEffect, useState } from "react";
+import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
 import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, codeSearchScopeSchema, idSchema, type IndexedContextArtifact } from "@concord/contracts";
-import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, ThemePreference, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
-import { AccountSettingsDialog } from "@/account-settings";
+import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import { RelativeTime } from "@/components/relative-time";
+import { Toaster, toast } from "@/components/ui/toast";
+import { Skeleton } from "@/components/ui/skeleton";
+import { CommandPalette } from "@/components/command-palette";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import remarkGfm from "remark-gfm";
 import { AiSourcesTrace, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
-import { ArtifactMarkdown } from "@/artifact-markdown";
+const ArtifactMarkdown = lazy(() => import("@/artifact-markdown").then(m => ({ default: m.ArtifactMarkdown })));
 import { StoryForm } from "@/story-form";
 import { draftGuidance } from "@/story-guidance";
-import Markdown from "react-markdown";
+const Markdown = lazy(() => import("react-markdown"));
 import { projectStoryMarkdown } from "@concord/context/story";
 import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
-import { PenpotArea, PenpotSettingsCard } from "@/penpot";
-import { AgentWorkbenchView, AgentsViewAnalyticsView, DeliveryHubView, DraftAiReviewCard, ImplementStoryCard, StoryDesignLinksCard, WorkspaceAgentsView } from "@/platform-views";
+const PenpotArea = lazy(() => import("@/penpot").then(m => ({ default: m.PenpotArea })));
+const PenpotSettingsCard = lazy(() => import("@/penpot").then(m => ({ default: m.PenpotSettingsCard })));
+const AgentWorkbenchView = lazy(() => import("@/platform-views").then(m => ({ default: m.AgentWorkbenchView })));
+const AgentsViewAnalyticsView = lazy(() => import("@/platform-views").then(m => ({ default: m.AgentsViewAnalyticsView })));
+const DeliveryHubView = lazy(() => import("@/platform-views").then(m => ({ default: m.DeliveryHubView })));
+const DraftAiReviewCard = lazy(() => import("@/platform-views").then(m => ({ default: m.DraftAiReviewCard })));
+const ImplementStoryCard = lazy(() => import("@/platform-views").then(m => ({ default: m.ImplementStoryCard })));
+const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ default: m.StoryDesignLinksCard })));
+const WorkspaceAgentsView = lazy(() => import("@/platform-views").then(m => ({ default: m.WorkspaceAgentsView })));
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
 import type { CommandReceipt } from "@concord/contracts";
@@ -55,7 +67,7 @@ import {
   PlugIcon,
   PlusIcon,
   SearchIcon,
-  SettingsIcon,
+  ChevronDownIcon,
   SparklesIcon,
   TerminalSquareIcon,
   UsersIcon,
@@ -63,6 +75,8 @@ import {
 } from "lucide-react";
 import "./styles.css";
 
+const AccountSettingsDialog = lazy(() => import("@/account-settings").then(m => ({ default: m.AccountSettingsDialog })));
+const UnifiedDiffViewer = lazy(() => import("@/components/unified-diff-viewer"));
 const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
 const themeController = createThemeController(document.documentElement, window.matchMedia.bind(window), document.querySelector<HTMLMetaElement>("#theme-color") ?? undefined);
 const bootstrappedTheme = document.documentElement.dataset.themePreference;
@@ -271,53 +285,47 @@ function LoginPage() {
 function AppLayout() {
   const { data } = useQuery(sessionQuery());
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingTheme, setPendingTheme] = useState<Session["user"]["themePreference"] | null>(null);
   const initials = (data?.user.name ?? "U").split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
   useLayoutEffect(() => {
     if (data?.user.themePreference) {
-      themeController.apply(data.user.themePreference);
+      themeController.apply(pendingTheme ?? data.user.themePreference);
     }
-  }, [data?.user.themePreference]);
+  }, [data?.user.themePreference, pendingTheme]);
   return <div className="min-h-dvh overflow-x-hidden">
     <header className="sticky top-0 z-20 flex h-13 items-center gap-4 border-b bg-card/95 px-4 backdrop-blur sm:px-6">
       <Link to="/" className="mr-auto flex items-center rounded-sm no-underline"><Wordmark /></Link>
       <div className="flex items-center gap-2 text-sm">
         {data ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            aria-label="Account settings"
-            onClick={() => setSettingsOpen(true)}
-            className="gap-2 px-2"
-          >
-            <Avatar className="size-7">
-              {data.user.avatarUrl ? <AvatarImage src={data.user.avatarUrl} alt={data.user.name} /> : null}
-              <AvatarFallback className="bg-primary/10 text-xs font-medium text-primary">{initials}</AvatarFallback>
-            </Avatar>
-            <span className="hidden text-xs font-medium text-foreground sm:inline">{data.user.name}</span>
-            <SettingsIcon className="size-3.5 text-muted-foreground" />
-          </Button>
+          <>
+            <CommandPalette api={api} openSettings={() => setSettingsOpen(true)} />
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label="Account menu" />}>
+                <Avatar className="size-7"><AvatarImage src={data.user.avatarUrl ?? undefined} alt="" /><AvatarFallback>{initials}</AvatarFallback></Avatar>
+                <span className="hidden sm:inline">{data.user.name}</span><ChevronDownIcon />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuGroup><DropdownMenuLabel>{data.user.name}<br />{data.user.email}</DropdownMenuLabel></DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup><DropdownMenuItem onClick={() => setSettingsOpen(true)}>Account settings</DropdownMenuItem></DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup><DropdownMenuItem variant="destructive" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}><LogOutIcon />Sign out</DropdownMenuItem></DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
         ) : null}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}
-        >
-          <LogOutIcon data-icon="inline-start" />
-          Sign out
-        </Button>
       </div>
     </header>
-    {data ? (
-      <AccountSettingsDialog
+    {data && settingsOpen ? (
+      <Suspense fallback={null}><AccountSettingsDialog
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         user={data.user}
         api={api}
-        onApplyTheme={(preference) => themeController.apply(preference)}
-      />
+        onPreviewTheme={setPendingTheme}
+      /></Suspense>
     ) : null}
-    <Outlet />
+    <Suspense fallback={<Skeleton className="m-6 h-16" />}><Outlet /></Suspense>
   </div>;
 }
 
@@ -456,16 +464,6 @@ function WorkspacePage() {
     return () => source.close();
   }, [workspaceId]);
 
-  const eventCopy: Record<string, { title: string; description: string }> = {
-    "workspace.created": { title: "Workspace created", description: "Workspace record saved." },
-    "workspace.provisioning_started": { title: "Setting up repositories", description: "Creating Forgejo repositories for context and code." },
-    "workspace.context_repository_ready": { title: "Context repository ready", description: "Stories repository is connected." },
-    "workspace.application_repository_ready": { title: "Code repository ready", description: "Application repository is connected." },
-    "workspace.provisioning_failed": { title: "Repository setup failed", description: "Check Forgejo credentials and retry setup." },
-    "workspace.provisioning_retry_requested": { title: "Setup retry requested", description: "Restarting repository provisioning." },
-    "workspace.ready": { title: "Workspace ready", description: "Repositories and webhooks are active." },
-    "workspace.setup_denied": { title: "Setup denied", description: "Your account lacks permission to finish setup." },
-  };
   const latestFailure = events.findLast((event) => event.type === "workspace.provisioning_failed" || (event.type === "workspace.setup_denied" && event.payload.retryable === true));
   const latestRecovery = events.findLast((event) => event.type === "workspace.ready" || event.type === "workspace.provisioning_retry_requested");
   const canRetry = session?.user.isAdministrator && latestFailure && (!latestRecovery || latestFailure.id > latestRecovery.id);
@@ -618,7 +616,7 @@ function WorkspacePage() {
                     {detail ? <span className="font-medium text-foreground"> ({detail})</span> : null}
                   </p>
                   <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                    <time>{new Date(item.createdAt).toLocaleString()}</time>
+                    <RelativeTime iso={item.createdAt} />
                     {item.outcome !== "succeeded" ? (
                       <Badge variant="destructive" className="h-4 px-1.5 text-[.62rem] capitalize">{item.outcome}</Badge>
                     ) : null}
@@ -645,15 +643,8 @@ function WorkspacePage() {
   </section></WorkspaceShell>;
 }
 
-function workspaceEventDescription(event: Event, fallback: string) {
-  if (event.type !== "workspace.provisioning_failed") return fallback;
-  const errorCode = typeof event.payload.errorCode === "string" ? event.payload.errorCode : null;
-  const retryAt = typeof event.payload.retryAt === "string" ? Date.parse(event.payload.retryAt) : Number.NaN;
-  return `${fallback}${errorCode ? ` Error: ${errorCode}.` : ""}${Number.isFinite(retryAt) ? ` Retry after ${new Date(retryAt).toLocaleString()}.` : ""}`;
-}
-
-function Revision({ time, title, description, code, muted = false }: { time: string; title: string; description: string; code?: string; muted?: boolean }) {
-  return <article className={`group/revision grid grid-cols-[4.5rem_1fr] sm:grid-cols-[5.5rem_1fr] ${muted ? "text-muted-foreground" : ""}`}><time className="pt-1 text-sm text-muted-foreground">{time}</time><div className="relative border-l pb-9 pl-6 group-last/revision:border-l-transparent group-last/revision:pb-0 sm:pl-8"><span aria-hidden className={`absolute top-2 -left-[5px] size-[9px] rounded-full ring-4 ring-background ${muted ? "border border-input bg-background" : "bg-primary"}`} /><h3 className="text-[1.0625rem] leading-7 font-semibold">{title}</h3><FormattedMessage text={description} className="mt-1 max-w-[68ch] text-sm text-muted-foreground" />{code ? <p className="mt-2 text-xs text-muted-foreground tabular-nums">{code}</p> : null}</div></article>;
+function Revision({ time, title, description, code, muted = false }: { time: React.ReactNode; title: string; description: string; code?: string; muted?: boolean }) {
+  return <article className={`group/revision grid grid-cols-[4.5rem_1fr] sm:grid-cols-[5.5rem_1fr] ${muted ? "text-muted-foreground" : ""}`}><span className="pt-1 text-sm text-muted-foreground">{time}</span><div className="relative border-l pb-9 pl-6 group-last/revision:border-l-transparent group-last/revision:pb-0 sm:pl-8"><span aria-hidden className={`absolute top-2 -left-[5px] size-[9px] rounded-full ring-4 ring-background ${muted ? "border border-input bg-background" : "bg-primary"}`} /><h3 className="text-[1.0625rem] leading-7 font-semibold">{title}</h3><FormattedMessage text={description} className="mt-1 max-w-[68ch] text-sm text-muted-foreground" />{code ? <p className="mt-2 text-xs text-muted-foreground tabular-nums">{code}</p> : null}</div></article>;
 }
 
 function useDocumentTitle(page: string | undefined, workspaceName?: string) {
@@ -846,7 +837,7 @@ function SessionsPage() {
     }}><FieldGroup><FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-[180px_minmax(0,1fr)]"><Field><FieldLabel htmlFor="analysis-origin-kind">Origin type</FieldLabel><NativeSelect id="analysis-origin-kind" value={originKind} onChange={(event) => setOriginKind(event.target.value as "task" | "artifact")}><NativeSelectOption value="task">Task</NativeSelectOption><NativeSelectOption value="artifact">Artifact</NativeSelectOption></NativeSelect></Field><Field><FieldLabel htmlFor="analysis-origin-reference">{originKind === "task" ? "Task reference" : "Artifact reference"}</FieldLabel><Input id="analysis-origin-reference" name="originReference" placeholder={originKind === "task" ? "task-13" : "feature-checkout"} required maxLength={255} /></Field></FieldGroup><Field><FieldLabel htmlFor="analysis-agent-profile">Agent profile</FieldLabel><NativeSelect id="analysis-agent-profile" value={agentProfileId} onChange={(event) => setAgentProfileId(event.target.value)}><NativeSelectOption value="">Deterministic demo analyst (built-in)</NativeSelectOption>{enabledAgents.map((agent) => <NativeSelectOption key={agent.id} value={agent.id}>{agent.name} ({agent.scope === "workspace_bot" ? "Workspace bot" : "Personal"}, {agent.provider}/{agent.model})</NativeSelectOption>)}</NativeSelect></Field><Field><FieldLabel htmlFor="analysis-instruction">Instruction</FieldLabel><Input id="analysis-instruction" name="instruction" placeholder="Review the pinned sources" required maxLength={20_000} /></Field><FieldSet className="border p-4"><FieldLegend>Enabled capabilities</FieldLegend><FieldGroup className="grid grid-cols-2 gap-3 sm:grid-cols-4"><Field orientation="horizontal" data-disabled><Checkbox id="analysis-capability-core" checked disabled /><FieldLabel htmlFor="analysis-capability-core">Core</FieldLabel></Field>{optionalCapabilities.map((capability) => <Field orientation="horizontal" key={capability}><Checkbox id={`analysis-capability-${capability}`} checked={selectedCapabilities.includes(capability)} onCheckedChange={(checked) => setSelectedCapabilities((current) => checked ? [...current, capability] : current.filter((item) => item !== capability))} /><FieldLabel className="capitalize" htmlFor={`analysis-capability-${capability}`}>{capability}</FieldLabel></Field>)}</FieldGroup></FieldSet>{start.isError ? <RequestErrorAlert error={start.error} /> : null}<Button className="w-fit" type="submit" disabled={start.isPending}>{start.isPending ? "Starting..." : "Start analysis"}</Button></FieldGroup></form></CardContent></Card> : null}
     {sessions.isError ? <div className="mt-6"><RequestErrorAlert error={sessions.error} /></div> : null}
     <section className="mt-12" aria-labelledby="session-ledger-heading"><div className={ledgerHead}><h2 id="session-ledger-heading" className={sectionTitle}>Session ledger</h2><span className={ledgerCount}>{sessions.data?.sessions.length ?? 0} recorded</span></div>
-      {sessions.data?.sessions.map((session) => <Link key={session.id} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: session.id }} className="grid min-w-0 grid-cols-1 gap-4 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="text-sm text-muted-foreground capitalize">{session.origin.kind}</p><h3 className="wrap-anywhere text-base font-semibold tracking-tight">{session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId}</h3><p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{session.instruction}</p></div><div className="flex flex-wrap items-center gap-2 sm:justify-end"><Badge variant={analysisStatusVariant(session.status)} >{analysisStatusLabel(session.status)}</Badge>{session.stale ? <Badge variant="outline" >Stale inputs</Badge> : null}<time className="w-full font-mono text-[.67rem] text-muted-foreground sm:text-right">{new Date(session.createdAt).toLocaleString()}</time></div></Link>)}
+      {sessions.data?.sessions.map((session) => <Link key={session.id} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: session.id }} className="grid min-w-0 grid-cols-1 gap-4 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"><div className="min-w-0"><p className="text-sm text-muted-foreground capitalize">{session.origin.kind}</p><h3 className="wrap-anywhere text-base font-semibold tracking-tight">{session.origin.kind === "task" ? session.origin.taskId : session.origin.artifactId}</h3><p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{session.instruction}</p></div><div className="flex flex-wrap items-center gap-2 sm:justify-end"><Badge variant={analysisStatusVariant(session.status)} >{analysisStatusLabel(session.status)}</Badge>{session.stale ? <Badge variant="outline" >Stale inputs</Badge> : null}<RelativeTime className="w-full font-mono text-[.67rem] text-muted-foreground sm:text-right" iso={session.createdAt} /></div></Link>)}
       {sessions.data?.sessions.length === 0 ? <Empty className="rounded-none border-0 py-12"><EmptyHeader><EmptyTitle className={sectionTitle}>No analysis sessions</EmptyTitle><EmptyDescription>Start a task analysis to see results here.</EmptyDescription></EmptyHeader></Empty> : null}
     </section>
   </section></WorkspaceShell>;
@@ -1142,7 +1133,7 @@ function ReceiptRow({ term, value, accent = false }: { term: string; value: stri
 function AnalysisEventRevision({ event }: { event: AnalysisSessionEvent }) {
   const title = event.type === "lifecycle" ? event.status : event.type === "conversation" ? `${event.role} message` : event.type === "finding" ? "Finding recorded" : event.type;
   const description = event.type === "finding" ? event.finding.title : event.message;
-  return <Revision time={new Date(event.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} title={title[0]!.toUpperCase() + title.slice(1)} description={description} code={`event ${event.id} · sequence ${event.sequence}${event.attemptNumber ? ` · attempt ${event.attemptNumber}` : ""}`} />;
+  return <Revision time={<RelativeTime iso={event.createdAt} />} title={title[0]!.toUpperCase() + title.slice(1)} description={description} code={`event ${event.id} · sequence ${event.sequence}${event.attemptNumber ? ` · attempt ${event.attemptNumber}` : ""}`} />;
 }
 
 function AnalysisFindingCard({ workspaceId, session, finding }: { workspaceId: string; session: AnalysisSession; finding: AnalysisSessionFinding }) {
@@ -1196,25 +1187,6 @@ function AnalysisFindingCard({ workspaceId, session, finding }: { workspaceId: s
         ) : null}
       </CardContent>
     </Card>
-  );
-}
-
-function EvidenceLink({ workspaceId, session, evidence }: { workspaceId: string; session: AnalysisSession; evidence: AnalysisSessionFinding["evidenceReferences"][number] }) {
-  const source = session.sources.find((item) => item.kind === "code" && item.availability === "available");
-  if (evidence.source === "code" && (!source || source.availability !== "available")) {
-    return <span className="truncate font-mono text-xs text-foreground" title={evidence.reference}>{evidence.reference}</span>;
-  }
-  return (
-    <Link
-      className="inline-flex min-w-0 items-center gap-1 truncate font-mono text-xs text-primary hover:underline"
-      title={evidence.reference}
-      to="/workspaces/$workspaceId/sessions/$sessionId/evidence"
-      params={{ workspaceId, sessionId: session.id }}
-      search={{ source: evidence.source, reference: evidence.reference }}
-    >
-      <FileTextIcon className="size-3 shrink-0" />
-      <span className="truncate">{evidence.reference}</span>
-    </Link>
   );
 }
 
@@ -1367,24 +1339,6 @@ function SourceNotice({ sourceStatus, errorCode, indexedRevision, sourceRevision
 
 function codeFileSearch(result: { connectionId: string; sourceGeneration: number; revision: string; path: string }) {
   return { connectionId: result.connectionId, sourceGeneration: result.sourceGeneration, revision: result.revision, path: result.path };
-}
-
-function RepositoryProvenance({ data }: { data: Pick<CodeSearchCollection, "repository" | "indexedRevision" | "coverage"> }) {
-  const reasonLabels: Record<keyof CodeSearchCollection["coverage"]["exclusionCounts"], string> = {
-    binary: "binary",
-    oversized: "oversized",
-    generated: "generated",
-    ignored: "ignored",
-    policyDenied: "policy denied",
-    symlink: "symlink",
-  };
-  return <Card className="my-6 min-w-0 ">
-    <CardHeader className="border-b"><p className={eyebrow}>Primary application</p><CardTitle className="wrap-anywhere text-base font-semibold tracking-tight">{data.repository.fullName ?? data.repository.url}</CardTitle>{data.repository.fullName ? <CardDescription className="wrap-anywhere font-mono text-xs">{data.repository.url}</CardDescription> : null}</CardHeader>
-    <CardContent className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
-      <dl className="min-w-0 text-xs"><div className="border-b py-2"><dt className="text-muted-foreground">Reference</dt><dd className="wrap-anywhere font-mono">{data.repository.ref}</dd></div><div className="py-2"><dt className="text-muted-foreground">Indexed revision</dt><dd className="wrap-anywhere"><span className={pin}>{data.indexedRevision}</span></dd></div></dl>
-      <div><div className="flex flex-wrap gap-2"><Badge variant="outline">{data.coverage.totalFileCount} total files</Badge><Badge variant="outline">{data.coverage.indexedFileCount} indexed</Badge><Badge variant="outline">{data.coverage.excludedFileCount} excluded</Badge></div><ul aria-label="Exclusion reasons" className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 font-mono text-[.67rem] text-muted-foreground sm:grid-cols-3">{Object.entries(data.coverage.exclusionCounts).map(([reason, count]) => <li key={reason}>{reasonLabels[reason as keyof typeof reasonLabels]} {count}</li>)}</ul></div>
-    </CardContent>
-  </Card>;
 }
 
 function formatByteCount(bytes: number) {
@@ -1719,12 +1673,6 @@ function ArtifactsPage() {
   </section></WorkspaceShell>;
 }
 
-function propertyValue(value: unknown) {
-  if (value === null) return "null";
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return String(value);
-  return JSON.stringify(value);
-}
-
 function ArtifactPage() {
   const { workspaceId } = artifactRoute.useParams();
   const { path, revision, product } = artifactRoute.useSearch();
@@ -2055,14 +2003,14 @@ function DraftPage() {
   const [liveArtifact, setLiveArtifact] = useState<DraftArtifactInput>();
   const draftKey = ["workspaces", workspaceId, "drafts", draftId] as const;
   const previewStory = useMutation({ mutationFn: () => api<ContextDraftPreview>(`/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, { method: "POST" }), onMutate: () => setPreview(undefined), onSuccess: setPreview, onError: () => client.invalidateQueries({ queryKey: draftKey }) });
-  const save = useMutation({ mutationFn: async (artifact: DraftArtifactInput) => { await api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`, { method: "PATCH", body: JSON.stringify(artifact) }); return api<ContextDraftPreview>(`/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, { method: "POST" }); }, onSuccess: async (result) => { setPreview(result); await client.invalidateQueries({ queryKey: draftKey }); }, onError: () => client.invalidateQueries({ queryKey: draftKey }) });
+  const save = useMutation({ mutationFn: async (artifact: DraftArtifactInput) => { await api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`, { method: "PATCH", body: JSON.stringify(artifact) }); return api<ContextDraftPreview>(`/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, { method: "POST" }); }, onSuccess: async (result) => { toast.add({ title: "Draft saved" }); setPreview(result); await client.invalidateQueries({ queryKey: draftKey }); }, onError: () => client.invalidateQueries({ queryKey: draftKey }) });
   const publish = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, { method: "POST", body: JSON.stringify({ contentHash: preview!.contentHash }) }), onSuccess: (result) => client.setQueryData(["workspaces", workspaceId, "drafts", draftId], result) });
   const rebase = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/rebase`, { method: "POST", body: "{}" }), onMutate: () => setPreview(undefined), onSuccess: (rebased) => { client.setQueryData(draftKey, rebased); if (rebased.status === "draft") previewStory.mutate(); } });
   const resolve = useMutation({ mutationFn: (artifact: DraftArtifactInput) => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/resolve`, { method: "POST", body: JSON.stringify({ targetRevision: draft.data!.conflictRevision, artifact, restoreDeleted: restoringDeletedStory(draft.data!) }) }), onMutate: () => setPreview(undefined), onSuccess: (resolved) => { client.setQueryData(draftKey, resolved); previewStory.mutate(); } });
   const abandon = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/abandon`, { method: "POST", body: "{}" }), onSuccess: (result) => { client.setQueryData(draftKey, result); setPreview(undefined); } });
   const current = draft.data;
   const features = useQuery({ queryKey: ["workspaces", workspaceId, "story-features", current?.baseRevision], queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts`), enabled: current?.artifact.type === "story" });
-  const saveStory = useMutation({ mutationFn: (artifact: DraftArtifactInput) => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`, { method: "PATCH", body: JSON.stringify(artifact) }), onMutate: () => setPreview(undefined), onSuccess: (result) => { client.setQueryData(draftKey, result); void client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "story-drafts"] }); } });
+  const saveStory = useMutation({ mutationFn: (artifact: DraftArtifactInput) => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`, { method: "PATCH", body: JSON.stringify(artifact) }), onMutate: () => setPreview(undefined), onSuccess: (result) => { toast.add({ title: "Draft saved" }); client.setQueryData(draftKey, result); void client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "story-drafts"] }); } });
   const error = draft.error ?? save.error ?? publish.error ?? rebase.error ?? resolve.error ?? abandon.error ?? previewStory.error;
   const denied = [error, saveStory.error, previewStory.error, features.error].some((failure) => failure instanceof ApiError && [401, 403, 404].includes(failure.status)) || (current?.artifact.type === "story" && Boolean(workspace && !workspace.actions.includes("product.use")));
   const [accessRevoked, setAccessRevoked] = useState(false);
@@ -2168,9 +2116,9 @@ function StoryPreview({ draft, liveArtifact, preview }: { draft: ContextDraft; l
       <article className={`${markdownBody} rounded-lg border bg-card p-5`}>
         <h3>{shown.title || "Untitled story"}</h3>
         <h4>Description</h4>
-        {body.description.trim() ? <Markdown skipHtml components={{ img: () => null }}>{body.description}</Markdown> : <p className="text-sm text-muted-foreground">No description yet.</p>}
+        {body.description.trim() ? <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null }}>{body.description}</Markdown> : <p className="text-sm text-muted-foreground">No description yet.</p>}
         <h4>Acceptance criteria</h4>
-        {body.acceptanceCriteria.trim() ? <Markdown skipHtml components={{ img: () => null }}>{body.acceptanceCriteria}</Markdown> : <p className="text-sm text-muted-foreground">No acceptance criteria yet.</p>}
+        {body.acceptanceCriteria.trim() ? <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null }}>{body.acceptanceCriteria}</Markdown> : <p className="text-sm text-muted-foreground">No acceptance criteria yet.</p>}
       </article>
       {preview ? (
         <details className="text-sm">
@@ -2222,7 +2170,7 @@ function ConflictDraft({ draft, pending, onResolve, onAbandon }: { draft: Contex
 
 function DraftPreview({ preview }: { preview: ContextDraftPreview | undefined }) {
   if (!preview) return <Empty className="h-fit rounded-sm"><EmptyHeader><EmptyTitle className={sectionTitle}>Preview not prepared</EmptyTitle><EmptyDescription>Save to check the story and see the Git diff.</EmptyDescription></EmptyHeader></Empty>;
-  return <div className="min-w-0"><h2 className={sectionTitle}>Prepublication check</h2>{preview.errors.length ? <Alert variant="destructive" className="my-5"><AlertTitle>{preview.errors.length} validation {preview.errors.length === 1 ? "error" : "errors"}</AlertTitle><AlertDescription><ul className="mt-2 list-disc pl-5">{preview.errors.map((item, index) => <li key={`${item.code}-${index}`}><code>{item.field}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : <Alert className="my-5"><AlertTitle>Snapshot valid</AlertTitle><AlertDescription>All checks passed.</AlertDescription></Alert>}<Card><CardHeader><CardTitle className="text-sm font-semibold">Exact Git diff</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.diff || "No byte changes."}</pre></CardContent><CardHeader><CardTitle className="text-sm font-semibold">Exact Markdown</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.markdown}</pre></CardContent></Card></div>;
+  return <div className="min-w-0"><h2 className={sectionTitle}>Prepublication check</h2>{preview.errors.length ? <Alert variant="destructive" className="my-5"><AlertTitle>{preview.errors.length} validation {preview.errors.length === 1 ? "error" : "errors"}</AlertTitle><AlertDescription><ul className="mt-2 list-disc pl-5">{preview.errors.map((item, index) => <li key={`${item.code}-${index}`}><code>{item.field}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : <Alert className="my-5"><AlertTitle>Snapshot valid</AlertTitle><AlertDescription>All checks passed.</AlertDescription></Alert>}<Card><CardHeader><CardTitle className="text-sm font-semibold">Exact Git diff</CardTitle></CardHeader><CardContent><UnifiedDiffViewer diff={preview.diff} /></CardContent><CardHeader><CardTitle className="text-sm font-semibold">Exact Markdown</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.markdown}</pre></CardContent></Card></div>;
 }
 
 function PublishedDraft({ draft }: { draft: ContextDraft }) {
@@ -2700,4 +2648,4 @@ function ModulePage() {
   </WorkspaceShell>;
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={queryClient}><Toaster><RouterProvider router={router} /></Toaster></QueryClientProvider></StrictMode>);
