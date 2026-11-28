@@ -28,7 +28,7 @@ const eventCursor = z.looseObject({ "last-event-id": optionalString });
 const sse = { content: { "text/event-stream": { schema: string } }, description: "Server-sent event stream" };
 const binary = { content: { "application/octet-stream": { schema: string } }, description: "Verified command artifact bytes" };
 
-type HttpContract = { body?: z.ZodType; querystring?: z.ZodType; headers?: z.ZodType; response: Record<number, z.ZodType | typeof sse | typeof binary> };
+type HttpContract = { deprecated?: boolean; body?: z.ZodType; querystring?: z.ZodType; headers?: z.ZodType; response: Record<number, z.ZodType | typeof sse | typeof binary> };
 function response(code: number, schema: z.ZodType | typeof sse | typeof binary, body?: z.ZodType): HttpContract {
   return { response: { [code]: schema }, ...(body && { body }) };
 }
@@ -151,8 +151,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /workbench/threads/:threadId/stream": stream,
   "POST /workbench/threads/:threadId/messages": response(202, object({ submissionId: string, mode: string, provider: nullableString, model: nullableString }), object({ content: string, mode: z.enum(["steer", "follow-up"]).optional(), agentProfileId: optionalString, model: optionalString })),
   "POST /workbench/threads/:threadId/abort": read(object({ aborted: boolean })),
-  "POST /workbench/threads/:threadId/compact": response(202, object({ compacted: boolean, taskId: string }), object({ instructions: optionalString }).optional()),
-  "POST /workbench/threads/:threadId/fork": response(201, thread),
+  "POST /workbench/threads/:threadId/compact": { ...response(202, object({ compacted: boolean, taskId: string }), object({ instructions: optionalString }).optional()), deprecated: true },
+  "POST /workbench/threads/:threadId/fork": { ...response(201, thread), deprecated: true },
   "POST /workbench/threads/:threadId/push-pr": response(200, object({ committed: boolean, headSha: string, branch: string, pullRequestNumber: number.nullable(), pullRequestUrl: nullableString }), object({ commitMessage: optionalString, prTitle: optionalString, prBody: optionalString }).optional()),
   "POST /analysis-sessions/:sessionId/continue": response(201, thread, object({ prompt: optionalString, agentProfileId: optionalString }).optional()),
   "POST /agentsview/sync": read(object({ synced: number })),

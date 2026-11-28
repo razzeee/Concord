@@ -41,6 +41,7 @@ test("AI submissions have a tighter budget than reads and return retry headers",
   for (let i = 0; i < 20; i++) await app.inject({ method: "POST", url: path, payload: {} });
   const limited = await app.inject({ method: "POST", url: path, payload: {} });
   expect(limited.statusCode).toBe(429);
+  expect(limited.json()).toMatchObject({ error: { code: expect.any(String), requestId: expect.any(String) } });
   expect(limited.headers["retry-after"]).toBeDefined();
   expect(limited.headers["x-ratelimit-limit"]).toBe("20");
   const live = await app.inject("/health/live");

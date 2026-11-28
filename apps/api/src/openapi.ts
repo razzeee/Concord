@@ -42,18 +42,23 @@ export async function registerApiDocumentation(app: FastifyInstance) {
     const path = route.url;
     const method = Array.isArray(route.method) ? route.method[0] : route.method;
     const prefix = "/api/workspaces/:workspaceId";
-    const contract = path.startsWith(prefix)
-      ? workspaceContracts[`${method} ${path.slice(prefix.length) || "/"}`]
-      : publicContracts[`${method} ${path}`];
+    const workspace = path.startsWith(prefix);
+    const routes = workspace ? workspaceContracts : publicContracts;
+    const suffix = workspace ? path.slice(prefix.length) || "/" : path;
+    const contract = routes[`${method} ${suffix}`];
     // Fastify also synthesizes HEAD for GET. The GET schema is already attached.
-    if (method === "HEAD" && !contract) return;
+    if (method === "HEAD" && !contract && routes[`GET ${suffix}`]) return;
     if (!contract) throw new Error(`Missing HTTP contract for ${method} ${path}`);
     const params = Object.fromEntries([...path.matchAll(/:(\w+)/g)].map(([, name]) => [name!, z.string()]));
     route.schema = {
       ...contract, security: security(path),
       ...(path.includes(":") && { params: z.object(params) }),
       response: {
-        "4xx": structuredError, "5xx": structuredError,
+        ...(contract.body || contract.querystring || contract.headers || path.includes(":") ? { 400: structuredError } : {}),
+        ...(security(path).some(requirement => "session" in requirement) || path === "/api/auth/login" || path.includes("/webhooks/") ? { 401: structuredError } : {}),
+        403: structuredError,
+        ...(workspace ? { 404: structuredError } : {}),
+        429: structuredError, 500: structuredError, "4xx": structuredError, "5xx": structuredError,
         ...contract.response,
       },
     };

@@ -4,15 +4,15 @@
 
 **Blocked by:** 01: Complete the walking-skeleton acceptance gate.
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] Public, unauthenticated `GET /api/openapi.json` returns a valid OpenAPI 3.1 document, and public `GET /api/docs` serves an interactive reference without an external service.
-- [ ] The document covers every application HTTP route except the two documentation routes themselves, including health checks, the signed Forgejo webhook, and the SSE event stream.
-- [ ] Operations document request parameters, request bodies, success responses, applicable error statuses using the shared structured-error schema, and their authentication requirements.
-- [ ] The document represents session-cookie authentication, Forgejo webhook-signature authentication, and `text/event-stream` responses explicitly.
-- [ ] Fastify route schemas drive runtime request and response validation and OpenAPI generation; a drift test fails when a covered route lacks documentation.
-- [ ] The document does not contain credentials, internal service URLs, example secrets, or administrative data from the running installation.
-- [ ] Tests cover document validity, documented route coverage, authentication metadata, docs-page loading, and production-image availability.
+- [x] Public, unauthenticated `GET /api/openapi.json` returns a valid OpenAPI 3.1 document, and public `GET /api/docs` serves an interactive reference without an external service.
+- [x] The document covers every application HTTP route except the two documentation routes themselves, including health checks, the signed Forgejo webhook, and the SSE event stream.
+- [x] Operations document request parameters, request bodies, success responses, applicable error statuses using the shared structured-error schema, and their authentication requirements.
+- [x] The document represents session-cookie authentication, Forgejo webhook-signature authentication, and `text/event-stream` responses explicitly.
+- [x] Fastify route schemas drive runtime request and response validation and OpenAPI generation; a drift test fails when a covered route lacks documentation.
+- [x] The document does not contain credentials, internal service URLs, example secrets, or administrative data from the running installation.
+- [x] Tests cover document validity, documented route coverage, authentication metadata, docs-page loading, and production-image availability.
 
 ## Comments
 
@@ -39,16 +39,16 @@ Runtime validation and generated documentation must share one route-schema defin
 - Documentation routes: remain public and return only static contract metadata, never values read from installation state or credentials.
 
 **Acceptance criteria:**
-- [ ] An unauthenticated request to `GET /api/openapi.json` returns a valid OpenAPI 3.1 document.
-- [ ] An unauthenticated request to `GET /api/docs` returns a usable interactive reference backed by that document.
-- [ ] The document includes every API route, both health routes, the Forgejo webhook, and the SSE event stream; it excludes only `/api/openapi.json` and `/api/docs` from the coverage requirement.
-- [ ] Each operation declares its inputs, success response, applicable HTTP error statuses, content types, and security requirements.
-- [ ] All applicable errors reference the shared structured-error schema rather than defining incompatible operation-specific shapes.
-- [ ] Runtime request and response validation uses the same route schemas that generate the document.
-- [ ] A coverage test fails when a covered Fastify route has no OpenAPI operation.
-- [ ] The webhook signature and cookie session appear as distinct security schemes, and the SSE operation declares `text/event-stream`.
-- [ ] The generated document contains no credentials, internal service URLs, secret examples, or data read from the running installation.
-- [ ] API tests, type checks, builds, and production Compose acceptance tests pass.
+- [x] An unauthenticated request to `GET /api/openapi.json` returns a valid OpenAPI 3.1 document.
+- [x] An unauthenticated request to `GET /api/docs` returns a usable interactive reference backed by that document.
+- [x] The document includes every API route, both health routes, the Forgejo webhook, and the SSE event stream; it excludes only `/api/openapi.json` and `/api/docs` from the coverage requirement.
+- [x] Each operation declares its inputs, success response, applicable HTTP error statuses, content types, and security requirements.
+- [x] All applicable errors reference the shared structured-error schema rather than defining incompatible operation-specific shapes.
+- [x] Runtime request and response validation uses the same route schemas that generate the document.
+- [x] A coverage test fails when a covered Fastify route has no OpenAPI operation.
+- [x] The webhook signature and cookie session appear as distinct security schemes, and the SSE operation declares `text/event-stream`.
+- [x] The generated document contains no credentials, internal service URLs, secret examples, or data read from the running installation.
+- [x] API tests, type checks, builds, and production Compose acceptance tests pass.
 
 **Out of scope:**
 - Changing endpoint URLs, successful response shapes, authorization policy, or session behavior except where declared validation exposes an existing inconsistency.
