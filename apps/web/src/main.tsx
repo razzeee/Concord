@@ -45,6 +45,8 @@ import {
   LogOutIcon,
   MonitorIcon,
   MoonIcon,
+  PanelLeftCloseIcon,
+  PanelLeftOpenIcon,
   PenToolIcon,
   PlayIcon,
   PlugIcon,
@@ -656,63 +658,99 @@ function PageHeading({ children }: { children: React.ReactNode }) {
 
 function WorkspaceShell({ workspace, active, children }: { workspace: Workspace | undefined; active: string; children: React.ReactNode }) {
   const workspaceId = workspace?.id ?? "";
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try { return window.localStorage.getItem("concord.sidebar.collapsed") === "true"; } catch { return false; }
+  });
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try { window.localStorage.setItem("concord.sidebar.collapsed", String(next)); } catch { /* ignore */ }
+      return next;
+    });
+  };
   const navLink = (name: string) =>
-    `flex items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm no-underline transition-colors ${
+    `flex items-center rounded-md text-sm no-underline transition-colors ${
+      collapsed ? "justify-center px-2 py-2" : "gap-2.5 px-2.5 py-1.5"
+    } ${
       active === name
         ? "bg-primary/10 font-medium text-primary"
         : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground"
     }`;
-  const groupLabel = "mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
-  return <main className="grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 sm:grid-cols-[14rem_minmax(0,1fr)]">
-    <aside className="min-w-0 border-b bg-sidebar px-3 py-4 sm:border-r sm:border-b-0 sm:py-5">
+  const groupLabel = collapsed
+    ? "my-2 border-t border-sidebar-border"
+    : "mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
+  return <main className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 transition-[grid-template-columns] duration-150 ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}>
+    <aside className={`min-w-0 border-b bg-sidebar py-4 sm:border-r sm:border-b-0 sm:py-5 ${collapsed ? "px-2" : "px-3"}`}>
       <div className="sm:sticky sm:top-[4.5rem]">
-        <Link to="/" className="flex items-center gap-1.5 px-2.5 text-xs text-muted-foreground no-underline hover:text-foreground">
-          <ArrowLeftIcon className="size-3.5" />
-          All workspaces
-        </Link>
-        <p className="mt-2.5 truncate px-2.5 text-base font-semibold tracking-tight text-foreground" title={workspace?.name}>
-          {workspace?.name ?? "\u00a0"}
-        </p>
+        <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-2.5"}`}>
+          {!collapsed ? (
+            <Link to="/" className="flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground">
+              <ArrowLeftIcon className="size-3.5" />
+              All workspaces
+            </Link>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            className="size-7 text-muted-foreground hover:text-foreground"
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            onClick={toggleCollapsed}
+          >
+            {collapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
+          </Button>
+        </div>
+        {!collapsed ? (
+          <p className="mt-2.5 truncate px-2.5 text-base font-semibold tracking-tight text-foreground" title={workspace?.name}>
+            {workspace?.name ?? "\u00a0"}
+          </p>
+        ) : null}
         <nav aria-label="Workspace" className="mt-4 flex min-w-0 flex-wrap gap-1 sm:flex-col sm:flex-nowrap sm:gap-0.5">
-          <Link to="/workspaces/$workspaceId" params={{ workspaceId }} className={navLink("activity")}>
-            <LayoutGridIcon className="size-4 shrink-0" />Overview
+          {collapsed ? (
+            <Link to="/" title="All workspaces" aria-label="All workspaces" className={navLink("__workspaces")}>
+              <ArrowLeftIcon className="size-4 shrink-0" />
+            </Link>
+          ) : null}
+          <Link to="/workspaces/$workspaceId" params={{ workspaceId }} title="Overview" className={navLink("activity")}>
+            <LayoutGridIcon className="size-4 shrink-0" />{!collapsed ? "Overview" : null}
           </Link>
-          <p className={groupLabel}>Define</p>
+          {collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Define</p>}
           {workspace?.actions.includes("product.use") ? (
-            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} className={navLink("product")}>
-              <BookOpenIcon className="size-4 shrink-0" />Stories
+            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} title="Stories" className={navLink("product")}>
+              <BookOpenIcon className="size-4 shrink-0" />{!collapsed ? "Stories" : null}
             </Link>
           ) : null}
           {workspace?.actions.includes("design.use") ? (
-            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className={navLink("design")}>
-              <PenToolIcon className="size-4 shrink-0" />Design
+            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} title="Design" className={navLink("design")}>
+              <PenToolIcon className="size-4 shrink-0" />{!collapsed ? "Design" : null}
             </Link>
           ) : null}
-          <p className={groupLabel}>Build</p>
-          <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className={navLink("code")}>
-            <Code2Icon className="size-4 shrink-0" />Code
+          {collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Build</p>}
+          <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} title="Code" className={navLink("code")}>
+            <Code2Icon className="size-4 shrink-0" />{!collapsed ? "Code" : null}
           </Link>
-          <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={navLink("workbench")}>
-            <TerminalSquareIcon className="size-4 shrink-0" />Workbench
+          <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} title="Workbench" className={navLink("workbench")}>
+            <TerminalSquareIcon className="size-4 shrink-0" />{!collapsed ? "Workbench" : null}
           </Link>
           {workspace?.actions.includes("delivery.use") ? (
-            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={navLink("delivery")}>
-              <GitPullRequestIcon className="size-4 shrink-0" />Delivery
+            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} title="Delivery" className={navLink("delivery")}>
+              <GitPullRequestIcon className="size-4 shrink-0" />{!collapsed ? "Delivery" : null}
             </Link>
           ) : null}
-          <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} className={navLink("agentsview")}>
-            <ActivityIcon className="size-4 shrink-0" />AgentsView
+          <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} title="AgentsView" className={navLink("agentsview")}>
+            <ActivityIcon className="size-4 shrink-0" />{!collapsed ? "AgentsView" : null}
           </Link>
-          <p className={groupLabel}>Workspace</p>
-          <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} className={navLink("repositories")}>
-            <PlugIcon className="size-4 shrink-0" />Sources
+          {collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Workspace</p>}
+          <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} title="Sources" className={navLink("repositories")}>
+            <PlugIcon className="size-4 shrink-0" />{!collapsed ? "Sources" : null}
           </Link>
-          <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className={navLink("agents")}>
-            <BotIcon className="size-4 shrink-0" />Agents &amp; skills
+          <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} title="Agents & skills" className={navLink("agents")}>
+            <BotIcon className="size-4 shrink-0" />{!collapsed ? "Agents & skills" : null}
           </Link>
           {workspace?.actions.includes("members.manage") ? (
-            <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} className={navLink("members")}>
-              <UsersIcon className="size-4 shrink-0" />Members
+            <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} title="Members" className={navLink("members")}>
+              <UsersIcon className="size-4 shrink-0" />{!collapsed ? "Members" : null}
             </Link>
           ) : null}
         </nav>
