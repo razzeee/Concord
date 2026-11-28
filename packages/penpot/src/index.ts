@@ -91,13 +91,19 @@ export function createPenpotProvider(baseUrl: string, token: string, fetchImplem
     const pagesIndex = record(data.pagesIndex);
     if (new Set(pages).size !== pages.length || Object.keys(pagesIndex).length !== pages.length) invalid();
     const projectId = uuid(document.projectId);
+    const teamId = typeof document.teamId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(document.teamId)
+      ? document.teamId
+      : null;
     function link(pageId: string | null, selection?: string): string {
-      const query = new URLSearchParams({ "project-id": projectId, "file-id": fileId });
+      const query = new URLSearchParams();
+      if (teamId) query.set("team-id", teamId);
+      query.set("project-id", projectId);
+      query.set("file-id", fileId);
       if (pageId) query.set("page-id", pageId);
       if (selection) query.set("selection", selection);
       return `${prefix}/#/workspace?${query}`;
     }
-    const sourceUrl = link(null);
+    const sourceUrl = link(pages[0] ?? null);
     const objects: PenpotObject[] = [{ id: fileId, kind: "file", name, pageId: null, sourceUrl }];
     for (const pageId of pages) {
       const page = record(pagesIndex[pageId]);

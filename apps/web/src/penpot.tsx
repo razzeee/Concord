@@ -22,18 +22,6 @@ function browserPenpotUrl(rawUrl: string): string {
       parsed.hostname = window.location.hostname || "localhost";
       parsed.port = "9090";
     }
-    // Penpot 2.x uses path-based workspace routes: #/workspace/<project-id>/<file-id>
-    if (parsed.hash.startsWith("#/workspace?")) {
-      const params = new URLSearchParams(parsed.hash.slice("#/workspace?".length));
-      const projectId = params.get("project-id");
-      const fileId = params.get("file-id");
-      if (projectId && fileId) {
-        params.delete("project-id");
-        params.delete("file-id");
-        const extra = params.toString();
-        parsed.hash = `#/workspace/${projectId}/${fileId}${extra ? `?${extra}` : ""}`;
-      }
-    }
     return parsed.toString().replace(/\/$/, "");
   } catch {
     return rawUrl;
@@ -101,12 +89,19 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
         </CardHeader>
         {embedOpen ? (
           <CardContent className="p-0">
-            <iframe
-              title="Penpot workspace"
-              src={externalUrl}
-              className="h-[calc(100dvh-14rem)] min-h-[620px] w-full border-0 bg-background"
-              allow="clipboard-read; clipboard-write"
-            />
+            {sources.isPending ? (
+              <div className="flex h-[calc(100dvh-14rem)] min-h-[620px] items-center justify-center text-sm text-muted-foreground">
+                Loading Penpot studio...
+              </div>
+            ) : (
+              <iframe
+                key={externalUrl}
+                title="Penpot workspace"
+                src={externalUrl}
+                className="h-[calc(100dvh-14rem)] min-h-[620px] w-full border-0 bg-background"
+                allow="clipboard-read; clipboard-write"
+              />
+            )}
           </CardContent>
         ) : null}
       </Card>

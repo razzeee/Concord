@@ -1008,17 +1008,6 @@ function browserPenpotUrl(rawUrl: string): string {
       parsed.hostname = window.location.hostname || "localhost";
       parsed.port = "9090";
     }
-    if (parsed.hash.startsWith("#/workspace?")) {
-      const params = new URLSearchParams(parsed.hash.slice("#/workspace?".length));
-      const projectId = params.get("project-id");
-      const fileId = params.get("file-id");
-      if (projectId && fileId) {
-        params.delete("project-id");
-        params.delete("file-id");
-        const extra = params.toString();
-        parsed.hash = `#/workspace/${projectId}/${fileId}${extra ? `?${extra}` : ""}`;
-      }
-    }
     return parsed.toString().replace(/\/$/, "");
   } catch {
     return rawUrl;
