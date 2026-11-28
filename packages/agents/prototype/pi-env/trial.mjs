@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { defineTool } from "@earendil-works/pi-durable";
+import { createEnvConformance } from "@earendil-works/pi-durable/testing";
 import { createBashTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { Connection, localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { obj, str } from "@earendil-works/pi-schema";
@@ -83,6 +84,31 @@ try {
   assert.equal(unavailable.ok, false);
   assert.equal((await call(tools, "read", { path }, first)).structuredOutput, content);
   console.log("Loss of the second container returned an environment error; the first remained readable.");
+  const cases = createEnvConformance({
+    listFiles: true,
+    assertions: {
+      ok: assert.ok, strictEqual: assert.strictEqual, deepEqual: assert.deepStrictEqual,
+      partialDeepEqual: assert.partialDeepStrictEqual,
+      greaterThan: (actual, minimum) => assert.ok(actual > minimum),
+      rejects: (promise, message) => assert.rejects(promise, error => error.message.includes(message)),
+    },
+    async withEnv(run) {
+      const env = workspace();
+      try {
+        await run(env);
+      } finally {
+        env.connection.close();
+        podman("rm", "-f", "-t", "0", containers.pop());
+      }
+    },
+  });
+  const failures = [];
+  for (const check of cases) {
+    try { await check.run(); }
+    catch (error) { failures.push(check.name); console.error(check.name, error); }
+  }
+  console.log(`Pi environment conformance: ${cases.length - failures.length}/${cases.length} passed`);
+  assert.deepEqual(failures, []);
 } finally {
   for (const connection of connections) connection.close();
   try { if (containers.length) podman("rm", "-f", ...containers); }
