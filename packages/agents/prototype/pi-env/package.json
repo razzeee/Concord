@@ -1,0 +1,12 @@
+{
+  "name": "concord-pi-environment-trial",
+  "private": true,
+  "type": "module",
+  "scripts": { "trial": "node trial.mjs" },
+  "dependencies": {
+    "@earendil-works/chord": "1.6.1",
+    "@earendil-works/pi-durable": "1.6.1",
+    "@earendil-works/pi-env": "1.6.1",
+    "@earendil-works/pi-schema": "1.6.1"
+  }
+}
