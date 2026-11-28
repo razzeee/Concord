@@ -15,6 +15,8 @@
 
 ## Comments
 
+2026-11-28: Workbench repository instructions and skill discovery now read through the Pi environment supplied for the conversation, including bounded file reads. The Workbench still uses its existing local environment. The dedicated-host prerequisite check failed; neither that environment nor the earlier disposable-container trial qualifies the command runner.
+
 2026-11-28: A [Pi Durable 1.6.1 execution environment trial](https://github.com/razzeee/Concord/blob/0004f71/packages/agents/prototype/pi-env/trial.mjs) demonstrated two distinct paths. A review tool returned only a saved, revision-bound excerpt, without shell or filesystem tools. For implementation, the matching `pi-env` package ran the built-in read, write and shell tools against its daemon in a rootless container. A second environment could not see the first one's file; removing the second container returned an environment error without affecting the first. The trial invoked tool callbacks with fixtures, not the production conversation or approval pipeline.
 
 Use `RemoteExecutionEnv` as the candidate tool interface rather than building a new file and shell transport. Keep runner approval, audit and host qualification as separate requirements. Before wiring the Workbench to it, repository skill discovery must also use the scoped environment or pinned evidence instead of reading host paths. A read-only story review can be delivered separately if its scope excludes commands. This trial does not qualify a deployment or complete the isolated-command acceptance criteria.
