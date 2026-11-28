@@ -15,6 +15,8 @@
 
 ## Comments
 
+2026-11-28: The [rootless Pi trial](https://github.com/razzeee/Concord/blob/9b4fa137c0c9d4815eb4241a32b395b09d404ebd/packages/agents/prototype/pi-env/trial.mjs) passed all 29 upstream Pi Durable 1.6.1 `ExecutionEnv` conformance cases, including optional file listing and symlink handling. Each case used a fresh rootless container. This verifies the tool interface on that backend, not Concord's command approval, resource enforcement, or dedicated-host qualification. The read-only prerequisite check still fails before physical acceptance.
+
 2026-11-28: Workbench repository instructions and skill discovery now read through the Pi environment supplied for the conversation, including bounded file reads. The Workbench still uses its existing local environment. The dedicated-host prerequisite check failed; neither that environment nor the earlier disposable-container trial qualifies the command runner.
 
 2026-11-28: A [Pi Durable 1.6.1 execution environment trial](https://github.com/razzeee/Concord/blob/0004f71/packages/agents/prototype/pi-env/trial.mjs) demonstrated two distinct paths. A review tool returned only a saved, revision-bound excerpt, without shell or filesystem tools. For implementation, the matching `pi-env` package ran the built-in read, write and shell tools against its daemon in a rootless container. A second environment could not see the first one's file; removing the second container returned an environment error without affecting the first. The trial invoked tool callbacks with fixtures, not the production conversation or approval pipeline.
