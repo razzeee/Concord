@@ -18,8 +18,6 @@ import {
   discoverAgentModelsSchema,
   discoveredAgentModelsSchema,
   draftAiReviewRequestSchema,
-  draftAiReviewFindingsSchema,
-  draftAiReviewResponseSchema,
   idSchema,
   implementStoryRequestSchema,
   implementStoryResponseSchema,
@@ -45,6 +43,7 @@ import {
   commandReviews,
   contextDrafts,
   draftAiReviews,
+  proposalReviewInputs,
   contextIndexRuns,
   createDatabase,
   forgejoConnections,
@@ -87,6 +86,7 @@ type Database = ReturnType<typeof createDatabase>["db"];
 
 export type PlatformExtensionOptions = {
   encryptionKey: string;
+  pinnedAnalysisSource: (workspaceId: string, kind: "code" | "context", tx: Parameters<Parameters<Database["transaction"]>[0]>[0]) => Promise<typeof analysisSessionSources.$inferInsert>;
 };
 
 class ExtensionHttpError extends Error {
@@ -1516,12 +1516,15 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     if (!loaded) return;
     const [review] = await db.select().from(draftAiReviews).where(eq(draftAiReviews.draftId, loaded.draft.id))
       .orderBy(desc(draftAiReviews.requestedAt), desc(draftAiReviews.id)).limit(1);
-    if (!review) return { report: null, sourcesChanged: false };
+    const [session] = await db.select({ id: analysisSessions.id, status: analysisSessions.status, error: analysisSessions.errorMessage, retryable: analysisSessions.errorRetryable })
+      .from(proposalReviewInputs).innerJoin(analysisSessions, eq(analysisSessions.id, proposalReviewInputs.sessionId))
+      .where(eq(proposalReviewInputs.draftId, loaded.draft.id)).orderBy(desc(analysisSessions.createdAt)).limit(1);
+    if (!review) return { report: null, sourcesChanged: false, session: session ?? null };
     const [code, context] = await Promise.all([latestApplicationRun(loaded.ctx.workspaceId), latestContextRun(loaded.ctx.workspaceId)]);
     const { report } = review;
     const sourcesChanged = (code?.revision ?? null) !== report.codeRevision || (context?.revision ?? null) !== report.contextRevision
       || Boolean(code && !code.current) || Boolean(context && !context.current);
-    return { report, sourcesChanged };
+    return { report, sourcesChanged, session: session ?? null };
   });
 
   app.post("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", async (request, reply) => {
@@ -1529,7 +1532,6 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     if (!loaded) return;
     const { ctx, draft } = loaded;
     const input = draftAiReviewRequestSchema.parse(request.body ?? {});
-    const requestedAt = new Date();
     const sessionId = crypto.randomUUID();
 
     const profiles = await db.select().from(workspaceAgentProfiles)
@@ -1550,10 +1552,12 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }
     const capabilities = ctx.access.capabilities.filter(capability => profile.allowedCapabilities.includes(capability));
 
-    const [appRun, ctxRun] = await Promise.all([
-      latestApplicationRun(ctx.workspaceId),
-      latestContextRun(ctx.workspaceId),
-    ]);
+    const [codePin, contextPin] = await db.transaction(tx => Promise.all([
+      options.pinnedAnalysisSource(ctx.workspaceId, "code", tx),
+      options.pinnedAnalysisSource(ctx.workspaceId, "context", tx),
+    ]));
+    const appRun = codePin.applicationIndexRunId ? { id: codePin.applicationIndexRunId, revision: codePin.revision } : null;
+    const ctxRun = contextPin.contextIndexRunId ? { id: contextPin.contextIndexRunId, revision: contextPin.revision } : null;
     const codeFiles = appRun && capabilities.includes("core")
       ? await db.select({ path: indexedApplicationFiles.path, language: indexedApplicationFiles.language, content: indexedApplicationFiles.content })
         .from(indexedApplicationFiles)
@@ -1570,27 +1574,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       : [];
 
     const effectiveReviewModel = input.model?.trim() || profile.model;
-    const apiKey = profile.encryptedCredential
-      ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
-      : null;
-    const models = await createConfiguredModels({
-      provider: profile.provider,
-      model: effectiveReviewModel,
-      baseUrl: profile.baseUrl,
-      apiKey,
-    });
-
-    let storedTurn: PiDurableTurn | undefined;
-    const memoryJournal: PiDurableJournal = {
-      async read() { return storedTurn ? structuredClone(storedTurn) : undefined; },
-      async initialize(v) { if (!storedTurn) storedTurn = structuredClone(v); return structuredClone(storedTurn); },
-      async replace(expected, v) { if (!storedTurn || storedTurn.version !== expected) return false; storedTurn = structuredClone(v); return true; },
-    };
-
     const designContext = capabilities.includes("design")
       ? await loadWorkspaceDesignContext(db, ctx.workspaceId, { storyArtifactId: draft.artifact.id })
       : { briefs: [], promptBlock: "Design evidence is outside this review's scope." };
-    const driver = createPiDurableDriver({ models, journal: memoryJournal });
     const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
     const promptData = JSON.stringify({
       draft: {
@@ -1622,72 +1608,32 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       promptData,
     ].join("\n\n");
 
-    await driver.prepare({
-      workspaceId: ctx.workspaceId,
-      sessionId,
-      operationId: crypto.randomUUID(),
-      runtimeId: crypto.randomUUID(),
-      directory: "/workspace",
-      providerID: profile.provider,
-      modelID: effectiveReviewModel,
-      agent: "story-reviewer",
-      instruction,
-      inputHash: createHash("sha256").update(promptData).digest("hex"),
-      permissions: [{ permission: "*", pattern: "*", action: "deny" }],
+    const operationId = crypto.randomUUID();
+    await db.transaction(async tx => {
+      const pins = await Promise.all((["context", "code"] as const).map(kind => options.pinnedAnalysisSource(ctx.workspaceId, kind, tx)));
+      if ((pins[0]?.contextIndexRunId ?? null) !== (ctxRun?.id ?? null) || (pins[1]?.applicationIndexRunId ?? null) !== (appRun?.id ?? null)) {
+        throw new ExtensionHttpError(409, "review_sources_changed", "The source indexes changed. Reload the draft before reviewing it.");
+      }
+      const workspaceId = ctx.workspaceId, requestedByUserId = ctx.user.id;
+      await tx.insert(analysisSessions).values({ id: sessionId, workspaceId, requestedByUserId, operationId, attemptCount: 1,
+        origin: { kind: "artifact", artifactId: draft.artifact.id || draft.id }, instruction: `Validate saved story: ${draft.path}`, capabilities: Array.from(new Set<Capability>(["core", ...capabilities])),
+        executionProvenance: { agent: "story-reviewer", adapter: `pi-durable-${piDurableVersion}`, provider: profile.provider, model: effectiveReviewModel } });
+      await tx.insert(analysisSessionSources).values(pins.map(pin => ({ ...pin, analysisSessionId: sessionId })));
+      await tx.insert(proposalReviewInputs).values({ sessionId, draftId: draft.id, instruction, evidence: {
+        capabilities, draftContentHash: createHash("sha256").update(draft.renderedMarkdown).digest("hex"), draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
+        contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
+        contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
+      } });
+      const attemptId = crypto.randomUUID();
+      await tx.insert(analysisSessionAttempts).values({ id: attemptId, workspaceId, analysisSessionId: sessionId, attemptNumber: 1, operationId });
+      await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: sessionId, attemptId, sequence: 1, type: "lifecycle",
+        idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Saved story review queued" } });
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId, analysisSessionId: sessionId,
+        attemptId, attemptNumber: 1, operationId, requestedByUserId, action: "product.use", agentProfileId: profile.id } });
+      await recordAudit(tx, { workspaceId, actorId: requestedByUserId, action: "analysis_session.created", targetType: "analysis_session", targetId: sessionId,
+        requestId: request.id, outcome: "succeeded", metadata: { draftId: draft.id, profileId: profile.id } });
     });
-
-    const turn = await driver.advance();
-    if (turn.phase !== "completed" || !turn.output?.text) {
-      throw new ExtensionHttpError(502, "ai_review_failed", `AI story review could not complete (${turn.errorCode ?? turn.phase})`);
-    }
-    const rawJson = turn.output.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-    let parsedBody: Record<string, unknown>;
-    try {
-      parsedBody = JSON.parse(rawJson) as Record<string, unknown>;
-    } catch {
-      throw new ExtensionHttpError(502, "ai_review_invalid_json", "The model did not return valid JSON for the story review");
-    }
-
-    const findings = draftAiReviewFindingsSchema.safeParse(parsedBody);
-    if (!findings.success || findings.data.affectedFiles.some(file => !codeFiles.some(source => source.path === file.path))) {
-      throw new ExtensionHttpError(502, "ai_review_invalid_findings", "The story review was incomplete or cited a file outside the supplied evidence");
-    }
-    const response = draftAiReviewResponseSchema.parse({
-      ...findings.data,
-      draftId: draft.id,
-      sessionId,
-      draftContentHash: createHash("sha256").update(draft.renderedMarkdown).digest("hex"),
-      evidence: {
-        adapter: `pi-durable-${piDurableVersion}`,
-        codeFilesSupplied: suppliedCode.length,
-        contextArtifactsSupplied: contextArtifacts.length,
-        citedExcerpts: suppliedCode.filter(file => findings.data.affectedFiles.some(cited => cited.path === file.path)).map(({ path, content }) => ({ path, content })),
-        designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
-      },
-      baseRevision: draft.baseRevision,
-      completedAt: new Date().toISOString(),
-      draftUpdatedAt: draft.updatedAt.toISOString(),
-      provider: profile.provider,
-      model: effectiveReviewModel,
-      contextRevision: ctxRun?.revision ?? null,
-      codeRevision: appRun?.revision ?? null,
-    });
-
-    await db.transaction(async (tx) => {
-      await tx.insert(draftAiReviews).values({ id: sessionId, draftId: draft.id, requestedAt, report: response });
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "context_draft.ai_reviewed",
-        targetType: "context_draft",
-        targetId: draft.id,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { sessionId, profileId: profile.id, provider: profile.provider, model: effectiveReviewModel, feasibility: response.feasibility, draftContentHash: response.draftContentHash },
-      });
-    });
-
-    return response;
+    return reply.code(202).send({ sessionId, draftId: draft.id });
   });
 
   // ==================== 2C. IN-APP STORY IMPLEMENTATION (BRANCH + FORGEJO PR) ====================

@@ -1,0 +1,45 @@
+import { createHash } from "node:crypto";
+import { recordAudit } from "@concord/audit";
+import type { PiDurableDriver } from "@concord/agents/pi-durable";
+import { draftAiReviewFindingsSchema, draftAiReviewResponseSchema, type AnalysisExecutionProvenance, type AnalysisSessionJob, type DraftAiReviewResponse } from "@concord/contracts";
+import { draftAiReviews, type proposalReviewInputs } from "@concord/database";
+import type { AnalysisSessionAdapter } from "./service.js";
+
+export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSessionJob, input: typeof proposalReviewInputs.$inferSelect,
+  executionProvenance: AnalysisExecutionProvenance, requestedAt: Date): AnalysisSessionAdapter {
+  let report: DraftAiReviewResponse;
+  return {
+    executionProvenance,
+    async *analyze(_session, signal) {
+      yield { sequence: 1, type: "progress", state: "running", message: "Reviewing the retained proposal and its pinned evidence." };
+      await driver.prepare({ workspaceId: job.workspaceId, sessionId: input.sessionId, operationId: job.operationId, runtimeId: job.operationId,
+        directory: "/workspace", providerID: executionProvenance.provider, modelID: executionProvenance.model, agent: executionProvenance.agent,
+        instruction: input.instruction, inputHash: createHash("sha256").update(input.instruction).digest("hex"), permissions: [{ permission: "*", pattern: "*", action: "deny" }] });
+      const turn = await driver.advance(signal);
+      if (turn.phase !== "completed" || !turn.output) {
+        yield { sequence: 2, type: "failure", code: turn.errorCode ?? "ai_review_failed", message: "Review did not complete.", retryable: false };
+        return;
+      }
+      const raw = turn.output.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+      let value: unknown;
+      try { value = JSON.parse(raw); } catch { /* Reject malformed and unsupported findings together. */ }
+      const findings = draftAiReviewFindingsSchema.safeParse(value);
+      const { files, contextArtifactsSupplied, designSnapshotIds, draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision } = input.evidence;
+      if (!findings.success || findings.data.affectedFiles.some(file => !files.some(source => source.path === file.path))) {
+        yield { sequence: 2, type: "failure", code: "ai_review_invalid_findings", message: "The report contains invalid or unsupported findings.", retryable: true };
+        return;
+      }
+      report = draftAiReviewResponseSchema.parse({ ...findings.data, draftId: input.draftId, sessionId: input.sessionId,
+        draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision, completedAt: new Date().toISOString(),
+        provider: turn.output.providerID, model: turn.output.modelID, evidence: { adapter: executionProvenance.adapter, codeFilesSupplied: files.length,
+          contextArtifactsSupplied, designSnapshotIds, citedExcerpts: files.filter(file => findings.data.affectedFiles.some(cited => cited.path === file.path)) } });
+      yield { sequence: 2, type: "progress", state: "completed", message: "Validated the report against the retained evidence." };
+    },
+    async persistReport(tx) {
+      await tx.insert(draftAiReviews).values({ id: input.sessionId, draftId: input.draftId, requestedAt, report });
+      await recordAudit(tx, { workspaceId: job.workspaceId, actorId: job.requestedByUserId, action: "context_draft.ai_reviewed", targetType: "context_draft",
+        targetId: input.draftId, requestId: job.operationId, outcome: "succeeded", metadata: { sessionId: input.sessionId, profileId: job.agentProfileId,
+          provider: report.provider, model: report.model, feasibility: report.feasibility, draftContentHash: report.draftContentHash } });
+    },
+  };
+}

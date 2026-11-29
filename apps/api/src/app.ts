@@ -6,6 +6,7 @@ import { createWorkspace, addWorkspaceMembership } from "./workspace-creation.js
 import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
 import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { proposalReviewInputs } from "@concord/database";
 import { analysisSessionJobSchema, createStoryDraftSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";
@@ -129,7 +130,7 @@ async function createOwnedApp(options: AppOptions) {
   await app.register(cors, { origin: options.webOrigin, credentials: true });
   await registerApiDocumentation(app);
   registerPenpotRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, publicApiUrl, providerFactory: options.penpotProviderFactory });
-  registerPlatformExtensionRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey });
+  registerPlatformExtensionRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, pinnedAnalysisSource });
   registerCommandVerification(app, db, options.runnerVerificationToken);
 
   app.addHook("onRequest", async (request, reply) => {
@@ -492,8 +493,11 @@ async function createOwnedApp(options: AppOptions) {
 
   async function loadAnalysisSession(userId: string, workspaceId: string, sessionId: string, executor: SqlExecutor = db, lock = false, readOnly = false) {
     if (!idSchema.safeParse(sessionId).success) throw new HttpError(400, "invalid_analysis_session_id", "Analysis session ID is invalid");
+    const [ownedProposal] = readOnly ? [] : await executor.select({ id: proposalReviewInputs.sessionId })
+      .from(proposalReviewInputs).innerJoin(analysisSessions, eq(analysisSessions.id, proposalReviewInputs.sessionId))
+      .where(and(eq(analysisSessions.id, sessionId), eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.requestedByUserId, userId)));
     if (readOnly) await authorizeAnalysisRead(userId, workspaceId, executor);
-    else await authorizeWorkspace(executor, userId, workspaceId, "engineering.use");
+    else await authorizeWorkspace(executor, userId, workspaceId, ownedProposal ? "product.use" : "engineering.use");
     const baseQuery = executor.select().from(analysisSessions).where(and(eq(analysisSessions.workspaceId, workspaceId), eq(analysisSessions.id, sessionId))).limit(1);
     const query = lock ? baseQuery.for("update") : baseQuery;
     const [session] = await query;

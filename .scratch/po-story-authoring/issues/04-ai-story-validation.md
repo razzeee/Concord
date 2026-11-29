@@ -27,6 +27,36 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+2026-11-29: Saved-story validation now queues an analysis session under
+`product.use`. PostgreSQL retains the prompt, scoped evidence, attempt, events
+and Pi Durable checkpoint. The API integration test exits a worker process after
+the model turn but before report commit. A fresh process finishes the queued
+operation; the scripted provider sees exactly one call. The same test covers a
+Product contributor cancelling a queued review and retrying invalid citations.
+
+The browser also exercised the normal worker with the local llama.cpp
+`gemma-4-e4b-it` model, Pi Durable 1.6.1, and seeded repository inputs. Draft
+`/workspaces/b5795e25-3ae9-4562-a355-00e00fdc5a72/drafts/7c192776-cb53-4a3f-89aa-87b835b6c58f`
+returned session `ecbaf1a8-7050-4b22-9067-29239e83f154` and input SHA-256
+`11ae72fac98a14de95c7286ea14aaf02f0bf90720dbb441800c7482c3ee2e37f`.
+Code revision was `bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb`, draft base
+`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa`; no context index was available.
+Desktop/light and narrow/dark reloads retained the report. The reviewer opened
+the `src/refund.ts` excerpt, added a recommendation, undid it, added it again
+and saved. Reload showed the edited draft and stale-review notice. Publication
+of this first AI-assisted draft was not exercised.
+
+In a second run, session `19bba170-a6a5-443d-aad0-e8de7c894167` reviewed
+the same content hash and model against a real disposable Git context base
+`d9a23c29af241368dbe2f5a783f7ec6c946993bf`. The Product contributor
+applied a recommendation through the editor. **Check changes** initially
+rejected the draft because its owner and description were missing. After a
+human supplied those fields and saved, the preview had zero errors. **Publish
+story** returned 202, the worker published through the runner, and the browser
+showed **Changes published**. Reading `context/product/stories/refund.md` from
+Git revision `04fbdd65ef5d9ab0563a65bb79ac0aebcde36326` matched the preview
+byte-for-byte and included the accepted recommendation.
+
 ### 2026-09-18: AI readiness assessment
 
 Real AI story validation is blocked. The request to finish the workflow "ideally with AI workflow too" cannot be delivered now through the approved pipeline by documentation alone. This assessment is complete; ticket 04 is not. Its status remains `ready-for-agent` to describe specified work, with every acceptance checkbox unchecked.

@@ -1,4 +1,6 @@
 import { createServer } from "node:http";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
@@ -21,6 +23,7 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
   let engineerCookie = "";
   let workspaceId = "";
   let otherWorkspaceId = "";
+  const productEmail = `product-${randomUUID()}@example.test`;
 
   beforeAll(async () => {
     await migrateDatabase(url!);
@@ -59,6 +62,7 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     if (otherWorkspaceId) await database.db.delete(workspaces).where(eq(workspaces.id, otherWorkspaceId));
     await database.db.delete(users).where(eq(users.email, ownerEmail));
     await database.db.delete(users).where(eq(users.email, engineerEmail));
+    await database.db.delete(users).where(eq(users.email, productEmail));
     await database.pool.end();
   });
 
@@ -155,7 +159,7 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     }
   });
 
-  test("reloads a saved draft review and refuses to replace it with unsupported findings", async () => {
+  test("recovers a completed story review after worker exit without calling the provider twice", async () => {
     const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context" }).returning();
     const [draft] = await database.db.insert(contextDrafts).values({
       workspaceId, connectionId: repo!.id, path: "context/product/stories/refund.md", baseRevision: "a".repeat(40),
@@ -163,7 +167,9 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       renderedMarkdown: "Require a payment reference.",
     }).returning();
     const findings = { feasibility: "needs_clarification", summary: "Define the missing-reference case.", affectedFiles: [] as { path: string; reason: string }[], recommendations: [], questions: [] };
+    let providerCalls = 0;
     const provider = createServer((_req, res) => {
+      providerCalls++;
       const choice = { index: 0, delta: { role: "assistant", content: JSON.stringify(findings) }, finish_reason: "stop" };
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end(`data: ${JSON.stringify({ id: "review", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [choice] })}\n\ndata: [DONE]\n\n`);
@@ -175,21 +181,56 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       const bot = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/agents`, headers,
         payload: { scope: "workspace_bot", name: "Story review", provider: "openai", model: "test-model", baseUrl, credential: "fixture" } });
       const url = `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review`;
-      const review = () => app.inject({ method: "POST", url, headers, payload: { agentProfileId: bot.json().id } });
+      const [contributor] = await database.db.insert(users).values({ name: "Product", email: productEmail, passwordHash: "unused" }).returning();
+      await database.db.insert(workspaceMemberships).values({ workspaceId, userId: contributor!.id, role: "product_contributor" });
+      const productHeaders = { cookie: `${sessionCookieName}=${(await createSession(database.db, contributor!.id)).token}` };
+      const review = () => app.inject({ method: "POST", url, headers: productHeaders, payload: { agentProfileId: bot.json().id } });
       expect((await review()).statusCode).toBe(403);
       await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/agents/${bot.json().id}`, headers, payload: { allowedCapabilities: ["core", "product"] } });
-      expect((await app.inject({ url, headers })).json()).toEqual({ report: null, sourcesChanged: false });
-      const saved = await review();
-      expect(saved.statusCode, saved.body).toBe(200);
-      expect(saved.json()).toMatchObject({ ...findings, sessionId: expect.any(String), baseRevision: draft!.baseRevision });
+      expect((await app.inject({ url, headers })).json()).toEqual({ report: null, sourcesChanged: false, session: null });
+      const queued = await review();
+      expect(queued.statusCode, queued.body).toBe(202);
+      const sessionId = queued.json().sessionId;
+      const runWorker = (id: string, interrupt = false) => promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+        import { createDatabase, analysisSessionAttempts, jobOutbox } from "@concord/database";
+        import { desc, eq } from "drizzle-orm";
+        import { resolvePiDurableAdapter } from "../worker/src/pi-durable-runtime.ts";
+        import { processAnalysisSession } from "../worker/src/service.ts";
+        const db = createDatabase(process.env.TEST_DATABASE_URL);
+        const [attempt] = await db.db.select().from(analysisSessionAttempts).where(eq(analysisSessionAttempts.analysisSessionId, process.argv[1])).orderBy(desc(analysisSessionAttempts.attemptNumber));
+        const [row] = await db.db.select().from(jobOutbox).where(eq(jobOutbox.id, attempt.operationId));
+        const adapter = await resolvePiDurableAdapter(db.db, row.payload, process.argv[2]);
+        if (process.argv[3] === "interrupt") adapter.persistReport = () => process.exit(73);
+        await processAnalysisSession(db.db, row.payload, row.id, adapter);
+        await db.pool.end();
+      `, id, encryptionKey, interrupt ? "interrupt" : "finish"], { cwd: new URL("../", import.meta.url) });
+      await expect(runWorker(sessionId, true)).rejects.toMatchObject({ code: 73 });
+      expect(providerCalls).toBe(1);
+      expect((await app.inject({ url, headers })).json()).toMatchObject({ report: null, session: { status: "running" } });
+      await runWorker(sessionId);
+      const saved = (await app.inject({ url, headers })).json();
+      expect(saved).toMatchObject({ session: { status: "completed" }, report: { ...findings, sessionId, baseRevision: draft!.baseRevision } });
+      expect(providerCalls).toBe(1);
       findings.affectedFiles.push({ path: "src/not-in-evidence.ts", reason: "Invented reference" });
-      expect((await review()).statusCode).toBe(502);
-      expect((await app.inject({ url, headers })).json()).toEqual({ report: saved.json(), sourcesChanged: false });
+      const secondId = (await review()).json().sessionId;
+      await runWorker(secondId);
+      expect((await app.inject({ url, headers })).json()).toMatchObject({ report: saved.report, sourcesChanged: false, session: { status: "failed", retryable: true } });
+      const act = (id: string, action: string) => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${id}/${action}`, headers: productHeaders, payload: {} });
+      findings.affectedFiles.length = 0;
+      const retried = await act(secondId, "retry");
+      expect(retried.statusCode, retried.body).toBe(202);
+      await runWorker(secondId);
+      expect((await app.inject({ url, headers })).json()).toMatchObject({ session: { status: "completed" }, report: { sessionId: secondId } });
+      const thirdId = (await review()).json().sessionId;
+      expect((await act(thirdId, "cancel")).statusCode).toBe(200);
+      await runWorker(thirdId);
+      expect(providerCalls).toBe(3);
+      expect((await app.inject({ url, headers })).json()).toMatchObject({ session: { status: "cancelled" }, report: { sessionId: secondId } });
       expect((await app.inject({ url: url.replace(workspaceId, otherWorkspaceId), headers })).statusCode).toBe(404);
     } finally {
       provider.close();
     }
-  });
+  }, 60_000);
 
   test("records RevEngine reviews, decides findings, and reflects them in AgentsView analytics & MCP", async () => {
     const createReview = await app.inject({

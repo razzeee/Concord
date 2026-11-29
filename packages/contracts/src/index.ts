@@ -1143,6 +1143,16 @@ export const draftAiReviewResponseSchema = z.object({
 }).strict();
 export type DraftAiReviewRequest = z.infer<typeof draftAiReviewRequestSchema>;
 export type DraftAiReviewResponse = z.infer<typeof draftAiReviewResponseSchema>;
+export const queuedDraftReviewSchema = z.object({ draftId: idSchema, sessionId: idSchema }).strict();
+export const retainedDraftReviewSchema = z.object({
+  report: draftAiReviewResponseSchema.nullable(),
+  sourcesChanged: z.boolean(),
+  session: z.object({
+    id: idSchema, status: analysisSessionLifecycleSchema, error: z.string().nullable(), retryable: z.boolean().nullable(),
+  }).nullable(),
+}).strict();
+export type RetainedDraftReview = z.infer<typeof retainedDraftReviewSchema>;
+export type QueuedDraftReview = z.infer<typeof queuedDraftReviewSchema>;
 
 export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema.pick({
   feasibility: true, summary: true, affectedFiles: true, recommendations: true, questions: true,

@@ -1,9 +1,10 @@
 import { and, eq } from "drizzle-orm";
 import type { AnalysisSessionJob } from "@concord/contracts";
-import type { AgentAnalysisAdapter } from "@concord/agents";
+import type { AnalysisSessionAdapter } from "./service.js";
+import { proposalReviewAdapter } from "./proposal-review.js";
 import { createConfiguredModels, createPiDurableDriver } from "@concord/agents/pi-durable";
 import { createPiDurableAnalysisAdapter } from "@concord/agents/pi-durable-analysis";
-import { analysisSessions, createDatabase, workspaceAgentProfiles } from "@concord/database";
+import { analysisSessions, createDatabase, proposalReviewInputs, workspaceAgentProfiles } from "@concord/database";
 import { decryptRepositoryCredential } from "@concord/git";
 import { createPiDurableJournal } from "./pi-durable-journal.js";
 
@@ -15,7 +16,7 @@ export async function resolvePiDurableAdapter(
   db: Database,
   job: AnalysisSessionJob,
   encryptionKey: string,
-): Promise<AgentAnalysisAdapter | null> {
+): Promise<AnalysisSessionAdapter | null> {
   if (!job.agentProfileId) return null;
   const [profile] = await db.select().from(workspaceAgentProfiles)
     .where(and(eq(workspaceAgentProfiles.id, job.agentProfileId), eq(workspaceAgentProfiles.workspaceId, job.workspaceId)))
@@ -23,11 +24,17 @@ export async function resolvePiDurableAdapter(
   if (!profile || !profile.enabled) return null;
   if (profile.scope === "user_agent" && profile.ownerUserId !== job.requestedByUserId) return null;
 
-  const [sessionRow] = await db.select({ executionProvenance: analysisSessions.executionProvenance, capabilities: analysisSessions.capabilities })
+  const [sessionRow] = await db.select({ executionProvenance: analysisSessions.executionProvenance, capabilities: analysisSessions.capabilities,
+    createdAt: analysisSessions.createdAt, proposal: proposalReviewInputs })
     .from(analysisSessions)
+    .leftJoin(proposalReviewInputs, eq(proposalReviewInputs.sessionId, analysisSessions.id))
     .where(and(eq(analysisSessions.id, job.analysisSessionId), eq(analysisSessions.workspaceId, job.workspaceId)))
     .limit(1);
-  if (!sessionRow || sessionRow.capabilities.some(cap => !profile.allowedCapabilities.includes(cap))) return null;
+  if (!sessionRow) return null;
+  if (sessionRow.executionProvenance.agent === "story-reviewer" && !sessionRow.proposal) return null;
+  const scope = sessionRow.proposal?.evidence.capabilities ?? sessionRow.capabilities;
+  if (scope.some(cap => !profile.allowedCapabilities.includes(cap))) return null;
+  if (sessionRow.proposal && sessionRow.executionProvenance.provider !== profile.provider) return null;
   const requestedModel = sessionRow.executionProvenance.model;
   const effectiveModel = requestedModel && requestedModel !== "unconfigured" && requestedModel !== "deterministic-v1"
     ? requestedModel
@@ -59,12 +66,13 @@ export async function resolvePiDurableAdapter(
         .where(and(eq(workspaceAgentProfiles.id, profile.id), eq(workspaceAgentProfiles.workspaceId, job.workspaceId)))
         .limit(1);
       if (!current || !current.enabled || (current.scope === "user_agent" && current.ownerUserId !== job.requestedByUserId)
-        || sessionRow.capabilities.some(cap => !current.allowedCapabilities.includes(cap))) {
+        || scope.some(cap => !current.allowedCapabilities.includes(cap))) {
         throw new Error("agent_profile_revoked");
       }
     },
   });
 
+  if (sessionRow.proposal) return proposalReviewAdapter(driver, job, sessionRow.proposal, sessionRow.executionProvenance, sessionRow.createdAt);
   return createPiDurableAnalysisAdapter({
     providerID: profile.provider,
     modelID: effectiveModel,

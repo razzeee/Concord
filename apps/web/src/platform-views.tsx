@@ -15,7 +15,8 @@ import type {
   CreateAgentSkill,
   CreatedMcpToken,
   DiscoveredAgentModels,
-  DraftAiReviewResponse,
+  QueuedDraftReview,
+  RetainedDraftReview,
   ImplementStoryResponse,
   McpToken,
   PenpotSnapshotMetadata,
@@ -711,7 +712,8 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
   const reviewUrl = `/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`;
   const retained = useQuery({
     queryKey: reviewKey,
-    queryFn: () => api<{ report: DraftAiReviewResponse | null; sourcesChanged: boolean }>(reviewUrl),
+    queryFn: () => api<RetainedDraftReview>(reviewUrl),
+    refetchInterval: query => ["queued", "running"].includes(query.state.data?.session?.status ?? "") ? 1000 : false,
   });
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const agentsQuery = useQuery({
@@ -720,13 +722,19 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
   });
   const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled && a.allowedCapabilities.includes("product"));
   const reviewMutation = useMutation({
-    mutationFn: () => api<DraftAiReviewResponse>(reviewUrl, {
+    mutationFn: () => api<QueuedDraftReview>(reviewUrl, {
       method: "POST",
       body: JSON.stringify(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
     }),
     onSuccess: (report) => queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "drafts", report.draftId, "ai-review"] }),
   });
   const result = retained.data?.report;
+  const session = retained.data?.session;
+  const active = session?.status === "queued" || session?.status === "running";
+  const sessionAction = useMutation({
+    mutationFn: (action: "cancel" | "retry") => api(`/api/workspaces/${workspaceId}/analysis-sessions/${session!.id}/${action}`, { method: "POST", body: "{}" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: reviewKey }),
+  });
   const isStale = Boolean(result && result.draftUpdatedAt !== draftUpdatedAt);
 
   return (
@@ -746,7 +754,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               disabled={reviewMutation.isPending}
               allowedAgentIds={enabledAgents.map(agent => agent.id)}
             />
-            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending || dirty} onClick={() => reviewMutation.mutate()}>
+            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending || active || dirty} onClick={() => reviewMutation.mutate()}>
               {reviewMutation.isPending ? "Reviewing draft..." : "Review with AI"}
             </Button>
             {dirty ? <p className="text-xs text-muted-foreground">Save your changes before requesting a review.</p> : null}
@@ -758,6 +766,12 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
           </p>
         )}
 
+        {session && session.status !== "completed" ? <div className="flex items-center gap-2">
+          <span role="status">Review {session.status}{session.error ? `: ${session.error}` : ""}</span>
+          {active ? <Button variant="outline" size="sm" disabled={sessionAction.isPending} onClick={() => sessionAction.mutate("cancel")}>Cancel review</Button> : null}
+          {session.retryable ? <Button variant="outline" size="sm" disabled={sessionAction.isPending} onClick={() => sessionAction.mutate("retry")}>Retry review</Button> : null}
+        </div> : null}
+        {sessionAction.isError ? <Alert variant="destructive"><AlertTitle>Could not update review</AlertTitle><AlertDescription>{sessionAction.error.message}</AlertDescription></Alert> : null}
         {retained.isError ? <Alert variant="destructive"><AlertTitle>Could not load the saved review</AlertTitle><AlertDescription>{retained.error.message}</AlertDescription></Alert> : null}
         {reviewMutation.isError ? (
           <Alert variant="destructive"><AlertTitle>Review failed</AlertTitle><AlertDescription>{reviewMutation.error.message}</AlertDescription></Alert>

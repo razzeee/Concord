@@ -91,7 +91,9 @@ An artifact marked approved can still be an unpublished draft.
 ## AI availability
 
 With an enabled agent profile that allows Product, open the saved draft and choose **Review with AI**.
-Save first if the review should include your latest edits. Reopen the draft to
+Save first if the review should include your latest edits. You can close the
+draft while the review is queued or running. **Cancel review** stops that session;
+**Retry review**, when available, uses the same saved inputs. Reopen the draft to
 read the last successful report. **Review inputs** shows the saved content hash,
 base revision, indexed revisions and session ID. A failed review leaves the last
 successful report available. Choose **Add to acceptance criteria** or **Add to

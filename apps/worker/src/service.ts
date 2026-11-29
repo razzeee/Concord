@@ -38,7 +38,7 @@ type ForgejoProviderFactory = (baseUrl: string, token: string) => ForgejoProvide
 const analysisCancellationPollMilliseconds = 50;
 const analysisEvidencePerSourceLimit = 500;
 
-export type AnalysisSessionAdapter = AgentAnalysisAdapter;
+export type AnalysisSessionAdapter = AgentAnalysisAdapter & { persistReport?: (tx: Transaction) => Promise<void> };
 
 function deterministicUuid(namespace: string, value: string) {
   const hash = createHash("sha256").update(`${namespace}:${value}`).digest("hex");
@@ -408,6 +408,7 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
       if (inserted) await recordAudit(tx, { workspaceId: session.workspaceId, actorId: data.requestedByUserId, action: "analysis_session.failed", targetType: "analysis_session", targetId: session.id, requestId: jobId, outcome: "failed", metadata: { operationId: attempt.operationId, attemptNumber: attempt.attemptNumber, errorCode: persistedFailure.code, retryable: persistedFailure.retryable } });
       return;
     }
+    await adapter?.persistReport?.(tx);
     await tx.update(analysisSessionAttempts).set({ status: "completed", completedAt, updatedAt: completedAt }).where(eq(analysisSessionAttempts.id, attempt.id));
     await tx.update(analysisSessions).set({ status: "completed", completedAt, updatedAt: completedAt }).where(eq(analysisSessions.id, session.id));
     const [inserted] = await tx.insert(analysisSessionEvents).values({ workspaceId: session.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${attempt.operationId}:completed`, payload: { type: "lifecycle", status: "completed", message: "Analysis completed" } }).onConflictDoNothing({ target: [analysisSessionEvents.analysisSessionId, analysisSessionEvents.idempotencyKey] }).returning({ id: analysisSessionEvents.id });

@@ -267,6 +267,13 @@
       "when": 1795922085169,
       "tag": "0037_retain_workbench_command_capture",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795927267768,
+      "tag": "0038_retain_proposal_review_inputs",
+      "breakpoints": true
     }
   ]
 }

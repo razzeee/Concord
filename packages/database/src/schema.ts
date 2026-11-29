@@ -620,6 +620,17 @@ export const analysisSessions = pgTable("analysis_sessions", {
   check("analysis_session_cancelled_has_request", sql`${table.status} <> 'cancelled' or ${table.cancellationRequestedAt} is not null`),
 ]);
 
+export const proposalReviewInputs = pgTable("proposal_review_inputs", {
+  sessionId: uuid("session_id").primaryKey().references(() => analysisSessions.id, { onDelete: "cascade" }),
+  draftId: uuid("draft_id").notNull().references(() => contextDrafts.id, { onDelete: "cascade" }),
+  instruction: text("instruction").notNull(),
+  evidence: jsonb("evidence").notNull().$type<{
+    draftContentHash: string; draftUpdatedAt: string; baseRevision: string; capabilities: Capability[];
+    contextRevision: string | null; codeRevision: string | null;
+    files: { path: string; content: string }[]; contextArtifactsSupplied: number; designSnapshotIds: string[];
+  }>(),
+}, t => [index("proposal_review_draft_idx").on(t.draftId)]);
+
 export const piDurableOperations = pgTable("pi_durable_operations", {
   workspaceId: uuid("workspace_id").notNull(),
   analysisSessionId: uuid("analysis_session_id").notNull(),
