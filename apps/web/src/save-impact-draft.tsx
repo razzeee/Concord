@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import type { Capability } from "@concord/contracts";
 import { Button } from "@/components/ui/button";
+import { createUuid } from "@/lib/uuid";
 
 export type ImpactDraftContext = {
   workspaceId: string;
@@ -16,7 +17,7 @@ export function SaveImpactDraft({ context, target, title, markdown }: {
   const navigate = useNavigate();
   const { workspaceId, owners, capabilities, api } = context;
   const save = useMutation({ mutationFn: () => {
-    const id = `impact-${target}-${crypto.randomUUID()}`;
+    const id = `impact-${target}-${createUuid()}`;
     return api<{ id: string }>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({
       path: `context/delivery/impact-reviews/${id}.md`,
       artifact: { id, type: "impact-review", title, status: "proposed", owners, capabilities,

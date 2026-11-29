@@ -17,6 +17,7 @@ import { draftGuidance } from "@/story-guidance";
 const Markdown = lazy(() => import("react-markdown"));
 import { projectStoryMarkdown } from "@concord/context/story";
 import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
+import { createUuid } from "@/lib/uuid";
 const PenpotArea = lazy(() => import("@/penpot").then(m => ({ default: m.PenpotArea })));
 const PenpotSettingsCard = lazy(() => import("@/penpot").then(m => ({ default: m.PenpotSettingsCard })));
 const AgentWorkbenchView = lazy(() => import("@/platform-views").then(m => ({ default: m.AgentWorkbenchView })));
@@ -2448,7 +2449,7 @@ function ProductStories({ workspaceId }: { workspaceId: string }) {
 
   const query = new URLSearchParams({ type: "story", capability: "product" });
   for (const [field, value] of Object.entries(filters)) if (value) query.set(field, value);
-  const [requestId] = useState(() => crypto.randomUUID());
+  const [requestId] = useState(createUuid);
 
   const drafts = useQuery({
     queryKey: ["workspaces", workspaceId, "story-drafts"],
