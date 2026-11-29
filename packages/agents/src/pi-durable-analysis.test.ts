@@ -69,6 +69,13 @@ test("real-adapter report mapping retains exact evidence and never claims full c
   expect(driver.prepare.mock.calls[0]?.[0]).toMatchObject({ sessionId: input.sessionId });
 });
 
+test("accepts a single fenced JSON report from the provider", async () => {
+  const { agent, driver } = adapter([]);
+  driver.advance.mockResolvedValue({ phase: "completed", output: { text: "```json\n" + JSON.stringify({ findings: [finding] }) + "\n```" } } as PiDurableTurn);
+  const events = await collect(agent.analyze(input, new AbortController().signal));
+  expect(events.find(event => event.type === "finding")).toMatchObject({ finding: { evidenceReferences: finding.evidenceReferences } });
+});
+
 test("rejects the entire report if a finding cites invented evidence", async () => {
   const { agent } = adapter([finding, { ...finding, evidenceReferences: [{ ...finding.evidenceReferences[0], reference: "invented.md" }] }]);
   const events = await collect(agent.analyze(input, new AbortController().signal));

@@ -16,7 +16,7 @@ import { createWorkerQueues, forgejoWebhookRetryLimit, workspaceProvisioningRetr
 import { assertPilotRecovery, lockPilotState } from "@concord/commands/maintenance";
 import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
 import * as databaseSchema from "@concord/database/schema";
 import { recordAudit } from "@concord/audit";
@@ -135,6 +135,9 @@ async function loadAnalysisInput(tx: Transaction, session: typeof analysisSessio
       const relationships = artifacts.length === 0 ? [] : await tx.select().from(indexedContextRelationships).where(and(
         eq(indexedContextRelationships.runId, source.contextIndexRunId!),
         inArray(indexedContextRelationships.sourceArtifactId, artifacts.map(({ id }) => id)),
+        or(isNull(indexedContextRelationships.resolvedTargetArtifactId),
+          inArray(indexedContextRelationships.resolvedTargetArtifactId, tx.select({ id: indexedContextArtifacts.id }).from(indexedContextArtifacts)
+            .where(and(eq(indexedContextArtifacts.runId, source.contextIndexRunId!), sql`${indexedContextArtifacts.capabilities} <@ ARRAY[${selectedCapabilities}]::text[]`)))),
       )).orderBy(asc(indexedContextRelationships.key)).limit(1_000);
       evidence = artifacts.map((artifact) => ({
         reference: artifact.path,
@@ -183,7 +186,11 @@ async function analysisDesignPrompt(db: Database, workspaceId: string, input: Ag
     .where(and(eq(analysisSessionSources.analysisSessionId, input.sessionId), eq(analysisSessionSources.kind, "context"))) : [];
   const publishedObjects = pin?.connectionId && origin && storyArtifactId ? await reviewedDesignMappings(db,
     { workspaceId, connectionId: pin.connectionId, path: origin.reference, stableId: storyArtifactId }, targets) : [];
-  return (await loadWorkspaceDesignContext(db, workspaceId, { storyArtifactId, publishedObjects })).promptBlock;
+  const design = await loadWorkspaceDesignContext(db, workspaceId, { storyArtifactId, publishedObjects });
+  return {
+    snapshots: design.briefs.map(({ fileId, snapshotId, revision, boards }) => ({ fileId, snapshotId, revision, boardIds: boards.slice(0, 12).map(board => board.id) })),
+    summary: design.promptBlock,
+  };
 }
 
 export async function processAnalysisSession(db: Database, input: AnalysisSessionJob, jobId: string, adapter: AnalysisSessionAdapter | null = input.agentProfileId ? null : createDeterministicFakeAnalysisAdapter(), continuation?: CommandJob) {
@@ -249,14 +256,13 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
   });
   if (!prepared) return;
   // Proposal reviews already retained their complete design input at dispatch.
-  const designBlock = !adapter?.persistReport && prepared.agentInput.capabilities.includes("design")
-    ? await analysisDesignPrompt(db, data.workspaceId, prepared.agentInput).catch(() => "Design evidence unavailable.")
-    : "";
-  if (designBlock) {
-    prepared.agentInput.task = {
-      ...prepared.agentInput.task,
-      instruction: `${prepared.agentInput.task.instruction}\n\n${designBlock}`,
-    };
+  if (!adapter?.persistReport && prepared.agentInput.capabilities.includes("design")) {
+    const penpot = await analysisDesignPrompt(db, data.workspaceId, prepared.agentInput).catch(() => ({ snapshots: [], summary: "Design evidence unavailable." }));
+    if (prepared.executionProvenance.agent === "pi-durable") {
+      prepared.agentInput.connectorEvidence = { penpot: { ...penpot, summary: penpot.summary || "No pinned Penpot evidence is available." } };
+    } else if (penpot.summary) {
+      prepared.agentInput.task.instruction += `\n\n${penpot.summary}`;
+    }
   }
   const abortController = new AbortController();
 

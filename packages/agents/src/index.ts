@@ -47,6 +47,9 @@ export type EvidenceCoverage = AnalysisSessionEvidenceCoverage;
 export type AgentFinding = AnalysisSessionFinding;
 
 export interface AgentSessionInput {
+  connectorEvidence?: {
+    penpot: { snapshots: readonly { fileId: string; snapshotId: string; revision: string; boardIds: string[] }[]; summary: string };
+  };
   commandOutcome?: { status: CommandTerminalStatus; result: CommandResult | null; preparationReason?: CommandPreparationFailureReason };
   sessionId: string;
   requestedByUserId: string;
