@@ -82,6 +82,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /forgejo/repositories": read(z.array(c.forgejoRepositorySummarySchema)),
   "POST /forgejo/repositories": response(202, c.repositoryConnectionSchema, c.forgejoRepositorySelectionSchema),
   "GET /repositories": read(z.array(c.repositoryConnectionSchema)),
+  "GET /requirements/:stableId/revisions": read(z.array(c.runnerCheckoutSchema.shape.revision)),
+  "POST /requirements/:stableId/impact": response(200, c.requirementImpactSchema, c.requirementImpactSelectionSchema),
   "PUT /repositories/:kind": response(202, c.repositoryConnectionSchema, c.saveRepositoryConnectionSchema),
   "DELETE /repositories/:kind": noContent,
   "POST /repositories/:kind/synchronize": response(202, c.repositoryConnectionSchema),

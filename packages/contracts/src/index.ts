@@ -1122,6 +1122,19 @@ export const featureReviewPreflightSchema = z.object({
   designNotes: z.array(z.string()),
 }).strict();
 export type FeatureReviewPreflight = z.infer<typeof featureReviewPreflightSchema>;
+export const requirementImpactSelectionSchema = z.object({
+  before: runnerCheckoutSchema.shape.revision, after: runnerCheckoutSchema.shape.revision,
+}).strict().refine(selection => selection.before !== selection.after, "Select two different revisions");
+const impactExcerptSchema = z.object({ path: z.string(), revision: runnerCheckoutSchema.shape.revision, text: z.string() }).strict();
+export const requirementImpactSchema = z.object({
+  before: impactExcerptSchema, after: impactExcerptSchema, codeRevision: runnerCheckoutSchema.shape.revision.nullable(),
+  features: z.array(impactExcerptSchema.extend({
+    relationship: artifactRelationshipTypeSchema,
+    references: z.array(impactExcerptSchema.extend({ symbol: z.string().nullable(), line: z.number().int().positive(), testFile: z.boolean() })),
+  })),
+  notes: z.array(z.string()),
+}).strict();
+export type RequirementImpact = z.infer<typeof requirementImpactSchema>;
 export const penpotReviewObjectSchema = z.object({
   snapshotId: idSchema, objectId: z.string().min(1).max(512), name: z.string(), kind: z.enum(["file", "board", "flow", "component"]),
   revision: z.string(), sourceId: idSchema,

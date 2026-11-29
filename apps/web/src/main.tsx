@@ -23,6 +23,7 @@ const AgentWorkbenchView = lazy(() => import("@/platform-views").then(m => ({ de
 const AgentsViewAnalyticsView = lazy(() => import("@/platform-views").then(m => ({ default: m.AgentsViewAnalyticsView })));
 const DeliveryHubView = lazy(() => import("@/platform-views").then(m => ({ default: m.DeliveryHubView })));
 const DraftAiReviewCard = lazy(() => import("@/platform-views").then(m => ({ default: m.DraftAiReviewCard })));
+const RequirementImpactCard = lazy(() => import("@/platform-views").then(m => ({ default: m.RequirementImpactCard })));
 const ImplementStoryCard = lazy(() => import("@/platform-views").then(m => ({ default: m.ImplementStoryCard })));
 const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ default: m.StoryDesignLinksCard })));
 const WorkspaceAgentsView = lazy(() => import("@/platform-views").then(m => ({ default: m.WorkspaceAgentsView })));
@@ -1773,6 +1774,8 @@ function ArtifactPage() {
               <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} artifactRevision={detail.data.indexedRevision}
                 canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} api={api} />
             ) : null}
+            {artifact.id && artifact.type === "requirement" && workspace?.actions.includes("product.use") &&
+              <RequirementImpactCard key={`${workspaceId}:${artifact.id}`} workspaceId={workspaceId} stableId={artifact.id} api={api} />}
           </div>
 
           <aside className="flex min-w-0 flex-col gap-5 xl:sticky xl:top-6 xl:self-start">

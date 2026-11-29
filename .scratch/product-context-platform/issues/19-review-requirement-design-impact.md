@@ -12,3 +12,20 @@
 - [ ] Unavailable product, design, code, or test sources are visible and never represented as unchanged.
 - [ ] The report remains reviewable draft context until a human publishes it.
 - [ ] End-to-end tests cover relationship cycles, deleted artifacts, stale indexes, code-only workspaces, unavailable sources, and unsupported claims.
+
+## Acceptance evidence
+
+The desktop and narrow Playwright cases in `tests/e2e/requirement-impact.spec.ts`
+selected two recorded Git revisions of the same requirement. The limit changed
+from “$50 per refund” (`0884b18f`) to “$50 across all refunds on one payment”
+(`375fb497`). At the after revision, the report followed the published
+feature's `implements` relationship. Its explicit application links resolved
+to `src/refund.ts:2` (`remainingBalance`) and `tests/refund.test.ts:1`, both
+from application commit `8d8720ee`. The browser opened both excerpts. An
+invented symbol in the same indexed file was reported as unresolved.
+
+The fixture used local Git repositories, the normal runner snapshot readers
+and worker indexers, PostgreSQL, and a non-administrator Product contributor.
+This verifies a read-only direct trace for requirement revisions. Design
+revision selection, broader graph tracing and retained draft publication
+remain open.

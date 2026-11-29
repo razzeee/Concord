@@ -106,6 +106,15 @@ When revising a published feature, choose **Change impact** to compare the
 saved proposal with the feature at its base revision. Both validation and
 impact review use the accepted Penpot mappings. If a newer snapshot exists,
 the report flags it without using its contents as evidence.
+
+On a published requirement, **Requirement impact** compares two recorded
+context revisions. Choose **Before revision** and **After revision** to see
+the requirement text at each commit and features that link to it in the
+after revision. A feature can identify application evidence in its Markdown:
+`[remaining balance](app:src/refund.ts#remainingBalance)` refers to an indexed
+symbol, and `[refund tests](app:tests/refund.test.ts)` refers to a test file.
+Expand a citation to inspect its source excerpt. Missing files and ambiguous
+symbols are reported as unresolved. A linked test is not a test execution.
 Choose **Review with AI** on the saved draft. Expand **Review inputs** to
 inspect the pinned requirement excerpts, and **Inspect reviewed excerpt** to
 read the code behind a finding. **Add to proposal** inserts a recommendation in

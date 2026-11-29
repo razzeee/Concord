@@ -83,6 +83,8 @@ import { createConfiguredModels, createPiDurableDriver, piDurableVersion, type P
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
 import { parseContextSnapshot } from "@concord/context";
+import { compareRequirement, requirementVersions } from "./requirement-impact.js";
+import { requirementImpactSelectionSchema } from "@concord/contracts";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -412,6 +414,32 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     if (!access) throw new ExtensionHttpError(404, "not_found", "Workspace was not found");
     return { user, workspaceId, access };
   }
+
+  async function requirementAccess(request: FastifyRequest, reply: FastifyReply) {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Product access is required for requirement impact review");
+    }
+    return { ...ctx, stableId: (request.params as { stableId: string }).stableId };
+  }
+  app.get("/api/workspaces/:workspaceId/requirements/:stableId/revisions", async (request, reply) => {
+    const ctx = await requirementAccess(request, reply);
+    if (!ctx) return;
+    return (await requirementVersions(db, ctx.workspaceId, ctx.stableId, ctx.access.capabilities)).map(item => item.revision);
+  });
+  app.post("/api/workspaces/:workspaceId/requirements/:stableId/impact", async (request, reply) => {
+    const ctx = await requirementAccess(request, reply);
+    if (!ctx) return;
+    const selection = requirementImpactSelectionSchema.parse(request.body);
+    const result = await db.transaction(async tx => {
+      const pin = await options.pinnedAnalysisSource(ctx.workspaceId, "code", tx);
+      return compareRequirement(tx, ctx.workspaceId, ctx.stableId, ctx.access.capabilities, selection,
+        { runId: pin.applicationIndexRunId, revision: pin.revision, unavailableReason: pin.unavailableReason });
+    }, { isolationLevel: "repeatable read", accessMode: "read only" });
+    if (!result) throw new ExtensionHttpError(404, "revision_not_found", "Requirement unavailable at one or both selected revisions");
+    return result;
+  });
 
   async function loadActiveSkills(workspaceId: string, useCase: AgentSkillUseCase, pinnedApplication?: { id: string } | null) {
     const [rows, appRun] = await Promise.all([

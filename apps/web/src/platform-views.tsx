@@ -19,6 +19,7 @@ import type {
   FeatureReviewPreflight,
   QueuedDraftReview,
   RetainedDraftReview,
+  RequirementImpact,
   ImplementStoryResponse,
   McpToken,
   PenpotSnapshotMetadata,
@@ -38,6 +39,43 @@ import { Separator } from "./components/ui/separator.js";
 import { Textarea } from "./components/ui/textarea.js";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
+
+export function RequirementImpactCard({ workspaceId, stableId, api }: { workspaceId: string; stableId: string; api: ApiFn }) {
+  const url = `/api/workspaces/${workspaceId}/requirements/${encodeURIComponent(stableId)}`;
+  const revisions = useQuery({ queryKey: [url, "revisions"], queryFn: () => api<string[]>(`${url}/revisions`) });
+  const [before, setBefore] = useState("");
+  const [after, setAfter] = useState("");
+  const report = useMutation({ mutationFn: () => api<RequirementImpact>(`${url}/impact`, { method: "POST", body: JSON.stringify({ before, after }) }) });
+  return <Card><CardHeader><CardTitle>Requirement impact</CardTitle>
+    <CardDescription>Compare two recorded versions and inspect the evidence for directly linked features.</CardDescription></CardHeader>
+    <CardContent className="space-y-4">
+      {revisions.isError ? <p role="alert">{revisions.error.message}</p> : revisions.isLoading ? <p>Loading revisions…</p>
+        : (revisions.data?.length ?? 0) < 2 ? <p>Two indexed requirement revisions are needed for comparison.</p> : <>
+          {(["Before", "After"] as const).map(label => <label className="block" key={label}>{label} revision
+            <NativeSelect className="w-full" value={label === "Before" ? before : after} onChange={event => {
+              report.reset();
+              (label === "Before" ? setBefore : setAfter)(event.target.value);
+            }}><NativeSelectOption value="">Select revision</NativeSelectOption>
+              {revisions.data?.map(revision => <NativeSelectOption key={revision} value={revision}>{revision}</NativeSelectOption>)}</NativeSelect>
+          </label>)}
+          <Button type="button" disabled={!before || !after || before === after || report.isPending} onClick={() => report.mutate()}>Compare requirement revisions</Button>
+        </>}
+      {report.isError ? <p role="alert">{report.error.message}</p> : report.data && <section aria-label="Requirement impact report" className="space-y-4">
+        <h3 className="font-semibold">Requirement change</h3>
+        {(["before", "after"] as const).map(key => <div key={key}><h4 className="capitalize">{key}</h4>
+          <code className="break-all">{report.data[key].path} @ {report.data[key].revision}</code>
+          <pre className="whitespace-pre-wrap">{report.data[key].text}</pre></div>)}
+        <h3 className="font-semibold">Affected features and application references</h3>
+        {report.data.features.map(feature => <div key={`${feature.path}:${feature.relationship}`} className="space-y-1">
+          <p>{feature.text} · {feature.relationship} · <code className="break-all">{feature.path} @ {feature.revision}</code></p>
+          {feature.references.map((ref, index) => <details key={index}><summary className="cursor-pointer break-all">{ref.testFile ? "Test" : "Code"}: {ref.path}:{ref.line}{ref.symbol && ` · ${ref.symbol}`} @ {ref.revision}</summary>
+            <pre className="whitespace-pre-wrap">{ref.text}</pre></details>)}
+        </div>)}
+        <h3 className="font-semibold">Coverage and uncertainty</h3>
+        {report.data.notes.map(note => <p key={note}>{note}</p>)}
+      </section>}
+    </CardContent></Card>;
+}
 
 type WorkspacePullRequest = {
   number: number;
