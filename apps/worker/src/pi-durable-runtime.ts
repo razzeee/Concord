@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import type { AnalysisSessionJob } from "@concord/contracts";
 import type { AgentAnalysisAdapter } from "@concord/agents";
@@ -24,11 +23,12 @@ export async function resolvePiDurableAdapter(
   if (!profile || !profile.enabled) return null;
   if (profile.scope === "user_agent" && profile.ownerUserId !== job.requestedByUserId) return null;
 
-  const [sessionRow] = await db.select({ executionProvenance: analysisSessions.executionProvenance })
+  const [sessionRow] = await db.select({ executionProvenance: analysisSessions.executionProvenance, capabilities: analysisSessions.capabilities })
     .from(analysisSessions)
     .where(and(eq(analysisSessions.id, job.analysisSessionId), eq(analysisSessions.workspaceId, job.workspaceId)))
     .limit(1);
-  const requestedModel = sessionRow?.executionProvenance?.model;
+  if (!sessionRow || sessionRow.capabilities.some(cap => !profile.allowedCapabilities.includes(cap))) return null;
+  const requestedModel = sessionRow.executionProvenance.model;
   const effectiveModel = requestedModel && requestedModel !== "unconfigured" && requestedModel !== "deterministic-v1"
     ? requestedModel
     : profile.model;
@@ -48,16 +48,18 @@ export async function resolvePiDurableAdapter(
     sessionId: job.analysisSessionId,
     operationId: job.operationId,
   });
+  const checkpoint = await journal.read();
 
   const driver = createPiDurableDriver({
     models,
     journal,
     authorize: async () => {
-      const [current] = await db.select({ enabled: workspaceAgentProfiles.enabled, scope: workspaceAgentProfiles.scope, ownerUserId: workspaceAgentProfiles.ownerUserId })
+      const [current] = await db.select({ enabled: workspaceAgentProfiles.enabled, scope: workspaceAgentProfiles.scope, ownerUserId: workspaceAgentProfiles.ownerUserId, allowedCapabilities: workspaceAgentProfiles.allowedCapabilities })
         .from(workspaceAgentProfiles)
         .where(and(eq(workspaceAgentProfiles.id, profile.id), eq(workspaceAgentProfiles.workspaceId, job.workspaceId)))
         .limit(1);
-      if (!current || !current.enabled || (current.scope === "user_agent" && current.ownerUserId !== job.requestedByUserId)) {
+      if (!current || !current.enabled || (current.scope === "user_agent" && current.ownerUserId !== job.requestedByUserId)
+        || sessionRow.capabilities.some(cap => !current.allowedCapabilities.includes(cap))) {
         throw new Error("agent_profile_revoked");
       }
     },
@@ -72,7 +74,7 @@ export async function resolvePiDurableAdapter(
       request: {
         workspaceId: job.workspaceId,
         operationId: job.operationId,
-        runtimeId: randomUUID(),
+        runtimeId: checkpoint?.request.runtimeId ?? job.operationId,
         directory: "/workspace",
         agent: profile.scope === "workspace_bot" ? `bot:${profile.name}` : `user:${profile.name}`,
         permissions: [{ permission: "*", pattern: "*", action: "deny" }],

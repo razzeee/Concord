@@ -234,6 +234,11 @@ export function createPiDurableDriver<Tool extends ToolRegistration = ToolRegist
         try { await options.authorize(state.request); }
         catch { fail("pi_durable_authorization_denied"); }
       }
+      // The journal identifies a dispatch but cannot tell whether the provider
+      // received it. Without the original conversation, do not submit it again.
+      if (state.phase === "running" && !options.storage) {
+        return transition(state, { phase: "failed", errorCode: "pi_durable_dispatch_unconfirmed" });
+      }
       if (state.phase === "prepared") {
         state = await transition(state, { phase: "running" });
       }

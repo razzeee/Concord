@@ -10,7 +10,8 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 
-export function StoryForm({ draft, features, featureError, pending, preview, publicationMode, onChange, onDraftChange, onSave, onPreview, onPublish, onDelete }: {
+export function StoryForm({ draft, features, featureError, pending, preview, publicationMode, onChange, onDraftChange, onSave, onPreview, onPublish, onDelete, renderSidebar }: {
+  renderSidebar: (addFinding: ((area: string, text: string) => void) | undefined, dirty: boolean) => React.ReactNode;
   publicationMode?: "direct" | "forgejo_review";
   draft: ContextDraft; features?: ArtifactCollection; featureError?: Error | null; pending: boolean; preview?: ContextDraftPreview;
   onChange: () => void; onDraftChange?: (artifact: DraftArtifactInput) => void; onSave: (artifact: DraftArtifactInput) => Promise<unknown>; onPreview: () => void; onPublish: () => void; onDelete?: () => void;
@@ -55,7 +56,11 @@ export function StoryForm({ draft, features, featureError, pending, preview, pub
       : ready
         ? { label: review ? "Ready for review" : "Ready to publish", variant: "default" as const }
         : { label: "Draft saved", variant: "outline" as const };
-  return <form className="flex min-w-0 flex-col gap-6" onSubmit={async (event) => { event.preventDefault(); if (pending || localError) return; try { await onSave(artifact); setDirty(false); } catch { /* The parent displays the request error; keep the buffer. */ } }}>
+  function addFinding(area: string, text: string) {
+    const field = area === "acceptance_criteria" ? "acceptanceCriteria" : "description";
+    markdownChange(field, [bodyFields[field].trimEnd(), text].filter(Boolean).join("\n\n"));
+  }
+  return <><form className="flex min-w-0 flex-col gap-6" onSubmit={async (event) => { event.preventDefault(); if (pending || localError) return; try { await onSave(artifact); setDirty(false); } catch { /* The parent displays the request error; keep the buffer. */ } }}>
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3">
       <div className="flex flex-wrap items-center gap-2.5">
         <Badge variant={stateBadge.variant}>{stateBadge.label}</Badge>
@@ -106,5 +111,5 @@ export function StoryForm({ draft, features, featureError, pending, preview, pub
        {preview ? <a href="#story-preview" className="text-sm text-primary underline">Jump to preview</a> : null}
        <p role="status" className="w-full text-xs text-muted-foreground">{pending ? "Working. Please wait..." : localError ? "Repair the story sections before saving." : dirty ? "Save your changes before checking or publishing." : !preview ? "Run Check changes to validate format and links before publishing." : preview.errors.length ? "Fix the issues shown above, save, then check again." : !publicationMode ? "Loading publication settings..." : review ? "Checks passed. Request a review; the story publishes after the pull request is merged." : "Checks passed. Ready to publish for your team."}</p>
      </div>
-  </form>;
+  </form>{renderSidebar(pending || repair || localError || projection.errors.length ? undefined : addFinding, dirty)}</>;
 }

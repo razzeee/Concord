@@ -88,6 +88,16 @@ test("resumes an interrupted turn without duplicating the model call when sharin
   expect(faux.state.callCount).toBe(1);
 });
 
+test("does not submit an uncertain dispatch again with empty conversation storage", async () => {
+  const { models, faux } = makeModels([fauxAssistantMessage("unexpected second dispatch")]);
+  const journal = memoryJournal();
+  const initial = await createPiDurableDriver({ models, journal }).prepare(makeRequest());
+  await journal.replace(initial.version, { ...initial, version: initial.version + 1, phase: "running" });
+  const reopened = createPiDurableDriver({ models, journal });
+  expect(await reopened.advance()).toMatchObject({ phase: "failed", errorCode: "pi_durable_dispatch_unconfirmed" });
+  expect(faux.state.callCount).toBe(0);
+});
+
 test("rejects conflicting prepare requests for the same operation", async () => {
   const { models } = makeModels([]);
   const journal = memoryJournal();

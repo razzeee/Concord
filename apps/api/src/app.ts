@@ -6,7 +6,7 @@ import { createWorkspace, addWorkspaceMembership } from "./workspace-creation.js
 import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
 import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { createStoryDraftSchema, storyDraftCollectionSchema } from "@concord/contracts";
+import { analysisSessionJobSchema, createStoryDraftSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";
 import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -2026,6 +2026,13 @@ async function createOwnedApp(options: AppOptions) {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`);
       const current = await loadAnalysisSession(user.id, workspaceId, sessionId, tx, true);
       if (current.status !== "failed" || current.errorRetryable !== true) throw new HttpError(409, "analysis_session_not_retryable", "Analysis session is not retryable");
+      const [original] = await tx.select({ payload: jobOutbox.payload }).from(jobOutbox)
+        .where(and(eq(jobOutbox.id, current.operationId), eq(jobOutbox.queue, "analysis-session")));
+      const originalJob = analysisSessionJobSchema.safeParse(original?.payload);
+      if (!originalJob.success || originalJob.data.workspaceId !== workspaceId || originalJob.data.analysisSessionId !== sessionId) {
+        throw new HttpError(409, "analysis_session_not_retryable", "The original dispatch settings are unavailable");
+      }
+      await authorizeWorkspace(tx, user.id, workspaceId, originalJob.data.action);
       const operationId = crypto.randomUUID();
       const attemptNumber = current.attemptCount + 1;
       const now = new Date();
@@ -2036,7 +2043,7 @@ async function createOwnedApp(options: AppOptions) {
       const sequence = await nextAnalysisEventSequence(tx, workspaceId, sessionId);
       await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: sessionId, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis retry queued" } });
       await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.retry_requested", targetType: "analysis_session", targetId: sessionId, requestId: request.id, outcome: "succeeded", metadata: { attemptNumber } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId, analysisSessionId: sessionId, attemptId: attempt.id, attemptNumber, operationId, requestedByUserId: user.id, action: "engineering.use" } });
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { ...originalJob.data, attemptId: attempt.id, attemptNumber, operationId, requestedByUserId: user.id } });
       return updated;
     });
     return reply.code(202).send({ session: await publicAnalysisSession(session) });

@@ -704,7 +704,7 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
 
 // ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
-export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }: { workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn }) {
+export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, addFinding, dirty }: { workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn; addFinding?: (area: string, text: string) => void; dirty: boolean }) {
   const queryClient = useQueryClient();
   const reviewKey = ["workspaces", workspaceId, "drafts", draftId, "ai-review"];
   const reviewUrl = `/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`;
@@ -717,7 +717,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
     queryKey: ["workspaces", workspaceId, "agents"],
     queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
   });
-  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
+  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled && a.allowedCapabilities.includes("product"));
   const reviewMutation = useMutation({
     mutationFn: () => api<DraftAiReviewResponse>(reviewUrl, {
       method: "POST",
@@ -743,14 +743,16 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
               value={selectedModel}
               onChange={setSelectedModel}
               disabled={reviewMutation.isPending}
+              allowedAgentIds={enabledAgents.map(agent => agent.id)}
             />
-            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending} onClick={() => reviewMutation.mutate()}>
+            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending || dirty} onClick={() => reviewMutation.mutate()}>
               {reviewMutation.isPending ? "Reviewing draft..." : "Review with AI"}
             </Button>
+            {dirty ? <p className="text-xs text-muted-foreground">Save your changes before requesting a review.</p> : null}
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">
-            No enabled AI agent configured yet. Add a workspace bot or personal agent in{" "}
+            No enabled agent has Product access. Configure a workspace bot or personal agent in{" "}
             <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="text-primary underline">Agents &amp; MCP</Link>.
           </p>
         )}
@@ -779,6 +781,11 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
               <summary>Review inputs</summary>
               <dl className="mt-2 grid gap-1 break-all">
                 <dt>Session</dt><dd>{result.sessionId}</dd>
+                {result.evidence ? <>
+                  <dt>Adapter</dt><dd>{result.evidence.adapter}</dd>
+                  <dt>Supplied evidence</dt><dd>{result.evidence.codeFilesSupplied} code excerpts, {result.evidence.contextArtifactsSupplied} context artifacts, {result.evidence.designSnapshotIds.length} design snapshots</dd>
+                  {result.evidence.designSnapshotIds.map(id => <dd key={id}>{id}</dd>)}
+                </> : null}
                 <dt>Completed</dt><dd>{new Date(result.completedAt).toLocaleString()}</dd>
                 <dt>Saved draft SHA-256</dt><dd>{result.draftContentHash}</dd>
                 <dt>Draft base revision</dt><dd>{result.baseRevision}</dd>
@@ -798,6 +805,8 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
                       <span className="font-medium text-sm">{rec.title}</span>
                     </div>
                     <p className="mt-1.5 text-muted-foreground">{rec.detail}</p>
+                    <Button type="button" variant="outline" size="sm" className="mt-2" disabled={!addFinding || isStale || retained.data?.sourcesChanged}
+                      onClick={() => addFinding?.(rec.area, `${rec.title}: ${rec.detail}`)}>Add to {rec.area === "acceptance_criteria" ? "acceptance criteria" : "description"}</Button>
                   </div>
                 ))}
               </div>
@@ -810,6 +819,9 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
                   {result.affectedFiles.map((f, i) => (
                     <li key={i} className="rounded-sm bg-muted/50 px-2.5 py-1.5">
                       <code className="font-mono text-primary">{f.path}</code>: <span className="text-muted-foreground">{f.reason}</span>
+                      {result.evidence?.citedExcerpts.filter(excerpt => excerpt.path === f.path).map(excerpt => <details key={excerpt.path} className="mt-2">
+                        <summary>Inspect reviewed excerpt</summary><pre className="mt-1 whitespace-pre-wrap break-all">{excerpt.content}</pre>
+                      </details>)}
                     </li>
                   ))}
                 </ul>

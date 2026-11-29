@@ -133,6 +133,8 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
         payload: { scope: "workspace_bot", name: "Story review", provider: "openai", model: "test-model", baseUrl, credential: "fixture" } });
       const url = `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review`;
       const review = () => app.inject({ method: "POST", url, headers, payload: { agentProfileId: bot.json().id } });
+      expect((await review()).statusCode).toBe(403);
+      await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/agents/${bot.json().id}`, headers, payload: { allowedCapabilities: ["core", "product"] } });
       expect((await app.inject({ url, headers })).json()).toEqual({ report: null, sourcesChanged: false });
       const saved = await review();
       expect(saved.statusCode, saved.body).toBe(200);

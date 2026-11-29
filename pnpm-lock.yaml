@@ -474,9 +474,18 @@ importers:
 
   packages/penpot:
     dependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.0.0
+        version: 3.1127.0
+      '@concord/database':
+        specifier: workspace:*
+        version: link:../database
       '@modelcontextprotocol/sdk':
         specifier: 1.30.0
         version: 1.30.0(zod@4.5.4)
+      drizzle-orm:
+        specifier: ^0.44.5
+        version: 0.44.7(@types/pg@8.23.1)(pg@8.23.0)
     devDependencies:
       '@penpot/plugin-types':
         specifier: 1.4.2

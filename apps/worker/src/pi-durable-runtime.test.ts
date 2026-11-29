@@ -18,10 +18,12 @@ describe.skipIf(!url)("Pi Durable live worker runtime resolution", () => {
   let server: ReturnType<typeof createServer>;
   let baseUrl = "";
   let seenAuthHeader = "";
+  let providerCalls = 0;
 
   beforeAll(async () => {
     await migrateDatabase(url!);
     server = createServer((req, res) => {
+      providerCalls++;
       seenAuthHeader = String(req.headers.authorization ?? "");
       res.writeHead(200, { "content-type": "text/event-stream" });
       const payload = JSON.stringify({
@@ -139,6 +141,15 @@ describe.skipIf(!url)("Pi Durable live worker runtime resolution", () => {
 
     const checkpoints = await database.db.select().from(piDurableOperations).where(eq(piDurableOperations.operationId, operationId));
     expect(checkpoints).toHaveLength(1);
+    // Simulate losing the worker after its model checkpoint was committed,
+    // before its session and attempt were marked complete.
+    await database.db.update(analysisSessions).set({ status: "running", completedAt: null }).where(eq(analysisSessions.id, sessionId));
+    await database.db.update(analysisSessionAttempts).set({ status: "running", completedAt: null }).where(eq(analysisSessionAttempts.id, attemptId));
+    const reopened = await resolvePiDurableAdapter(database.db, job, encryptionKey);
+    await processAnalysisSession(database.db, job, "redelivered", reopened!);
+    expect(providerCalls).toBe(1);
+    expect(await database.db.select().from(analysisSessionFindings).where(eq(analysisSessionFindings.analysisSessionId, sessionId))).toHaveLength(1);
+    expect(await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId))).toMatchObject([{ status: "completed" }]);
   });
 
   test("refuses another user's personal agent profile", async () => {

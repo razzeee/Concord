@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, ilike, isNotNull, isNull, ne, notInArray, or } from "drizzle-orm";
+import { and, arrayContained, asc, desc, eq, ilike, isNotNull, isNull, ne, notInArray, or } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import {
@@ -67,7 +67,7 @@ import {
   workspaces,
 } from "@concord/database";
 import type { PenpotObject } from "@concord/penpot";
-import { loadWorkspaceDesignContext } from "./design-context.js";
+import { loadWorkspaceDesignContext } from "@concord/penpot/design-context";
 import {
   closeInteractiveSession,
   commitAndPushWorktree,
@@ -79,7 +79,7 @@ import {
   syncAnalysisSessionToAgentsView,
   syncThreadToAgentsView,
 } from "./interactive-workbench.js";
-import { createConfiguredModels, createPiDurableDriver, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
+import { createConfiguredModels, createPiDurableDriver, piDurableVersion, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
 
@@ -411,12 +411,12 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return { user, workspaceId, access };
   }
 
-  async function loadActiveSkills(workspaceId: string, useCase: AgentSkillUseCase) {
+  async function loadActiveSkills(workspaceId: string, useCase: AgentSkillUseCase, pinnedApplication?: { id: string } | null) {
     const [rows, appRun] = await Promise.all([
       db.select().from(workspaceAgentSkills)
         .where(and(eq(workspaceAgentSkills.workspaceId, workspaceId), eq(workspaceAgentSkills.enabled, true)))
         .orderBy(asc(workspaceAgentSkills.name)),
-      latestApplicationRun(workspaceId),
+      pinnedApplication === undefined ? latestApplicationRun(workspaceId) : pinnedApplication,
     ]);
     const activeDb = rows.filter(row => row.useCases.includes(useCase));
     const repoSkills: Array<{ name: string; description: string; instructions: string }> = [];
@@ -1541,16 +1541,20 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           and(eq(workspaceAgentProfiles.scope, "user_agent"), eq(workspaceAgentProfiles.ownerUserId, ctx.user.id)),
         ),
       ));
-    const profile = input.agentProfileId ? profiles.find(p => p.id === input.agentProfileId) : profiles[0];
+    const profile = input.agentProfileId ? profiles.find(p => p.id === input.agentProfileId) : profiles.find(p => p.allowedCapabilities.includes("product"));
     if (!profile) {
       throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP to run AI story review.");
     }
+    if (!profile.allowedCapabilities.includes("product")) {
+      throw new ExtensionHttpError(403, "agent_capability_forbidden", "The selected agent profile cannot review Product stories");
+    }
+    const capabilities = ctx.access.capabilities.filter(capability => profile.allowedCapabilities.includes(capability));
 
     const [appRun, ctxRun] = await Promise.all([
       latestApplicationRun(ctx.workspaceId),
       latestContextRun(ctx.workspaceId),
     ]);
-    const codeFiles = appRun
+    const codeFiles = appRun && capabilities.includes("core")
       ? await db.select({ path: indexedApplicationFiles.path, language: indexedApplicationFiles.language, content: indexedApplicationFiles.content })
         .from(indexedApplicationFiles)
         .where(eq(indexedApplicationFiles.runId, appRun.id))
@@ -1560,7 +1564,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const contextArtifacts = ctxRun
       ? await db.select({ path: indexedContextArtifacts.path, stableId: indexedContextArtifacts.stableId, type: indexedContextArtifacts.type, title: indexedContextArtifacts.title, status: indexedContextArtifacts.status })
         .from(indexedContextArtifacts)
-        .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true)))
+        .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, capabilities)))
         .orderBy(asc(indexedContextArtifacts.path))
         .limit(25)
       : [];
@@ -1583,8 +1587,11 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       async replace(expected, v) { if (!storedTurn || storedTurn.version !== expected) return false; storedTurn = structuredClone(v); return true; },
     };
 
-    const designContext = await loadWorkspaceDesignContext(db, ctx.workspaceId, { storyArtifactId: draft.artifact.id });
+    const designContext = capabilities.includes("design")
+      ? await loadWorkspaceDesignContext(db, ctx.workspaceId, { storyArtifactId: draft.artifact.id })
+      : { briefs: [], promptBlock: "Design evidence is outside this review's scope." };
     const driver = createPiDurableDriver({ models, journal: memoryJournal });
+    const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
     const promptData = JSON.stringify({
       draft: {
         path: draft.path,
@@ -1593,17 +1600,18 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         type: draft.artifact.type,
         status: draft.artifact.status,
         markdown: draft.artifact.markdown,
+        relationships: draft.artifact.relationships,
       },
       contextRevision: ctxRun?.revision ?? null,
       existingContextArtifacts: contextArtifacts,
       designBriefs: designContext.briefs,
       applicationCodeSnapshot: {
         revision: appRun?.revision ?? null,
-        files: codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) })),
+        files: suppliedCode,
       },
     });
 
-    const poSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "po"));
+    const poSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "po", capabilities.includes("core") ? appRun ?? null : null));
     const instruction = [
       "You are reviewing a saved Product Story draft against the workspace's canonical context, Penpot designs, and application source code.",
       ...(poSkills ? [poSkills] : []),
@@ -1649,6 +1657,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       draftId: draft.id,
       sessionId,
       draftContentHash: createHash("sha256").update(draft.renderedMarkdown).digest("hex"),
+      evidence: {
+        adapter: `pi-durable-${piDurableVersion}`,
+        codeFilesSupplied: suppliedCode.length,
+        contextArtifactsSupplied: contextArtifacts.length,
+        citedExcerpts: suppliedCode.filter(file => findings.data.affectedFiles.some(cited => cited.path === file.path)).map(({ path, content }) => ({ path, content })),
+        designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
+      },
       baseRevision: draft.baseRevision,
       completedAt: new Date().toISOString(),
       draftUpdatedAt: draft.updatedAt.toISOString(),

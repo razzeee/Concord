@@ -73,6 +73,7 @@ export function WorkspaceModelPicker({
   onChange,
   variant = "button",
   disabled,
+  allowedAgentIds,
 }: {
   workspaceId: string;
   api: ApiFn;
@@ -80,9 +81,10 @@ export function WorkspaceModelPicker({
   onChange: (next: SelectedModel) => void;
   variant?: "composer" | "button";
   disabled?: boolean;
+  allowedAgentIds?: string[];
 }) {
   const catalogQuery = useWorkspaceModels(workspaceId, api);
-  const providers = catalogQuery.data ?? [];
+  const providers = (catalogQuery.data ?? []).filter(provider => !allowedAgentIds || allowedAgentIds.includes(provider.agentId));
 
   const resolved: SelectedModel | null = React.useMemo(() => {
     if (value?.agentProfileId && value?.model) return value;

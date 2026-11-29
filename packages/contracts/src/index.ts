@@ -1121,6 +1121,13 @@ export const draftAiReviewResponseSchema = z.object({
   model: z.string(),
   contextRevision: z.string().nullable(),
   codeRevision: z.string().nullable(),
+  evidence: z.object({
+    adapter: z.string(),
+    codeFilesSupplied: z.number().int().nonnegative(),
+    contextArtifactsSupplied: z.number().int().nonnegative(),
+    citedExcerpts: z.array(z.object({ path: applicationRepositoryPathSchema, content: z.string().max(3500) }).strict()),
+    designSnapshotIds: z.array(idSchema),
+  }).strict().optional(),
   feasibility: z.enum(["ready", "needs_clarification", "high_risk"]),
   summary: z.string(),
   affectedFiles: z.array(z.object({

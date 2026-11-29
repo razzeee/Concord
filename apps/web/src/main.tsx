@@ -2053,11 +2053,11 @@ function DraftPage() {
           onPreview={() => previewStory.mutate()}
           onPublish={() => publish.mutate()}
           onDelete={() => { setPreview(undefined); abandon.mutate(); }}
+          renderSidebar={(addFinding, dirty) => <div className="flex min-w-0 flex-col gap-6">
+            <StoryPreview draft={current} liveArtifact={liveArtifact} preview={preview} />
+            <DraftAiReviewCard workspaceId={workspaceId} draftId={current.id} draftUpdatedAt={current.updatedAt} api={api} addFinding={addFinding} dirty={dirty} />
+          </div>}
         />
-        <div className="flex min-w-0 flex-col gap-6">
-          <StoryPreview draft={current} liveArtifact={liveArtifact} preview={preview} />
-          <DraftAiReviewCard workspaceId={workspaceId} draftId={current.id} draftUpdatedAt={current.updatedAt} api={api} />
-        </div>
       </div>
     ) : current.status === "published" ? (
       <div className="mt-6 flex flex-col gap-4">

@@ -4,7 +4,7 @@ import { commandJobSchema, commandLimits, commandRequestSchema, commandResultSch
 import { commandExecutions, commandSourceTargets } from "@concord/database";
 import { processCommandExecution, processCommandCancellation, processCommandSourceReconciliation, type CommandRunnerClient } from "./commands.js";
 import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
-import { loadWorkerDesignPromptBlock } from "./design-context.js";
+import { loadWorkspaceDesignContext } from "@concord/penpot/design-context";
 import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
 import { reconcileStaleCommands } from "@concord/commands/execution";
@@ -172,10 +172,10 @@ async function loadAnalysisInput(tx: Transaction, session: typeof analysisSessio
   };
 }
 
-export async function processAnalysisSession(db: Database, input: AnalysisSessionJob, jobId: string, adapter: AnalysisSessionAdapter = createDeterministicFakeAnalysisAdapter(), continuation?: CommandJob) {
+export async function processAnalysisSession(db: Database, input: AnalysisSessionJob, jobId: string, adapter: AnalysisSessionAdapter | null = input.agentProfileId ? null : createDeterministicFakeAnalysisAdapter(), continuation?: CommandJob) {
   const data = analysisSessionJobSchema.parse(input);
   const adapterOperationId = continuation?.operationId ?? data.operationId;
-  const provenanceResult = analysisExecutionProvenanceSchema.safeParse(adapter.executionProvenance);
+  const provenanceResult = analysisExecutionProvenanceSchema.safeParse(adapter?.executionProvenance);
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${data.analysisSessionId}`}))`);
     const [session] = await tx.select().from(analysisSessions).where(and(eq(analysisSessions.id, data.analysisSessionId), eq(analysisSessions.workspaceId, data.workspaceId))).limit(1).for("update");
@@ -207,7 +207,7 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
       return null;
     }
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = (data.action === "engineering.use" || data.action === "product.use")
+    const decision = (data.action === "engineering.use" || data.action === "product.use") && session.capabilities.every(cap => access?.capabilities.includes(cap))
       ? decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action)
       : { outcome: "deny", reason: "role_forbidden" } as const;
     if (decision.outcome !== "allow") {
@@ -235,7 +235,9 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
   });
   if (!prepared) return;
   const storyOriginId = prepared.agentInput.origin.kind === "artifact" ? prepared.agentInput.origin.reference : undefined;
-  const designBlock = await loadWorkerDesignPromptBlock(db, data.workspaceId, storyOriginId).catch(() => "");
+  const designBlock = prepared.agentInput.capabilities.includes("design")
+    ? await loadWorkspaceDesignContext(db, data.workspaceId, { storyArtifactId: storyOriginId }).then(context => context.promptBlock).catch(() => "Design evidence unavailable.")
+    : "";
   if (designBlock) {
     prepared.agentInput.task = {
       ...prepared.agentInput.task,
@@ -285,13 +287,15 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
 
   let failure: ReturnType<typeof sanitizedFailure> | undefined;
   let yielded = 0;
-  const persistTerminalFailure = async (code: "analysis_failed" | "analysis_invalid_output") => {
+  const persistTerminalFailure = async (code: "analysis_failed" | "analysis_invalid_output" | "agent_profile_unavailable") => {
     failure = { code, message: "Analysis failed", retryable: false };
     return persistEvent({ sequence: 1, payload: { type: "failure", ...failure } }, `${adapterOperationId}:adapter:terminal`);
   };
 
   if (await checkCancellation() !== "active") return;
-  if (prepared.invalidProvenance) {
+  if (!adapter) {
+    await persistTerminalFailure("agent_profile_unavailable");
+  } else if (prepared.invalidProvenance) {
     await persistTerminalFailure("analysis_invalid_output");
   } else {
     let iterator: AsyncIterator<AgentSessionEvent> | undefined;
@@ -1743,10 +1747,29 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
   await boss.work<AnalysisSessionJob>("analysis-session", async (jobs) => {
     const job = jobs[0];
     if (!job) return;
-    const resolvedAdapter = job.data.agentProfileId && repositoryOptions?.encryptionKey
-      ? await resolvePiDurableAdapter(db, job.data, repositoryOptions.encryptionKey)
-      : null;
-    await processAnalysisSession(db, job.data, job.id, resolvedAdapter ?? repositoryOptions?.analysisAdapter);
+    // A redelivery must not reconcile a running checkpoint while its original
+    // worker still owns the provider call. A disconnected worker loses its lock.
+    const client = await pool.connect();
+    const lock = `analysis-dispatch:${job.data.operationId}`;
+    let locked = false;
+    let discard = false;
+    try {
+      const result = await client.query<{ owned: boolean }>("select pg_try_advisory_lock(hashtextextended($1, 0)) as owned", [lock]);
+      locked = result.rows[0]?.owned === true;
+      if (!locked) throw new Error("analysis_dispatch_in_progress");
+      const resolvedAdapter = job.data.agentProfileId && repositoryOptions?.encryptionKey
+        ? await resolvePiDurableAdapter(db, job.data, repositoryOptions.encryptionKey)
+        : null;
+      await processAnalysisSession(db, job.data, job.id, job.data.agentProfileId ? resolvedAdapter : repositoryOptions?.analysisAdapter);
+    } finally {
+      try {
+        if (locked) await client.query("select pg_advisory_unlock(hashtextextended($1, 0))", [lock]);
+      } catch {
+        discard = true;
+      } finally {
+        client.release(discard);
+      }
+    }
   });
   await sweepCommandSourceReconciliation(db);
   await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false);
