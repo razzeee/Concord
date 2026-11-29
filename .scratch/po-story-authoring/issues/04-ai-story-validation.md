@@ -27,6 +27,20 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+Provider outage and recovery: the desktop `story-review.spec.ts` case
+“a provider outage survives reload and the contributor retries the original
+saved story” stopped the dedicated llama.cpp container before requesting
+review. Previously the failure persisted with `retryable: false`. After the
+fix the contributor saw the provider failure after reload, saved new
+acceptance criteria while the provider was offline, and reloaded those
+edits. Once the provider was healthy, **Retry review** completed the same
+session (`7b595e72-226f-4264-892d-f212eca1e048`) via `local/gemma-4-e4b-it`.
+Attempt 1 retained `pi_durable_model_failed`; attempt 2 completed. The
+report cited the original draft SHA-256
+`8186b9e7e0282085739f269a28c3d07a123250c83f5143cc618c5a715aa5371e`
+and showed the older-draft notice alongside the contributor's saved edit.
+Playwright passed in 2.2 minutes.
+
 Risk and uncertainty: desktop Playwright (`story-review.spec.ts`, `--grep
 'unknown implementation safeguards'`) passed in 1.5 minutes with the
 Product-only `local/gemma-4-e4b-it` profile via Pi Durable. Reloading

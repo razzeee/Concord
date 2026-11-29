@@ -48,7 +48,8 @@ function deterministicUuid(namespace: string, value: string) {
 
 function sanitizedFailure(event?: Extract<AgentSessionEvent, { type: "failure" }>) {
   const code = event?.code.replace(/[^a-zA-Z0-9_.-]/g, "_").slice(0, 255) || "analysis_failed";
-  return { code, message: "Analysis failed", retryable: event?.retryable ?? false };
+  const message = code === "pi_durable_model_failed" ? "The configured model provider did not complete the request." : "Analysis failed";
+  return { code, message, retryable: event?.retryable ?? false };
 }
 
 type NormalizedAnalysisEvent = {

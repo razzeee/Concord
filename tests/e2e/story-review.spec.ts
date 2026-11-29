@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -19,6 +20,65 @@ async function newStory(page: Page, workspace: string) {
   await page.getByRole("link", { name: "New story", exact: true }).click();
   await page.locator("#start-story").click();
 }
+
+test("a provider outage survives reload and the contributor retries the original saved story", async ({ page, request }) => {
+  const workspace = process.env.STORY_OUTAGE_WORKSPACE;
+  const provider = process.env.STORY_OUTAGE_DISPOSABLE_CONTAINER;
+  const health = process.env.STORY_OUTAGE_HEALTH_URL;
+  test.skip(!workspace || !provider || !health, "Requires a dedicated disposable provider container and its health URL");
+  test.setTimeout(420_000);
+  await newStory(page, workspace!);
+  await page.getByLabel("Title", { exact: true }).fill("Display the refund receipt");
+  await page.getByLabel("Description", { exact: true }).fill("As a shopper I can view a receipt for my refund.");
+  const criteria = page.getByLabel("Acceptance criteria", { exact: true });
+  await criteria.fill("Show the amount refunded.");
+  const saveDraft = async () => {
+    const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+    await page.getByRole("button", { name: "Save draft", exact: true }).click();
+    const response = await save;
+    expect(response.ok()).toBe(true);
+    return response.json();
+  };
+  const original = await saveDraft();
+  const url = `/api/workspaces/${workspace}/drafts/${original.id}/ai-review`;
+  const snapshot = async () => (await (await page.request.get(url)).json());
+  const healthy = async () => (await request.get(health!, { timeout: 3000 }).catch(() => null))?.ok() ?? false;
+  expect(await healthy()).toBe(true);
+  const revised = "Show the amount refunded and the original payment reference.";
+  let sessionId: string;
+  execFileSync("podman", ["stop", provider!]);
+  try {
+    expect(await healthy()).toBe(false);
+    const queued = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(url));
+    await page.getByRole("button", { name: "Review with AI" }).click();
+    const response = await queued;
+    expect(response.status()).toBe(202);
+    sessionId = (await response.json()).sessionId;
+    await expect(page.getByRole("status").filter({ hasText: "Review failed" })).toBeVisible({ timeout: 90_000 });
+    await page.reload();
+    await expect(page.getByRole("status").filter({ hasText: "Review failed" })).toContainText("The configured model provider did not complete the request.");
+    expect(await snapshot()).toMatchObject({ report: null, session: { id: sessionId, status: "failed", retryable: true } });
+    await criteria.fill(revised);
+    await saveDraft();
+    await page.reload();
+    await expect(criteria).toHaveValue(revised);
+    await expect(page.getByRole("button", { name: "Retry review" })).toBeEnabled();
+  } finally {
+    execFileSync("podman", ["start", provider!]);
+  }
+  await expect.poll(healthy, { timeout: 90_000 }).toBe(true);
+  const retry = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(`/analysis-sessions/${sessionId}/retry`));
+  await page.getByRole("button", { name: "Retry review" }).click();
+  expect((await retry).status()).toBe(202);
+  await expect.poll(async () => (await snapshot()).session.status, { timeout: 240_000, intervals: [1000, 2000] }).toMatch(/^(completed|failed)$/);
+  await page.reload();
+  const retained = await snapshot();
+  expect(retained.session.status, retained.session.error).toBe("completed");
+  expect(retained.report).toMatchObject({ sessionId, model: process.env.STORY_REVIEW_MODEL,
+    draftContentHash: createHash("sha256").update(original.markdown).digest("hex"), evidence: { adapter: "pi-durable-1.6.1" } });
+  await expect(page.getByText(/This draft was saved again/)).toBeVisible();
+  await expect(criteria).toHaveValue(revised);
+});
 
 test("a saved story distinguishes a duplicate refund risk from unknown implementation safeguards", async ({ page }) => {
   const workspace = process.env.STORY_RISK_WORKSPACE;

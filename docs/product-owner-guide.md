@@ -184,6 +184,9 @@ canonical story changes only when the approved pull request is merged.
 **Risks** quotes the saved story to show why a proposed behavior could
 cause a problem. **What remains unknown** lists questions the available
 sources cannot answer and identifies the missing evidence for each one.
+If the model provider fails, you can still edit and save the story. When
+the provider is available again, **Retry review** uses the original saved
+inputs. Choose **Review with AI** instead to review your latest edits.
 Save first if the review should include your latest edits. You can close the
 draft while the review is queued or running. **Cancel review** stops that session;
 **Retry review**, when available, uses the same saved inputs. Reopen the draft to

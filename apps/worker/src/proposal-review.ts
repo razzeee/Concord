@@ -25,7 +25,8 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
         instruction: input.instruction, inputHash: createHash("sha256").update(input.instruction).digest("hex"), permissions: [{ permission: "*", pattern: "*", action: "deny" }] });
       const turn = await driver.advance(signal);
       if (turn.phase !== "completed" || !turn.output) {
-        yield { sequence: 2, type: "failure", code: turn.errorCode ?? "ai_review_failed", message: "Review did not complete.", retryable: false };
+        yield { sequence: 2, type: "failure", code: turn.errorCode ?? "ai_review_failed", message: "Review did not complete.",
+          retryable: turn.errorCode === "pi_durable_model_failed" };
         return;
       }
       const raw = turn.output.text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
