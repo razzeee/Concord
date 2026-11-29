@@ -65,6 +65,7 @@ export const publicContracts: Record<string, HttpContract> = {
   "POST /api/system/workspaces/:workspaceId/provisioning/retry": response(202, object({ workspaceId: string, operationId: string, status: string })),
   "POST /api/internal/command-policy-decisions/:decisionId/verify": { body: c.commandVerificationRequestSchema, response: internalVerification },
   "POST /api/internal/command-policy-decisions/:decisionId/claim-workbench": { body: c.commandVerificationRequestSchema, response: internalVerification },
+  "POST /api/internal/command-policy-decisions/:decisionId/recover-workbench": { body: c.commandVerificationRequestSchema, response: internalVerification },
   "POST /api/internal/command-policy-decisions/:decisionId/verify-preparation": { body: c.commandPreparationVerificationSchema, response: internalVerification },
 };
 

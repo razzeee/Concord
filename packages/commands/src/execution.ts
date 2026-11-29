@@ -132,6 +132,17 @@ export async function readCommandExecutionForRecovery(db: Database, job: Command
   });
 }
 
+// A prior claim is evidence for collection only. It never authorizes a launch.
+export async function readWorkbenchClaim(db: Database, decisionId: string, operationId: string, digest: string) {
+  return db.transaction(async tx => {
+    await assertPilotRecovery(tx);
+    const row = await load(tx, operationId, false);
+    if (!row?.command.workbenchCapture || row.decision.id !== decisionId || !row.execution.workbenchDispatchedAt ||
+        row.execution.signedBodyDigest !== digest || row.execution.state !== "running") return null;
+    return { verified: true as const, verificationDigest: commandBodyDigest(`command-verification-v1\n${decisionId}\n${operationId}\n${digest}`) };
+  });
+}
+
 export async function verifyCommandPreparationAuthority(db: Database, decisionId: string, input: CommandPreparationVerification) {
   const parsed = commandPreparationVerificationSchema.safeParse(input);
   if (!parsed.success) return null;

@@ -5,7 +5,7 @@ import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources,
 import { cancelPendingCommands, expireCommandReview, recordCommandRequest, reviewCommand } from "./index.js";
 import { applicationIndexRuns, interactiveThreads, repositoryConnections, workspaceAgentProfiles } from "@concord/database";
 import { commandBodyDigest } from "./protocol.js";
-import { finishCommandExecution, prepareCommandExecution, verifyExecutionAuthority } from "./execution.js";
+import { finishCommandExecution, prepareCommandExecution, readWorkbenchClaim, verifyExecutionAuthority } from "./execution.js";
 import { readCommandReceipts } from "./receipts.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -103,10 +103,13 @@ integration("durable command approval", () => {
     expect(body).toMatchObject({ version: "workbench-execution-v1", capture: { worktreeChecksum: capture.worktreeChecksum }, reviewId: approved.id });
     const digest = commandBodyDigest(JSON.stringify(body));
     expect(await verifyExecutionAuthority(database.db, job.policyDecisionId, job.operationId, digest)).toBeNull();
+    expect(await readWorkbenchClaim(database.db, job.policyDecisionId, job.operationId, digest)).toBeNull();
     const other = createDatabase(databaseUrl!);
     try {
       const claims = await Promise.all([database.db, other.db].map(db => verifyExecutionAuthority(db, job.policyDecisionId, job.operationId, digest, true)));
       expect(claims.filter(Boolean)).toHaveLength(1);
+      expect(await readWorkbenchClaim(other.db, job.policyDecisionId, job.operationId, digest)).toEqual(claims.find(Boolean));
+      expect(await readWorkbenchClaim(other.db, job.policyDecisionId, job.operationId, "0".repeat(64))).toBeNull();
       expect(await prepareCommandExecution(other.db, job)).toEqual(body);
       expect(await verifyExecutionAuthority(other.db, job.policyDecisionId, job.operationId, digest, true)).toBeNull();
       const stream = { head: "", tail: "", omittedBytes: 0, artifact: null };

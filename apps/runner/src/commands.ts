@@ -38,7 +38,8 @@ export interface WorkbenchRuntime {
   recover?(body: WorkbenchExecutionRequest, verificationDigest: string): Promise<CommandResult>;
   cancel(body: CommandCancellationRequest): ReturnType<CommandRuntime["cancel"]>;
 }
-export type CommandRunnerOptions = { signingKeys: Record<string, string>; runtime?: CommandRuntime; workbench?: WorkbenchRuntime; claimWorkbench?: (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>; engineGuard?: EngineGuard; verifyDecision?: (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>; verifyPreparation?: (decisionId: string, request: CommandPreparationVerification, signal: AbortSignal) => Promise<unknown>; sources?: Pick<CommandSources, "prepare" | "recoverExecution" | "fence" | "cleanup" | "lock">; trustedHttpOrigins?: string[]; preparationDeadline?: () => CommandSourceDeadline };
+type VerifyCommand = (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>;
+export type CommandRunnerOptions = { signingKeys: Record<string, string>; runtime?: CommandRuntime; workbench?: WorkbenchRuntime; claimWorkbench?: VerifyCommand; readWorkbenchClaim?: VerifyCommand; engineGuard?: EngineGuard; verifyDecision?: VerifyCommand; verifyPreparation?: (decisionId: string, request: CommandPreparationVerification, signal: AbortSignal) => Promise<unknown>; sources?: Pick<CommandSources, "prepare" | "recoverExecution" | "fence" | "cleanup" | "lock">; trustedHttpOrigins?: string[]; preparationDeadline?: () => CommandSourceDeadline };
 
 async function reconciliationWindow<T>(work: Promise<T>, pending: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -111,9 +112,17 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
         const row = state.prepare("SELECT verification_digest,result FROM operations WHERE id=?").get(body.requestOperationId)!;
         if (typeof row.result === "string") return commandResultSchema.parse(JSON.parse(row.result));
         // A lost receipt after launch is not evidence that the process never ran.
-        if (typeof row.verification_digest === "string") {
+        let claimed = row.verification_digest;
+        if (!claimed && options.readWorkbenchClaim) {
+          const recorded = commandVerificationOutcomeSchema.parse(await options.readWorkbenchClaim(body.policyDecisionId, body.executionOperationId, auth.bodyDigest));
+          if (recorded.verified) {
+            claimed = recorded.verificationDigest;
+            state.prepare("UPDATE operations SET verification_digest=? WHERE id=?").run(claimed, body.requestOperationId);
+          }
+        }
+        if (typeof claimed === "string") {
           if (!runtime.recover) return reply.code(409).send({ error: { code: "workbench_dispatch_unconfirmed" } });
-          const receipt = runtimeReceipt(body, row.verification_digest, await runtime.recover(body, row.verification_digest));
+          const receipt = runtimeReceipt(body, claimed, await runtime.recover(body, claimed));
           state.prepare("UPDATE operations SET result=? WHERE id=?").run(JSON.stringify(receipt), body.requestOperationId);
           return receipt;
         }

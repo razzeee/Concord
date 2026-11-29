@@ -17,7 +17,7 @@ const hostRuntime = await createHostCommandRuntime({ root: checkoutRoot, sources
   console.warn("command_runtime_configuration_unavailable");
   return { ...unavailableCommandRuntime, close: async () => {} };
 });
-async function verifyCommand(action: "verify" | "claim-workbench", decisionId: string, operationId: string, signedBodyDigest: string) {
+async function verifyCommand(action: "verify" | "claim-workbench" | "recover-workbench", decisionId: string, operationId: string, signedBodyDigest: string) {
   const response = await fetch(new URL(`/api/internal/command-policy-decisions/${decisionId}/${action}`, process.env.INTERNAL_API_URL!), { method: "POST", headers: { authorization: `Bearer ${process.env.RUNNER_VERIFICATION_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ operationId, signedBodyDigest }), signal: AbortSignal.timeout(10_000) });
   if (response.status === 403) {
     const denied = commandVerificationOutcomeSchema.parse(await response.json());
@@ -49,6 +49,7 @@ const app = await createRunnerApp({
       },
       verifyDecision: (decisionId, operationId, digest) => verifyCommand("verify", decisionId, operationId, digest),
       claimWorkbench: (decisionId, operationId, digest) => verifyCommand("claim-workbench", decisionId, operationId, digest),
+      readWorkbenchClaim: (decisionId, operationId, digest) => verifyCommand("recover-workbench", decisionId, operationId, digest),
     } : {}),
   },
 });
