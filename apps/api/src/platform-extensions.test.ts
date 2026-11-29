@@ -115,7 +115,7 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
   test("reloads a saved draft review and refuses to replace it with unsupported findings", async () => {
     const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context" }).returning();
     const [draft] = await database.db.insert(contextDrafts).values({
-      workspaceId, connectionId: repo!.id, path: "stories/refund.md", baseRevision: "a".repeat(40),
+      workspaceId, connectionId: repo!.id, path: "context/product/stories/refund.md", baseRevision: "a".repeat(40),
       artifact: { id: "refund", title: "Refund", type: "story", status: "proposed", capabilities: ["product"], relationships: [], owners: [], markdown: "Require a payment reference." },
       renderedMarkdown: "Require a payment reference.",
     }).returning();

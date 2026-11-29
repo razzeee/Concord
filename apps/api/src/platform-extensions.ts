@@ -1497,16 +1497,17 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   async function loadReviewDraft(request: FastifyRequest, reply: FastifyReply) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    const canReview = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow"
-      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow";
-    if (!canReview) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot request AI draft review");
-
     const draftId = idSchema.parse((request.params as { draftId: string }).draftId);
 
     const [draft] = await db.select().from(contextDrafts)
       .where(and(eq(contextDrafts.id, draftId), eq(contextDrafts.workspaceId, ctx.workspaceId)))
       .limit(1);
-    if (!draft) throw new ExtensionHttpError(404, "not_found", "Draft was not found");
+    if (!draft || draft.artifact.type !== "story" || !draft.path.startsWith("context/product/stories/")) {
+      throw new ExtensionHttpError(404, "not_found", "Story draft was not found");
+    }
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot review this story");
+    }
     return { ctx, draft };
   }
 

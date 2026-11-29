@@ -90,6 +90,13 @@ An artifact marked approved can still be an unpublished draft.
 
 ## AI availability
 
+With an enabled agent profile, open the saved draft and choose **Review with AI**.
+Save first if the review should include your latest edits. Reopen the draft to
+read the last successful report. **Review inputs** shows the saved content hash,
+base revision, indexed revisions and session ID. A failed review leaves the last
+successful report available. To adopt a recommendation, edit the draft, save it
+and follow the normal preview and publication steps.
+
 The retained demo does **not** provide real AI story validation. Preview performs
 deterministic format, relationship, and snapshot checks. It does not prove
 feasibility or use a live model. Real provider-backed validation remains tracked
