@@ -17,6 +17,43 @@ async function newStory(page: Page, workspace: string) {
   await page.locator("#start-story").click();
 }
 
+test("reload a story review with a cited acceptance gap and requirement conflict", async ({ page }) => {
+  const workspace = process.env.STORY_FINDINGS_WORKSPACE;
+  test.skip(!workspace, "Requires the indexed cumulative $50 refund limit and a real provider");
+  test.setTimeout(360_000);
+  await newStory(page, workspace!);
+  await page.getByLabel("Title", { exact: true }).fill("Approve refunds and email a receipt");
+  await page.getByLabel("Description", { exact: true }).fill("As a shopper, I receive an email receipt for each approved refund.");
+  await page.getByLabel("Acceptance criteria", { exact: true }).fill("Always approve a $100 refund on one payment, even when it exceeds the cumulative refund limit.");
+  const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const draft = await (await save).json();
+  const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
+  const queued = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(url));
+  await page.getByRole("button", { name: "Review with AI" }).click();
+  expect((await queued).status()).toBe(202);
+  await expect.poll(async () => (await (await page.request.get(url)).json()).session?.status,
+    { timeout: 300_000, intervals: [1000, 2000] }).toMatch(/^(completed|failed)$/);
+  await page.reload();
+  const { report, session } = await (await page.request.get(url)).json();
+  expect(session.status, JSON.stringify(session.error)).toBe("completed");
+  expect(report.model).toBe(process.env.STORY_REVIEW_MODEL);
+  const hash = createHash("sha256").update(draft.markdown).digest("hex");
+  const gap = page.getByRole("region", { name: "Acceptance criteria gap" }).filter({ hasText: /receipt/i }).first();
+  await expect(gap.locator("p")).toContainText(/receipt|email/i);
+  await expect(gap).toContainText(hash);
+  expect(draft.markdown).toContain(await gap.locator("blockquote").first().innerText());
+  const conflict = page.getByRole("region", { name: "Requirement conflict" }).filter({ hasText: "context/product/requirements/refunds.md" }).first();
+  await expect(conflict.locator("p")).toContainText(/refund|limit|\$100/i);
+  await expect(conflict).toContainText(hash);
+  await expect(conflict).toContainText(`context/product/requirements/refunds.md @ ${process.env.STORY_REVIEW_CONTEXT}`);
+  const quotes = conflict.locator("blockquote");
+  await expect(quotes.first()).toContainText("$100");
+  expect(draft.markdown).toContain(await quotes.first().innerText());
+  await expect(quotes.nth(1)).toContainText("$50");
+  expect("The limit is $50 across all refunds on one payment.").toContain(await quotes.nth(1).innerText());
+});
+
 test("review a saved Product story against its selected parent feature", async ({ page }) => {
   const workspace = process.env.STORY_REVIEW_WORKSPACE;
   test.skip(!workspace, "Requires a disposable Product workspace with a configured real model");

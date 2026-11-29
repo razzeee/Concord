@@ -955,6 +955,12 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               </dl>
             </details>
             <p className="leading-relaxed">{result.summary}</p>
+            {result.storyFindings?.map((finding, index) => <section key={index} aria-label={finding.kind === "acceptance_gap" ? "Acceptance criteria gap" : "Requirement conflict"}>
+              <h3 className={eyebrow}>{finding.kind === "acceptance_gap" ? "Acceptance criteria gap" : "Requirement conflict"}</h3>
+              <p>{finding.detail}</p>
+              <blockquote>{finding.draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
+              {finding.requirement && <><blockquote>{finding.requirement.quote}</blockquote><small className="break-all">{finding.requirement.path} @ {result.contextRevision}</small></>}
+            </section>)}
             {kind === "story" && Boolean(result.evidence?.coverageNotes?.length) && <section aria-label="Story evidence coverage">
               <h3 className={eyebrow}>Evidence coverage</h3>
               {result.evidence?.coverageNotes?.map(note => <p key={note}>{note}</p>)}

@@ -634,6 +634,7 @@ export const proposalReviewInputs = pgTable("proposal_review_inputs", {
     penpotObjects?: import("@concord/contracts").PenpotReviewObject[];
     reviewKind?: "validation" | "impact";
     coverageNotes?: string[];
+    storyMarkdown?: string;
     featureAssessment?: { draftPath: string; symbols: { path: string; name: string; line: number }[]; coverageNotes?: string[] };
   }>(),
 }, t => [index("proposal_review_draft_idx").on(t.draftId)]);

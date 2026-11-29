@@ -1634,7 +1634,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       : [];
     const contextArtifacts = ctxRun
       ? await db.select({ path: indexedContextArtifacts.path, stableId: indexedContextArtifacts.stableId, type: indexedContextArtifacts.type, title: indexedContextArtifacts.title, status: indexedContextArtifacts.status,
-          ...(feature ? { excerpt: sql<string>`left(${indexedContextArtifacts.markdown}, 1200)` } : {}) })
+          excerpt: sql<string | null>`case when ${feature} or ${indexedContextArtifacts.type} = 'requirement' then left(${indexedContextArtifacts.markdown}, 1200) end` })
         .from(indexedContextArtifacts)
         .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, capabilities)))
         .orderBy(asc(indexedContextArtifacts.path))
@@ -1720,9 +1720,14 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       `Return ONLY valid JSON: ${JSON.stringify({
         feasibility: "ready|needs_clarification|high_risk", summary: "...", affectedFiles: [{ path: "...", reason: "..." }],
         recommendations: [{ area: "acceptance_criteria|scope|architecture|edge_case|clarity", title: "...", detail: "..." }], questions: ["..."],
+        ...(!feature ? { storyAssessment: {
+          acceptanceGaps: [{ detail: "Which promised outcome lacks a testable criterion?", draftQuote: "exact promised outcome from description" }],
+          requirementConflicts: [{ detail: "Which proposed behavior contradicts which rule?", draftQuote: "exact story passage", requirementQuote: "exact requirement passage" }],
+        } } : {}),
         ...(feature ? { assessment: { affectedSymbols: symbols.slice(0, 1), gaps: [{ detail: "...", sources: [draft.path] }],
           risks: [{ detail: "...", sources: [draft.path] }], uncertainty: { detail: "...", sources: [draft.path] } } } : {}),
       })}`,
+      ...(!feature ? ["Complete both parts of storyAssessment independently. First compare each outcome promised by the story description to its acceptance criteria. Record untested outcomes in acceptanceGaps. Then check each proposed behavior against supplied requirement excerpts and record contradictions in requirementConflicts. Copy exact passages; do not paraphrase quotes. Use an empty array only when no finding is supported for that part."] : []),
       ...(feature ? ["Copy affected symbols exactly from indexedSymbols. For each requirement or design gap, risk and uncertainty, explain the implication and copy every source verbatim from citationSources. Use empty arrays for gaps, risks or affected symbols if none are supported. The uncertainty object is required even then."] : []),
       ...(designTargets.length ? ['Include "suggestedDesignLinks": [{"target":"exact path from designTargets","reason":"how this design represents the feature"}] for relevant designs not already linked. Use [] if none match.'] : []),
       ...(feature && designContext.objects.length ? ['For relevant Penpot objects include "suggestedPenpotObjects": [{"snapshotId":"exact snapshotId from penpotObjects","objectId":"exact objectId from that same entry","reason":"how this object represents the proposal"}]. Use [] if none match.'] : []),
@@ -1761,7 +1766,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
         ...(parentFeature ? { parentFeature } : {}),
         coverageNotes,
-        ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols }, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
+        contextExcerpts: contextArtifacts.flatMap(item => item.excerpt ? [{ path: item.path, content: item.excerpt }] : []),
+        ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols } } : { storyMarkdown: draft.artifact.markdown }),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
       } });
       const attemptId = crypto.randomUUID();

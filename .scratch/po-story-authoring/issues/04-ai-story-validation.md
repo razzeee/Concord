@@ -27,6 +27,17 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+Story report evidence: the desktop `story-review.spec.ts` case “reload a
+story review with a cited acceptance gap and requirement conflict” passed in
+1.3 minutes using `local/gemma-4-e4b-it` and Pi Durable. After reload,
+session `59506452-1011-4a61-9a29-78263359ac2a` identified the missing
+criterion for sending a receipt and the contradiction between mandatory
+$100 approval and the $50 cumulative limit. Both findings quoted the
+saved draft (`309f5a900cd5bce8398f6188f99bc67cae7276b4c92aaa0b1121d272105b1af1`).
+The conflict also quoted `context/product/requirements/refunds.md` at
+`387cae060a129f932dd942d50181af44c3c17cca`. This case verifies those
+two findings only, not design conflicts or affected symbols.
+
 Product-only review: `pnpm exec playwright test story-review.spec.ts
 --project=desktop --grep 'Product-only profile' --retries=0` passed in 4.4
 minutes against the real local llama.cpp provider (`gemma-4-e4b-it`) via Pi

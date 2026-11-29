@@ -234,7 +234,9 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     let providerCalls = 0;
     const provider = createServer((_req, res) => {
       providerCalls++;
-      const choice = { index: 0, delta: { role: "assistant", content: JSON.stringify(findings) }, finish_reason: "stop" };
+      const choice = { index: 0, delta: { role: "assistant", content: JSON.stringify({
+        ...findings, storyAssessment: { acceptanceGaps: [], requirementConflicts: [] },
+      }) }, finish_reason: "stop" };
       res.writeHead(200, { "content-type": "text/event-stream" });
       res.end(`data: ${JSON.stringify({ id: "review", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [choice] })}\n\ndata: [DONE]\n\n`);
     });

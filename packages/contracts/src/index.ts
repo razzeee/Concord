@@ -1171,7 +1171,14 @@ const featureAssessmentSchema = z.object({
   risks: z.array(featureFindingSchema).max(25),
   uncertainty: featureFindingSchema,
 }).strict();
+const storyFindingSchema = z.object({
+  kind: z.enum(["acceptance_gap", "requirement_conflict"]),
+  detail: z.string().trim().min(1).max(2000),
+  draftQuote: z.string().trim().min(1).max(1200),
+  requirement: z.object({ path: z.string().min(1), quote: z.string().trim().min(1).max(1200) }).nullable(),
+}).strict();
 export const draftAiReviewResponseSchema = z.object({
+  storyFindings: z.array(storyFindingSchema).max(50).optional(),
   reviewKind: z.enum(["validation", "impact"]).optional(),
   suggestedPenpotObjects: z.array(penpotReviewObjectSchema.extend({ reason: z.string().trim().min(1).max(2000) })).max(25).optional(),
   assessment: featureAssessmentSchema.optional(),
@@ -1226,7 +1233,12 @@ export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema.pick({
   assessment: true,
   suggestedDesignLinks: true,
   feasibility: true, summary: true, affectedFiles: true, recommendations: true, questions: true,
-}).extend({ suggestedPenpotObjects: z.array(penpotReviewObjectSchema.pick({ snapshotId: true, objectId: true })
+}).extend({ storyAssessment: z.object({
+  acceptanceGaps: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true })).max(25),
+  requirementConflicts: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
+    requirementQuote: z.string().trim().min(1).max(1200),
+  })).max(25),
+}).strict().optional(), suggestedPenpotObjects: z.array(penpotReviewObjectSchema.pick({ snapshotId: true, objectId: true })
   .extend({ reason: z.string().trim().min(1).max(2000) })).max(25).optional() });
 
 // In-App Story Implementation (Branch + Commits + Forgejo PR)
