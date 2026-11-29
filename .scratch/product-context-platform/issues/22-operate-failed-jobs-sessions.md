@@ -15,6 +15,17 @@
 
 ## Verification
 
+Command stdout: desktop and narrow Playwright each exercised the worker's
+cleanup queue against two MinIO stdout objects listed as older than 30 days.
+Both keys belonged to the same session and command; only one execution ID
+had a retained receipt. Cleanup issued a DELETE only for the orphan, and its
+next GET returned 404. The session page's **Download complete stdout** URL
+returned HTTP 200 and all 35 bytes, with SHA-256
+`ef305c71b237b1a3f30323fb5483ae0ed761323085b8bbf79412922acdbe2c30`
+matching the command receipt. Both cases passed in 9.3 seconds. The fixture
+supplied a partial command result; this exercises retention and download,
+not reference-runner execution.
+
 Checksum mismatch: desktop Playwright started two analyses against the
 same Penpot snapshot and board. The first real provider request included
 the verified board name. Between runs, the test overwrote the same MinIO

@@ -1,6 +1,7 @@
 import Fastify from "fastify";
+import { createObjectRetention } from "./object-retention.js";
 import { expireCommandReview, recordCommandRequest } from "@concord/commands";
-import { commandJobSchema, commandLimits, commandRequestSchema, commandResultSchema, commandSchema, commandTerminalStatusSchema, type CommandJob } from "@concord/contracts";
+import { commandJobSchema, commandLimits, commandRequestSchema, commandResultSchema, commandSchema, commandTerminalStatusSchema, idSchema, type CommandJob } from "@concord/contracts";
 import { commandExecutions, commandSourceTargets } from "@concord/database";
 import { processCommandExecution, processCommandCancellation, processCommandSourceReconciliation, type CommandRunnerClient } from "./commands.js";
 import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
@@ -1702,6 +1703,20 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
   try {
   await boss.start();
   await createWorkerQueues(boss);
+  const outputRetention = createObjectRetention(process.env, process.env.S3_COMMAND_BUCKET ?? process.env.S3_BUCKET, "workspaces/");
+  if (outputRetention) {
+    await boss.work("command-output-cleanup", async () => {
+      for await (const { key, etag } of outputRetention.expired(new Date(Date.now() - 30 * 86400_000))) {
+        const path = /^workspaces\/([^/]+)\/sessions\/([^/]+)\/commands\/([^/]+)\/executions\/([^/]+)\/(?:stdout|stderr|diff)$/.exec(key);
+        if (!path || !path.slice(1).every(id => idSchema.safeParse(id).success)) continue;
+        // Execution IDs are allocated before upload. Keep the whole execution
+        // prefix even if its result has not been committed yet.
+        const [owner] = await db.select({ id: commandExecutions.id }).from(commandExecutions).where(eq(commandExecutions.id, path[4]!));
+        if (!owner) await outputRetention.remove(key, etag);
+      }
+    });
+    await boss.schedule("command-output-cleanup", "30 * * * *");
+  }
   await boss.work("analysis-dispatch-cleanup", async () => {
     // A dispatched envelope is still needed for retry or restart as long as
     // its session exists, even when the operation is no longer current.

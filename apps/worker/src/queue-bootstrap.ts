@@ -15,6 +15,7 @@ export async function createWorkerQueues(boss: QueueClient) {
   await boss.createQueue("application-reindex", { retryLimit: 2, retryDelay: contextIndexRetryDelaySeconds, heartbeatSeconds: 30 });
   await boss.createQueue("forgejo-webhook", { retryLimit: forgejoWebhookRetryLimit });
   await boss.createQueue("analysis-session");
+  await boss.createQueue("command-output-cleanup", { retryLimit: 2, retryDelay: 10 });
   await boss.createQueue("analysis-dispatch-cleanup", { retryLimit: 2, retryDelay: 10 });
   await boss.createQueue("command-review-expire");
   await boss.createQueue("analysis-command-resume");

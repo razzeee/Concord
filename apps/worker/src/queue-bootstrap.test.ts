@@ -16,7 +16,8 @@ test("queue bootstrap uses supported SQL and queue API without starting consumer
   expect(createQueue).toHaveBeenCalledWith("penpot-poll", { retryLimit: 2, retryDelay: 10 });
   expect(createQueue).toHaveBeenCalledWith("analysis-dispatch-cleanup", { retryLimit: 2, retryDelay: 10 });
   expect(createQueue).toHaveBeenCalledWith("penpot-document-cleanup", { retryLimit: 2, retryDelay: 10 });
-  expect(createQueue).toHaveBeenCalledTimes(18);
+  expect(createQueue).toHaveBeenCalledWith("command-output-cleanup", { retryLimit: 2, retryDelay: 10 });
+  expect(createQueue).toHaveBeenCalledTimes(19);
 });
 
 test.skipIf(!process.env.CONCORD_BOOTSTRAP_TEST_DATABASE_URL)("fresh PostgreSQL receives real PgBoss schema/queues and no jobs", async () => {
@@ -31,7 +32,7 @@ test.skipIf(!process.env.CONCORD_BOOTSTRAP_TEST_DATABASE_URL)("fresh PostgreSQL 
     database = createDatabase(target.toString());
     await initializeWorkerQueues({ executeSql: (text, values) => database!.pool.query(text, values) });
     expect((await database.pool.query("SELECT count(*)::int AS count FROM pgboss.job")).rows).toEqual([{ count: 0 }]);
-    expect((await database.pool.query("SELECT name FROM pgboss.queue WHERE name LIKE 'command-%' ORDER BY name")).rows.map(row => row.name)).toEqual(["command-cancel", "command-execute", "command-review-expire", "command-source-reconcile"]);
+    expect((await database.pool.query("SELECT name FROM pgboss.queue WHERE name LIKE 'command-%' ORDER BY name")).rows.map(row => row.name)).toEqual(["command-cancel", "command-execute", "command-output-cleanup", "command-review-expire", "command-source-reconcile"]);
     await expect(initializeWorkerQueues({ executeSql: (text, values) => database!.pool.query(text, values) })).rejects.toThrow();
   } finally {
     await database?.pool.end();
