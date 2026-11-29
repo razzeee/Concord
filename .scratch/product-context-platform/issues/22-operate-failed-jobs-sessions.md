@@ -4,16 +4,31 @@
 
 **Blocked by:** 16: Run Pi Durable against pinned repositories; 20: Connect and synchronize Penpot.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] Administrators can inspect job attempts, checkpoints, errors, related audit events, source revisions, and retained partial output.
 - [x] Recoverable work resumes from its pinned inputs and last durable checkpoint without duplicate external effects.
 - [x] Unsafe work restarts as a new session from recorded inputs and leaves the failed session unchanged.
 - [x] Administrators can cancel queued or running work and can redrive eligible failed jobs with an auditable reason.
 - [x] Retention and cleanup policies remove expired containers, worktrees, logs, events, and objects without deleting referenced evidence.
-- [ ] Tests cover process interruption, worker restart, exhausted retries, duplicate dispatch, cancellation races, stale inputs, cleanup failure, and storage checksum mismatch.
+- [x] Tests cover process interruption, worker restart, exhausted retries, duplicate dispatch, cancellation races, stale inputs, cleanup failure, and storage checksum mismatch.
 
 ## Verification
+
+| Failure scenario | Retained regression and observed result |
+| --- | --- |
+| Process interruption and worker restart | [`session-checkpoint-recovery.spec.ts`](../../../tests/e2e/session-checkpoint-recovery.spec.ts): killing the worker after checkpointing produced one submission and one completion on the same attempt. Killing it before confirmation required a new session. |
+| Duplicate dispatch | [`workspace-event-cleanup.spec.ts`](../../../tests/e2e/workspace-event-cleanup.spec.ts): redelivery after event expiry produced neither a second ready event nor a second audit entry. |
+| Cleanup failure and exhausted retries | [`dispatch-cleanup.spec.ts`](../../../tests/e2e/dispatch-cleanup.spec.ts): a transient delete failure recovered; persistent failure stopped after three attempts, with session evidence intact. |
+| Cancellation race | [`story-review.spec.ts`](../../../tests/e2e/story-review.spec.ts): delivery of a real model response during the cancellation write left one cancelled outcome and no findings. |
+| Stale inputs | [`service.test.ts`](../../../apps/worker/src/service.test.ts): repository synchronization advanced the context revision after an approved fixture execution, before its queued continuation. Both delivery and redelivery refused analysis and report publication. Pins, receipt, and original events survived; exactly one failure and one denial audit were appended. |
+| Stale Git publication | [`implementation-plan.spec.ts`](../../../tests/e2e/implementation-plan.spec.ts): a separate desktop/narrow regression advanced real Git, synchronized, and submitted the old preview. Publication returned 409 `stale_base`; main remained at the new source commit with no plan file, and the original citation was readable. |
+| Storage checksum mismatch | [`penpot-document-checksum.spec.ts`](../../../tests/e2e/penpot-document-checksum.spec.ts): replacing an object with different bytes of the same length excluded it from the next provider request and preserved the prior checkpoint. |
+
+The stale-continuation regression used PostgreSQL, a fixture command result
+and a fixture repository resolver. It exercised the synchronization and
+continuation handlers without manually setting the session's stale flag.
+The worker suite passed 168 tests with two skipped; worker type checking passed.
 
 Cancellation race: the desktop browser submitted Cancel review against a
 running saved-story analysis. A database lock held the API transaction at

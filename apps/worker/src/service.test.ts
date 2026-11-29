@@ -536,6 +536,43 @@ integration("workspace worker durability", () => {
     expect((await database.db.select().from(analysisSessionEvents)).filter((event) => event.payload.type === "conversation" && event.payload.message.includes("review_denied"))).toHaveLength(1);
   });
 
+  test("a repository advance before continuation preserves the original receipt and refuses to publish a report on replay", async () => {
+    const fixture = await createApprovedSourceCommand();
+    await processCommandExecution(database.db, fixture.commandJob, {
+      ...unexpectedPreparation, available: async () => true, execute: async body => completedCommandResult(body), cancel: async () => ({ started: false }),
+    }, encryptionKey);
+    const [resume] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"));
+    const receipts = () => readCommandReceipts(database.db, workspaceId, fixture.session.id);
+    const pins = () => database.db.select().from(analysisSessionSources).where(eq(analysisSessionSources.analysisSessionId, fixture.session.id)).orderBy(analysisSessionSources.kind);
+    const events = () => database.db.select().from(analysisSessionEvents).where(eq(analysisSessionEvents.analysisSessionId, fixture.session.id)).orderBy(analysisSessionEvents.sequence);
+    const originalPins = await pins(), originalEvents = await events();
+    const [original] = await receipts();
+    expect(original?.execution?.result?.state).toBe("completed");
+
+    const revision = "a".repeat(40);
+    const [source] = await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, fixture.contextRun.connectionId));
+    expect(source!.currentRevision).toBe(fixture.contextRevision);
+    await processRepositorySynchronization(database.db, { workspaceId, connectionId: source!.id, generation: source!.generation,
+      operationId: crypto.randomUUID(), requestedByUserId: userId, action: "repositories.manage" }, "sync-before-resume",
+      async () => ({ revision, sourceTimestamp: new Date().toISOString() }), encryptionKey);
+    expect((await database.db.select().from(repositoryConnections).where(eq(repositoryConnections.id, source!.id)))[0]?.currentRevision).toBe(revision);
+
+    const adapter = createDeterministicCommandAnalysisAdapter();
+    const analyze = vi.spyOn(adapter, "analyze");
+    const persistReport = vi.fn();
+    for (const delivery of ["continuation", "redelivery"]) {
+      await processCommandContinuation(database.db, resume!.payload, delivery, { ...adapter, persistReport });
+    }
+    expect(analyze).not.toHaveBeenCalled();
+    expect(persistReport).not.toHaveBeenCalled();
+    expect((await database.db.select().from(analysisSessions))[0]).toMatchObject({ status: "failed", errorCode: "analysis_sources_stale", errorRetryable: false });
+    expect(await pins()).toEqual(originalPins);
+    const [retained] = await receipts();
+    expect(retained).toEqual({ ...original, audit: [...original!.audit, expect.objectContaining({ action: "command.continuation_stale", outcome: "denied" })] });
+    expect(await events()).toEqual([...originalEvents, expect.objectContaining({ payload: expect.objectContaining({ type: "failure", code: "analysis_sources_stale" }) })]);
+    expect(await database.db.select().from(analysisSessionFindings)).toEqual([]);
+  });
+
   test("prepares only after recovery asks for sources, then retries identical credential-free execution", async () => {
     const fixture = await createQueuedAnalysis();
     await processAnalysisSession(database.db, fixture.job, "source-command", createDeterministicCommandAnalysisAdapter());
