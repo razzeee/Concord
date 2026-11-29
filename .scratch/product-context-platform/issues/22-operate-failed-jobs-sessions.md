@@ -15,6 +15,16 @@
 
 ## Verification
 
+Exhausted cleanup retries: a PostgreSQL trigger refused every delete of the
+expired orphan. Its nontransactional counter recorded three attempts for
+one pg-boss job: the initial dispatch and both configured retries. The job
+remained `failed` with `retry_count = retry_limit = 2` for another retry
+delay plus five seconds, with the worker running and the fault still active.
+There was no fourth delete or replacement dispatch. Both dispatch records,
+the retained session detail and its diagnostics were unchanged; the
+administrator reopened Activity and Pinned inputs to read the checkpoint
+hash and both Git revisions. Desktop and narrow passed in 2.4 minutes.
+
 Workbench worktrees: thread creation, analysis continuation and forks record
 the Git path and Pi storage path in `interactive_threads`; reopening a thread
 uses both. Command captures retain the thread ID. The workspace-scoped

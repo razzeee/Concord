@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 import { createRequire } from "node:module";
 
-test("cleanup retries an expired orphan and preserves a retained session's dispatch and evidence", async ({ page }) => {
+for (const persistent of [false, true]) test(persistent
+  ? "cleanup exhausts its retries without another dispatch or loss of session evidence"
+  : "cleanup retries an expired orphan and preserves a retained session's dispatch and evidence", async ({ page }) => {
   const workspace = process.env.CLEANUP_WORKSPACE;
   const database = process.env.CLEANUP_DISPOSABLE_DATABASE;
   test.skip(!workspace || !database || database !== process.env.DATABASE_URL, "Requires a dedicated database, an administrator, indexed sources and an offline provider");
@@ -46,17 +48,35 @@ test("cleanup retries an expired orphan and preserves a retained session's dispa
     // The sequence advances even when the injected exception rolls back the delete.
     await db.query(`create sequence ${fault};
       create function ${fault}() returns trigger language plpgsql as $$begin
-        if nextval('${fault}')=1 then raise exception 'injected dispatch cleanup failure'; end if;
+        perform nextval('${fault}');
+        if ${persistent} or currval('${fault}')=1 then raise exception 'injected dispatch cleanup failure'; end if;
         return old; end$$;
       create trigger ${fault} before delete on job_outbox for each row when (old.id='${orphan.id}') execute function ${fault}()`);
     try {
-      const job = await boss.send("analysis-dispatch-cleanup", {});
-      const state = async () => (await db.query("select state, retry_count, output from pgboss.job where name='analysis-dispatch-cleanup' and id=$1", [job])).rows[0];
+      const probe = crypto.randomUUID();
+      const job = await boss.send("analysis-dispatch-cleanup", { probe });
+      const state = async () => (await db.query("select state, retry_limit, retry_count, retry_delay, completed_on from pgboss.job where name='analysis-dispatch-cleanup' and id=$1", [job])).rows[0];
       await expect.poll(state, { timeout: 20_000 }).toMatchObject({ state: "retry" });
       expect((await db.query(`select last_value, is_called from ${fault}`)).rows[0]).toEqual({ last_value: "1", is_called: true });
       expect(await rows()).toEqual(aged);
-      await expect.poll(state, { timeout: 45_000 }).toMatchObject({ state: "completed", retry_count: 1 });
-      expect(await rows()).toEqual(aged.filter((r: { id: string }) => r.id !== orphan.id));
+      if (persistent) {
+        await expect.poll(state, { timeout: 60_000 }).toMatchObject({ state: "failed", retry_limit: 2, retry_count: 2, completed_on: expect.any(Date) });
+        const terminal = await state();
+        // Leave the worker and the fault active beyond another retry delay and
+        // polling cycle. Count attempted deletes independently of queue state.
+        await expect.poll(async () => (await db.query(
+          "select clock_timestamp() > completed_on + (retry_delay + 5) * interval '1 second' as elapsed from pgboss.job where name='analysis-dispatch-cleanup' and id=$1",
+          [job])).rows[0].elapsed, { timeout: 35_000 }).toBe(true);
+        expect(await state()).toEqual(terminal);
+        expect((await db.query(`select last_value from ${fault}`)).rows[0].last_value).toBe("3");
+        expect((await db.query("select id from pgboss.job where name='analysis-dispatch-cleanup' and data->>'probe'=$1", [probe])).rows).toEqual([{ id: job }]);
+        expect(await rows()).toEqual(aged);
+        console.info("Exhausted cleanup", { job, retained, attempts: 3, ...terminal });
+      } else {
+        await expect.poll(state, { timeout: 45_000 }).toMatchObject({ state: "completed", retry_count: 1 });
+        expect(await rows()).toEqual(aged.filter((r: { id: string }) => r.id !== orphan.id));
+        console.info("Dispatch cleanup", { job, retained, removed: orphan.id, retries: 1 });
+      }
       expect(await evidence()).toEqual(before);
       expect(await diagnostics()).toEqual(receipt);
       await page.goto(`/workspaces/${workspace}/sessions/${retained}`);
@@ -66,7 +86,6 @@ test("cleanup retries an expired orphan and preserves a retained session's dispa
       await page.getByRole("tab", { name: /Pinned inputs/ }).click();
       for (const revision of [process.env.IMPACT_AFTER!, process.env.IMPACT_CODE!])
         await expect(page.getByText(revision, { exact: true })).toBeVisible();
-      console.info("Dispatch cleanup", { job, retained, removed: orphan.id, retries: 1 });
     } finally {
       await db.query(`drop trigger ${fault} on job_outbox; drop function ${fault}(); drop sequence ${fault}`);
     }
