@@ -342,16 +342,10 @@ test("a contributor applies a story review finding and publishes only after prot
   expect(await markdown("main")).toBe(preview.markdown);
 });
 
-test("a reloaded story review opens the affected symbol at its pinned implementation line", async ({ page }) => {
-  const workspace = process.env.STORY_SYMBOL_WORKSPACE;
-  test.skip(!workspace, "Requires indexed remainingBalance code, a changed Git head and a real provider");
-  test.setTimeout(360_000);
-  const revision = process.env.STORY_REVIEW_CODE!;
-  expect(process.env.IMPACT_NEW_CODE_HEAD).toMatch(/^[0-9a-f]{40}$/);
-  expect(revision).not.toBe(process.env.IMPACT_NEW_CODE_HEAD);
-  await newStory(page, workspace!);
+async function reviewBalanceStory(page: Page, workspace: string) {
+  await newStory(page, workspace);
   await page.getByLabel("Title", { exact: true }).fill("Prevent a negative remaining refund balance");
-  await page.getByLabel("Description", { exact: true }).fill("As a cashier I need the remaining refundable balance to stop at zero, even if the total refunded exceeds the payment.");
+  await page.getByLabel("Description", { exact: true }).fill("As a cashier I need the remaining refundable balance to stop at zero, even if the total refunded exceeds the payment. Display an explanation when the balance is adjusted.");
   await page.getByLabel("Acceptance criteria", { exact: true }).fill("When paid is 50 and refunded is 55, remainingBalance must return zero instead of -5.");
   const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
@@ -365,7 +359,11 @@ test("a reloaded story review opens the affected symbol at its pinned implementa
   await page.reload();
   const { session, report } = await (await page.request.get(url)).json();
   expect(session.status, session.error).toBe("completed");
-  expect(report).toMatchObject({ codeRevision: revision, model: process.env.STORY_REVIEW_MODEL, evidence: { adapter: "pi-durable-1.6.1" } });
+  expect(report).toMatchObject({ codeRevision: process.env.STORY_REVIEW_CODE, model: process.env.STORY_REVIEW_MODEL, evidence: { adapter: "pi-durable-1.6.1" } });
+  return { url, report };
+}
+
+async function followBalanceCitation(page: Page, revision: string) {
   const symbols = page.getByRole("region", { name: "Affected story symbols" });
   await expect(symbols.getByRole("listitem").filter({ hasText: "remainingBalance" })).toContainText(/negative|zero|balance/i);
   await symbols.getByRole("link", { name: "remainingBalance · src/refund.ts:2", exact: true }).click();
@@ -374,6 +372,54 @@ test("a reloaded story review opens the affected symbol at its pinned implementa
   expect(target.searchParams.get("path")).toBe("src/refund.ts");
   expect(target.hash).toBe("#L2");
   await expect(page.locator(target.hash)).toContainText("export function remainingBalance(paid: number, refunded: number) { return paid - refunded; }");
+}
+
+test("a reloaded story review opens the affected symbol at its pinned implementation line", async ({ page }) => {
+  const workspace = process.env.STORY_SYMBOL_WORKSPACE;
+  test.skip(!workspace, "Requires indexed remainingBalance code, a changed Git head and a real provider");
+  test.setTimeout(360_000);
+  const revision = process.env.STORY_REVIEW_CODE!;
+  expect(process.env.IMPACT_NEW_CODE_HEAD).toMatch(/^[0-9a-f]{40}$/);
+  expect(revision).not.toBe(process.env.IMPACT_NEW_CODE_HEAD);
+  await reviewBalanceStory(page, workspace!);
+  await followBalanceCitation(page, revision);
+});
+
+test("reindexing after story review disables stale findings but preserves historical citations", async ({ page, request }) => {
+  const workspace = process.env.STORY_REINDEX_WORKSPACE;
+  const repo = process.env.STORY_REINDEX_DISPOSABLE_REPO;
+  test.skip(!workspace || !repo, "Requires a disposable Git fixture, workspace owner and real provider");
+  test.setTimeout(420_000);
+  const before = process.env.STORY_REVIEW_CODE!;
+  const after = process.env.IMPACT_NEW_CODE_HEAD!;
+  const { url, report } = await reviewBalanceStory(page, workspace!);
+  const applyButtons = page.getByRole("button", { name: /^Add to (acceptance criteria|description)$/ });
+  await expect(applyButtons.first()).toBeEnabled();
+  const count = await applyButtons.count();
+  for (const button of await applyButtons.all()) await expect(button).toBeEnabled();
+  const criteria = page.getByLabel("Acceptance criteria", { exact: true });
+  const original = await criteria.inputValue();
+  const codeUrl = `/api/workspaces/${workspace}/code?q=updatedBalance`;
+  const index = async () => (await (await page.request.get(codeUrl)).json());
+  expect((await index()).indexedRevision).toBe(before);
+  expect(execFileSync("git", ["-C", repo!, "rev-parse", "HEAD"], { encoding: "utf8" }).trim()).toBe(before);
+  expect(after).not.toBe(before);
+  execFileSync("git", ["-C", repo!, "merge", "--ff-only", after]);
+  const origin = new URL(page.url()).origin;
+  expect((await request.post("/api/auth/login", { headers: { origin }, data: {
+    email: process.env.STORY_REINDEX_OWNER, password: process.env.STORY_REINDEX_PASSWORD,
+  } })).ok()).toBe(true);
+  const sync = await request.post(`/api/workspaces/${workspace}/repositories/primary_application/synchronize`, { headers: { origin } });
+  expect(sync.status()).toBe(202);
+  await expect.poll(index, { timeout: 60_000 }).toMatchObject({ indexedRevision: after, sourceRevision: after,
+    symbols: expect.arrayContaining([expect.objectContaining({ name: "updatedBalance" })]) });
+  await page.reload();
+  await expect(page.getByText(/The indexed sources have changed/)).toBeVisible();
+  expect(await (await page.request.get(url)).json()).toMatchObject({ sourcesChanged: true, report, session: { id: report.sessionId, status: "completed" } });
+  await expect(applyButtons).toHaveCount(count);
+  for (const button of await applyButtons.all()) await expect(button).toBeDisabled();
+  await expect(criteria).toHaveValue(original);
+  await followBalanceCitation(page, before);
 });
 
 test("a reloaded story design conflict opens the human-confirmed object at its accepted snapshot", async ({ page }) => {

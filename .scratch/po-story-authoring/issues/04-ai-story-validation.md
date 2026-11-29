@@ -27,6 +27,19 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+Indexed repository movement: desktop Playwright (`story-review.spec.ts`,
+`--grep 'reindexing after story review'`) passed in 1.3 minutes. After
+session `a2c7fe71-8a0e-481d-aa47-f42e8e01944a` completed with
+`local/gemma-4-e4b-it`, the fixture fast-forwarded the application branch
+and a workspace owner requested synchronization. Code search returned the
+replacement `updatedBalance` from the completed index at
+`742caed1f852bd230fd0ecd442bd409e4790aae6`. Reloading the contributor's
+draft showed the source-change warning, disabled all three previously
+enabled finding actions and preserved the acceptance criteria. The retained
+report was unchanged; following its `remainingBalance` citation opened the
+original implementation at `src/refund.ts:2` in
+`98e7fcdc570e58c0c8208342e5cb156c996586db`.
+
 Active cancellation: desktop Playwright (`story-review.spec.ts`, `--grep
 'cancelling an active story review'`) passed in 54.4 seconds. A loopback
 listener buffered the real `local/gemma-4-e4b-it` response. After generation
