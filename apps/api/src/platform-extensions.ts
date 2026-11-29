@@ -1664,14 +1664,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       : [];
     // Discover designs for a new proposal. Revisions review the accepted
     // mapping from Git, even when the editable draft removes or changes it.
-    const baseFeature = feature && draft.baseContent
+    const baseArtifact = draft.baseContent
       ? parseContextSnapshot([{ path: draft.path, content: draft.baseContent }], capabilities).artifacts[0] : undefined;
+    const baseFeature = feature ? baseArtifact : undefined;
     const publishedObjects = capabilities.includes("design") && baseFeature?.id ? await reviewedDesignMappings(db,
       { ...draft, stableId: baseFeature.id }, baseFeature.relationships.filter(link => link.type === "represented-by").map(link => link.target)) : [];
     const mappedOnly = !feature || Boolean(draft.baseContent) || impact;
     const designContext = capabilities.includes("design")
-      ? await loadWorkspaceDesignContext(db, ctx.workspaceId, mappedOnly ? { storyArtifactId: baseFeature?.id ?? draft.artifact.id, publishedObjects } : undefined)
-      : { briefs: [], objects: [], promptBlock: "Design evidence is outside this review's scope.", gaps: [ctx.access.capabilities.includes("design") ? "The selected profile cannot read Design." : "Design is not enabled in this workspace."] };
+      ? await loadWorkspaceDesignContext(db, ctx.workspaceId, mappedOnly ? { storyArtifactId: baseArtifact?.id ?? draft.artifact.id, publishedObjects } : undefined)
+      : { briefs: [], objects: [], confirmedObjects: [], promptBlock: "Design evidence is outside this review's scope.", gaps: [ctx.access.capabilities.includes("design") ? "The selected profile cannot read Design." : "Design is not enabled in this workspace."] };
+    const confirmedDesigns = !feature && baseArtifact?.type === "story" ? designContext.confirmedObjects : [];
     const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
     const symbols = feature && appRun && suppliedCode.length ? await db.select({
       path: indexedApplicationFiles.path, name: indexedApplicationSymbols.name, line: indexedApplicationSymbols.startLine,
@@ -1702,6 +1704,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ...(feature ? { designTargets, penpotObjects: designContext.objects, indexedSymbols: symbols,
         citationSources: [draft.path, ...suppliedCode.map(file => file.path), ...contextArtifacts.map(item => item.path), ...designContext.briefs.map(brief => brief.snapshotId)] } : {}),
       designBriefs: designContext.briefs,
+      ...(confirmedDesigns.length ? { confirmedDesigns: confirmedDesigns.map((pin, index) => ({ index, name: pin.name, kind: pin.kind })) } : {}),
       applicationCodeSnapshot: {
         revision: appRun?.revision ?? null,
         files: suppliedCode,
@@ -1723,6 +1726,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         ...(!feature ? { storyAssessment: {
           acceptanceGaps: [{ detail: "Which promised outcome lacks a testable criterion?", draftQuote: "exact promised outcome from description" }],
           requirementConflicts: [{ detail: "Which proposed behavior contradicts which rule?", draftQuote: "exact story passage", requirementQuote: "exact requirement passage" }],
+          ...(confirmedDesigns.length ? { designConflicts: [{ detail: "...", draftQuote: "...", designIndex: 0 }] } : {}),
         } } : {}),
         ...(feature ? { assessment: { affectedSymbols: symbols.slice(0, 1), gaps: [{ detail: "...", sources: [draft.path] }],
           risks: [{ detail: "...", sources: [draft.path] }], uncertainty: { detail: "...", sources: [draft.path] } } } : {}),
@@ -1731,6 +1735,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ...(feature ? ["Copy affected symbols exactly from indexedSymbols. For each requirement or design gap, risk and uncertainty, explain the implication and copy every source verbatim from citationSources. Use empty arrays for gaps, risks or affected symbols if none are supported. The uncertainty object is required even then."] : []),
       ...(designTargets.length ? ['Include "suggestedDesignLinks": [{"target":"exact path from designTargets","reason":"how this design represents the feature"}] for relevant designs not already linked. Use [] if none match.'] : []),
       ...(feature && designContext.objects.length ? ['For relevant Penpot objects include "suggestedPenpotObjects": [{"snapshotId":"exact snapshotId from penpotObjects","objectId":"exact objectId from that same entry","reason":"how this object represents the proposal"}]. Use [] if none match.'] : []),
+      ...(confirmedDesigns.length ? ["Compare the story with the human-confirmed objects in confirmedDesigns. In each storyAssessment.designConflicts detail describe both what this draft demands and what the accepted object indicates. Cite the object's index and copy a verbatim draftQuote. Rely only on retained evidence; do not infer visual behavior. Use [] if there is no supported contradiction."] : []),
       promptData,
     ].join("\n\n");
 
@@ -1767,7 +1772,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         ...(parentFeature ? { parentFeature } : {}),
         coverageNotes,
         contextExcerpts: contextArtifacts.flatMap(item => item.excerpt ? [{ path: item.path, content: item.excerpt }] : []),
-        ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols } } : { storyMarkdown: draft.artifact.markdown }),
+        ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols } } : { storyMarkdown: draft.artifact.markdown, confirmedDesigns }),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
       } });
       const attemptId = crypto.randomUUID();

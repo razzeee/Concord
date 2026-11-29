@@ -27,6 +27,19 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+Design conflict: desktop Playwright (`story-review.spec.ts`, `--grep
+'human-confirmed object'`) passed in 1.6 minutes against local
+`gemma-4-e4b-it`. The contributor linked a board on the canonical story,
+then the fixture advanced the source. The saved draft said never to ask
+for confirmation. After reload, session `83be0b16-7cb0-40c5-90a6-a7c9ec2cfa09`
+cited the accepted “Confirmation required before issuing a refund” board.
+The contributor followed the citation to snapshot
+`4503eda1-fef5-41cc-a421-f7b134737c9a`, object
+`5871af66-f9fb-4a4f-b771-3a231c9fd623`; the finding retained the mapping's
+Git revision `102bbc36beea5338d96ed39172282f1404ad24e2`. The source used
+seeded snapshot metadata, not a live Penpot connection. The finding
+concerned the board title; it did not establish how the screen behaves.
+
 Story report evidence: the desktop `story-review.spec.ts` case “reload a
 story review with a cited acceptance gap and requirement conflict” passed in
 1.3 minutes using `local/gemma-4-e4b-it` and Pi Durable. After reload,

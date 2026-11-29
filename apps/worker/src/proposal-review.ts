@@ -33,6 +33,10 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
       try { value = JSON.parse(raw); } catch { /* Reject malformed and unsupported findings together. */ }
       const findings = draftAiReviewFindingsSchema.safeParse(value);
       const story = findings.data?.storyAssessment;
+      const storyDesignConflicts = story?.designConflicts?.flatMap(({ detail, draftQuote, designIndex }) => {
+        const object = input.evidence.confirmedDesigns?.[designIndex];
+        return object && input.evidence.storyMarkdown?.includes(draftQuote) ? [{ detail, draftQuote, object }] : [];
+      });
       const storyFindings = story ? [
         ...story.acceptanceGaps.map(gap => ({ ...gap, kind: "acceptance_gap", requirement: null })),
         ...story.requirementConflicts.flatMap(({ detail, draftQuote, requirementQuote }) => {
@@ -49,7 +53,9 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
         return pin ? [{ ...pin, reason: link.reason }] : [];
       });
       const { files, contextArtifactsSupplied, designSnapshotIds, draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision } = input.evidence;
-      if (!findings.success || !supportedStory || suggestedPenpotObjects?.length !== findings.data.suggestedPenpotObjects?.length || !supportedAssessment(findings.data.assessment, input.evidence) || findings.data.affectedFiles.some(file => !files.some(source => source.path === file.path))
+      if (!findings.success || !supportedStory || storyDesignConflicts?.length !== story?.designConflicts?.length
+        || (input.evidence.confirmedDesigns?.length && !storyDesignConflicts)
+        || suggestedPenpotObjects?.length !== findings.data.suggestedPenpotObjects?.length || !supportedAssessment(findings.data.assessment, input.evidence) || findings.data.affectedFiles.some(file => !files.some(source => source.path === file.path))
         || findings.data.suggestedDesignLinks?.some(link => !input.evidence.designTargets?.includes(link.target))) {
         yield { sequence: 2, type: "failure", code: "ai_review_invalid_findings", message: "The report contains invalid or unsupported findings.", retryable: true };
         return;
@@ -63,7 +69,7 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
         }
       }
       const { storyAssessment: _storyAssessment, ...validated } = findings.data;
-      report = draftAiReviewResponseSchema.parse({ ...validated, storyFindings, reviewKind: input.evidence.reviewKind, suggestedPenpotObjects, draftId: input.draftId, sessionId: input.sessionId,
+      report = draftAiReviewResponseSchema.parse({ ...validated, storyFindings, storyDesignConflicts, reviewKind: input.evidence.reviewKind, suggestedPenpotObjects, draftId: input.draftId, sessionId: input.sessionId,
         draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision, completedAt: new Date().toISOString(),
         provider: turn.output.providerID, model: turn.output.modelID, evidence: { adapter: executionProvenance.adapter, codeFilesSupplied: files.length,
           contextArtifactsSupplied, parentFeature: input.evidence.parentFeature, contextExcerpts: input.evidence.contextExcerpts, designSnapshotIds,

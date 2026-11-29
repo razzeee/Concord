@@ -5,17 +5,67 @@ import { expect, test, type Page } from "@playwright/test";
 // Opt-in real-provider acceptance, with a Product contributor and an indexed
 // partial-refunds feature. The workspace must have an enabled Pi review profile.
 test.use({ trace: "off", video: "off" });
-async function newStory(page: Page, workspace: string) {
+async function login(page: Page) {
   page.setDefaultTimeout(15_000);
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
   await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+}
+async function newStory(page: Page, workspace: string) {
+  await login(page);
   await page.goto(`/workspaces/${workspace}`);
   await page.getByRole("link", { name: "New story", exact: true }).click();
   await page.locator("#start-story").click();
 }
+
+test("a reloaded story design conflict opens the human-confirmed object at its accepted snapshot", async ({ page }) => {
+  const workspace = process.env.STORY_DESIGN_WORKSPACE;
+  test.skip(!workspace, "Requires a canonical refund story, two retained design revisions and a real provider");
+  test.setTimeout(360_000);
+  const source = process.env.STORY_DESIGN_SOURCE!;
+  const snapshot = process.env.STORY_DESIGN_SNAPSHOT!;
+  const object = process.env.STORY_DESIGN_OBJECT!;
+  const revision = process.env.STORY_REVIEW_CONTEXT!;
+  await login(page);
+  await page.goto(`/workspaces/${workspace}/artifact?path=context/product/stories/refund-approval.md&revision=${revision}`);
+  await page.getByLabel("Attach Penpot board or component").selectOption(`${source}:${object}:${snapshot}`);
+  await page.getByRole("button", { name: "Link design" }).click();
+  await expect(page.getByText(/Confirmed mapping · artifact/)).toContainText(snapshot.slice(0, 8));
+  const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+  const db = new Pool({ connectionString: process.env.STORY_REVIEW_DISPOSABLE_DATABASE });
+  try {
+    const advanced = await db.query(`update penpot_sources set current_snapshot_id=$1 where id=$2 and current_snapshot_id=$3
+      and exists(select 1 from penpot_snapshots where id=$1 and source_id=$2)`,
+    [process.env.STORY_DESIGN_NEWER, source, snapshot]);
+    expect(advanced.rowCount).toBe(1);
+  } finally { await db.end(); }
+  await page.getByRole("button", { name: "Edit draft" }).click();
+  await page.getByLabel("Acceptance criteria", { exact: true }).fill("Issue the refund immediately. Never ask for confirmation before issuing a refund.");
+  const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const draft = await (await save).json();
+  const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
+  const queued = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(url));
+  await page.getByRole("button", { name: "Review with AI" }).click();
+  expect((await queued).status()).toBe(202);
+  await expect.poll(async () => (await (await page.request.get(url)).json()).session?.status,
+    { timeout: 300_000, intervals: [1000, 2000] }).toMatch(/^(completed|failed)$/);
+  await page.reload();
+  const { session, report } = await (await page.request.get(url)).json();
+  expect(session.status, session.error).toBe("completed");
+  expect(report.model).toBe(process.env.STORY_REVIEW_MODEL);
+  const conflict = page.getByRole("region", { name: "Design conflict" }).filter({ hasText: object });
+  await expect(conflict.locator("p").first()).toContainText(/confirm/i);
+  await expect(conflict).toContainText(revision);
+  await expect(conflict).toContainText(createHash("sha256").update(draft.markdown).digest("hex"));
+  expect(draft.markdown).toContain(await conflict.locator("blockquote").innerText());
+  await conflict.getByRole("link").click();
+  const evidence = page.getByRole("region", { name: "Pinned design evidence" });
+  for (const pin of [source, snapshot, object, "Confirmation required before issuing a refund"]) await expect(evidence).toContainText(pin);
+  await expect(evidence).not.toContainText("Instant refund without confirmation");
+});
 
 test("reload a story review with a cited acceptance gap and requirement conflict", async ({ page }) => {
   const workspace = process.env.STORY_FINDINGS_WORKSPACE;

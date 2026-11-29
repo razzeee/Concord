@@ -171,6 +171,9 @@ With a Product-only agent profile, **Evidence coverage** explains that the
 profile cannot read application code, even if the workspace has an index.
 You can still edit and save the story. Saving marks the previous review
 as applying to an older draft.
+For a story with a confirmed Penpot mapping, a **Design conflict** quotes
+the saved story and links to the specific object in the accepted snapshot.
+Opening that link still shows the reviewed object after the source advances.
 Save first if the review should include your latest edits. You can close the
 draft while the review is queued or running. **Cancel review** stops that session;
 **Retry review**, when available, uses the same saved inputs. Reopen the draft to

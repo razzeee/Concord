@@ -955,6 +955,14 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               </dl>
             </details>
             <p className="leading-relaxed">{result.summary}</p>
+            {result.storyDesignConflicts?.map(({ detail, draftQuote, object }, index) => <section key={index} aria-label="Design conflict">
+              <h3 className={eyebrow}>Design conflict</h3><p>{detail}</p>
+              <blockquote>{draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
+              <p>Confirmed mapping · artifact {object.artifactRevision ?? "revision unknown"}</p>
+              <a className="break-all underline" href={`/workspaces/${workspaceId}/design-evidence?${new URLSearchParams({
+                source: object.sourceId, snapshot: object.snapshotId, object: object.objectId,
+              })}`}>{object.name} · snapshot {object.snapshotId} · object {object.objectId}</a>
+            </section>)}
             {result.storyFindings?.map((finding, index) => <section key={index} aria-label={finding.kind === "acceptance_gap" ? "Acceptance criteria gap" : "Requirement conflict"}>
               <h3 className={eyebrow}>{finding.kind === "acceptance_gap" ? "Acceptance criteria gap" : "Requirement conflict"}</h3>
               <p>{finding.detail}</p>

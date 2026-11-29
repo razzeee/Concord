@@ -46,6 +46,7 @@ async function readSnapshotDocument(snapshot: typeof penpotSnapshots.$inferSelec
 }
 
 export interface LoadedWorkspaceDesignContext {
+  confirmedObjects: (import("@concord/contracts").PenpotReviewObject & { artifactRevision: string | null })[];
   objects: import("@concord/contracts").PenpotReviewObject[];
   gaps: string[];
   briefs: PenpotDesignBrief[];
@@ -85,6 +86,7 @@ export async function loadWorkspaceDesignContext(
   }
   const briefs: PenpotDesignBrief[] = [];
   const objects: LoadedWorkspaceDesignContext["objects"] = [];
+  const confirmedObjects: LoadedWorkspaceDesignContext["confirmedObjects"] = [];
   for (const src of sources) {
     const mapped = links.filter(link => link.penpotSourceId === src.sourceId);
     const pins = options?.storyArtifactId ? mapped.map(link => link.pinnedSnapshotId) : [src.currentSnapshotId];
@@ -98,6 +100,11 @@ export async function loadWorkspaceDesignContext(
         continue;
       }
       const document = await readSnapshotDocument(snap);
+      for (const link of humanLinks.filter(link => link.penpotSourceId === src.sourceId && link.pinnedSnapshotId === snap.id)) {
+        const object = snap.objects.find(item => item.id === link.penpotObjectId);
+        if (object) confirmedObjects.push({ sourceId: src.sourceId, revision: snap.sourceRevision, snapshotId: snap.id,
+          objectId: object.id, name: object.name, kind: object.kind, artifactRevision: link.artifactRevision });
+      }
       if (src.connectionStatus === "current" && src.sourceStatus === "current") {
         for (const object of snap.objects.slice(0, 100 - objects.length)) {
           objects.push({ sourceId: src.sourceId, revision: snap.sourceRevision, snapshotId: snap.id, objectId: object.id, name: object.name, kind: object.kind });
@@ -120,6 +127,7 @@ export async function loadWorkspaceDesignContext(
 
   return {
     objects,
+    confirmedObjects,
     briefs,
     gaps,
     promptBlock: [formatDesignBriefsForPrompt(briefs), ...gaps].filter(Boolean).join("\n"),

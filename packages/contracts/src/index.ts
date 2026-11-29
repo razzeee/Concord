@@ -1178,6 +1178,9 @@ const storyFindingSchema = z.object({
   requirement: z.object({ path: z.string().min(1), quote: z.string().trim().min(1).max(1200) }).nullable(),
 }).strict();
 export const draftAiReviewResponseSchema = z.object({
+  storyDesignConflicts: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
+    object: penpotReviewObjectSchema.extend({ artifactRevision: z.string().nullable() }),
+  })).max(25).optional(),
   storyFindings: z.array(storyFindingSchema).max(50).optional(),
   reviewKind: z.enum(["validation", "impact"]).optional(),
   suggestedPenpotObjects: z.array(penpotReviewObjectSchema.extend({ reason: z.string().trim().min(1).max(2000) })).max(25).optional(),
@@ -1234,6 +1237,9 @@ export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema.pick({
   suggestedDesignLinks: true,
   feasibility: true, summary: true, affectedFiles: true, recommendations: true, questions: true,
 }).extend({ storyAssessment: z.object({
+  designConflicts: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
+    designIndex: z.number().int().nonnegative(),
+  })).max(25).optional(),
   acceptanceGaps: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true })).max(25),
   requirementConflicts: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
     requirementQuote: z.string().trim().min(1).max(1200),
