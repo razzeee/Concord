@@ -32,7 +32,7 @@ import { decideContextPublication, decideSystemAction, decideWorkspaceAction } f
 type Database = NodePgDatabase<typeof databaseSchema>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 type JobSender = {
-  send(name: string, data: object, options: { singletonKey: string }): Promise<string | null>;
+  send(name: string, data: object, options: { singletonKey: string; heartbeatSeconds?: number }): Promise<string | null>;
 };
 type ForgejoProviderFactory = (baseUrl: string, token: string) => ForgejoProvider;
 const analysisCancellationPollMilliseconds = 50;
@@ -1658,7 +1658,10 @@ async function dispatchOwnedOutbox(db: Database | Transaction, sender: JobSender
       or case when ${commandRequests.workbenchCapture} is null then ${commandExecutionAvailable}::boolean else ${workbenchAvailable}::boolean end)))`)).orderBy(asc(jobOutbox.createdAt)).limit(20);
   for (const item of pending) {
     const generation = ["context-reindex", "application-reindex"].includes(item.queue) && typeof item.payload.generation === "number" ? item.payload.generation : null;
-    await sender.send(item.queue, item.payload, { singletonKey: generation === null ? item.id : `${item.id}:${generation}` });
+    await sender.send(item.queue, item.payload, {
+      singletonKey: generation === null ? item.id : `${item.id}:${generation}`,
+      ...(item.queue === "analysis-session" && item.payload.agentProfileId ? { heartbeatSeconds: 30 } : {}),
+    });
     await db.update(jobOutbox).set({ dispatchedAt: new Date() }).where(and(
       eq(jobOutbox.id, item.id),
       isNull(jobOutbox.dispatchedAt),

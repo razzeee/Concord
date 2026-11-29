@@ -7,7 +7,7 @@
 **Status:** ready-for-agent
 
 - [x] Administrators can inspect job attempts, checkpoints, errors, related audit events, source revisions, and retained partial output.
-- [ ] Recoverable work resumes from its pinned inputs and last durable checkpoint without duplicate external effects.
+- [x] Recoverable work resumes from its pinned inputs and last durable checkpoint without duplicate external effects.
 - [ ] Unsafe work restarts as a new session from recorded inputs and leaves the failed session unchanged.
 - [ ] Administrators can cancel queued or running work and can redrive eligible failed jobs with an auditable reason.
 - [ ] Retention and cleanup policies remove expired containers, worktrees, logs, events, and objects without deleting referenced evidence.
@@ -26,3 +26,14 @@ session creation and failure audit events. Pinned inputs showed context
 system administrator access received 403 from diagnostics. Both cases
 passed in 38.4 seconds. Neither failure produced a model finding or ran a
 command; no retry, cancellation, or recovery action was tested.
+
+Worker crash after provider completion: desktop Playwright held event
+persistence until the real provider response was checkpointed. The
+session was still running with no findings when the test killed its worker.
+After restart, pg-boss redelivered the same job once. Session
+`187bcc76-345d-4c11-9a72-d7f5a6d3c149` completed on its original attempt
+with one finding and one completion event. The whole checkpoint matched,
+including input hash `e323f91f14aeae396bcf488e3a5a06d4f442e87ff1d995333638dca620bb6fb3`;
+the forwarding listener saw one provider submission across both processes.
+The regression passed in 1.5 minutes. This verifies recovery of a recorded
+provider result, not recovery of an unconfirmed in-flight submission.
