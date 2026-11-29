@@ -202,10 +202,20 @@ successful report available. Choose **Add to acceptance criteria** or **Add to
 description** on a recommendation to insert it in the editor. You can revise or
 remove it before saving. Save and follow the normal preview and publication steps.
 
-The retained demo does **not** provide real AI story validation. Preview performs
-deterministic format, relationship, and snapshot checks. It does not prove
-feasibility or use a live model. Real provider-backed validation remains tracked
-in [ticket 04](../.scratch/po-story-authoring/issues/04-ai-story-validation.md).
-The overall effort remains open until that work is complete.
+In the verified local-provider workflow, Gemma identified a missing email
+receipt criterion. The contributor applied the finding, previewed the change,
+and requested review. The protected branch changed only after an independent
+reviewer approved the proposed commit and it was merged.
+
+A **Design conflict · AI finding** is the model's interpretation. The
+**Human-confirmed mapping** beside it identifies the previously accepted
+object; the finding does not create or change that mapping. The design test
+used a retained board title, which is evidence of the title, not proof of
+screen behavior. Session finding relationships also show whether they were
+human-confirmed or agent-discovered.
+
+The [acceptance record](../.scratch/po-story-authoring/issues/04-ai-story-validation.md)
+lists the provider, session IDs and Git revisions. The retained demo without a
+configured provider supports deterministic preview checks only.
 
 See [Local demo](local-demo.md) for accounts and retained examples.

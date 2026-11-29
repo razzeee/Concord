@@ -4,6 +4,8 @@ import {
   analysisSessionEvidenceQuerySchema,
   analysisSessionEventSchema,
   analysisSessionFindingSchema,
+  draftAiReviewFindingsSchema,
+  analysisSessionOriginSchema,
   analysisSessionJobSchema,
   analysisSessionLifecycleSchema,
   analysisSessionPinnedSourceSchema,
@@ -14,6 +16,19 @@ import {
 } from "./index.js";
 
 describe("analysis session contracts", () => {
+  it("binds story reviews to an artifact and forbids the model from supplying a confirmed design mapping", () => {
+    const origin = { kind: "artifact", artifactId: "refund-approval" };
+    expect(analysisSessionOriginSchema.parse(origin)).toEqual(origin);
+    const conflict = { detail: "The story skips confirmation.", draftQuote: "Never ask for confirmation.", designIndex: 0 };
+    const findings = { feasibility: "needs_clarification", summary: conflict.detail, affectedFiles: [], recommendations: [], questions: [],
+      storyAssessment: { acceptanceGaps: [], requirementConflicts: [], designConflicts: [conflict] } };
+    expect(draftAiReviewFindingsSchema.parse(findings)).toEqual(findings);
+    for (const invalid of [{ ...conflict, provenance: "human_confirmed" }, { ...conflict, designIndex: -1 }]) {
+      expect(draftAiReviewFindingsSchema.safeParse({ ...findings, storyAssessment: {
+        ...findings.storyAssessment, designConflicts: [invalid],
+      } }).success).toBe(false);
+    }
+  });
   it("defines strict pinned evidence queries and context/code detail responses", () => {
     const snapshotId = "11111111-1111-4111-8111-111111111111";
     const connectionId = "22222222-2222-4222-8222-222222222222";

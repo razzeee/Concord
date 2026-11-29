@@ -4,7 +4,7 @@
 
 **Dependencies:** [01: Create and publish a Product story](01-create-publish-product-story.md) supplies saved stories. Share the report and session pipeline with [17: Validate a feature proposal](../../product-context-platform/issues/17-validate-feature-proposal.md); its command-capable execution path does not gate read-only review.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 ## Acceptance criteria
 
@@ -12,18 +12,25 @@
 - [x] The configured Pi Durable adapter receives only authorized, revision-bound evidence. It exposes no shell, write, or general filesystem tools. Provider access uses the existing scoped credential and network policy. No parallel provider client or canned answer substitutes for this pipeline.
 - [x] The report covers feasibility, affected code/symbols, acceptance-criteria gaps, requirement/design conflicts, risks, evidence coverage, and uncertainty. It exposes model, provider, adapter, session identity, input revisions/content identity, and timestamps with inspectable evidence references.
 - [x] Missing optional design context and unavailable sources are explicit. Draft or repository movement marks results stale for the current proposal. Permission denial, unavailable runtime/provider, failure, cancellation, retry, durable progress, and reload are represented by real session state while manual authoring remains usable.
-- [ ] Human-confirmed and agent-discovered relationships remain distinguishable. Applying a finding creates or updates a normal draft for preview and policy-controlled publication/review; AI never makes its own findings authoritative.
-- [ ] Shared-contract and API/session tests cover story origins, input binding, permissions, stale evidence, malformed/unsupported claims, failure, and replay. Deterministic adapter tests are labeled as orchestration tests.
-- [ ] Run an actual configured Pi Durable/provider validation through the browser, reload its retained session, inspect report evidence against pinned sources, and record model/provider, session URL, revisions/content hash, commands, and results. Preserve evidence without exposing secrets. Mocked or deterministic execution cannot satisfy this criterion.
-- [ ] Update product-owner usage and acceptance documentation with the real result and remaining limitations. Complete this ticket only when the actual pipeline run has passed; otherwise retain explicit blocker notes and unchecked real-run acceptance.
+- [x] Human-confirmed and agent-discovered relationships remain distinguishable. Applying a finding creates or updates a normal draft for preview and policy-controlled publication/review; AI never makes its own findings authoritative.
+- [x] Shared-contract and API/session tests cover story origins, input binding, permissions, stale evidence, malformed/unsupported claims, failure, and replay. Deterministic adapter tests are labeled as orchestration tests.
+- [x] Run an actual configured Pi Durable/provider validation through the browser, reload its retained session, inspect report evidence against pinned sources, and record model/provider, session URL, revisions/content hash, commands, and results. Preserve evidence without exposing secrets. Mocked or deterministic execution cannot satisfy this criterion.
+- [x] Update product-owner usage and acceptance documentation with the real result and remaining limitations. Complete this ticket only when the actual pipeline run has passed; otherwise retain explicit blocker notes and unchecked real-run acceptance.
 
 ## Dependency status
 
-Read-only review does not depend on command approval, execution or host qualification. The shared validation pipeline still needs saved input binding, scoped provider access, persisted findings and real-provider browser acceptance. A review that needs additional source material must report the missing evidence rather than enable command tools.
+Read-only review was verified independently of command execution. This ticket does not qualify a reference runner host.
 
 ## Implementation decisions
 
-Follow the [spec](../spec.md). Add story targeting to the existing future proposal-validation contracts rather than implement the parent pipeline inside this ticket. Triage readiness describes the approved work, not completion or current runtime availability.
+Stories use the shared proposal-validation pipeline described in the [spec](../spec.md).
+
+## Final verification
+
+- **Provenance:** `pnpm exec playwright test story-review.spec.ts --project=desktop --grep 'human-confirmed object'` passed in 2.1 minutes. In `/workspaces/5b430a88-d6ce-4587-b639-5ac18e8bca3d/sessions/7786f5b3-978b-460c-8c9d-c99df66b2f7c`, Pi Durable used `local/gemma-4-e4b-it` with draft SHA-256 `a9a6e3e182d803155bf3437071304de53e82c9b49624d20a03cdb1bd1128a497` and context commit `9f8c1d8d3979646897bded7b39a36cc6805074c6`. The reloaded conflict identified the AI finding separately from the human-confirmed mapping. Its citation opened snapshot `c1207b7b-d0d3-41f7-bc05-a83b05d51362` after the design source advanced. The saved Markdown and relationships were unchanged. A separate seeded presentation test (`--grep 'origin of each finding'`) showed both relationship labels on desktop and mobile.
+- **Publication:** the protected story publication run below records the independent approval and Git read-back. The model did not publish. This was a separate run from the design citation check.
+- **Contracts and orchestration:** `packages/contracts/src/analysis-session-contracts.test.ts` rejects an attempt by model output to label a design mapping as human-confirmed. `apps/worker/src/service.test.ts` checks malformed findings and claims outside the pins. `apps/api/src/platform-extensions.test.ts` uses a scripted provider to test interruption, replay without a second model call, denial after revocation, and retry with the original inputs. These are orchestration checks; real-provider evidence is recorded separately below.
+- **Usage and limits:** the [product-owner guide](../../../docs/product-owner-guide.md) covers authoring, denial, retry, provenance and protected publication. The real-provider runs used local llama.cpp and retained indexed evidence, including seeded Penpot metadata, not a live design inspection.
 
 ## Comments
 

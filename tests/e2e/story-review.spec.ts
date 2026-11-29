@@ -610,6 +610,16 @@ test("reindexing after story review disables stale findings but preserves histor
   await followBalanceCitation(page, before);
 });
 
+test("a retained session displays the origin of each finding relationship", async ({ page }) => {
+  const sessionPath = process.env.STORY_RELATIONSHIP_SESSION_PATH;
+  test.skip(!sessionPath, "Requires a seeded session with both relationship origins; verifies presentation only");
+  await login(page);
+  await page.goto(sessionPath!);
+  const rows = page.getByRole("region", { name: "Finding relationships" }).getByRole("listitem");
+  await expect(rows.filter({ hasText: "confirmed-target" })).toContainText("Human-confirmed");
+  await expect(rows.filter({ hasText: "suggested-target" })).toContainText("Agent-discovered");
+});
+
 test("a reloaded story design conflict opens the human-confirmed object at its accepted snapshot", async ({ page }) => {
   const workspace = process.env.STORY_DESIGN_WORKSPACE;
   test.skip(!workspace, "Requires a canonical refund story, two retained design revisions and a real provider");
@@ -647,6 +657,11 @@ test("a reloaded story design conflict opens the human-confirmed object at its a
   expect(session.status, session.error).toBe("completed");
   expect(report.model).toBe(process.env.STORY_REVIEW_MODEL);
   const conflict = page.getByRole("region", { name: "Design conflict" }).filter({ hasText: object });
+  await expect(conflict.getByRole("heading")).toHaveText("Design conflict · AI finding");
+  await expect(conflict).toContainText(`Human-confirmed mapping · artifact ${revision}`);
+  const retainedDraft = await page.request.get(`/api/workspaces/${workspace}/drafts/${draft.id}`);
+  expect(retainedDraft.ok()).toBe(true);
+  expect(await retainedDraft.json()).toMatchObject({ markdown: draft.markdown, artifact: { relationships: draft.artifact.relationships } });
   await expect(conflict.locator("p").first()).toContainText(/confirm/i);
   await expect(conflict).toContainText(revision);
   await expect(conflict).toContainText(createHash("sha256").update(draft.markdown).digest("hex"));

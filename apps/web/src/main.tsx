@@ -1241,6 +1241,7 @@ function AnalysisFindingCard({ workspaceId, session, finding }: { workspaceId: s
                   <span className="font-mono text-muted-foreground">{relationship.source}</span>
                   <span aria-hidden className="text-muted-foreground">→</span>
                   <span className="font-mono text-foreground">{relationship.target}</span>
+                  <span className="text-muted-foreground">{relationship.provenance === "human_confirmed" ? "Human-confirmed" : "Agent-discovered"}</span>
                 </li>
               ))}
             </ul>
