@@ -1190,6 +1190,7 @@ export const draftAiReviewResponseSchema = z.object({
     adapter: z.string(),
     codeFilesSupplied: z.number().int().nonnegative(),
     contextArtifactsSupplied: z.number().int().nonnegative(),
+    parentFeature: z.object({ target: z.string(), path: z.string().nullable(), excerpt: z.string().max(1200).nullable() }).optional(),
     contextExcerpts: z.array(z.object({ path: z.string(), content: z.string().max(2400) })).optional(),
     citedExcerpts: z.array(z.object({ path: applicationRepositoryPathSchema, content: z.string().max(3500) }).strict()),
     designSnapshotIds: z.array(idSchema),

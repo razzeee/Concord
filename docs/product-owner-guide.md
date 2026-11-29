@@ -163,6 +163,10 @@ reviewed draft to publish the relationship. To enforce independent approval,
 configure the target branch in Forgejo to require a reviewer.
 
 With an enabled agent profile that allows Product, open the saved draft and choose **Review with AI**.
+For a linked story, **Review inputs** shows the parent feature selected in
+the saved draft, the context commit, and the parent excerpt supplied to the
+model. If the parent cannot be resolved in the authorized index, the review
+records the saved target and marks the feature unavailable.
 Save first if the review should include your latest edits. You can close the
 draft while the review is queued or running. **Cancel review** stops that session;
 **Retry review**, when available, uses the same saved inputs. Reopen the draft to

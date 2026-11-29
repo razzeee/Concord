@@ -936,6 +936,13 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
                 <dt>Session</dt><dd>{result.sessionId}</dd>
                 {result.evidence ? <>
                   <dt>Adapter</dt><dd>{result.evidence.adapter}</dd>
+                  {result.evidence.parentFeature && <div role="group" aria-label="Reviewed parent feature">
+                    <dt>Parent feature</dt><dd>{result.evidence.parentFeature.target}</dd>
+                    {result.evidence.parentFeature.path ? <dd>
+                      <code>{result.evidence.parentFeature.path} @ {result.contextRevision}</code>
+                      <pre className="whitespace-pre-wrap">{result.evidence.parentFeature.excerpt}</pre>
+                    </dd> : <dd>Parent feature unavailable in the authorized context revision.</dd>}
+                  </div>}
                   <dt>Supplied evidence</dt><dd>{result.evidence.codeFilesSupplied} code excerpts, {result.evidence.contextArtifactsSupplied} context artifacts, {result.evidence.designSnapshotIds.length} design snapshots</dd>
                   {result.evidence.contextExcerpts?.map(excerpt => <dd key={excerpt.path}><details><summary>{excerpt.path}</summary><pre className="whitespace-pre-wrap">{excerpt.content}</pre></details></dd>)}
                   {result.evidence.designSnapshotIds.map(id => <dd key={id}>{id}</dd>)}

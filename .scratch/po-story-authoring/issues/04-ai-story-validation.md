@@ -8,7 +8,7 @@
 
 ## Acceptance criteria
 
-- [ ] Product story detail or a saved story draft offers validation through the existing proposal-validation session pipeline. The input identifies the story, saved content hash/base revision where applicable, optional parent feature, and pinned available context/code sources. Unsaved browser values are not silently analyzed as saved content.
+- [x] Product story detail or a saved story draft offers validation through the existing proposal-validation session pipeline. The input identifies the story, saved content hash/base revision where applicable, optional parent feature, and pinned available context/code sources. Unsaved browser values are not silently analyzed as saved content.
 - [ ] The configured Pi Durable adapter receives only authorized, revision-bound evidence. It exposes no shell, write, or general filesystem tools. Provider access uses the existing scoped credential and network policy. No parallel provider client or canned answer substitutes for this pipeline.
 - [ ] The report covers feasibility, affected code/symbols, acceptance-criteria gaps, requirement/design conflicts, risks, evidence coverage, and uncertainty. It exposes model, provider, adapter, session identity, input revisions/content identity, and timestamps with inspectable evidence references.
 - [ ] Missing optional design context and unavailable sources are explicit. Draft or repository movement marks results stale for the current proposal. Permission denial, unavailable runtime/provider, failure, cancellation, retry, durable progress, and reload are represented by real session state while manual authoring remains usable.
@@ -26,6 +26,22 @@ Read-only review does not depend on command approval, execution or host qualific
 Follow the [spec](../spec.md). Add story targeting to the existing future proposal-validation contracts rather than implement the parent pipeline inside this ticket. Triage readiness describes the approved work, not completion or current runtime availability.
 
 ## Comments
+
+Linked-story acceptance: `pnpm exec playwright test story-review.spec.ts
+--project=desktop --retries=0` passed in 3.2 minutes. A Product contributor
+used **New story** on the workspace overview, selected `partial-refunds` and
+saved. An unsaved description disabled **Review with AI**. Reload restored
+the saved description. The normal worker completed a real `local/gemma-4-e4b-it`
+turn through `pi-durable-1.6.1`; no scripted provider was used. After reload,
+**Review inputs** showed the parent ID, path, pinned context revision and
+the reviewed parent excerpt. The retained instruction excluded the unsaved
+alternative. This run checked input binding; it did not publish the story.
+
+- Draft: `/workspaces/ff64a197-808b-4615-b356-7f4376b708bc/drafts/9116318e-8301-49d6-b428-c87eba11da65`
+- Session: `/workspaces/ff64a197-808b-4615-b356-7f4376b708bc/sessions/b51b8454-02a6-44d0-a15a-4568e3c5830c`
+- Draft SHA-256: `03387567ea026d247cde2f047847942df851ac8c84fad83ba25bc0d98ecc5703`
+- Base and context commit: `b3102c90c620e5f314eb59ce37707c71f06f786b`
+- Application commit: `9ae7569f0b115f92af454fba8e3ae233bdb1ecdd`
 
 2026-11-29: Saved-story validation now queues an analysis session under
 `product.use`. PostgreSQL retains the prompt, scoped evidence, attempt, events

@@ -628,6 +628,7 @@ export const proposalReviewInputs = pgTable("proposal_review_inputs", {
     draftContentHash: string; draftUpdatedAt: string; baseRevision: string; capabilities: Capability[];
     contextRevision: string | null; codeRevision: string | null;
     files: { path: string; content: string }[]; contextArtifactsSupplied: number; designSnapshotIds: string[];
+    parentFeature?: { target: string; path: string | null; excerpt: string | null };
     contextExcerpts?: { path: string; content: string }[];
     designTargets?: string[];
     penpotObjects?: import("@concord/contracts").PenpotReviewObject[];

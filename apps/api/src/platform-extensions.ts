@@ -82,7 +82,7 @@ import {
 import { createConfiguredModels, createPiDurableDriver, piDurableVersion, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
-import { parseContextSnapshot } from "@concord/context";
+import { createContextTargetResolver, parseContextSnapshot } from "@concord/context";
 import { compareRequirement, requirementVersions } from "./requirement-impact.js";
 import { requirementImpactSelectionSchema } from "@concord/contracts";
 
@@ -1617,7 +1617,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     if (impact && !feature) throw new ExtensionHttpError(400, "feature_required", "Impact review requires a feature proposal.");
     const workspaceId = ctx.workspaceId;
     async function reviewPin(kind: "code" | "context", tx: Parameters<PlatformExtensionOptions["pinnedAnalysisSource"]>[2]): Promise<typeof analysisSessionSources.$inferInsert> {
-      if (feature && kind === "code" && !capabilities.includes("core")) {
+      if (kind === "code" && !capabilities.includes("core")) {
         return { workspaceId, analysisSessionId: "", kind, availability: "unavailable", unavailableReason: "The selected profile cannot read application code." };
       }
       return options.pinnedAnalysisSource(workspaceId, kind, tx);
@@ -1642,6 +1642,23 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       : [];
 
     const effectiveReviewModel = input.model?.trim() || profile.model;
+    const parentTarget = !feature && draft.artifact.relationships.find(link => link.type === "part-of")?.target;
+    let parentFeature: typeof proposalReviewInputs.$inferSelect["evidence"]["parentFeature"];
+    if (parentTarget) {
+      parentFeature = { target: parentTarget, path: null, excerpt: null };
+      if (ctxRun) {
+        const allowed = and(eq(indexedContextArtifacts.runId, ctxRun.id), arrayContained(indexedContextArtifacts.capabilities, capabilities));
+        const candidates = await db.select({ path: indexedContextArtifacts.path, id: indexedContextArtifacts.stableId, title: indexedContextArtifacts.title })
+          .from(indexedContextArtifacts).where(allowed);
+        const path = createContextTargetResolver(candidates)(draft.path, parentTarget);
+        if (path) {
+          const [parent] = await db.select({ path: indexedContextArtifacts.path, excerpt: sql<string>`left(${indexedContextArtifacts.markdown}, 1200)` })
+            .from(indexedContextArtifacts).where(and(allowed, eq(indexedContextArtifacts.path, path),
+              eq(indexedContextArtifacts.type, "feature"), eq(indexedContextArtifacts.authoritative, true)));
+          if (parent) parentFeature = { target: parentTarget, ...parent };
+        }
+      }
+    }
     const designTargets = feature && capabilities.includes("design")
       ? contextArtifacts.filter(item => item.path.startsWith("context/design/") && ["flow", "screen", "component"].includes(item.type ?? "")).map(item => item.path)
       : [];
@@ -1668,6 +1685,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const coverageNotes = [contextNote, codeNote, ...designNotes].filter((note): note is string => note !== null);
     const promptData = JSON.stringify({
       draft: {
+        id: draft.artifact.id,
         path: draft.path,
         baseRevision: draft.baseRevision,
         title: draft.artifact.title,
@@ -1677,6 +1695,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         relationships: draft.artifact.relationships,
       },
       contextRevision: ctxRun?.revision ?? null,
+      ...(parentFeature ? { parentFeature } : {}),
       ...(impact ? { previousFeature: baseFeature ? { markdown: baseFeature.markdown, relationships: baseFeature.relationships, revision: draft.baseRevision } : null } : {}),
       existingContextArtifacts: contextArtifacts,
       ...(feature ? { designTargets, penpotObjects: designContext.objects, indexedSymbols: symbols, coverageNotes,
@@ -1739,6 +1758,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       await tx.insert(proposalReviewInputs).values({ sessionId, draftId: draft.id, instruction, evidence: {
         capabilities, draftContentHash: contentHash, draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
+        ...(parentFeature ? { parentFeature } : {}),
         ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols, coverageNotes }, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
       } });
