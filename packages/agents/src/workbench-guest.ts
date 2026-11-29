@@ -6,6 +6,7 @@ import { commandLimits } from "@concord/contracts";
 
 const cwd = "/workspace/files";
 const limits = ["--pull=never", "--network=none", "--http-proxy=false", "--ipc=none", "--log-driver=none", "--ulimit=core=0:0",
+  "--unsetenv-all", "--env=PATH=/usr/local/bin:/usr/bin:/bin", "--no-hosts",
   "--read-only", "--read-only-tmpfs=false", "--user=65534:65534",
   "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=128", "--cpus=1", "--memory=512m", "--memory-swap=512m"];
 
@@ -33,7 +34,8 @@ export class WorkbenchGuest {
   static async checkImage(image: string) {
     if (!/^(?:sha256:)?[0-9a-f]{64}$/.test(image)) throw Error("Expected a pinned Workbench image ID");
     if ((await podman(["info", "--format", "{{.Host.Security.Rootless}}"])).toString().trim() !== "true") throw Error("Workbench requires rootless Podman");
-    if ((await podman(["image", "inspect", "--format", "{{.Id}}", image])).toString().trim() !== image.replace(/^sha256:/, "")) throw Error("Workbench image unavailable");
+    const [stored] = JSON.parse((await podman(["image", "inspect", image])).toString());
+    if (stored?.Id !== image.replace(/^sha256:/, "") || Object.keys(stored.Config?.Volumes ?? {}).length) throw Error("Workbench image unavailable or declares extra volumes");
   }
 
   static async create(image: string, base?: GuestResources) {
@@ -45,12 +47,31 @@ export class WorkbenchGuest {
       container = (await podman(["run", "-d", ...limits, "-v", `${volume}:${cwd}:z`,
         ...(base ? ["-v", `${base.volume}:/inputs/code:ro,z`] : []),
         `--workdir=${cwd}`, "--entrypoint=/bin/sleep", image, "infinity"])).toString().trim();
-      return new WorkbenchGuest({ container, volume, image, ...(base ? { base } : {}) });
+      const guest = new WorkbenchGuest({ container, volume, image, ...(base ? { base } : {}) });
+      try { await guest.verifyIsolation(); }
+      catch (error) { guest.connection.close(); throw error; }
+      return guest;
     } catch (error) {
       if (container) await podman(["rm", "-f", "-t", "0", container]);
       await podman(["volume", "rm", volume]);
       throw error;
     }
+  }
+
+  private async verifyIsolation() {
+    const [mount, cgroups, devices, status] = await Promise.all([
+      this.run(["stat", "-f", "-c", "%T %b %S", cwd]),
+      this.run(["cat", "/sys/fs/cgroup/cpu.max", "/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.swap.max", "/sys/fs/cgroup/pids.max"]),
+      this.run(["cat", "/proc/net/dev"]),
+      this.run(["cat", "/proc/self/status"]),
+    ]);
+    const [filesystem, blocks, blockSize] = mount.trim().split(" ");
+    const [quota, period, memory, swap, pids] = cgroups.trim().split(/\s+/).map(Number);
+    const interfaces = devices.split("\n").filter(line => line.includes(":")).map(line => line.split(":")[0]!.trim());
+    if (filesystem !== "tmpfs" || Number(blocks) * Number(blockSize) !== commandLimits.workspaceBytes ||
+        !period || quota !== commandLimits.cpus * period || memory !== commandLimits.memoryBytes || swap !== 0 || pids !== commandLimits.processes ||
+        interfaces.length !== 1 || interfaces[0] !== "lo" || !/^Uid:\s+65534\s+65534\s+65534\s+65534$/m.test(status) ||
+        !/^CapEff:\s+0+$/m.test(status) || !/^NoNewPrivs:\s+1$/m.test(status)) throw Error("Workbench isolation limits unavailable");
   }
 
   static async forExecution(image: string, metadata: Buffer, expectedRevision: string) {
