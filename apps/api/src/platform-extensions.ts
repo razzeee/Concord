@@ -82,11 +82,18 @@ import {
 import { createConfiguredModels, createPiDurableDriver, piDurableVersion, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
+import { WorkbenchGuest } from "@concord/agents/workbench-guest";
+import { commandLimits, commandRequestSchema, type Command } from "@concord/contracts";
+import { retainWorkbenchCapture, type CommandArtifactStore } from "@concord/commands/artifact-store";
+import { recordCommandRequest } from "@concord/commands";
+import { createThreadGuest, frozenThreadInput } from "./interactive-workbench.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
 export type PlatformExtensionOptions = {
   encryptionKey: string;
+  commandArtifacts?: CommandArtifactStore;
+  pinnedAnalysisSource: (workspaceId: string, kind: "code" | "context", tx: Parameters<Parameters<Database["transaction"]>[0]>[0]) => Promise<typeof analysisSessionSources.$inferInsert>;
 };
 
 class ExtensionHttpError extends Error {
@@ -2448,6 +2455,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     // 4. Clean up any associated interactive thread & worktree
     if (matchingThread) {
       await closeInteractiveSession(matchingThread.id);
+      if (matchingThread.guest) await WorkbenchGuest.removeIdentity(matchingThread.guest);
       await removeSessionWorktree(ctx.workspaceId, matchingThread.worktreePath).catch(() => {});
       await db.update(interactiveThreads)
         .set({ status: "merged", updatedAt: new Date() })
@@ -2477,6 +2485,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   });
 
   // ==================== 2H. INTERACTIVE PI DURABLE WORKBENCH (WORKTREES + LIVE STREAMING + STEERING) ====================
+
+  function captureThread(thread: typeof interactiveThreads.$inferSelect) {
+    return db.transaction(async tx => {
+      await tx.select({ id: interactiveThreads.id }).from(interactiveThreads).where(eq(interactiveThreads.id, thread.id)).for("update");
+      return frozenThreadInput(thread);
+    });
+  }
 
   async function resolveInteractiveContext(workspaceId: string, userId: string, thread: typeof interactiveThreads.$inferSelect) {
     const [profile] = await db.select().from(workspaceAgentProfiles)
@@ -2514,9 +2529,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       designContext.promptBlock,
     ].filter(Boolean).join("\n\n");
 
-    return {
+    const sessionOptions = {
       storageDir: thread.storagePath,
-      worktreeDir: thread.worktreePath,
       provider: profile.provider,
       model: thread.modelOverride || profile.model,
       baseUrl: profile.baseUrl,
@@ -2524,6 +2538,38 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       systemContext,
       workspaceSkills: skills.map((s) => ({ name: s.name, description: s.description, instructions: s.instructions })),
     };
+    if (!thread.guest) return { ...sessionOptions, worktreeDir: thread.worktreePath };
+    const guest = await WorkbenchGuest.reopen(thread.guest);
+    return { ...sessionOptions, env: guest.env, closeEnvironment: () => guest.connection.close(),
+      requestCommand: async (command: Command, taskId: string, actorId?: string) => {
+        if (!actorId) throw Error("Command requires an unambiguous Workbench requester");
+        if (!options.commandArtifacts) throw Error("Command capture storage is unavailable");
+        const event = `${thread.id}:${taskId}`;
+        const analysisSessionId = crypto.randomUUID(), attemptId = crypto.randomUUID();
+        return db.transaction(async tx => {
+          await tx.select({ id: interactiveThreads.id }).from(interactiveThreads).where(eq(interactiveThreads.id, thread.id)).for("update");
+          const [prior] = await tx.select().from(commandRequests).where(and(eq(commandRequests.workspaceId, workspaceId), eq(commandRequests.agentEventIdentity, event)));
+          if (prior) {
+            if (prior.workbenchCapture?.threadId !== thread.id || prior.requestedByUserId !== actorId
+              || JSON.stringify(commandRequestSchema.parse(prior.request).command) !== JSON.stringify(command)) throw Error("Workbench command event conflict");
+            return { id: prior.id, status: prior.status, analysisSessionId: prior.analysisSessionId };
+          }
+          const frozen = await frozenThreadInput(thread);
+          const pins = await Promise.all((["context", "code"] as const).map(kind => options.pinnedAnalysisSource(workspaceId, kind, tx)));
+          const request = commandRequestSchema.parse({ version: "command-request-v1", workspaceId, analysisSessionId, attemptId,
+            commandRequestId: crypto.randomUUID(), generation: 1, command, network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1",
+            sources: pins.map(pin => ({ kind: pin.kind, availability: pin.availability, connectionId: pin.connectionId ?? null,
+              revision: pin.revision ?? null, sourceGeneration: pin.sourceGeneration ?? null, snapshotId: pin.applicationIndexRunId ?? pin.contextIndexRunId ?? null })) });
+          const captured = await retainWorkbenchCapture(options.commandArtifacts!, request, thread.id, frozen.base, frozen.files, frozen.diff);
+          await tx.insert(analysisSessions).values({ id: analysisSessionId, workspaceId, requestedByUserId: actorId, operationId: crypto.randomUUID(),
+            origin: { kind: "task", taskId: thread.id }, instruction: `Workbench command: ${command.executable}`, capabilities: ["core"], status: "running", attemptCount: 1,
+            executionProvenance: { agent: "workbench", adapter: "pi-durable", model: sessionOptions.model, provider: profile.provider } });
+          await tx.insert(analysisSessionSources).values(pins.map(pin => ({ ...pin, analysisSessionId })));
+          await tx.insert(analysisSessionAttempts).values({ id: attemptId, workspaceId, analysisSessionId, attemptNumber: 1, operationId: crypto.randomUUID(), status: "running" });
+          const recorded = await recordCommandRequest(tx, request, event, captured);
+          return { id: recorded.id, status: recorded.status, analysisSessionId };
+        });
+      } };
   }
 
   app.get("/api/workspaces/:workspaceId/workbench/threads", async (request, reply) => {
@@ -2699,13 +2745,14 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       branch,
       baseBranch,
       baseRevision,
+      guest: process.env.CONCORD_WORKBENCH_IMAGE ? await createThreadGuest(worktreePath, baseRevision, process.env.CONCORD_WORKBENCH_IMAGE) : null,
       worktreePath,
       storagePath,
       status: "active",
     }).returning();
 
     const handle = await getOrOpenInteractiveSession(created!.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!));
-    await handle.submit(prompt, "follow-up");
+    await handle.submit(prompt, "follow-up", ctx.user.id);
     await db.transaction(async (tx) => {
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
@@ -2742,7 +2789,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
     const [view, diff, [profileRow]] = await Promise.all([
       handle.snapshot(),
-      readWorktreeDiff(thread.worktreePath, thread.baseBranch, thread.baseRevision),
+      thread.guest ? captureThread(thread).then(({ diff, changedFiles }) => ({ diff, changedFiles, headSha: thread.baseRevision }))
+        : readWorktreeDiff(thread.worktreePath, thread.baseBranch, thread.baseRevision),
       db.select({ provider: workspaceAgentProfiles.provider, model: workspaceAgentProfiles.model })
         .from(workspaceAgentProfiles)
         .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
@@ -2895,7 +2943,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       }
     }
 
-    const result = await handle.submit(content, mode);
+    const result = await handle.submit(content, mode, ctx.user.id);
     await db.update(interactiveThreads).set({ updatedAt: new Date() }).where(eq(interactiveThreads.id, thread.id));
     return reply.code(202).send({ submissionId: result.submissionId, mode, provider: activeProvider, model: activeModel });
   });
@@ -2965,6 +3013,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       branch: newBranch,
       baseBranch: parent.baseBranch,
       baseRevision: parent.baseRevision,
+      guest: parent.guest ? await createThreadGuest(worktreePath, parent.baseRevision!, parent.guest.image, (await captureThread(parent)).files) : null,
       worktreePath,
       storagePath,
       status: "active",
@@ -3064,6 +3113,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       branch,
       baseBranch,
       baseRevision,
+      guest: process.env.CONCORD_WORKBENCH_IMAGE ? await createThreadGuest(worktreePath, baseRevision, process.env.CONCORD_WORKBENCH_IMAGE) : null,
       worktreePath,
       storagePath,
       status: "active",
@@ -3078,7 +3128,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     ].join("\n\n");
 
     const handle = await getOrOpenInteractiveSession(created!.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!));
-    await handle.submit(initialPrompt, "follow-up");
+    await handle.submit(initialPrompt, "follow-up", ctx.user.id);
 
     return reply.code(201).send({
       id: created!.id,
@@ -3150,6 +3200,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const pushed = await commitAndPushWorktree({
       worktreePath: thread.worktreePath,
       branch: thread.branch,
+      frozen: thread.guest ? { baseRevision: thread.baseRevision!, diff: (await captureThread(thread)).diff } : undefined,
       commitMessage,
       username: forgejo.accountUsername || "concord-provider",
       token: forgejoToken,

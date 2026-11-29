@@ -1,0 +1,157 @@
+import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { Connection, RemoteExecutionEnv, openProcess } from "@earendil-works/pi-env";
+import { commandLimits } from "@concord/contracts";
+
+const cwd = "/workspace/files";
+const limits = ["--pull=never", "--network=none", "--http-proxy=false", "--ipc=none", "--log-driver=none", "--ulimit=core=0:0",
+  "--read-only", "--read-only-tmpfs=false", "--user=65534:65534",
+  "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=128", "--cpus=1", "--memory=512m", "--memory-swap=512m"];
+
+function podman(args: string[], input?: Buffer) {
+  return new Promise<Buffer>((resolve, reject) => {
+    const child = execFile("podman", args, { encoding: "buffer", timeout: 60_000, maxBuffer: commandLimits.diffBytes },
+      (error, stdout) => error ? reject(error) : resolve(stdout));
+    child.stdin?.on("error", () => {}); // The exit status reports a closed input pipe.
+    child.stdin?.end(input);
+  });
+}
+
+type GuestResources = { container: string; volume: string; image: string };
+export type GuestIdentity = GuestResources & { base?: GuestResources };
+
+export class WorkbenchGuest {
+  readonly connection: Connection;
+  readonly env: RemoteExecutionEnv;
+
+  private constructor(readonly identity: GuestIdentity) {
+    this.connection = new Connection({ command: ["podman", "exec", "-i", identity.container, "/opt/pi-env"] });
+    this.env = new RemoteExecutionEnv({ connection: this.connection, id: identity.container, cwd });
+  }
+
+  static async checkImage(image: string) {
+    if (!/^(?:sha256:)?[0-9a-f]{64}$/.test(image)) throw Error("Expected a pinned Workbench image ID");
+    if ((await podman(["info", "--format", "{{.Host.Security.Rootless}}"])).toString().trim() !== "true") throw Error("Workbench requires rootless Podman");
+    if ((await podman(["image", "inspect", "--format", "{{.Id}}", image])).toString().trim() !== image.replace(/^sha256:/, "")) throw Error("Workbench image unavailable");
+  }
+
+  static async create(image: string, base?: GuestResources) {
+    await WorkbenchGuest.checkImage(image);
+    const volume = `concord-workbench-${randomUUID()}`;
+    await podman(["volume", "create", "--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", `o=size=${commandLimits.workspaceBytes},mode=1777`, volume]);
+    let container: string | undefined;
+    try {
+      container = (await podman(["run", "-d", ...limits, "-v", `${volume}:${cwd}:z`,
+        ...(base ? ["-v", `${base.volume}:/inputs/code:ro,z`] : []),
+        `--workdir=${cwd}`, "--entrypoint=/bin/sleep", image, "infinity"])).toString().trim();
+      return new WorkbenchGuest({ container, volume, image, ...(base ? { base } : {}) });
+    } catch (error) {
+      if (container) await podman(["rm", "-f", "-t", "0", container]);
+      await podman(["volume", "rm", volume]);
+      throw error;
+    }
+  }
+
+  static async forExecution(image: string, metadata: Buffer, expectedRevision: string) {
+    const base = await WorkbenchGuest.create(image);
+    try {
+      await base.restore(metadata);
+      if ((await base.run(["git", "rev-parse", "HEAD"])).trim() !== expectedRevision) throw Error("Workbench base revision mismatch");
+      await base.run(["git", "checkout-index", "--all"]);
+      return await WorkbenchGuest.create(image, base.identity);
+    } catch (error) { await base.remove(); throw error; }
+    finally { base.connection.close(); }
+  }
+
+  static async reopen(identity: GuestIdentity) {
+    if (!/^[0-9a-f]{64}$/.test(identity.container)) throw Error("Invalid Workbench guest identity");
+    const [state] = JSON.parse((await podman(["inspect", "--type=container", identity.container])).toString());
+    if (state.Id !== identity.container || !state.State.Running || state.State.Paused || state.Image !== identity.image.replace(/^sha256:/, "")
+      || !state.Mounts.some((mount: { Name?: string; Destination: string }) => mount.Name === identity.volume && mount.Destination === cwd)) {
+      throw Error("The original Workbench guest is unavailable");
+    }
+    return new WorkbenchGuest(identity);
+  }
+
+  async run(args: string[], directory = cwd) {
+    const chunks: Buffer[] = [];
+    let received = 0;
+    const process = await this.process(args, directory, bytes => {
+      received += bytes.length;
+      if (received <= commandLimits.diffBytes) chunks.push(Buffer.from(bytes));
+    }, () => {});
+    process.closeStdin();
+    const timeout = setTimeout(() => process.close(), 60_000);
+    try {
+      const code = await process.exited;
+      if (code !== 0) throw Error(`Workbench ${args[0]} exited ${code}`);
+      if (received > commandLimits.diffBytes) throw Error("Workbench output exceeds the retention limit");
+      return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks));
+    } finally { clearTimeout(timeout); }
+  }
+
+  async restore(archive: Buffer) {
+    await podman(["exec", "-i", this.identity.container, "tar", "-C", cwd, "--no-same-owner", "-xf", "-"], archive);
+  }
+
+  async process(argv: string[], directory: string, onStdout: (bytes: Uint8Array) => void, onStderr: (bytes: Uint8Array) => void) {
+    const path = await this.env.canonicalPath(directory, BACKGROUND_CONTEXT);
+    if (!path.ok || (path.value !== cwd && !path.value.startsWith(`${cwd}/`))) throw Error("Command working directory is outside the worktree");
+    return openProcess(this.connection, { argv, cwd: path.value, inheritEnv: false, onStdout, onStderr });
+  }
+
+  async capture() {
+    const { container, volume, image } = this.identity;
+    await podman(["pause", container]);
+    try {
+      return await podman(["run", "--rm", ...limits, "-v", `${volume}:${cwd}:ro,z`, "--entrypoint=tar", image,
+        "-C", cwd, "--one-file-system", "--exclude=.git", "-cf", "-", "."]);
+    } finally { await podman(["unpause", container]); }
+  }
+
+  async remove() {
+    this.connection.close();
+    await WorkbenchGuest.removeIdentity(this.identity);
+  }
+
+  static async removeIdentity(identity: GuestIdentity) {
+    await WorkbenchGuest.removeResources(identity);
+    if (identity.base) await WorkbenchGuest.removeResources(identity.base);
+  }
+
+  private static async removeResources(identity: GuestResources) {
+    if (!/^[a-f0-9]{64}$/.test(identity.container) || !/^concord-workbench-[a-f0-9-]{36}$/.test(identity.volume)) throw Error("Invalid guest identity");
+    await podman(["rm", "--ignore", "-f", "-t", "0", identity.container]);
+    try { await podman(["volume", "rm", identity.volume]); }
+    catch (error) {
+      try { await podman(["volume", "exists", identity.volume]); }
+      catch (probe) { if ((probe as { code?: number }).code === 1) return; throw probe; }
+      throw error;
+    }
+  }
+}
+
+// Git metadata is always supplied by the trusted checkout. Never use an
+// index, attributes configuration or hooks copied out of the editing guest.
+export async function inspectWorkbenchCapture(image: string, base: Buffer, files: Buffer, before?: Buffer) {
+  const guest = await WorkbenchGuest.create(image);
+  try {
+    await guest.restore(base);
+    let compare = "HEAD";
+    if (before) {
+      await guest.restore(before);
+      await guest.run(["git", "-c", "core.hooksPath=/dev/null", "add", "-f", "-A", "--", "."]);
+      compare = (await guest.run(["git", "write-tree"])).trim();
+      await guest.run(["find", ".", "-mindepth", "1", "-maxdepth", "1", "!", "-name", ".git", "-exec", "rm", "-rf", "--", "{}", "+"]);
+    }
+    await guest.restore(files);
+    await guest.run(["git", "-c", "core.hooksPath=/dev/null", "add", "-f", "-A", "--", "."]);
+    const diff = await guest.run(["git", "diff", "--cached", "--binary", "--no-ext-diff", "--no-textconv", compare]);
+    const names = await guest.run(["git", "diff", "--cached", "--no-renames", "--name-status", "-z", compare]);
+    const fields = names.split("\0");
+    const changedFiles = [];
+    for (let i = 0; i < fields.length - 1; i += 2) changedFiles.push({ status: fields[i]!, path: fields[i + 1]! });
+    return { diff, changedFiles };
+  } finally { await guest.remove(); }
+}

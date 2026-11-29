@@ -267,6 +267,13 @@
       "when": 1795922085169,
       "tag": "0037_retain_workbench_command_capture",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1795923464860,
+      "tag": "0038_pin_workbench_guest",
+      "breakpoints": true
     }
   ]
 }

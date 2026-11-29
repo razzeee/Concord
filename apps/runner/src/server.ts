@@ -4,7 +4,9 @@ import { commandVerificationOutcomeSchema } from "@concord/contracts";
 import { join } from "node:path";
 import { createCommandSources } from "./command-sources.js";
 import { createHostCommandRuntime, unavailableCommandRuntime } from "./command-host-runtime.js";
-import { createEngineGuard } from "./command-engine-state.js";
+import { createEngineGuard, readEngineCheckpoint } from "./command-engine-state.js";
+import { createWorkbenchRuntime } from "./workbench-runtime.js";
+import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 
 const token = process.env.RUNNER_TOKEN;
 if (!token) throw new Error("RUNNER_TOKEN is required");
@@ -26,12 +28,18 @@ async function verifyCommand(action: "verify" | "claim-workbench", decisionId: s
   return response.json();
 }
 
+const captureStore = process.env.CONCORD_WORKBENCH_IMAGE ? createCommandArtifactStore() : undefined;
+const piRuntime = captureStore ? await createWorkbenchRuntime(checkoutRoot, process.env.CONCORD_WORKBENCH_IMAGE!, captureStore) : undefined;
+const workbench = piRuntime && {
+  ...piRuntime,
+  available: async () => await readEngineCheckpoint(checkoutRoot).then(() => true, () => false) && await piRuntime.available(),
+};
 const app = await createRunnerApp({
   token,
   checkoutRoot,
   allowLocalRepositories: process.env.RUNNER_ALLOW_LOCAL_REPOSITORIES === "true",
   commands: {
-    trustedHttpOrigins, sources, runtime: hostRuntime, engineGuard: createEngineGuard(checkoutRoot),
+    trustedHttpOrigins, sources, workbench, runtime: hostRuntime, engineGuard: createEngineGuard(checkoutRoot),
     signingKeys: commandSigningKeys(process.env.RUNNER_SIGNING_KEY ? { keyId: process.env.RUNNER_SIGNING_KEY_ID ?? "v1", key: process.env.RUNNER_SIGNING_KEY } : undefined, process.env.RUNNER_SIGNING_KEYS_JSON),
     ...(process.env.RUNNER_VERIFICATION_TOKEN && process.env.INTERNAL_API_URL ? {
       verifyPreparation: async (decisionId, request, signal) => {
@@ -44,6 +52,6 @@ const app = await createRunnerApp({
     } : {}),
   },
 });
-app.addHook("onClose", async () => { await hostRuntime?.close(); sources.close(); });
+app.addHook("onClose", async () => { await hostRuntime?.close(); workbench?.close(); captureStore?.close(); sources.close(); });
 
 await app.listen({ host: process.env.RUNNER_HOST ?? "127.0.0.1", port: Number(process.env.RUNNER_PORT ?? 4102) });

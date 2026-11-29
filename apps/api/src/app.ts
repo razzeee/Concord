@@ -129,7 +129,7 @@ async function createOwnedApp(options: AppOptions) {
   await app.register(cors, { origin: options.webOrigin, credentials: true });
   await registerApiDocumentation(app);
   registerPenpotRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, publicApiUrl, providerFactory: options.penpotProviderFactory });
-  registerPlatformExtensionRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey });
+  registerPlatformExtensionRoutes(app, db, { encryptionKey: options.repositoryEncryptionKey, commandArtifacts: options.commandArtifacts, pinnedAnalysisSource });
   registerCommandVerification(app, db, options.runnerVerificationToken);
 
   app.addHook("onRequest", async (request, reply) => {

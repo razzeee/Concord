@@ -1023,6 +1023,7 @@ export const interactiveThreads = pgTable("interactive_threads", {
   baseBranch: text("base_branch").notNull().default("main"),
   baseRevision: text("base_revision"),
   worktreePath: text("worktree_path").notNull(),
+  guest: jsonb("guest").$type<{ container: string; volume: string; image: string }>(),
   storagePath: text("storage_path").notNull(),
   pullRequestNumber: integer("pull_request_number"),
   pullRequestUrl: text("pull_request_url"),
