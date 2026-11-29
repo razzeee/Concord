@@ -253,6 +253,13 @@
       "when": 1795919484129,
       "tag": "0035_pin_workbench_base",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1795921036622,
+      "tag": "0036_pin_design_mapping_artifact_revision",
+      "breakpoints": true
     }
   ]
 }

@@ -19,7 +19,7 @@ const sourceResponse = object({ source: c.penpotSourceSchema });
 const deleted = object({ deleted: z.literal(true) });
 const repeatedText = z.union([string, z.array(string)]).optional();
 const designObject = object({ penpotSourceId: string, penpotObjectId: string, objectKind: string, objectName: string, sourceUrl: string });
-const designLink = designObject.extend({ id: string, storyArtifactId: string, pinnedSnapshotId: nullableString });
+const designLink = designObject.extend({ id: string, storyArtifactId: string, artifactRevision: nullableString, pinnedSnapshotId: nullableString });
 const pullRequest = object({ number, title: string, body: string, state: string, headRef: string, headSha: nullableString,
   baseRef: string, url: string, createdAt: string, updatedAt: string });
 const view = z.looseObject({ busy: boolean, streamingText: string, queuedInputs: number, activeTools: z.array(jsonObject), items: z.array(jsonObject) });
@@ -140,8 +140,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /rev-engine/findings/:findingId/decision": response(200, c.revEngineFindingSchema, c.decideRevEngineFindingSchema),
   "POST /stories/implement": response(201, c.implementStoryResponseSchema, c.implementStoryRequestSchema),
   "POST /stories/delete": response(200, deleted.extend({ path: string }), object({ path: string })),
-  "GET /stories/:storyArtifactId/design-links": read(object({ links: z.array(designLink.extend({ currentSnapshotId: nullableString, stale: boolean, createdAt: string, updatedAt: string })), availableObjects: z.array(designObject.extend({ sourceName: string, currentSnapshotId: string })) })),
-  "POST /stories/:storyArtifactId/design-links": response(201, designLink.extend({ workspaceId: string, createdByUserId: string.nullable(), createdAt: z.date(), updatedAt: z.date() }), object({ penpotSourceId: string, penpotObjectId: string })),
+  "GET /stories/:storyArtifactId/design-links": read(object({ links: z.array(designLink.extend({ currentSnapshotId: nullableString, unavailable: boolean, stale: boolean, createdByUserId: string, createdAt: string, updatedAt: string })), availableObjects: z.array(designObject.extend({ sourceName: string, currentSnapshotId: string })) })),
+  "POST /stories/:storyArtifactId/design-links": response(201, designLink.extend({ workspaceId: string, createdByUserId: string.nullable(), createdAt: z.date(), updatedAt: z.date() }), object({ penpotSourceId: z.string().uuid(), penpotObjectId: string, snapshotId: z.string().uuid(), artifactRevision: z.string().regex(/^[0-9a-f]{40,64}$/) })),
   "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
   "GET /pull-requests": read(object({ repositoryFullName: nullableString, repositoryUrl: nullableString, pullRequests: z.array(pullRequest) })),
   "POST /pull-requests/:number/merge": response(200, object({ merged: boolean, pullRequestNumber: number, mergeCommitSha: nullableString, contextUpdated: boolean, updatedStoryPath: nullableString }), object({ strategy: optionalString, deleteBranch: boolean.optional(), storyPath: optionalString }).optional()),

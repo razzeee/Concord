@@ -2124,12 +2124,20 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
   // ==================== 2F. STORY <-> PENPOT DESIGN LINKS ====================
 
+  function authorizeDesignMapping(access: { role: Parameters<typeof decideWorkspaceAction>[0]; capabilities: Capability[] }, edit: boolean) {
+    if (!access.capabilities.includes("design")) throw new ExtensionHttpError(403, "capability_disabled", "Design is disabled");
+    if (edit && decideWorkspaceAction(access.role, access.capabilities, "product.use").outcome !== "allow"
+      && decideWorkspaceAction(access.role, access.capabilities, "design.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot change design mappings");
+    }
+  }
+
   app.get("/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     const { storyArtifactId } = request.params as { storyArtifactId: string };
-
-    const [links, sources] = await Promise.all([
+    authorizeDesignMapping(ctx.access, false);
+    const [links, sources, [currentArtifact]] = await Promise.all([
       db.select().from(storyDesignLinks).where(and(
         eq(storyDesignLinks.workspaceId, ctx.workspaceId),
         eq(storyDesignLinks.storyArtifactId, storyArtifactId),
@@ -2138,11 +2146,20 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         sourceId: penpotSources.id,
         sourceName: penpotSources.name,
         fileId: penpotSources.fileId,
+        status: penpotSources.status,
+        connectionStatus: penpotConnections.status,
         currentSnapshotId: penpotSources.currentSnapshotId,
       })
         .from(penpotSources)
         .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
         .where(eq(penpotConnections.workspaceId, ctx.workspaceId)),
+      db.select({ revision: contextIndexRuns.revision }).from(contextIndexRuns)
+        .innerJoin(repositoryConnections, eq(contextIndexRuns.connectionId, repositoryConnections.id))
+        .innerJoin(indexedContextArtifacts, eq(indexedContextArtifacts.runId, contextIndexRuns.id))
+        .where(and(eq(contextIndexRuns.workspaceId, ctx.workspaceId), eq(contextIndexRuns.current, true),
+          eq(contextIndexRuns.revision, repositoryConnections.currentRevision), eq(repositoryConnections.status, "current"),
+          eq(indexedContextArtifacts.stableId, storyArtifactId), eq(indexedContextArtifacts.authoritative, true),
+          arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities))).limit(1),
     ]);
 
     const currentSnapshotBySource = new Map<string, string | null>();
@@ -2158,7 +2175,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
     for (const src of sources) {
       currentSnapshotBySource.set(src.sourceId, src.currentSnapshotId);
-      if (!src.currentSnapshotId) continue;
+      if (!src.currentSnapshotId || src.status !== "current" || src.connectionStatus !== "current") continue;
       const [snap] = await db.select({ id: penpotSnapshots.id, objects: penpotSnapshots.objects })
         .from(penpotSnapshots)
         .where(eq(penpotSnapshots.id, src.currentSnapshotId))
@@ -2183,6 +2200,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         return {
           id: link.id,
           storyArtifactId: link.storyArtifactId,
+          artifactRevision: link.artifactRevision,
+          createdByUserId: link.createdByUserId,
           penpotSourceId: link.penpotSourceId,
           penpotObjectId: link.penpotObjectId,
           objectKind: link.objectKind,
@@ -2190,7 +2209,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           sourceUrl: link.sourceUrl,
           pinnedSnapshotId: link.pinnedSnapshotId,
           currentSnapshotId,
-          stale: Boolean(currentSnapshotId && link.pinnedSnapshotId && currentSnapshotId !== link.pinnedSnapshotId),
+          unavailable: !availableObjects.some(obj => obj.penpotSourceId === link.penpotSourceId && obj.penpotObjectId === link.penpotObjectId),
+          stale: !link.pinnedSnapshotId || currentSnapshotId !== link.pinnedSnapshotId || currentArtifact?.revision !== link.artifactRevision,
           createdAt: link.createdAt.toISOString(),
           updatedAt: link.updatedAt.toISOString(),
         };
@@ -2202,56 +2222,72 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   app.post("/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot link designs to stories");
-    }
+    authorizeDesignMapping(ctx.access, true);
     const { storyArtifactId } = request.params as { storyArtifactId: string };
-    const body = (request.body ?? {}) as { penpotSourceId?: string; penpotObjectId?: string };
+    const body = request.body as { penpotSourceId: string; penpotObjectId: string; snapshotId: string; artifactRevision: string };
     const penpotSourceId = idSchema.parse(body.penpotSourceId);
     const penpotObjectId = typeof body.penpotObjectId === "string" && body.penpotObjectId.trim() ? body.penpotObjectId.trim() : null;
     if (!penpotObjectId) throw new ExtensionHttpError(400, "invalid_request", "penpotObjectId is required");
 
-    const [src] = await db.select({
-      sourceId: penpotSources.id,
-      currentSnapshotId: penpotSources.currentSnapshotId,
-    })
-      .from(penpotSources)
-      .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
-      .where(and(eq(penpotSources.id, penpotSourceId), eq(penpotConnections.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!src || !src.currentSnapshotId) {
-      throw new ExtensionHttpError(404, "penpot_source_not_found", "Penpot source or snapshot not found in this workspace");
-    }
+    const saved = await db.transaction(async tx => {
+      const [artifact] = await tx.select({ id: indexedContextArtifacts.id }).from(indexedContextArtifacts)
+        .innerJoin(contextIndexRuns, eq(indexedContextArtifacts.runId, contextIndexRuns.id))
+        .innerJoin(repositoryConnections, eq(contextIndexRuns.connectionId, repositoryConnections.id))
+        .where(and(eq(contextIndexRuns.workspaceId, ctx.workspaceId), eq(contextIndexRuns.current, true),
+          eq(contextIndexRuns.revision, body.artifactRevision), eq(repositoryConnections.currentRevision, body.artifactRevision),
+          eq(repositoryConnections.status, "current"), eq(indexedContextArtifacts.stableId, storyArtifactId),
+          eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities)))
+        .limit(1).for("share");
+      if (!artifact) throw new ExtensionHttpError(409, "artifact_revision_unavailable", "Reload the current canonical artifact before mapping a design");
+      const [src] = await tx.select({
+        sourceId: penpotSources.id,
+        currentSnapshotId: penpotSources.currentSnapshotId,
+      })
+        .from(penpotSources)
+        .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
+        .where(and(eq(penpotSources.id, penpotSourceId), eq(penpotConnections.workspaceId, ctx.workspaceId), eq(penpotConnections.status, "current"), eq(penpotSources.status, "current")))
+        .limit(1).for("share");
+      if (!src || !src.currentSnapshotId) {
+        throw new ExtensionHttpError(404, "penpot_source_not_found", "Penpot source or snapshot not found in this workspace");
+      }
 
-    const [snap] = await db.select().from(penpotSnapshots).where(eq(penpotSnapshots.id, src.currentSnapshotId)).limit(1);
-    const matched = ((snap?.objects as PenpotObject[] | null) ?? []).find((o) => o.id === penpotObjectId);
-    if (!matched) {
-      throw new ExtensionHttpError(404, "penpot_object_not_found", "Penpot board or object not found in the current snapshot");
-    }
+      if (body.snapshotId !== src.currentSnapshotId) throw new ExtensionHttpError(409, "design_snapshot_changed", "Reload the design objects before confirming this mapping");
+      const [snap] = await tx.select().from(penpotSnapshots).where(eq(penpotSnapshots.id, src.currentSnapshotId)).limit(1);
+      const matched = ((snap?.objects as PenpotObject[] | null) ?? []).find((o) => o.id === penpotObjectId);
+      if (!matched) {
+        throw new ExtensionHttpError(404, "penpot_object_not_found", "Penpot board or object not found in the current snapshot");
+      }
 
-    const now = new Date();
-    const [saved] = await db.insert(storyDesignLinks).values({
-      workspaceId: ctx.workspaceId,
-      storyArtifactId,
-      penpotSourceId: src.sourceId,
-      penpotObjectId: matched.id,
-      objectKind: matched.kind,
-      objectName: matched.name,
-      sourceUrl: matched.sourceUrl,
-      pinnedSnapshotId: src.currentSnapshotId,
-      createdByUserId: ctx.user.id,
-      createdAt: now,
-      updatedAt: now,
-    }).onConflictDoUpdate({
-      target: [storyDesignLinks.workspaceId, storyDesignLinks.storyArtifactId, storyDesignLinks.penpotSourceId, storyDesignLinks.penpotObjectId],
-      set: {
+      const now = new Date();
+      const [link] = await tx.insert(storyDesignLinks).values({
+        workspaceId: ctx.workspaceId,
+        storyArtifactId,
+        artifactRevision: body.artifactRevision,
+        penpotSourceId: src.sourceId,
+        penpotObjectId: matched.id,
         objectKind: matched.kind,
         objectName: matched.name,
         sourceUrl: matched.sourceUrl,
         pinnedSnapshotId: src.currentSnapshotId,
+        createdByUserId: ctx.user.id,
+        createdAt: now,
         updatedAt: now,
-      },
-    }).returning();
+      }).onConflictDoUpdate({
+        target: [storyDesignLinks.workspaceId, storyDesignLinks.storyArtifactId, storyDesignLinks.penpotSourceId, storyDesignLinks.penpotObjectId],
+        set: {
+          artifactRevision: body.artifactRevision,
+          createdByUserId: ctx.user.id,
+          objectKind: matched.kind,
+          objectName: matched.name,
+          sourceUrl: matched.sourceUrl,
+          pinnedSnapshotId: src.currentSnapshotId,
+          updatedAt: now,
+        },
+      }).returning();
+      await recordAudit(tx, { workspaceId: ctx.workspaceId, actorId: ctx.user.id, action: "design_mapping.confirmed", targetType: "design_mapping",
+        targetId: link!.id, requestId: request.id, outcome: "succeeded", metadata: { artifactId: storyArtifactId, artifactRevision: body.artifactRevision, snapshotId: src.currentSnapshotId, objectId: matched.id, relationship: "represented-by" } });
+      return link!;
+    });
 
     return reply.code(201).send(saved);
   });
@@ -2259,9 +2295,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   app.delete("/api/workspaces/:workspaceId/stories/:storyArtifactId/design-links/:linkId", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot unlink designs from stories");
-    }
+    authorizeDesignMapping(ctx.access, true);
     const { storyArtifactId, linkId } = request.params as { storyArtifactId: string; linkId: string };
     const parsedLinkId = idSchema.parse(linkId);
     await db.delete(storyDesignLinks).where(and(

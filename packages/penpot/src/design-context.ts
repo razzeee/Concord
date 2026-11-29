@@ -60,6 +60,8 @@ export async function loadWorkspaceDesignContext(
     sourceName: penpotSources.name,
     fileId: penpotSources.fileId,
     currentSnapshotId: penpotSources.currentSnapshotId,
+    sourceStatus: penpotSources.status,
+    connectionStatus: penpotConnections.status,
   })
     .from(penpotSources)
     .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
@@ -76,6 +78,9 @@ export async function loadWorkspaceDesignContext(
   for (const src of sources) {
     const mapped = links.filter(link => link.penpotSourceId === src.sourceId);
     const pins = options?.storyArtifactId ? mapped.map(link => link.pinnedSnapshotId) : [src.currentSnapshotId];
+    if (pins.length && (src.connectionStatus !== "current" || src.sourceStatus !== "current")) {
+      gaps.push(`Penpot source ${src.sourceName} is not current. Only retained snapshots are available.`);
+    }
     for (const snapshotId of new Set(pins)) {
       const [snap] = snapshotId ? await db.select().from(penpotSnapshots).where(and(eq(penpotSnapshots.id, snapshotId), eq(penpotSnapshots.sourceId, src.sourceId))).limit(1) : [];
       if (!snap) {
@@ -84,6 +89,7 @@ export async function loadWorkspaceDesignContext(
       }
       const document = await readSnapshotDocument(snap);
       if (!document) gaps.push(`Only indexed object metadata is available for Penpot snapshot ${snap.id}.`);
+      if (mapped.length && snapshotId !== src.currentSnapshotId) gaps.push(`The mapped Penpot snapshot ${snap.id} is not the current snapshot.`);
       briefs.push(extractPenpotDesignBrief({
         sourceName: src.sourceName, fileId: src.fileId, snapshotId: snap.id, revision: snap.sourceRevision,
         objects: snap.objects, document,

@@ -1,0 +1,1 @@
+ALTER TABLE "story_design_links" ADD COLUMN "artifact_revision" text;

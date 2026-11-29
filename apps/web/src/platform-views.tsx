@@ -18,6 +18,7 @@ import type {
   DraftAiReviewResponse,
   ImplementStoryResponse,
   McpToken,
+  PenpotSnapshotMetadata,
   RevEngineFinding,
   RevEngineReview,
   Workspace,
@@ -1009,6 +1010,8 @@ type StoryDesignLinkItem = {
   pinnedSnapshotId: string | null;
   currentSnapshotId: string | null;
   stale: boolean;
+  unavailable: boolean;
+  artifactRevision: string | null;
 };
 
 type AvailablePenpotObject = {
@@ -1037,16 +1040,19 @@ function browserPenpotUrl(rawUrl: string): string {
 export function StoryDesignLinksCard({
   workspaceId,
   storyArtifactId,
+  artifactRevision,
   canEdit,
   api,
 }: {
   workspaceId: string;
   storyArtifactId: string;
+  artifactRevision: string;
   canEdit: boolean;
   api: ApiFn;
 }) {
   const client = useQueryClient();
   const [selectedKey, setSelectedKey] = useState("");
+  const [inspectedLink, setInspectedLink] = useState<StoryDesignLinkItem | null>(null);
   const queryKey = ["workspaces", workspaceId, "stories", storyArtifactId, "design-links"] as const;
   const linksQuery = useQuery({
     queryKey,
@@ -1056,10 +1062,10 @@ export function StoryDesignLinksCard({
   });
 
   const linkMutation = useMutation({
-    mutationFn: ({ penpotSourceId, penpotObjectId }: { penpotSourceId: string; penpotObjectId: string }) =>
+    mutationFn: ({ penpotSourceId, penpotObjectId, currentSnapshotId }: AvailablePenpotObject) =>
       api(`/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links`, {
         method: "POST",
-        body: JSON.stringify({ penpotSourceId, penpotObjectId }),
+        body: JSON.stringify({ penpotSourceId, penpotObjectId, snapshotId: currentSnapshotId, artifactRevision }),
       }),
     onSuccess: async () => {
       setSelectedKey("");
@@ -1078,10 +1084,17 @@ export function StoryDesignLinksCard({
   });
 
   const links = linksQuery.data?.links ?? [];
+  const history = useQuery({
+    queryKey: ["workspaces", workspaceId, "penpot", inspectedLink?.penpotSourceId, "snapshots"],
+    enabled: inspectedLink !== null,
+    queryFn: () => api<{ snapshots: PenpotSnapshotMetadata[] }>(`/api/workspaces/${workspaceId}/penpot/sources/${inspectedLink!.penpotSourceId}/snapshots`),
+  });
   const available = linksQuery.data?.availableObjects ?? [];
   const linkedIds = new Set(links.map((l) => `${l.penpotSourceId}:${l.penpotObjectId}`));
   const unlinked = available.filter((obj) => !linkedIds.has(`${obj.penpotSourceId}:${obj.penpotObjectId}`));
+  const selectedObject = unlinked.find(obj => `${obj.penpotSourceId}:${obj.penpotObjectId}:${obj.currentSnapshotId}` === selectedKey);
 
+  if (linksQuery.isError) return <Alert variant="destructive"><AlertTitle>Could not load design mappings</AlertTitle><AlertDescription>{linksQuery.error.message}</AlertDescription></Alert>;
   if (available.length === 0 && links.length === 0) return null;
 
   return (
@@ -1089,7 +1102,7 @@ export function StoryDesignLinksCard({
       <CardHeader className="border-b pb-4">
         <CardTitle className="text-base font-semibold tracking-tight">Linked Penpot designs</CardTitle>
         <CardDescription>
-          Attach Penpot boards or components to this story. Linked boards are pinned to a snapshot and automatically included in AI reviews, analysis sessions, and implementation PRs.
+          Confirm which Penpot objects represent this artifact. Each mapping records the artifact revision and the design snapshot you selected.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 pt-5">
@@ -1103,20 +1116,36 @@ export function StoryDesignLinksCard({
                     <a href={browserPenpotUrl(link.sourceUrl)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
                       {link.objectName}
                     </a>
-                    {link.stale ? <Badge variant="destructive">Design updated since pinned</Badge> : null}
+                    {link.unavailable ? <Badge variant="destructive">Design unavailable</Badge> : link.stale ? <Badge variant="outline">Revision changed</Badge> : null}
                   </div>
                   <p className="mt-1 font-mono text-xs text-muted-foreground">
-                    Pinned snapshot: {link.pinnedSnapshotId?.slice(0, 8) ?? "latest"}
+                    Confirmed mapping · artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} · design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}
                   </p>
+                  <Button size="sm" variant="ghost" aria-expanded={inspectedLink?.id === link.id}
+                    onClick={() => setInspectedLink(inspectedLink?.id === link.id ? null : link)}>Snapshot history</Button>
+                  {inspectedLink?.id === link.id ? (
+                    <div className="space-y-2 text-xs">
+                      {history.isPending ? <p>Loading snapshots...</p> : history.isError ? <p role="alert">{history.error.message}</p> : history.data.snapshots.map(snapshot => {
+                        const object = snapshot.objects.find(item => item.id === link.penpotObjectId);
+                        return <p key={snapshot.id} className="break-all">
+                          {snapshot.id === link.pinnedSnapshotId ? "Pinned · " : ""}{snapshot.id === link.currentSnapshotId ? "Current · " : ""}
+                          {object?.name ?? "Object absent"} · revision {snapshot.sourceRevision} · {new Date(snapshot.createdAt).toLocaleString()}
+                        </p>;
+                      })}
+                    </div>
+                  ) : null}
                 </div>
                 {canEdit ? (
                   <div className="flex items-center gap-2">
-                    {link.stale ? (
+                    {link.stale && !link.unavailable ? (
                       <Button
                         size="sm"
                         variant="outline"
                         disabled={linkMutation.isPending}
-                        onClick={() => linkMutation.mutate({ penpotSourceId: link.penpotSourceId, penpotObjectId: link.penpotObjectId })}
+                        onClick={() => {
+                          const object = available.find(obj => obj.penpotSourceId === link.penpotSourceId && obj.penpotObjectId === link.penpotObjectId);
+                          if (object) linkMutation.mutate(object);
+                        }}
                       >
                         Re-pin latest
                       </Button>
@@ -1135,7 +1164,7 @@ export function StoryDesignLinksCard({
             ))}
           </div>
         ) : (
-          <p className="text-sm text-muted-foreground">No Penpot boards explicitly linked yet (workspace Penpot boards are still provided as general design context).</p>
+          <p className="text-sm text-muted-foreground">No design objects mapped to this artifact.</p>
         )}
 
         {canEdit && unlinked.length > 0 ? (
@@ -1149,7 +1178,7 @@ export function StoryDesignLinksCard({
               >
                 <NativeSelectOption value="">Select a Penpot object...</NativeSelectOption>
                 {unlinked.map((obj) => (
-                  <NativeSelectOption key={`${obj.penpotSourceId}:${obj.penpotObjectId}`} value={`${obj.penpotSourceId}:${obj.penpotObjectId}`}>
+                  <NativeSelectOption key={`${obj.penpotSourceId}:${obj.penpotObjectId}`} value={`${obj.penpotSourceId}:${obj.penpotObjectId}:${obj.currentSnapshotId}`}>
                     [{obj.objectKind}] {obj.objectName} ({obj.sourceName})
                   </NativeSelectOption>
                 ))}
@@ -1157,18 +1186,14 @@ export function StoryDesignLinksCard({
             </Field>
             <Button
               size="sm"
-              disabled={!selectedKey || linkMutation.isPending}
-              onClick={() => {
-                const [penpotSourceId, penpotObjectId] = selectedKey.split(":");
-                if (penpotSourceId && penpotObjectId) {
-                  linkMutation.mutate({ penpotSourceId, penpotObjectId });
-                }
-              }}
+              disabled={!selectedObject || linkMutation.isPending}
+              onClick={() => { if (selectedObject) linkMutation.mutate(selectedObject); }}
             >
               {linkMutation.isPending ? "Linking..." : "Link design"}
             </Button>
           </div>
         ) : null}
+        {linkMutation.isError || unlinkMutation.isError ? <Alert variant="destructive"><AlertTitle>Mapping not changed</AlertTitle><AlertDescription>{linkMutation.error?.message ?? unlinkMutation.error?.message}</AlertDescription></Alert> : null}
       </CardContent>
     </Card>
   );

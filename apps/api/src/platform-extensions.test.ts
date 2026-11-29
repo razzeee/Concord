@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
+import { contextIndexRuns, indexedContextArtifacts, penpotConnections, penpotSources, penpotSnapshots } from "@concord/database";
 import { contextDrafts, createDatabase, forgejoConnections, migrateDatabase, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
 import { bootstrapAdministrator, createSession, sessionCookieName } from "@concord/auth";
@@ -110,6 +111,48 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     // Owner cannot edit or delete engineer's personal agent
     const ownerDeletePersonal = await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/agents/${personal.id}`, headers: { cookie: ownerCookie } });
     expect(ownerDeletePersonal.statusCode).toBe(404);
+  });
+
+  test("mapping a requirement binds the displayed artifact revision and design object snapshot", async () => {
+    const [ws] = await database.db.insert(workspaces).values({ name: "Design mappings", slug: `design-${randomUUID()}`, capabilities: ["core", "design"] }).returning();
+    const [owner] = await database.db.select().from(users).where(eq(users.email, ownerEmail));
+    const workspaceId = ws!.id;
+    try {
+      await database.db.insert(workspaceMemberships).values({ workspaceId, userId: owner!.id, role: "designer" });
+      const artifactRevision = "b".repeat(40);
+      const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", currentRevision: artifactRevision, status: "current" }).returning();
+      const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: repo!.id, revision: artifactRevision, status: "completed", current: true, jobId: randomUUID() }).returning();
+      await database.db.insert(indexedContextArtifacts).values({ runId: run!.id, path: "context/design/refunds.md", type: "requirement", stableId: "refunds", markdown: "Refund dialog", authoritative: true, searchDocument: "refunds" });
+      const [conn] = await database.db.insert(penpotConnections).values({ workspaceId, baseUrl: "https://design.example", accountName: "Designer", accountId: randomUUID(), apiTokenEncrypted: "unused" }).returning();
+      const [source] = await database.db.insert(penpotSources).values({ connectionId: conn!.id, fileId: randomUUID(), name: "Refunds", status: "current" }).returning();
+      const board = { id: randomUUID(), kind: "board" as const, name: "Refund screen", pageId: null, sourceUrl: "https://design.example/board" };
+      const snapshot = async (revision: string, objects: typeof board[]) => {
+        const [snap] = await database.db.insert(penpotSnapshots).values({ sourceId: source!.id, sourceGeneration: 1, sourceRevision: revision, checksum: "a".repeat(64),
+          sourceUrl: board.sourceUrl, sourceModifiedAt: new Date(), objects, documentKey: revision, documentChecksum: "c".repeat(64), documentBytes: 2 }).returning();
+        await database.db.update(penpotSources).set({ currentSnapshotId: snap!.id }).where(eq(penpotSources.id, source!.id));
+        return snap!.id;
+      };
+      const first = await snapshot("1", [board]);
+      const headers = { cookie: ownerCookie };
+      const url = `/api/workspaces/${workspaceId}/stories/refunds/design-links`;
+      const link = (snapshotId: string) => app.inject({ method: "POST", url, headers, payload: { penpotSourceId: source!.id, penpotObjectId: board.id, snapshotId, artifactRevision } });
+      const added = await link(first);
+      expect(added.statusCode, added.body).toBe(201);
+      expect(added.json()).toMatchObject({ artifactRevision, pinnedSnapshotId: first, createdByUserId: owner!.id });
+      const second = await snapshot("2", [board]);
+      expect((await link(first)).statusCode).toBe(409);
+      expect((await app.inject({ url, headers })).json().links).toMatchObject([{ pinnedSnapshotId: first, stale: true, unavailable: false }]);
+      expect((await link(second)).json()).toMatchObject({ id: added.json().id, pinnedSnapshotId: second });
+      await snapshot("3", []);
+      expect((await app.inject({ url, headers })).json().links).toMatchObject([{ pinnedSnapshotId: second, unavailable: true }]);
+      await database.db.update(repositoryConnections).set({ currentRevision: "d".repeat(40) }).where(eq(repositoryConnections.id, repo!.id));
+      expect((await link(second)).json().error.code).toBe("artifact_revision_unavailable");
+      expect((await app.inject({ url: url.replace(workspaceId, otherWorkspaceId), headers })).statusCode).toBe(403);
+      expect((await app.inject({ method: "DELETE", url: `${url}/${added.json().id}`, headers })).statusCode).toBe(200);
+      expect((await app.inject({ url, headers })).json().links).toEqual([]);
+    } finally {
+      await database.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
+    }
   });
 
   test("reloads a saved draft review and refuses to replace it with unsupported findings", async () => {

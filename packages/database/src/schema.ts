@@ -993,6 +993,7 @@ export const storyDesignLinks = pgTable("story_design_links", {
   id: uuid("id").primaryKey().defaultRandom(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   storyArtifactId: text("story_artifact_id").notNull(),
+  artifactRevision: text("artifact_revision"),
   penpotSourceId: uuid("penpot_source_id").notNull().references(() => penpotSources.id, { onDelete: "cascade" }),
   penpotObjectId: text("penpot_object_id").notNull(),
   objectKind: text("object_kind").$type<"file" | "board" | "flow" | "component">().notNull(),

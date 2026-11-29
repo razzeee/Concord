@@ -1769,8 +1769,9 @@ function ArtifactPage() {
               <ImplementStoryCard workspaceId={workspaceId} artifactId={artifact.id} path={artifact.path} title={artifact.title ?? artifact.path} api={api} />
             ) : null}
 
-            {artifact.id && (artifact.type === "story" || artifact.type === "feature") ? (
-              <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} canEdit={Boolean(workspace?.actions.includes("product.use"))} api={api} />
+            {artifact.id && workspace?.capabilities.includes("design") ? (
+              <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} artifactRevision={detail.data.indexedRevision}
+                canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} api={api} />
             ) : null}
           </div>
 
