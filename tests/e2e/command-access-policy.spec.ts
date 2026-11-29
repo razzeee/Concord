@@ -1,8 +1,19 @@
 import { expect, test } from "@playwright/test";
+import { createRequire } from "node:module";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-for (const kind of ["destination", "secret"] as const) test(`a separate reviewer approves one ${kind} for the displayed command only`, async ({ page, browser, baseURL }) => {
+for (const scenario of ["destination", "secret", "execution"] as const) test(scenario === "execution"
+  ? "an approved destination is refused by execution admission and the runner wire protocol"
+  : `a separate reviewer approves one ${scenario} for the displayed command only`, async ({ page, browser, baseURL }) => {
+  const kind = scenario === "execution" ? "destination" : scenario;
   const workspace = process.env.COMMAND_DESTINATION_WORKSPACE;
   test.skip(!workspace, "Requires an owner, a separate reviewer and a command-analysis worker");
+  const port = Number(process.env.COMMAND_SCOPE_RUNNER_PORT);
+  test.skip(scenario === "execution" && (!port || !process.env.RUNNER_SIGNING_KEY || !process.env.DATABASE_URL ||
+    process.env.COMMAND_SCOPE_DATABASE !== process.env.DATABASE_URL || process.env.RUNNER_URL !== `http://127.0.0.1:${port}`),
+    "Requires a disposable database and worker pointed at the test runner");
   const root = `/api/workspaces/${workspace}`;
   const headers = { origin: new URL(baseURL!).origin };
   const destination = "https://packages.example.org";
@@ -64,6 +75,50 @@ for (const kind of ["destination", "secret"] as const) test(`a separate reviewer
     expect(retained.audit.filter((event: { action: string }) => event.action === "command.review_approved")).toEqual([
       expect.objectContaining({ actorId: review.reviewerUserId, metadata: expect.objectContaining({ ...(isSecret ? { secretName } : { destination }), commandDigest: command.digest }) }),
     ]);
+    if (scenario === "execution") {
+      const root = await mkdtemp(join(tmpdir(), "concord-scoped-command-"));
+      const req = createRequire(`${process.cwd()}/apps/worker/package.json`);
+      const { Pool } = req("pg");
+      const { commandExecutionRequestSchema, commandObjectPrefix } = req("@concord/contracts");
+      const { signCommandRequest } = req("@concord/commands/protocol");
+      const { createRunnerApp } = await import(`${process.cwd()}/apps/runner/dist/app.js`);
+      const db = new Pool({ connectionString: process.env.DATABASE_URL });
+      let runtimeCalls = 0;
+      const unexpected = async () => { runtimeCalls++; throw new Error("unexpected command runtime call"); };
+      const key = { keyId: "v1", key: process.env.RUNNER_SIGNING_KEY! };
+      const app = await createRunnerApp({ checkoutRoot: root, token: process.env.RUNNER_TOKEN!, logger: false,
+        commands: { signingKeys: { v1: key.key }, verifyDecision: unexpected, runtime: {
+          available: async () => true, recover: unexpected, execute: unexpected, reconcile: unexpected, fenceStart: unexpected, cancel: unexpected,
+        } } });
+      try {
+        await app.listen({ host: "127.0.0.1", port });
+        await expect.poll(async () => (await (await reviewer.request.get(detail)).json()).commands[0].status, { timeout: 30_000 }).toBe("failed");
+        await view.reload();
+        const [failed] = (await (await reviewer.request.get(detail)).json()).commands;
+        expect(failed).toMatchObject({ requestedDestination: destination, review: { id: review.id }, execution: { state: "failed", result: null } });
+        expect(failed.audit.filter((e: { action: string }) => e.action === "command.authority_rejected")).toHaveLength(1);
+        const { rows: [execution] } = await db.query("select operation_id, started_at, signed_body_digest from command_executions where id=$1", [failed.execution.id]);
+        expect(execution).toMatchObject({ started_at: null, signed_body_digest: null });
+
+        // Admission never issues a signed body for this approval. Independently
+        // verify the runner rejects the scope even on an otherwise valid envelope.
+        const envelope = commandExecutionRequestSchema.parse({ version: "command-execution-v1", requestOperationId: execution.operation_id,
+          executionOperationId: execution.operation_id, executionId: failed.execution.id, command: command.request, commandDigest: command.digest,
+          policyDecisionId: command.decision.id, policy: command.decision.policy, reviewId: review.id,
+          objectPrefix: commandObjectPrefix(workspace, session.id, command.id, failed.execution.id) });
+        const route = "/commands/executions", body = JSON.stringify({ ...envelope, requestedDestination: destination });
+        const refused = await fetch(new URL(route, process.env.RUNNER_URL), { method: "POST", body, headers: { "content-type": "application/json",
+          authorization: `Bearer ${process.env.RUNNER_TOKEN}`, ...signCommandRequest({ ...envelope, route, method: "POST", body }, key) } });
+        expect(refused.status).toBe(400);
+        expect(await refused.json()).toMatchObject({ error: { code: "invalid_request" } });
+        expect(runtimeCalls).toBe(0);
+        console.info("Destination refused", { command: command.id, runnerStatus: refused.status, runtimeCalls, startedAt: execution.started_at });
+      } finally {
+        await app.close();
+        await db.end();
+        await rm(root, { recursive: true, force: true });
+      }
+    }
   } finally {
     await reviewer.close();
   }

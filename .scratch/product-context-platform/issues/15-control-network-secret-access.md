@@ -15,6 +15,18 @@
 
 ## Verification
 
+Unsupported destination execution: after a separate reviewer approved
+`https://packages.example.org` for the displayed argv, the worker dispatched
+the queued job when the test runner reported ready. Execution admission
+recorded `command.authority_rejected`; the receipt kept the approval but
+showed failed execution with no result, start timestamp or signed body digest.
+A separate request to the runner using the same command and review IDs,
+an otherwise valid signed envelope, and the unsupported destination field
+returned HTTP 400 `invalid_request`. Neither request called the runtime.
+Desktop and narrow passed in 17.1 seconds. This used the production runner
+HTTP routes with fixture readiness and an instrumented runtime, not a
+deployed sandbox or an allowed network connection.
+
 On the Sources page, an owner saved an exact HTTPS origin and a secret
 name, reloaded, cleared both lists and reloaded again. The API rejected
 a wildcard origin and denied a viewer both read and write access; neither
