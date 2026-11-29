@@ -1107,6 +1107,7 @@ export type AgentsViewSearchHit = z.infer<typeof agentsViewSearchHitSchema>;
 
 // Story Draft AI Review with Repo Context
 export const draftAiReviewRequestSchema = z.object({
+  reviewKind: z.enum(["validation", "impact"]).optional(),
   agentProfileId: idSchema.optional(),
   model: z.string().trim().min(1).max(160).optional(),
   preflightDigest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
@@ -1149,6 +1150,7 @@ const featureAssessmentSchema = z.object({
   uncertainty: featureFindingSchema,
 }).strict();
 export const draftAiReviewResponseSchema = z.object({
+  reviewKind: z.enum(["validation", "impact"]).optional(),
   suggestedPenpotObjects: z.array(penpotReviewObjectSchema.extend({ reason: z.string().trim().min(1).max(2000) })).max(25).optional(),
   assessment: featureAssessmentSchema.optional(),
   suggestedDesignLinks: z.array(z.object({ target: applicationRepositoryPathSchema, reason: z.string().trim().min(1).max(2000) }).strict()).max(25).optional(),

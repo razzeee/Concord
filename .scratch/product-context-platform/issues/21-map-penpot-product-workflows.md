@@ -9,7 +9,7 @@
 - [ ] A permitted user can map a Penpot file, board, flow, screen, or component to a canonical artifact with a `represented-by` relationship.
 - [x] Mappings retain both canonical artifact revision and Penpot snapshot revision and identify whether a human or agent proposed them.
 - [x] Users can inspect current and prior design snapshots and see when a mapping has become stale or unavailable.
-- [ ] Feature validation and impact review include only the pinned mapped snapshot and report design evidence coverage.
+- [x] Feature validation and impact review include only the pinned mapped snapshot and report design evidence coverage.
 - [x] Accepted agent-discovered mappings follow the normal human review and context-draft publication path.
 - [ ] End-to-end tests cover mapping, remapping, deleted design objects, changed snapshots, unavailable Penpot, stale relationships, and code-only behavior.
 
@@ -31,3 +31,14 @@ separate account approved; an unapproved merge returned 405. After merge at
 `82a9b874`, the indexed `represented-by` target contained the retained review,
 snapshot and board IDs. The artifact page displayed the agent provenance and
 merged artifact revision. Pinned-only validation and impact review remain open.
+
+Subsequent pinned-evidence regression: after publishing the reviewed board
+mapping, the Playwright fixture advanced its Penpot source from snapshot
+`b16aa102-2f82-4116-a1ff-c4eab66b479c` to `bd51e6ff-8b87-4dbb-b603-10256bdb42e1`
+with different board content. A Product contributor edited the canonical
+feature and ran both **Feature validation** and **Change impact**. Both
+preflights and both persisted reports identified only the accepted snapshot,
+reported metadata-only coverage and disclosed the newer revision. Neither
+retained model instruction contained the new snapshot ID or the new board
+name. The impact instruction also included the previous canonical feature.
+The disposable test used the real proposal worker and a scripted provider.

@@ -67,7 +67,7 @@ import {
   workspaces,
 } from "@concord/database";
 import type { PenpotObject } from "@concord/penpot";
-import { loadWorkspaceDesignContext } from "@concord/penpot/design-context";
+import { loadWorkspaceDesignContext, reviewedDesignMappings } from "@concord/penpot/design-context";
 import {
   closeInteractiveSession,
   commitAndPushWorktree,
@@ -82,7 +82,7 @@ import {
 import { createConfiguredModels, createPiDurableDriver, piDurableVersion, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
-import { reviewedDesignMappings } from "./reviewed-design-mappings.js";
+import { parseContextSnapshot } from "@concord/context";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -1565,6 +1565,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const capabilities = ctx.access.capabilities.filter(capability => profile.allowedCapabilities.includes(capability));
 
     const feature = draft.artifact.type === "feature";
+    const impact = input.reviewKind === "impact";
+    if (impact && !feature) throw new ExtensionHttpError(400, "feature_required", "Impact review requires a feature proposal.");
     const workspaceId = ctx.workspaceId;
     async function reviewPin(kind: "code" | "context", tx: Parameters<PlatformExtensionOptions["pinnedAnalysisSource"]>[2]): Promise<typeof analysisSessionSources.$inferInsert> {
       if (feature && kind === "code" && !capabilities.includes("core")) {
@@ -1595,8 +1597,15 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const designTargets = feature && capabilities.includes("design")
       ? contextArtifacts.filter(item => item.path.startsWith("context/design/") && ["flow", "screen", "component"].includes(item.type ?? "")).map(item => item.path)
       : [];
+    // Discover designs for a new proposal. Revisions review the accepted
+    // mapping from Git, even when the editable draft removes or changes it.
+    const baseFeature = feature && draft.baseContent
+      ? parseContextSnapshot([{ path: draft.path, content: draft.baseContent }], capabilities).artifacts[0] : undefined;
+    const publishedObjects = capabilities.includes("design") && baseFeature?.id ? await reviewedDesignMappings(db,
+      { ...draft, stableId: baseFeature.id }, baseFeature.relationships.filter(link => link.type === "represented-by").map(link => link.target)) : [];
+    const mappedOnly = !feature || Boolean(draft.baseContent) || impact;
     const designContext = capabilities.includes("design")
-      ? await loadWorkspaceDesignContext(db, ctx.workspaceId, feature ? undefined : { storyArtifactId: draft.artifact.id })
+      ? await loadWorkspaceDesignContext(db, ctx.workspaceId, mappedOnly ? { storyArtifactId: baseFeature?.id ?? draft.artifact.id, publishedObjects } : undefined)
       : { briefs: [], objects: [], promptBlock: "Design evidence is outside this review's scope.", gaps: [ctx.access.capabilities.includes("design") ? "The selected profile cannot read Design." : "Design is not enabled in this workspace."] };
     const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
     const symbols = feature && appRun && suppliedCode.length ? await db.select({
@@ -1620,6 +1629,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         relationships: draft.artifact.relationships,
       },
       contextRevision: ctxRun?.revision ?? null,
+      ...(impact ? { previousFeature: baseFeature ? { markdown: baseFeature.markdown, relationships: baseFeature.relationships, revision: draft.baseRevision } : null } : {}),
       existingContextArtifacts: contextArtifacts,
       ...(feature ? { designTargets, penpotObjects: designContext.objects, indexedSymbols: symbols, coverageNotes,
         citationSources: [draft.path, ...suppliedCode.map(file => file.path), ...contextArtifacts.map(item => item.path), ...designContext.briefs.map(brief => brief.snapshotId)] } : {}),
@@ -1633,6 +1643,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const poSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "po", capabilities.includes("core") ? appRun ?? null : null));
     const instruction = [
       `You are reviewing a saved ${feature ? "feature proposal" : "Product Story draft"} against the workspace's canonical context, Penpot designs, and application source code.`,
+      ...(impact ? ["Review the impact of the proposed change relative to previousFeature. Trace affected requirements, code, and accepted design mappings using the supplied evidence. Describe consequences and uncertainty. When a newer design revision exists, its contents are not evidence; do not infer its changes."] : []),
       ...(feature ? ["In the summary identify risks, requirement or design gaps, evidence coverage and remaining uncertainty. Name affected symbols only when visible in a supplied code excerpt. Draft relationships are human-authored. Treat suggested relationships as recommendations."] : []),
       ...(poSkills ? [poSkills] : []),
       ...(!feature && designContext.promptBlock ? [designContext.promptBlock] : []),
@@ -1674,13 +1685,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       }
       const workspaceId = ctx.workspaceId, requestedByUserId = ctx.user.id;
       await tx.insert(analysisSessions).values({ id: sessionId, workspaceId, requestedByUserId, operationId, attemptCount: 1,
-        origin: { kind: "artifact", artifactId: draft.artifact.id || draft.id }, instruction: `Validate saved ${draft.artifact.type}: ${draft.path}`, capabilities: Array.from(new Set<Capability>(["core", ...capabilities])),
+        origin: { kind: "artifact", artifactId: draft.artifact.id || draft.id }, instruction: `${impact ? "Review impact of" : "Validate"} saved ${draft.artifact.type}: ${draft.path}`, capabilities: Array.from(new Set<Capability>(["core", ...capabilities])),
         executionProvenance: { agent: feature ? "feature-reviewer" : "story-reviewer", adapter: `pi-durable-${piDurableVersion}`, provider: profile.provider, model: effectiveReviewModel } });
       await tx.insert(analysisSessionSources).values(pins.map(pin => ({ ...pin, analysisSessionId: sessionId })));
       await tx.insert(proposalReviewInputs).values({ sessionId, draftId: draft.id, instruction, evidence: {
         capabilities, draftContentHash: contentHash, draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
-        ...(feature ? { designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols, coverageNotes }, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
+        ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols, coverageNotes }, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
       } });
       const attemptId = crypto.randomUUID();

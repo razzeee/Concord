@@ -101,6 +101,11 @@ feature hash, model, repository revisions, excerpt counts, and any Penpot
 snapshots the selected profile can read. Missing optional evidence does not
 prevent review. If the saved draft or evidence changes before you start,
 Concord refreshes the sources and asks you to review them again.
+
+When revising a published feature, choose **Change impact** to compare the
+saved proposal with the feature at its base revision. Both validation and
+impact review use the accepted Penpot mappings. If a newer snapshot exists,
+the report flags it without using its contents as evidence.
 Choose **Review with AI** on the saved draft. Expand **Review inputs** to
 inspect the pinned requirement excerpts, and **Inspect reviewed excerpt** to
 read the code behind a finding. **Add to proposal** inserts a recommendation in

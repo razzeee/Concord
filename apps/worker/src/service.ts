@@ -4,7 +4,7 @@ import { commandJobSchema, commandLimits, commandRequestSchema, commandResultSch
 import { commandExecutions, commandSourceTargets } from "@concord/database";
 import { processCommandExecution, processCommandCancellation, processCommandSourceReconciliation, type CommandRunnerClient } from "./commands.js";
 import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
-import { loadWorkspaceDesignContext } from "@concord/penpot/design-context";
+import { loadWorkspaceDesignContext, reviewedDesignMappings } from "@concord/penpot/design-context";
 import { sweepCommandSourceReconciliation } from "@concord/commands/source-preparation";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
 import { reconcileStaleCommands } from "@concord/commands/execution";
@@ -172,6 +172,19 @@ async function loadAnalysisInput(tx: Transaction, session: typeof analysisSessio
   };
 }
 
+async function analysisDesignPrompt(db: Database, workspaceId: string, input: AgentSessionInput) {
+  const storyArtifactId = input.origin.kind === "artifact" ? input.origin.reference : undefined;
+  const source = input.sources.context;
+  const origin = storyArtifactId && source.availability === "available"
+    ? source.evidence.find(item => item.relationships?.some(link => link.source === storyArtifactId)) : undefined;
+  const targets = origin?.relationships?.filter(link => link.source === storyArtifactId && link.type === "represented-by").map(link => link.target) ?? [];
+  const [pin] = targets.length ? await db.select({ connectionId: analysisSessionSources.connectionId }).from(analysisSessionSources)
+    .where(and(eq(analysisSessionSources.analysisSessionId, input.sessionId), eq(analysisSessionSources.kind, "context"))) : [];
+  const publishedObjects = pin?.connectionId && origin && storyArtifactId ? await reviewedDesignMappings(db,
+    { workspaceId, connectionId: pin.connectionId, path: origin.reference, stableId: storyArtifactId }, targets) : [];
+  return (await loadWorkspaceDesignContext(db, workspaceId, { storyArtifactId, publishedObjects })).promptBlock;
+}
+
 export async function processAnalysisSession(db: Database, input: AnalysisSessionJob, jobId: string, adapter: AnalysisSessionAdapter | null = input.agentProfileId ? null : createDeterministicFakeAnalysisAdapter(), continuation?: CommandJob) {
   const data = analysisSessionJobSchema.parse(input);
   const adapterOperationId = continuation?.operationId ?? data.operationId;
@@ -234,9 +247,9 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
     return { agentInput, executionProvenance, invalidProvenance: queued && !provenanceResult.success };
   });
   if (!prepared) return;
-  const storyOriginId = prepared.agentInput.origin.kind === "artifact" ? prepared.agentInput.origin.reference : undefined;
-  const designBlock = prepared.agentInput.capabilities.includes("design")
-    ? await loadWorkspaceDesignContext(db, data.workspaceId, { storyArtifactId: storyOriginId }).then(context => context.promptBlock).catch(() => "Design evidence unavailable.")
+  // Proposal reviews already retained their complete design input at dispatch.
+  const designBlock = !adapter?.persistReport && prepared.agentInput.capabilities.includes("design")
+    ? await analysisDesignPrompt(db, data.workspaceId, prepared.agentInput).catch(() => "Design evidence unavailable.")
     : "";
   if (designBlock) {
     prepared.agentInput.task = {

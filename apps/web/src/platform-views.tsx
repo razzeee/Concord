@@ -723,7 +723,9 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
     queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
   });
   const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled && a.allowedCapabilities.includes("product"));
-  const selection = selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {};
+  const [reviewKind, setReviewKind] = useState<"validation" | "impact">("validation");
+  const selection = { ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
+    ...(kind === "feature" ? { reviewKind } : {}) };
   const preflight = useQuery({
     queryKey: [...reviewKey, "preflight", draftUpdatedAt, selection],
     queryFn: () => api<FeatureReviewPreflight>(`${reviewUrl}/preflight`, { method: "POST", body: JSON.stringify(selection) }),
@@ -764,6 +766,9 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               disabled={reviewMutation.isPending}
               allowedAgentIds={enabledAgents.map(agent => agent.id)}
             />
+            {kind === "feature" && <label>Review type <select value={reviewKind} onChange={event => setReviewKind(event.target.value === "impact" ? "impact" : "validation")}>
+              <option value="validation">Feature validation</option><option value="impact">Change impact</option>
+            </select></label>}
             {kind === "feature" && !dirty ? <section className="basis-full text-sm" aria-label="Feature review sources">
               <h3 className="font-medium">Sources for this review</h3>
               {preflight.isError ? <p role="alert">{preflight.error.message} <Button type="button" variant="outline" size="sm" onClick={() => void preflight.refetch()}>Refresh sources</Button></p>
@@ -806,6 +811,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
         {result ? (
           <div className="space-y-4 border-t pt-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
+              {result.reviewKind && <strong>{result.reviewKind === "impact" ? "Change impact report" : "Feature validation report"}</strong>}
               <Badge variant={result.feasibility === "high_risk" ? "destructive" : result.feasibility === "ready" ? "default" : "outline"}>
                 {result.feasibility.replaceAll("_", " ")}
               </Badge>

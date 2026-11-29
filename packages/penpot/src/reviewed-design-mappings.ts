@@ -2,7 +2,7 @@ import { and, eq, inArray } from "drizzle-orm";
 import { parsePenpotReviewTarget, penpotReviewTarget } from "@concord/contracts";
 import { contextDrafts, draftAiReviews, type createDatabase } from "@concord/database";
 
-export async function reviewedDesignMappings(db: ReturnType<typeof createDatabase>["db"], artifact: {
+export async function reviewedDesignMappings(db: Pick<ReturnType<typeof createDatabase>["db"], "select">, artifact: {
   workspaceId: string; connectionId: string; path: string; stableId: string;
 }, targets: string[], editingDraftId?: string) {
   const sessions = targets.flatMap(target => {

@@ -50,7 +50,7 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
           for (const source of finding.sources) cited.add(source);
         }
       }
-      report = draftAiReviewResponseSchema.parse({ ...findings.data, suggestedPenpotObjects, draftId: input.draftId, sessionId: input.sessionId,
+      report = draftAiReviewResponseSchema.parse({ ...findings.data, reviewKind: input.evidence.reviewKind, suggestedPenpotObjects, draftId: input.draftId, sessionId: input.sessionId,
         draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision, completedAt: new Date().toISOString(),
         provider: turn.output.providerID, model: turn.output.modelID, evidence: { adapter: executionProvenance.adapter, codeFilesSupplied: files.length,
           contextArtifactsSupplied, contextExcerpts: input.evidence.contextExcerpts, designSnapshotIds, coverageNotes: input.evidence.featureAssessment?.coverageNotes,

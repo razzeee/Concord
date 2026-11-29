@@ -7,7 +7,7 @@ import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/c
 import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { proposalReviewInputs } from "@concord/database";
-import { reviewedDesignMappings } from "./reviewed-design-mappings.js";
+import { reviewedDesignMappings } from "@concord/penpot/design-context";
 import { analysisSessionJobSchema, createStoryDraftSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";

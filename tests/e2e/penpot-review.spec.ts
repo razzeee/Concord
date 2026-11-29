@@ -1,4 +1,6 @@
 import { expect, test } from "@playwright/test";
+import { createRequire } from "node:module";
+import { randomUUID } from "node:crypto";
 
 // Disposable Design-enabled workspace whose context repository requires a
 // separate approval on main. The review profile suggests the fixture object.
@@ -81,4 +83,57 @@ test("a reviewed Penpot mapping becomes canonical only after the approved head m
   await page.goto(`/workspaces/${workspace}/artifact?path=${encodeURIComponent(path)}`);
   await expect(page.getByText(/proposed by agent, published through draft/)).toBeVisible();
   await expect(page.getByText(`Artifact revision ${revision}`, { exact: true })).toBeVisible();
+});
+
+// Separate opt-in: advances the design source in the disposable workspace
+// created for the publication case above.
+test("validation and impact review keep the published design pin after synchronization", async ({ page }) => {
+  const workspace = process.env.PENPOT_REVIEW_WORKSPACE;
+  const databaseUrl = process.env.PENPOT_REVIEW_DISPOSABLE_DATABASE;
+  test.skip(!workspace || !databaseUrl, "Requires the published mapping and a disposable database");
+  test.setTimeout(360_000);
+  const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+  const database = new Pool({ connectionString: databaseUrl });
+  const accepted = process.env.PENPOT_REVIEW_SNAPSHOT!;
+  try {
+    const { rows: [original] } = await database.query("select * from penpot_snapshots where id = $1", [accepted]);
+    const nextName = `Unaccepted design ${randomUUID()}`;
+    const newer = { ...original, id: randomUUID(), source_revision: `${original.source_revision}-next`, source_modified_at: new Date(),
+      objects: original.objects.map((object: { name: string }) => ({ ...object, name: nextName })) };
+    await database.query("insert into penpot_snapshots select * from json_populate_record(null::penpot_snapshots, $1)", [JSON.stringify(newer)]);
+    const advanced = await database.query("update penpot_sources set current_snapshot_id = $1 where id = $2 and current_snapshot_id = $3", [newer.id, original.source_id, accepted]);
+    expect(advanced.rowCount).toBe(1);
+    await page.goto("/login");
+    await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
+    await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+    await page.goto(`/workspaces/${workspace}/artifact?path=context/product/features/partial-refunds.md`);
+    await page.getByRole("button", { name: "Edit draft" }).click();
+    await page.getByLabel("Markdown body", { exact: true }).fill("Show the remaining refundable amount before confirming.");
+    await page.getByRole("button", { name: "Save and preview" }).click();
+    const sources = page.getByRole("region", { name: "Feature review sources" });
+    for (const kind of ["validation", "impact"]) {
+      await page.getByLabel("Review type").selectOption(kind);
+      await expect(sources).toContainText(accepted);
+      await expect(sources).toContainText("A newer revision exists");
+      await expect(sources).not.toContainText(newer.id);
+      const queued = page.waitForResponse(r => r.url().endsWith("/ai-review") && r.request().method() === "POST");
+      await page.getByRole("button", { name: "Review with AI" }).click();
+      const response = await queued;
+      expect(response.status()).toBe(202);
+      const { sessionId } = await response.json();
+      await expect(page.getByText(kind === "impact" ? "Change impact report" : "Feature validation report", { exact: true })).toBeVisible({ timeout: 120_000 });
+      const report = (await (await page.request.get(response.url())).json()).report;
+      expect(report).toMatchObject({ sessionId, reviewKind: kind, evidence: { designSnapshotIds: [accepted],
+        coverageNotes: expect.arrayContaining([expect.stringContaining("A newer revision exists")]) } });
+      const { rows: [input] } = await database.query("select instruction from proposal_review_inputs where session_id = $1", [sessionId]);
+      expect(input.instruction).toContain(original.objects[0].name);
+      expect(input.instruction).not.toContain(newer.id);
+      expect(input.instruction).not.toContain(nextName);
+      if (kind === "impact") expect(input.instruction).toContain("previousFeature");
+    }
+  } finally {
+    await database.end();
+  }
 });

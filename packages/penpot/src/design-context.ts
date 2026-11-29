@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { and, asc, eq } from "drizzle-orm";
 import { type createDatabase, penpotConnections, penpotSnapshots, penpotSources, storyDesignLinks } from "@concord/database";
 import { extractPenpotDesignBrief, formatDesignBriefsForPrompt, type PenpotDesignBrief } from "./index.js";
+export { reviewedDesignMappings } from "./reviewed-design-mappings.js";
 
 type Database = Pick<ReturnType<typeof createDatabase>["db"], "select">;
 
@@ -55,7 +56,7 @@ export interface LoadedWorkspaceDesignContext {
 export async function loadWorkspaceDesignContext(
   db: Database,
   workspaceId: string,
-  options?: { storyArtifactId?: string },
+  options?: { storyArtifactId?: string; publishedObjects?: import("@concord/contracts").PenpotReviewObject[] },
 ): Promise<LoadedWorkspaceDesignContext> {
   const sources = await db.select({
     sourceId: penpotSources.id,
@@ -69,13 +70,19 @@ export async function loadWorkspaceDesignContext(
     .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
     .where(eq(penpotConnections.workspaceId, workspaceId)).orderBy(asc(penpotSources.id));
 
-  const links = options?.storyArtifactId
+  const humanLinks = options?.storyArtifactId
     ? await db.select().from(storyDesignLinks).where(and(
         eq(storyDesignLinks.workspaceId, workspaceId),
         eq(storyDesignLinks.storyArtifactId, options.storyArtifactId),
       )).orderBy(asc(storyDesignLinks.penpotSourceId), asc(storyDesignLinks.pinnedSnapshotId), asc(storyDesignLinks.penpotObjectId))
     : [];
+  const links = [...humanLinks, ...(options?.publishedObjects ?? []).map(object => ({
+    penpotSourceId: object.sourceId, pinnedSnapshotId: object.snapshotId, penpotObjectId: object.objectId,
+  }))];
   const gaps: string[] = [];
+  for (const link of links) {
+    if (!sources.some(source => source.sourceId === link.penpotSourceId)) gaps.push(`Mapped Penpot source unavailable for snapshot ${link.pinnedSnapshotId}.`);
+  }
   const briefs: PenpotDesignBrief[] = [];
   const objects: LoadedWorkspaceDesignContext["objects"] = [];
   for (const src of sources) {
@@ -97,7 +104,11 @@ export async function loadWorkspaceDesignContext(
         }
       }
       if (!document) gaps.push(`Only indexed object metadata is available for Penpot snapshot ${snap.id}.`);
-      if (mapped.length && snapshotId !== src.currentSnapshotId) gaps.push(`The mapped Penpot snapshot ${snap.id} is not the current snapshot.`);
+      if (mapped.length && snapshotId !== src.currentSnapshotId) {
+        gaps.push(src.currentSnapshotId
+          ? `A newer revision exists for ${src.sourceName}. Only the accepted revision ${snap.sourceRevision} (snapshot ${snap.id}) was supplied.`
+          : `The current revision of ${src.sourceName} is unavailable. Only the accepted snapshot ${snap.id} was supplied.`);
+      }
       briefs.push(extractPenpotDesignBrief({
         sourceName: src.sourceName, fileId: src.fileId, snapshotId: snap.id, revision: snap.sourceRevision,
         objects: snap.objects, document,
