@@ -450,6 +450,11 @@ export const createContextDraftSchema = z.object({
   artifact: draftArtifactInputSchema.optional(),
 }).strict();
 export const updateContextDraftSchema = draftArtifactInputSchema;
+export const startImplementationPlanSchema = z.object({
+  requirementPath: contextDraftPathSchema,
+  designPath: contextDraftPathSchema.optional(),
+  baseRevision: runnerCheckoutSchema.shape.revision,
+}).strict();
 export const createStoryDraftSchema = z.object({
   requestId: idSchema,
   artifact: draftArtifactInputSchema.omit({ id: true, type: true, capabilities: true }),

@@ -1825,6 +1825,9 @@ function ArtifactPage() {
             ) : null}
             {artifact.id && artifact.type === "requirement" && workspace?.actions.includes("product.use") &&
               <RequirementImpactCard key={`${workspaceId}:${artifact.id}`} workspaceId={workspaceId} stableId={artifact.id} owners={artifact.owners} workspace={workspace} api={api} />}
+            {artifact.type === "requirement" && artifact.authoritative && artifact.status === "approved" && isSourceHealthy && workspace?.actions.includes("delivery.use") &&
+              <StartImplementationPlan key={`${artifact.path}:${detail.data.indexedRevision}`} workspaceId={workspaceId} path={artifact.path}
+                revision={detail.data.indexedRevision} hasDesign={workspace.capabilities.includes("design")} />}
           </div>
 
           <aside className="flex min-w-0 flex-col gap-5 xl:sticky xl:top-6 xl:self-start">
@@ -1943,6 +1946,27 @@ function RelatedContext({ workspaceId, depth, onDepthChange, neighborhood, navig
       const target = edge.resolvedTargetArtifactId ? nodes.get(edge.resolvedTargetArtifactId)?.artifact : undefined;
        return <li key={edge.key} className="grid min-w-0 *:min-w-0 grid-cols-1 gap-2 border-b py-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center"><Link className="wrap-anywhere" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.sourcePath, neighborhood.data.indexedRevision, navigation)}>{source?.title ?? edge.sourcePath}</Link><span className="text-xs font-medium text-muted-foreground sm:text-center">{edge.type}</span>{edge.resolvedTargetArtifactId && edge.targetPath ? <Link className="wrap-anywhere sm:text-right" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.targetPath, neighborhood.data.indexedRevision, navigation)}>{target?.title ?? edge.target}</Link> : <span className="wrap-anywhere sm:text-right"><code>{edge.target}</code> <Badge variant="destructive" className="ml-1">Unresolved</Badge></span>}<code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground sm:col-span-3">revision {neighborhood.data.indexedRevision}</code></li>;
     })}</ul></section>)}{groups.length === 0 ? <p className="mt-6 text-sm text-muted-foreground">No typed relationships within depth {depth}.</p> : null}</> : null}
+  </section>;
+}
+
+function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { workspaceId: string; path: string; revision: string; hasDesign: boolean }) {
+  const [designPath, setDesignPath] = useState("");
+  const designs = useQuery({ queryKey: ["workspaces", workspaceId, "plan-designs", revision], enabled: hasDesign,
+    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?capability=design`) });
+  const start = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/implementation-plans`, {
+    method: "POST", body: JSON.stringify({ requirementPath: path, baseRevision: revision, designPath: designPath || undefined }),
+  }), onSuccess: draft => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: {} }) });
+  return <section aria-label="Implementation planning" className="grid gap-3">
+    <h2 className={sectionTitle}>Implementation planning</h2>
+    {hasDesign && <Field><FieldLabel htmlFor="plan-design">Design context</FieldLabel>
+      <NativeSelect id="plan-design" value={designPath} onChange={event => setDesignPath(event.target.value)}>
+        <NativeSelectOption value="">No design selected</NativeSelectOption>
+        {designs.data?.indexedRevision === revision && designs.data.artifacts.filter(item => item.authoritative && item.path.startsWith("context/design/")).map(item =>
+          <NativeSelectOption key={item.path} value={item.path}>{item.title} · {item.path}</NativeSelectOption>)}
+      </NativeSelect></Field>}
+    {designs.isError && <RequestErrorAlert error={designs.error} />}
+    <Button className="w-fit" disabled={start.isPending} onClick={() => start.mutate()}>Start implementation plan</Button>
+    {start.isError && <RequestErrorAlert error={start.error} />}
   </section>;
 }
 

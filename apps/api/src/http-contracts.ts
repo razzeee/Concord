@@ -98,6 +98,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /stories/drafts": read(c.storyDraftCollectionSchema),
   "POST /stories/drafts": response(201, c.contextDraftSchema, c.createStoryDraftSchema),
   "POST /drafts": response(201, c.contextDraftSchema, c.createContextDraftSchema),
+  "POST /implementation-plans": response(201, c.contextDraftSchema, c.startImplementationPlanSchema),
   "GET /drafts/:draftId": read(c.contextDraftSchema),
   "PATCH /drafts/:draftId": response(200, c.contextDraftSchema, c.updateContextDraftSchema),
   "POST /drafts/:draftId/preview": read(c.contextDraftPreviewSchema),

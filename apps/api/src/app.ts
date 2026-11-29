@@ -8,7 +8,7 @@ import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { proposalReviewInputs } from "@concord/database";
 import { reviewedDesignMappings } from "@concord/penpot/design-context";
-import { analysisSessionJobSchema, createStoryDraftSchema, storyDraftCollectionSchema } from "@concord/contracts";
+import { analysisSessionJobSchema, createStoryDraftSchema, startImplementationPlanSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";
 import { and, arrayContained, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -1465,6 +1465,41 @@ async function createOwnedApp(options: AppOptions) {
       const renderedMarkdown = renderContextArtifact("", artifact);
       const [created] = await tx.insert(contextDrafts).values({ id: input.requestId, workspaceId, connectionId: source.connection.id, createdByUserId: user.id, path, baseRevision: source.revision, baseGeneration: source.connection.generation, baseContent: null, artifact, renderedMarkdown }).returning();
       await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created!.id, requestId: request.id, outcome: "succeeded", metadata: { path, baseRevision: source.revision } });
+      return created!;
+    });
+    return reply.code(201).send(await publicDraft(draft));
+  });
+
+  app.post("/api/workspaces/:workspaceId/implementation-plans", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    const input = startImplementationPlanSchema.parse(request.body);
+    const source = await contextSource(user.id, workspaceId, "delivery.use");
+    if (source.revision !== input.baseRevision || source.sourceStatus !== "current") throw new HttpError(409, "stale_base", "Reload the current requirement before starting a plan.");
+    const requirement = source.artifacts.find(item => item.path === input.requirementPath && item.type === "requirement" && item.authoritative);
+    if (!requirement?.id || requirement.status !== "approved") throw new HttpError(409, "approved_requirement_required", "Start planning from an approved canonical requirement.");
+    const design = input.designPath ? source.artifacts.find(item => item.path === input.designPath && item.path.startsWith("context/design/") && item.authoritative) : undefined;
+    if (input.designPath && !design?.id) throw new HttpError(409, "design_unavailable", "The selected design is not available at this revision.");
+    const id = `plan-${randomUUID()}`;
+    const path = `context/delivery/plans/${id}.md`;
+    const artifact = draftArtifactInputSchema.parse({
+      id, type: "plan", status: "proposed", title: `Implementation plan: ${requirement.title}`, owners: requirement.owners,
+      capabilities: [...new Set(["delivery", ...requirement.capabilities, ...(design?.capabilities ?? [])])],
+      relationships: [{ type: "implements", target: requirement.id }, ...(design ? [{ type: "depends-on", target: design.id }] : [])],
+      markdown: [`## Approved requirement`, `${requirement.path} @ ${source.revision}`, requirement.markdown.trim(),
+        "## Design context", ...(design ? [`${design.path} @ ${source.revision}`, design.markdown.trim()] : ["No design selected."]),
+        "## Implementation work", "Identify affected code, dependencies, tests and acceptance evidence before publication."].join("\n\n"),
+    });
+    const draft = await db.transaction(async tx => {
+      const access = await authorizeWorkspace(tx, user.id, workspaceId, "delivery.use");
+      if (artifact.capabilities.some(cap => !access.capabilities.includes(cap))) throw new HttpError(403, "capability_disabled", "Plan evidence is outside the available capabilities.");
+      const [connection] = await tx.select().from(repositoryConnections).where(eq(repositoryConnections.id, source.connection.id)).for("share");
+      if (connection?.currentRevision !== input.baseRevision || connection.status !== "current" || connection.deletedAt || connection.generation !== source.connection.generation) throw new HttpError(409, "stale_base", "Reload the current requirement before starting a plan.");
+      const [created] = await tx.insert(contextDrafts).values({ workspaceId, connectionId: connection.id, createdByUserId: user.id, path,
+        baseRevision: source.revision, baseGeneration: connection.generation, artifact, baseContent: null, renderedMarkdown: renderContextArtifact("", artifact) }).returning();
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "context_draft.created", targetType: "context_draft", targetId: created!.id,
+        requestId: request.id, outcome: "succeeded", metadata: { path, baseRevision: source.revision, requirementPath: input.requirementPath, designPath: input.designPath ?? null } });
       return created!;
     });
     return reply.code(201).send(await publicDraft(draft));
