@@ -9,7 +9,7 @@
 - [x] A user can start planning from approved canonical requirements and select the applicable design context.
 - [ ] The plan records affected files and symbols, dependencies, required tests, acceptance evidence, risks, gaps, and source revisions.
 - [ ] Missing or unavailable capabilities reduce stated evidence coverage instead of blocking code-only planning or implying completeness.
-- [ ] The generated plan remains a draft until a human reviews and publishes it to the context repository.
+- [x] The generated plan remains a draft until a human reviews and publishes it to the context repository.
 - [ ] Workspace policy may create one linked Forgejo issue or pull request without duplicate effects after retry.
 - [ ] End-to-end tests cover approval state, changed inputs, stale plans, unavailable design context, publication, and Forgejo failure recovery.
 
@@ -32,3 +32,15 @@ acceptance record at context commit `f15245f2a70582b64474dfaad6fca4e1613d2794`.
 The missing `imaginarySymbol` was reported as unresolved, not work verified
 by the index. The plan identifies tests to run, not passing test results.
 Both browser cases passed in 13.6 seconds.
+
+Protected publication: desktop and narrow Playwright (`implementation-plan.spec.ts`,
+`--grep 'protected review and merge'`) passed in 47.7 seconds. An editor
+added a rollout step and previewed the plan. The proposed file matched the
+preview bytes, and Forgejo denied the author's preapproval merge (405).
+After a separate reviewer approved the proposed commit, Concord showed
+“Approved, waiting for merge”; both the `main` head and the absence of the
+plan on `main` were unchanged. Only the merge published the previewed bytes.
+Desktop verified base `52c4b9ca36aa641b250f1faf62f488a217c08e6e` through
+merge `883c9386b79b847cae745917486479ca54ad24cb`. The narrow run published
+a second plan at `9fb31f0b1a1737fa08e138826d810c28fa50b64a`. Neither run
+injected a Forgejo failure or tested duplicate effects after retry.
