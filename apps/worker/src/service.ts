@@ -1702,6 +1702,23 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
   try {
   await boss.start();
   await createWorkerQueues(boss);
+  await boss.work("analysis-dispatch-cleanup", async () => {
+    // A dispatched envelope is still needed for retry or restart as long as
+    // its session exists, even when the operation is no longer current.
+    await db.execute(sql`
+      delete from job_outbox where id in (
+        select dispatch.id from job_outbox dispatch
+        where dispatch.queue = 'analysis-session'
+          and dispatch.dispatched_at < now() - interval '30 days'
+          and dispatch.payload->>'analysisSessionId' is not null
+          and not exists (select 1 from analysis_sessions s where s.id::text = dispatch.payload->>'analysisSessionId')
+          and not exists (select 1 from analysis_sessions s where s.operation_id = dispatch.id)
+          and not exists (select 1 from analysis_session_attempts a where a.operation_id = dispatch.id)
+        order by dispatch.dispatched_at, dispatch.id limit 500 for update of dispatch skip locked
+      )
+    `);
+  });
+  await boss.schedule("analysis-dispatch-cleanup", "0 * * * *");
   await boss.work("command-source-reconcile", async (jobs) => {
     if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
     for (const job of jobs) await processCommandSourceReconciliation(db, job.data, repositoryOptions.commandRunner);

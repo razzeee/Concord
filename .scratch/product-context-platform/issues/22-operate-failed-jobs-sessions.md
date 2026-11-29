@@ -15,6 +15,18 @@
 
 ## Verification
 
+Dispatch retention: the worker schedules hourly cleanup of up to 500
+analysis dispatch records sent more than 30 days ago. A retained session
+or attempt protects its dispatch. Desktop and narrow Playwright aged two
+real dispatch records to 31 days in disposable PostgreSQL and removed one
+of the fixture sessions. The first delete raised a database error; both
+records remained unchanged. The same cleanup job retried once and removed
+only the orphan. The retained session detail and diagnostics still matched
+their pre-cleanup responses, and its checkpoint hash and both pinned Git
+revisions remained readable from the session page. Both cases passed in
+1.5 minutes. This covers dispatch records only; retention of containers,
+worktrees, logs, events and stored objects remains open.
+
 Unsafe dispatch: the fixture withheld the real provider's response and
 killed the worker while its checkpoint was `running`. After queue redelivery,
 the session failed with `pi_durable_dispatch_unconfirmed` without another
