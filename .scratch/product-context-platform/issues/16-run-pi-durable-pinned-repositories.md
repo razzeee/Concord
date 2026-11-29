@@ -15,6 +15,21 @@
 
 ## Verification
 
+Real-provider continuation: session `ef2d1ac5-1c08-4ce1-bb0b-77d759ad5314`
+completed with `local/gemma-4-e4b-it`. From the session page, **Continue in
+worktree** returned 201. Thread `71db8d84-486e-438e-9685-2095efec3414`
+added `review-note.txt` with the requested unique marker on its own Git
+branch. Forgejo still advertised only `main`, at the original application
+pin `f75ad31f1165b6c1c9b276528eca155aa1342a07`. The repository owner
+attempted a direct push of the edit from a separate clone. Forgejo's
+pre-receive hook refused it; `main` required one approval and did not move.
+
+The model stopped after the edit: the Workbench session did not offer
+`request_command`. The database contained zero command requests in the
+workspace. The current continuation opens a `NodeExecutionEnv` in a Git
+worktree, not the reference guest. There is no frozen-command receipt,
+approved run, pull request or merge from this case.
+
 Desktop Playwright started task analysis from Analysis sessions with the
 configured `local/gemma-4-e4b-it` profile. The completed Pi Durable
 checkpoint bound the original instruction, Core/Product/Design scope,

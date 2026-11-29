@@ -5,6 +5,22 @@ import { join } from "node:path";
 import { expect, test, vi } from "vitest";
 import { createSessionWorktree, forkSessionWorktree, readWorktreeDiff, removeExpiredWorktrees } from "./interactive-workbench.js";
 
+test("a failed authenticated worktree clone keeps its credential out of Git errors", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-clone-error-"));
+  vi.stubEnv("CONCORD_WORKTREE_ROOT", root);
+  const token = crypto.randomUUID();
+  try {
+    const failure = await createSessionWorktree({ workspaceId: "workspace", threadId: "thread",
+      repoCloneUrl: join(root, "missing"), baseBranch: "main", branch: "proposal", username: "reader", token })
+      .catch((error: Error) => error);
+    expect(failure).toBeInstanceOf(Error);
+    expect(String(failure)).not.toContain(Buffer.from(`reader:${token}`).toString("base64"));
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("expiry preserves clean owned trees and edits hidden from git status", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-expiry-"));
   vi.stubEnv("CONCORD_WORKTREE_ROOT", join(root, "workspaces"));

@@ -28,7 +28,7 @@ function authHeader(username: string, token: string): string {
 
 async function runGit(args: string[], opts: { cwd?: string; auth?: { username: string; token: string }; timeoutMs?: number } = {}): Promise<string> {
   const fullArgs = opts.auth
-    ? ["-c", `http.extraheader=${authHeader(opts.auth.username, opts.auth.token)}`, ...args]
+    ? ["--config-env=http.extraheader=CONCORD_GIT_AUTH_HEADER", ...args]
     : args;
   const { stdout } = await execFileAsync("git", fullArgs, {
     cwd: opts.cwd,
@@ -37,6 +37,7 @@ async function runGit(args: string[], opts: { cwd?: string; auth?: { username: s
     env: {
       ...process.env,
       GIT_TERMINAL_PROMPT: "0",
+      ...(opts.auth ? { CONCORD_GIT_AUTH_HEADER: authHeader(opts.auth.username, opts.auth.token) } : {}),
     },
   });
   return stdout;
