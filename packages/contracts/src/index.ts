@@ -1121,7 +1121,18 @@ export const featureReviewPreflightSchema = z.object({
   designNotes: z.array(z.string()),
 }).strict();
 export type FeatureReviewPreflight = z.infer<typeof featureReviewPreflightSchema>;
+const featureFindingSchema = z.object({
+  detail: z.string().trim().min(1).max(2000),
+  sources: z.array(z.string().min(1)).min(1).max(25),
+}).strict();
+const featureAssessmentSchema = z.object({
+  affectedSymbols: z.array(z.object({ path: applicationRepositoryPathSchema, name: z.string().min(1), line: z.number().int().positive() }).strict()).max(100),
+  gaps: z.array(featureFindingSchema).max(25),
+  risks: z.array(featureFindingSchema).max(25),
+  uncertainty: featureFindingSchema,
+}).strict();
 export const draftAiReviewResponseSchema = z.object({
+  assessment: featureAssessmentSchema.optional(),
   suggestedDesignLinks: z.array(z.object({ target: applicationRepositoryPathSchema, reason: z.string().trim().min(1).max(2000) }).strict()).max(25).optional(),
   draftId: idSchema,
   sessionId: idSchema,
@@ -1140,6 +1151,7 @@ export const draftAiReviewResponseSchema = z.object({
     contextExcerpts: z.array(z.object({ path: z.string(), content: z.string().max(2400) })).optional(),
     citedExcerpts: z.array(z.object({ path: applicationRepositoryPathSchema, content: z.string().max(3500) }).strict()),
     designSnapshotIds: z.array(idSchema),
+    coverageNotes: z.array(z.string()).optional(),
   }).strict().optional(),
   feasibility: z.enum(["ready", "needs_clarification", "high_risk"]),
   summary: z.string(),
@@ -1168,6 +1180,7 @@ export type RetainedDraftReview = z.infer<typeof retainedDraftReviewSchema>;
 export type QueuedDraftReview = z.infer<typeof queuedDraftReviewSchema>;
 
 export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema.pick({
+  assessment: true,
   suggestedDesignLinks: true,
   feasibility: true, summary: true, affectedFiles: true, recommendations: true, questions: true,
 });

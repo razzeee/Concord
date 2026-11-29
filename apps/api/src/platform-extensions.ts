@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
-import { and, arrayContained, asc, desc, eq, ilike, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, arrayContained, asc, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import {
@@ -48,6 +48,7 @@ import {
   createDatabase,
   forgejoConnections,
   indexedApplicationFiles,
+  indexedApplicationSymbols,
   indexedContextArtifacts,
   indexedContextRelationships,
   interactiveThreads,
@@ -1597,6 +1598,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ? await loadWorkspaceDesignContext(db, ctx.workspaceId, feature ? undefined : { storyArtifactId: draft.artifact.id })
       : { briefs: [], promptBlock: "Design evidence is outside this review's scope.", gaps: [ctx.access.capabilities.includes("design") ? "The selected profile cannot read Design." : "Design is not enabled in this workspace."] };
     const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
+    const symbols = feature && appRun && suppliedCode.length ? await db.select({
+      path: indexedApplicationFiles.path, name: indexedApplicationSymbols.name, line: indexedApplicationSymbols.startLine,
+    }).from(indexedApplicationSymbols).innerJoin(indexedApplicationFiles, eq(indexedApplicationFiles.id, indexedApplicationSymbols.fileId))
+      .where(and(eq(indexedApplicationSymbols.runId, appRun.id), inArray(indexedApplicationFiles.path, suppliedCode.map(file => file.path))))
+      .orderBy(asc(indexedApplicationFiles.path), asc(indexedApplicationSymbols.startLine), asc(indexedApplicationSymbols.startColumn), asc(indexedApplicationSymbols.name))
+      .limit(100) : [];
+    const designNotes = designContext.gaps.length || designContext.briefs.length ? designContext.gaps : ["No Penpot snapshots available."];
+    const contextNote = contextPin.unavailableReason ?? (contextArtifacts.length ? null : "No authorized context artifacts in the pinned index.");
+    const codeNote = codePin.unavailableReason ?? (suppliedCode.length ? null : "No files in the pinned application index.");
+    const coverageNotes = [contextNote, codeNote, ...designNotes].filter((note): note is string => note !== null);
     const promptData = JSON.stringify({
       draft: {
         path: draft.path,
@@ -1609,7 +1620,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       },
       contextRevision: ctxRun?.revision ?? null,
       existingContextArtifacts: contextArtifacts,
-      ...(feature ? { designTargets } : {}),
+      ...(feature ? { designTargets, indexedSymbols: symbols, coverageNotes,
+        citationSources: [draft.path, ...suppliedCode.map(file => file.path), ...contextArtifacts.map(item => item.path), ...designContext.briefs.map(brief => brief.snapshotId)] } : {}),
       designBriefs: designContext.briefs,
       applicationCodeSnapshot: {
         revision: appRun?.revision ?? null,
@@ -1622,10 +1634,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       `You are reviewing a saved ${feature ? "feature proposal" : "Product Story draft"} against the workspace's canonical context, Penpot designs, and application source code.`,
       ...(feature ? ["In the summary identify risks, requirement or design gaps, evidence coverage and remaining uncertainty. Name affected symbols only when visible in a supplied code excerpt. Draft relationships are human-authored. Treat suggested relationships as recommendations."] : []),
       ...(poSkills ? [poSkills] : []),
-      ...(designContext.promptBlock ? [designContext.promptBlock] : []),
+      ...(!feature && designContext.promptBlock ? [designContext.promptBlock] : []),
       "Evaluate technical feasibility, acceptance-criteria completeness, alignment with Penpot boards/copy/states, edge cases, conflicts with existing features/requirements, and affected codebase files.",
-      "Only cite file paths that actually appear in applicationCodeSnapshot.files. If no code is indexed, say so explicitly.",
-      'Return ONLY valid JSON: {"feasibility":"ready|needs_clarification|high_risk","summary":"...","affectedFiles":[{"path":"...","reason":"..."}],"recommendations":[{"area":"acceptance_criteria|scope|architecture|edge_case|clarity","title":"...","detail":"..."}],"questions":["..."]}.',
+      "Use only paths from applicationCodeSnapshot.files in affectedFiles. If no code is indexed, say so explicitly.",
+      `Return ONLY valid JSON: ${JSON.stringify({
+        feasibility: "ready|needs_clarification|high_risk", summary: "...", affectedFiles: [{ path: "...", reason: "..." }],
+        recommendations: [{ area: "acceptance_criteria|scope|architecture|edge_case|clarity", title: "...", detail: "..." }], questions: ["..."],
+        ...(feature ? { assessment: { affectedSymbols: symbols.slice(0, 1), gaps: [{ detail: "...", sources: [draft.path] }],
+          risks: [{ detail: "...", sources: [draft.path] }], uncertainty: { detail: "...", sources: [draft.path] } } } : {}),
+      })}`,
+      ...(feature ? ["Copy affected symbols exactly from indexedSymbols. For each requirement or design gap, risk and uncertainty, explain the implication and copy every source verbatim from citationSources. Use empty arrays for gaps, risks or affected symbols if none are supported. The uncertainty object is required even then."] : []),
       ...(designTargets.length ? ['Include "suggestedDesignLinks": [{"target":"exact path from designTargets","reason":"how this design represents the feature"}] for relevant designs not already linked. Use [] if none match.'] : []),
       promptData,
     ].join("\n\n");
@@ -1635,11 +1653,11 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       const summary = {
         baseRevision: draft.baseRevision, contentHash, provider: profile.provider, model: effectiveReviewModel,
         context: { revision: ctxRun?.revision ?? null, excerpts: contextArtifacts.length,
-          note: contextPin.unavailableReason ?? (contextArtifacts.length ? null : "No authorized context artifacts in the pinned index.") },
+          note: contextNote },
         code: { revision: appRun?.revision ?? null, excerpts: suppliedCode.length,
-          note: codePin.unavailableReason ?? (suppliedCode.length ? null : "No files in the pinned application index.") },
+          note: codeNote },
         designs: designContext.briefs.map(brief => ({ name: brief.sourceName, revision: brief.revision, snapshotId: brief.snapshotId })),
-        designNotes: designContext.gaps.length || designContext.briefs.length ? designContext.gaps : ["No Penpot snapshots available."],
+        designNotes,
       };
       const digest = createHash("sha256").update(JSON.stringify([ctx.workspaceId, draft.id, draft.updatedAt, profile.id, capabilities,
         ctxRun?.id, appRun?.id, summary, instruction])).digest("hex");
@@ -1660,7 +1678,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       await tx.insert(proposalReviewInputs).values({ sessionId, draftId: draft.id, instruction, evidence: {
         capabilities, draftContentHash: contentHash, draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
-        ...(feature ? { designTargets, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
+        ...(feature ? { designTargets, featureAssessment: { draftPath: draft.path, symbols, coverageNotes }, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
       } });
       const attemptId = crypto.randomUUID();

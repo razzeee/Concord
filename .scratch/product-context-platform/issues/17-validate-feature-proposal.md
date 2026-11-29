@@ -9,7 +9,7 @@
 - [x] A contributor can create and review a canonical feature proposal without direct application-repository access.
 - [x] The proposal can link requirements, decisions, personas, journeys, and available design artifacts through typed relationships.
 - [x] Validation pins all available source revisions and reports unavailable optional capabilities before execution.
-- [ ] The resulting report covers feasibility, affected code and symbols, requirement or design gaps, risks, evidence coverage, and uncertainty.
+- [x] The resulting report covers feasibility, affected code and symbols, requirement or design gaps, risks, evidence coverage, and uncertainty.
 - [x] A reviewer can distinguish human-confirmed links from agent-discovered links and promote accepted findings through the normal draft review path.
 - [ ] End-to-end tests cover code-only, product-enabled, and design-enabled workspaces, stale proposals, unavailable sources, and unsupported claims.
 
@@ -97,3 +97,13 @@ neighborhood API returned three resolved edges from `partial-refunds.md`:
 
 Each target's detail response was authoritative at that same revision and
 included the incoming relationship from the published feature.
+
+The Playwright feature-review test submitted a saved proposal as a Product
+contributor to a local `gemma-4-e4b-it` profile. Session
+`ec8fb877-2805-4047-8ebe-4b5c24653ca3` reported `needs_clarification`,
+identified `refund` at `src/refund.ts:1` in application revision `3baa5b2a`,
+and retained the refund-limit requirement from context revision `c8c89f63`.
+After reload, the report showed the cited gaps, risks, uncertainty, and
+evidence coverage. The run used seeded indexes and a metadata-only Penpot
+snapshot. An earlier model response cited an abbreviated snapshot reference;
+the worker rejected it. The test requires a disposable configured workspace.

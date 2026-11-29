@@ -835,6 +835,21 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               </dl>
             </details>
             <p className="leading-relaxed">{result.summary}</p>
+            {result.assessment && <section aria-label="Feature assessment" className="flex flex-col gap-3">
+              <h3 className={eyebrow}>Affected symbols</h3>
+              {result.assessment.affectedSymbols.length ? <ul>{result.assessment.affectedSymbols.map((symbol, index) =>
+                <li key={index}><code>{symbol.path}:{symbol.line} · {symbol.name}</code></li>)}</ul> : <p>No affected indexed symbols identified.</p>}
+              {([["Requirement or design gaps", result.assessment.gaps], ["Risks", result.assessment.risks], ["Uncertainty", [result.assessment.uncertainty]]] as const).map(([title, findings]) =>
+                <div key={title}><h3 className={eyebrow}>{title}</h3>
+                  {findings.length ? <ul>{findings.map((finding, index) => <li key={index}>{finding.detail}
+                    <p className="break-all text-xs text-muted-foreground">Sources: {finding.sources.join(", ")}</p></li>)}</ul> : <p>None identified in the supplied evidence.</p>}
+                </div>)}
+              <h3 className={eyebrow}>Evidence coverage</h3>
+              {result.evidence && <p>{result.evidence.codeFilesSupplied} code excerpts, {result.evidence.contextArtifactsSupplied} context artifacts, {result.evidence.designSnapshotIds.length} design snapshots</p>}
+              {result.evidence?.coverageNotes?.map((note, index) => <p key={index}>{note}</p>)}
+              {result.evidence?.citedExcerpts.map(file => <details key={file.path}><summary>{file.path}</summary>
+                <pre className="whitespace-pre-wrap break-all">{file.content}</pre></details>)}
+            </section>}
             {addDesignLink && result.suggestedDesignLinks?.length ? <section className="flex flex-col gap-2">
               <h3 className={eyebrow}>Suggested design links</h3>
               {result.suggestedDesignLinks.map(link => <div key={link.target} className="rounded-sm border p-3 text-xs">

@@ -5,6 +5,14 @@ import { draftAiReviewFindingsSchema, draftAiReviewResponseSchema, type Analysis
 import { draftAiReviews, type proposalReviewInputs } from "@concord/database";
 import type { AnalysisSessionAdapter } from "./service.js";
 
+function supportedAssessment(assessment: DraftAiReviewResponse["assessment"], evidence: typeof proposalReviewInputs.$inferSelect["evidence"]) {
+  const pins = evidence.featureAssessment;
+  if (!pins || !assessment) return !pins && !assessment;
+  const sources = new Set([pins.draftPath, ...evidence.files.map(file => file.path), ...(evidence.contextExcerpts ?? []).map(item => item.path), ...evidence.designSnapshotIds]);
+  return assessment.affectedSymbols.every(symbol => pins.symbols.some(pin => pin.path === symbol.path && pin.name === symbol.name && pin.line === symbol.line))
+    && [...assessment.gaps, ...assessment.risks, assessment.uncertainty].every(finding => finding.sources.every(source => sources.has(source)));
+}
+
 export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSessionJob, input: typeof proposalReviewInputs.$inferSelect,
   executionProvenance: AnalysisExecutionProvenance, requestedAt: Date): AnalysisSessionAdapter {
   let report: DraftAiReviewResponse;
@@ -25,15 +33,24 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
       try { value = JSON.parse(raw); } catch { /* Reject malformed and unsupported findings together. */ }
       const findings = draftAiReviewFindingsSchema.safeParse(value);
       const { files, contextArtifactsSupplied, designSnapshotIds, draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision } = input.evidence;
-      if (!findings.success || findings.data.affectedFiles.some(file => !files.some(source => source.path === file.path))
+      if (!findings.success || !supportedAssessment(findings.data.assessment, input.evidence) || findings.data.affectedFiles.some(file => !files.some(source => source.path === file.path))
         || findings.data.suggestedDesignLinks?.some(link => !input.evidence.designTargets?.includes(link.target))) {
         yield { sequence: 2, type: "failure", code: "ai_review_invalid_findings", message: "The report contains invalid or unsupported findings.", retryable: true };
         return;
       }
+      const cited = new Set(findings.data.affectedFiles.map(file => file.path));
+      const assessment = findings.data.assessment;
+      if (assessment) {
+        for (const symbol of assessment.affectedSymbols) cited.add(symbol.path);
+        for (const finding of [...assessment.gaps, ...assessment.risks, assessment.uncertainty]) {
+          for (const source of finding.sources) cited.add(source);
+        }
+      }
       report = draftAiReviewResponseSchema.parse({ ...findings.data, draftId: input.draftId, sessionId: input.sessionId,
         draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision, completedAt: new Date().toISOString(),
         provider: turn.output.providerID, model: turn.output.modelID, evidence: { adapter: executionProvenance.adapter, codeFilesSupplied: files.length,
-          contextArtifactsSupplied, contextExcerpts: input.evidence.contextExcerpts, designSnapshotIds, citedExcerpts: files.filter(file => findings.data.affectedFiles.some(cited => cited.path === file.path)) } });
+          contextArtifactsSupplied, contextExcerpts: input.evidence.contextExcerpts, designSnapshotIds, coverageNotes: input.evidence.featureAssessment?.coverageNotes,
+          citedExcerpts: files.filter(file => cited.has(file.path)) } });
       yield { sequence: 2, type: "progress", state: "completed", message: "Validated the report against the retained evidence." };
     },
     async persistReport(tx) {
