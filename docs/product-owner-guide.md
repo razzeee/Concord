@@ -121,6 +121,11 @@ application evidence in its Markdown:
 symbol, and `[refund tests](app:tests/refund.test.ts)` refers to a test file.
 Expand a citation to inspect its source excerpt. Missing files and ambiguous
 symbols are reported as unresolved. A linked test is not a test execution.
+Follow the citation beside a claim to inspect the recorded properties and
+text, the artifact declaring a relationship, or the cited implementation
+or test line. These links use the cited revisions even after the source
+advances. Design comparisons link to the specific object in each retained
+snapshot. Saved impact reports keep the same evidence links.
 A feature or other connected artifact deleted between the two revisions is
 listed with its former relationship and both commit IDs. If the context
 source has advanced beyond its index, **Coverage and uncertainty** names

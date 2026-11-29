@@ -6,6 +6,69 @@ import { createRequire } from "node:module";
 // Include tests/fixtures/requirement-impact in the after commit and enable Delivery.
 test.use({ trace: "off", video: "off" });
 
+test("follow every requirement impact citation after the context and application sources advance", async ({ page }) => {
+  const workspace = process.env.REQUIREMENT_IMPACT_WORKSPACE;
+  const advancedCode = process.env.IMPACT_NEW_CODE_HEAD;
+  const dbUrl = process.env.IMPACT_DISPOSABLE_DATABASE;
+  test.skip(!workspace || !process.env.IMPACT_UNINDEXED_HEAD || !advancedCode || !dbUrl, "Requires advanced Git sources and a disposable indexed workspace");
+  test.setTimeout(90_000);
+  const before = process.env.IMPACT_BEFORE!;
+  const after = process.env.IMPACT_AFTER!;
+  const code = process.env.IMPACT_CODE!;
+  const path = "context/product/requirements/refunds.md";
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
+  await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  await page.getByLabel("Before revision").selectOption(before);
+  await page.getByLabel("After revision").selectOption(after);
+  await page.getByRole("button", { name: "Compare requirement revisions" }).click();
+  const panel = page.getByRole("region", { name: "Requirement impact report" });
+  await expect(panel).toContainText(`source ${process.env.IMPACT_UNINDEXED_HEAD}`);
+  const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+  const db = new Pool({ connectionString: dbUrl });
+  try {
+    const moved = await db.query("update repository_connections set current_revision=$1 where workspace_id=$2 and kind='primary_application' and current_revision=$3 returning id", [advancedCode, workspace, code]);
+    expect(moved.rowCount).toBe(1);
+    try {
+      await panel.getByText(`Code: src/refund.ts:2 · remainingBalance @ ${code}`, { exact: true }).click();
+      await panel.getByText(`Test: tests/refund.test.ts:1 @ ${code}`, { exact: true }).click();
+      const expected: Record<string, string> = {
+        [`${path}@${before}`]: "The limit is $50 per refund.",
+        [`${path}@${after}`]: "The limit is $50 across all refunds on one payment.",
+        [`context/product/features/partial-refunds.md@${after}`]: "app:src/refund.ts#remainingBalance",
+        [`context/product/decisions/cumulative-limit.md@${after}`]: "Use the remaining payment balance",
+        [`context/delivery/plans/refund-rollout.md@${after}`]: "Enable the cumulative limit",
+        [`context/delivery/acceptance-evidence/refund-receipt.md@${after}`]: "The second refund",
+        [`context/product/features/manual-refunds.md@${before}`]: "Issue the refund manually.",
+        [`context/product/features/manual-refunds.md@${after}`]: "No visible artifact at this path",
+        [`src/refund.ts@${code}`]: "export function remainingBalance",
+        [`tests/refund.test.ts@${code}`]: "rejects cumulative over-refunds",
+      };
+      const visited = new Set<string>();
+      for (const link of await panel.getByRole("link").all()) {
+        const popup = page.waitForEvent("popup");
+        await link.click();
+        const evidence = await popup;
+        await evidence.waitForLoadState("domcontentloaded");
+        const url = new URL(evidence.url());
+        const key = `${url.searchParams.get("path")}@${url.searchParams.get("revision")}`;
+        expect(Object.keys(expected)).toContain(key);
+        const target = url.hash ? evidence.locator(url.hash) : evidence.getByRole("region", { name: "Pinned context evidence" });
+        await expect(target).toContainText(expected[key]!);
+        await expect(target).not.toContainText("Restored only at the unindexed head");
+        visited.add(key);
+        await evidence.close();
+      }
+      expect([...visited].sort()).toEqual(Object.keys(expected).sort());
+    } finally {
+      await db.query("update repository_connections set current_revision=$1 where id=$2", [code, moved.rows[0].id]);
+    }
+  } finally { await db.end(); }
+});
+
 test("explain the change in limit scope with both pinned passages and retain it in a draft", async ({ page }) => {
   const workspace = process.env.REQUIREMENT_IMPACT_WORKSPACE;
   test.skip(!workspace || !process.env.IMPACT_PUBLISHER_EMAIL, "Requires a Delivery editor and two indexed refund-limit revisions");
@@ -54,8 +117,12 @@ test("unavailable application evidence is unknown and code-only access cannot re
   const after = process.env.IMPACT_AFTER!;
   try {
     const { rows: runs } = await db.query("update application_index_runs set current = false where workspace_id = $1 and current returning id", [workspace]);
+    let offlineIds: string[] = [];
     try {
       expect(runs).toHaveLength(1);
+      const offline = await db.query("update repository_connections set status='unavailable' where workspace_id=$1 and kind='context' and status='current' returning id", [workspace]);
+      offlineIds = offline.rows.map((row: { id: string }) => row.id);
+      expect(offline.rowCount).toBe(1);
       await page.goto("/login");
       await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
       await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
@@ -74,6 +141,7 @@ test("unavailable application evidence is unknown and code-only access cannot re
       const panel = page.getByRole("region", { name: "Requirement impact report" });
       await expect(panel).toContainText("Code and test coverage is unknown");
       await expect(panel).toContainText("code index is unavailable");
+      await expect(panel).toContainText("Current Product impact is unknown: the context source is unavailable.");
       await expect(panel).not.toContainText("No linked test was verified");
       await expect(panel).not.toContainText("export function remainingBalance");
 
@@ -85,6 +153,10 @@ test("unavailable application evidence is unknown and code-only access cannot re
         await expect(page.getByRole("button", { name: "Compare requirement revisions" })).toHaveCount(0);
         await expect(panel).toHaveCount(0);
         const selection = { before, after };
+        const query = new URLSearchParams({ connectionId: report.contextConnectionId, path: report.before.path, revision: before });
+        const evidence = await page.request.get(`/api/workspaces/${workspace}/context-evidence?${query}`);
+        expect(evidence.status()).toBe(403);
+        expect(await evidence.text()).not.toContain(report.before.text);
         for (const denied of [await page.request.get(`${root}/revisions`), await page.request.post(`${root}/impact`, {
           data: selection, headers: { origin: new URL(page.url()).origin },
         })]) {
@@ -96,6 +168,7 @@ test("unavailable application evidence is unknown and code-only access cannot re
         await db.query("update workspaces set capabilities = $1 where id = $2", [access.capabilities, workspace]);
       }
     } finally {
+      await db.query("update repository_connections set status='current' where id=any($1::uuid[])", [offlineIds]);
       await db.query("update application_index_runs set current = true where id = any($1::uuid[])", [runs.map((run: { id: string }) => run.id)]);
     }
   } finally {

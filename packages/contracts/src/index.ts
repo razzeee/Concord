@@ -414,6 +414,7 @@ export const indexedArtifactRelationshipSchema = artifactRelationshipSchema.exte
   resolvedTargetArtifactId: idSchema.nullable(),
 }).strict();
 export const artifactDetailSchema = artifactIndexMetadataSchema.extend({
+  connectionId: idSchema,
   artifact: indexedContextArtifactSchema,
   backlinks: z.array(artifactBacklinkSchema),
   incomingRelationships: z.array(indexedArtifactRelationshipSchema),
@@ -1128,6 +1129,8 @@ export const requirementImpactSelectionSchema = z.object({
 const impactExcerptSchema = z.object({ path: z.string(), revision: runnerCheckoutSchema.shape.revision, text: z.string() }).strict();
 const impactEdgeSchema = z.object({ source: z.string(), relationship: artifactRelationshipTypeSchema, target: z.string() }).strict();
 export const requirementImpactSchema = z.object({
+  contextConnectionId: idSchema,
+  codeSource: z.object({ connectionId: idSchema, sourceGeneration: z.number().int().positive() }).nullable(),
   change: z.object({ explanation: z.string(), beforeExcerpt: z.string(), afterExcerpt: z.string() }).strict(),
   before: impactExcerptSchema, after: impactExcerptSchema, codeRevision: runnerCheckoutSchema.shape.revision.nullable(),
   features: z.array(impactExcerptSchema.extend({

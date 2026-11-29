@@ -5,7 +5,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 
 import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
 
-export type MappedFeature = { id: string; path: string; revision: string | null; draftContext?: ImpactDraftContext };
+export type MappedFeature = { id: string; path: string; revision: string | null; workspaceId: string; connectionId: string; draftContext?: ImpactDraftContext };
 
 export function DesignImpact({ history, sourceId, objectId, feature }: {
   history: PenpotSnapshotHistory; sourceId: string; objectId: string; feature: MappedFeature;
@@ -37,6 +37,15 @@ export function DesignImpact({ history, sourceId, objectId, feature }: {
     ...(sourceStatus === "current" ? [] : [`Current design impact is unknown: the Penpot source is ${sourceStatus}.`]),
     "This comparison covers recorded object metadata. It does not establish visual or behavior changes, or change the accepted mapping.",
   ] : [];
+  const root = `${window.location.origin}/workspaces/${feature.workspaceId}`;
+  const evidence = before && after ? [
+    ...[["Before snapshot", before.id], ["After snapshot", after.id]].map(([label, snapshot]) => ({
+      label, href: `${root}/design-evidence?${new URLSearchParams({ source: sourceId, snapshot: snapshot!, object: objectId })}`,
+    })),
+    ...(feature.revision ? [{ label: "Mapped feature", href: `${root}/context-evidence?${new URLSearchParams({
+      connectionId: feature.connectionId, path: feature.path, revision: feature.revision,
+    })}` }] : []),
+  ] : [];
   return <div className="space-y-3">
     <h4 className="font-medium">Compare linked design snapshots</h4>
     {(["Before", "After"] as const).map(label => <label className="block" key={label}>{label} snapshot
@@ -55,8 +64,9 @@ export function DesignImpact({ history, sourceId, objectId, feature }: {
       <h4 className="font-medium">Design impact report</h4>
       {changes.map(change => <p key={change}>{change}</p>)}
       {citations.map(text => <p className="break-all" key={text}>{text}</p>)}
+      <div className="flex flex-wrap gap-3">{evidence.map(link => <a className="underline" key={link.href} href={link.href} target="_blank" rel="noreferrer">{link.label}</a>)}</div>
       {feature.draftContext && <SaveImpactDraft context={feature.draftContext} target={feature.id} title={`Design impact: ${feature.id}`}
-        markdown={() => [...changes, ...citations].join("\n\n")} />}
+        markdown={() => [...changes, ...citations, ...evidence.map(link => `[${link.label}](${link.href})`)].join("\n\n")} />}
     </section>}
   </div>;
 }

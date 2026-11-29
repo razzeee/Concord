@@ -29,7 +29,7 @@ const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ 
 const WorkspaceAgentsView = lazy(() => import("@/platform-views").then(m => ({ default: m.WorkspaceAgentsView })));
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
-import type { CommandReceipt } from "@concord/contracts";
+import type { CommandReceipt, PenpotSnapshotHistory } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -185,6 +185,12 @@ const artifactRoute = createRoute({
   validateSearch: (search: Record<string, unknown>) => ({ ...productNavigation(search), path: typeof search.path === "string" ? search.path : "", ...(typeof search.revision === "string" ? { revision: search.revision } : {}) }),
   component: ArtifactPage,
 });
+const contextEvidenceRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/context-evidence",
+  validateSearch: (search: Record<string, unknown>) => ({ connectionId: String(search.connectionId ?? ""), path: String(search.path ?? ""), revision: String(search.revision ?? "") }),
+  component: ContextEvidencePage });
+const designEvidenceRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/design-evidence",
+  validateSearch: (search: Record<string, unknown>) => ({ source: String(search.source ?? ""), snapshot: String(search.snapshot ?? ""), object: String(search.object ?? "") }),
+  component: DesignEvidencePage });
 const newDraftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/new", component: NewDraftPage });
 const draftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/$draftId", validateSearch: productNavigation, component: DraftRoutePage });
 const sessionsRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/sessions", component: SessionsPage });
@@ -212,7 +218,7 @@ const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/worksp
 const workbenchRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/workbench", component: WorkbenchPage });
 const agentsRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/agents", component: WorkspaceAgentsPage });
 const agentsViewRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/agentsview", component: AgentsViewPage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, newDraftRoute, draftRoute, sessionsRoute, analysisSessionRoute, analysisEvidenceRoute, moduleRoute, workbenchRoute, agentsRoute, agentsViewRoute])]);
+const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, contextEvidenceRoute, designEvidenceRoute, newDraftRoute, draftRoute, sessionsRoute, analysisSessionRoute, analysisEvidenceRoute, moduleRoute, workbenchRoute, agentsRoute, agentsViewRoute])]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
@@ -1588,7 +1594,7 @@ function CodeFilePage() {
                   <CodeBlockCopyButton value={file.content} />
                 </CodeBlockActions>
               </CodeBlockHeader>
-              <CodeBlockContent aria-label="Source code" lineNumbers className="max-h-[75dvh] text-xs">
+              <CodeBlockContent aria-label="Source code" lineNumbers lineAnchors className="max-h-[75dvh] text-xs">
                 {file.content}
               </CodeBlockContent>
             </CodeBlock>
@@ -1679,6 +1685,46 @@ function ArtifactsPage() {
       {artifacts.data.artifacts.length === 0 ? <Empty className="rounded-none border-0 py-16"><EmptyHeader><EmptyTitle className={sectionTitle}>No canonical artifacts</EmptyTitle><EmptyDescription>This commit has no Markdown files in the context folders.</EmptyDescription></EmptyHeader></Empty> : null}
     </> : null}
   </section></WorkspaceShell>;
+}
+
+function DesignEvidencePage() {
+  const { workspaceId } = designEvidenceRoute.useParams();
+  const search = designEvidenceRoute.useSearch();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const history = useQuery({ queryKey: ["workspaces", workspaceId, "penpot", search.source, "snapshots"],
+    queryFn: () => api<PenpotSnapshotHistory>(`/api/workspaces/${workspaceId}/penpot/sources/${encodeURIComponent(search.source)}/snapshots`) });
+  const snapshot = history.data?.snapshots.find(item => item.id === search.snapshot);
+  const object = snapshot?.objects.find(item => item.id === search.object);
+  return <WorkspaceShell workspace={workspace} active="design" title="Pinned design evidence">
+    <section className={`${pagePad} mx-auto max-w-5xl space-y-4 break-all`} aria-label="Pinned design evidence">
+      <h1 className="font-semibold">Pinned design evidence</h1>
+      {history.isPending ? <p>Loading evidence...</p> : history.isError ? <RequestErrorAlert error={history.error} /> :
+        !snapshot ? <p>The cited snapshot is unavailable.</p> : <>
+          <p>Source {search.source} · revision {snapshot.sourceRevision} · snapshot {snapshot.id}</p>
+          <p>Object {search.object}</p>
+          {object ? <p>{object.kind} “{object.name}” · page {object.pageId ?? "not recorded"}</p> : <p>Object absent from this snapshot.</p>}
+        </>}
+    </section>
+  </WorkspaceShell>;
+}
+
+function ContextEvidencePage() {
+  const { workspaceId } = contextEvidenceRoute.useParams();
+  const search = contextEvidenceRoute.useSearch();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const detail = useQuery({ queryKey: ["workspaces", workspaceId, "context-evidence", search],
+    queryFn: () => api<{ artifact: { properties: Record<string, unknown>; markdown: string } | null }>(
+      `/api/workspaces/${workspaceId}/context-evidence?${new URLSearchParams(search)}`) });
+  return <WorkspaceShell workspace={workspace} active="artifacts" title="Pinned context evidence">
+    <section className={`${pagePad} mx-auto max-w-5xl space-y-4`} aria-label="Pinned context evidence">
+      <h1 className="font-semibold">Pinned context evidence</h1><code className="break-all">{search.path} @ {search.revision}</code>
+      {detail.isPending ? <p>Loading evidence...</p> : detail.isError ? <RequestErrorAlert error={detail.error} /> :
+        detail.data.artifact ? <>
+          <h2>Recorded properties and relationships</h2><pre className="whitespace-pre-wrap break-words">{JSON.stringify(detail.data.artifact.properties, null, 2)}</pre>
+          <h2>Recorded Markdown</h2><pre className="whitespace-pre-wrap break-words">{detail.data.artifact.markdown}</pre>
+        </> : <p>No visible artifact at this path in the cited revision.</p>}
+    </section>
+  </WorkspaceShell>;
 }
 
 function ArtifactPage() {
@@ -1772,6 +1818,7 @@ function ArtifactPage() {
 
             {artifact.id && workspace?.capabilities.includes("design") ? (
               <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} artifactRevision={detail.data.indexedRevision}
+                connectionId={detail.data.connectionId}
                 featurePath={artifact.type === "feature" ? artifact.path : undefined}
                 draftContext={workspace.actions.includes("delivery.use") ? { workspaceId, owners: artifact.owners, capabilities: workspace.capabilities, api } : undefined}
                 canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} api={api} />

@@ -1282,6 +1282,7 @@ async function createOwnedApp(options: AppOptions) {
       targetPath: relationship.targetPath,
     });
     return artifactDetailSchema.parse({
+      connectionId: context.run.connectionId,
       ...context.metadata,
       artifact: publicIndexedArtifact(artifact, ownLinks, relationships),
       backlinks,

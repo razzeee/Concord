@@ -435,10 +435,30 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const result = await db.transaction(async tx => {
       const pin = await options.pinnedAnalysisSource(ctx.workspaceId, "code", tx);
       return compareRequirement(tx, ctx.workspaceId, ctx.stableId, ctx.access.capabilities, selection,
-        { runId: pin.applicationIndexRunId, revision: pin.revision, unavailableReason: pin.unavailableReason });
+        { runId: pin.applicationIndexRunId, revision: pin.revision, connectionId: pin.connectionId, sourceGeneration: pin.sourceGeneration, unavailableReason: pin.unavailableReason });
     }, { isolationLevel: "repeatable read", accessMode: "read only" });
     if (!result) throw new ExtensionHttpError(404, "revision_not_found", "Requirement unavailable at one or both selected revisions");
     return result;
+  });
+
+  app.get("/api/workspaces/:workspaceId/context-evidence", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const { connectionId, revision, path } = request.query as { connectionId: string; revision: string; path: string };
+    const capability = path.split("/")[1];
+    if (!["product", "design", "delivery"].includes(capability ?? "") || !ctx.access.capabilities.includes(capability as Capability)) {
+      throw new ExtensionHttpError(403, "capability_disabled", "This artifact capability is unavailable");
+    }
+    const [run] = await db.select({ id: contextIndexRuns.id }).from(contextIndexRuns)
+      .innerJoin(repositoryConnections, eq(repositoryConnections.id, contextIndexRuns.connectionId))
+      .where(and(eq(contextIndexRuns.workspaceId, ctx.workspaceId), eq(repositoryConnections.workspaceId, ctx.workspaceId),
+        eq(repositoryConnections.kind, "context"), isNull(repositoryConnections.deletedAt), eq(repositoryConnections.id, connectionId),
+        eq(contextIndexRuns.revision, revision), eq(contextIndexRuns.status, "completed")));
+    if (!run) throw new ExtensionHttpError(404, "revision_not_found", "The cited context index is unavailable");
+    const [artifact] = await db.select({ properties: indexedContextArtifacts.properties, markdown: indexedContextArtifacts.markdown })
+      .from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, run.id), eq(indexedContextArtifacts.path, path),
+        arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities)));
+    return { path, revision, artifact: artifact ?? null };
   });
 
   async function loadActiveSkills(workspaceId: string, useCase: AgentSkillUseCase, pinnedApplication?: { id: string } | null) {

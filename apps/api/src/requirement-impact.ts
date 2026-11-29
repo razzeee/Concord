@@ -8,7 +8,7 @@ type Reader = Pick<ReturnType<typeof createDatabase>["db"], "select">;
 
 export function requirementVersions(db: Reader, workspaceId: string, stableId: string, capabilities: Capability[], revisions?: string[]) {
   return db.select({ id: indexedContextArtifacts.id, runId: contextIndexRuns.id, revision: contextIndexRuns.revision, path: indexedContextArtifacts.path,
-    connectionId: repositoryConnections.id, sourceRevision: repositoryConnections.currentRevision,
+    connectionId: repositoryConnections.id, sourceRevision: repositoryConnections.currentRevision, sourceStatus: repositoryConnections.status,
     ...(revisions ? { text: indexedContextArtifacts.markdown } : {}) }).from(indexedContextArtifacts)
     .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, indexedContextArtifacts.runId))
     .innerJoin(repositoryConnections, and(eq(repositoryConnections.id, contextIndexRuns.connectionId), eq(repositoryConnections.workspaceId, workspaceId)))
@@ -54,12 +54,13 @@ async function traceImpact(db: Reader, runId: string, rootId: string, capabiliti
 }
 
 export async function compareRequirement(db: Reader, workspaceId: string, stableId: string, capabilities: Capability[],
-  selection: { before: string; after: string }, code: { runId?: string | null; revision?: string | null; unavailableReason?: string | null }): Promise<RequirementImpact | null> {
+  selection: { before: string; after: string }, code: { runId?: string | null; revision?: string | null; connectionId?: string | null; sourceGeneration?: number | null; unavailableReason?: string | null }): Promise<RequirementImpact | null> {
   const versions = await requirementVersions(db, workspaceId, stableId, capabilities, [selection.before, selection.after]);
   const before = versions.find(version => version.revision === selection.before);
   const after = versions.find(version => version.revision === selection.after);
   if (!before || !after || before.connectionId !== after.connectionId) return null;
   const notes = new Set<string>();
+  if (after.sourceStatus !== "current") notes.add(`Current Product impact is unknown: the context source is ${after.sourceStatus}. Only the selected recorded revisions were compared.`);
   const [currentIndex] = await db.select({ revision: contextIndexRuns.revision }).from(contextIndexRuns)
     .where(and(eq(contextIndexRuns.connectionId, after.connectionId), eq(contextIndexRuns.current, true), eq(contextIndexRuns.status, "completed")));
   if (!after.sourceRevision || !currentIndex) notes.add("Current context index coverage is unavailable. Only the selected recorded revisions were compared.");
@@ -120,5 +121,7 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
   if (codeRevision && !features.some(feature => feature.references.some(reference => reference.testFile))) notes.add("No linked test was verified in the application index.");
   notes.add("A recorded relationship identifies work to review. It does not establish that the code implements the change or that a test passes.");
   return { before: { path: before.path, revision: before.revision, text: before.text! }, after: { path: after.path, revision: after.revision, text: after.text! },
+    contextConnectionId: after.connectionId, codeSource: codeRevision && code.connectionId && code.sourceGeneration
+      ? { connectionId: code.connectionId, sourceGeneration: code.sourceGeneration } : null,
     change: explainRequirementChange(before.text!, after.text!), codeRevision, features, relatedArtifacts, deletedArtifacts, notes: [...notes] };
 }

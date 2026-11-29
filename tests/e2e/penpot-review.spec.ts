@@ -364,6 +364,21 @@ test("publish a linked design comparison with both recorded snapshot citations",
   await row.getByLabel("Before snapshot").selectOption(before.id);
   await row.getByLabel("After snapshot").selectOption(pin.snapshotId);
   await row.getByRole("button", { name: "Compare design snapshots" }).click();
+  const report = row.getByRole("region", { name: "Design impact report" });
+  expect(pin.currentSnapshotId).not.toBe(pin.snapshotId);
+  for (const [label, citation, passage] of [
+    ["Before snapshot", before.id, "Review full refund"],
+    ["After snapshot", pin.snapshotId, pin.name],
+    ["Mapped feature", pin.artifactRevision, pin.target],
+  ]) {
+    const opened = page.waitForEvent("popup");
+    await report.getByRole("link", { name: label, exact: true }).click();
+    const evidence = await opened;
+    const detail = evidence.getByRole("region", { name: label === "Mapped feature" ? "Pinned context evidence" : "Pinned design evidence" });
+    await expect(detail).toContainText(citation);
+    await expect(detail).toContainText(passage);
+    await evidence.close();
+  }
   const created = page.waitForResponse(r => r.url().endsWith("/drafts") && r.request().method() === "POST");
   await row.getByRole("button", { name: "Save impact report as draft" }).click();
   const response = await created;

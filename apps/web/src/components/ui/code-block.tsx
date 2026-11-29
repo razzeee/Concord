@@ -142,11 +142,13 @@ function CodeBlockContent({
   style,
   wrap = false,
   lineNumbers = false,
+  lineAnchors = false,
   startLine = 1,
   ...props
 }: React.ComponentProps<"pre"> & {
   wrap?: boolean
   lineNumbers?: boolean
+  lineAnchors?: boolean
   startLine?: number
 }) {
   return (
@@ -172,7 +174,7 @@ function CodeBlockContent({
               .replace(/\n$/, "")
               .split("\n")
               .map((line, index) => (
-                <CodeBlockLine key={index}>{line}</CodeBlockLine>
+                <CodeBlockLine key={index} id={lineAnchors ? `L${startLine + index}` : undefined}>{line}</CodeBlockLine>
               ))
           : children}
       </code>

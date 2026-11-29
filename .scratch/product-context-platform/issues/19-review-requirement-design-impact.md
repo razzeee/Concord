@@ -4,12 +4,12 @@
 
 **Blocked by:** 17: Validate a feature proposal.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] A user can select recorded before and after revisions for a requirement or linked design source.
 - [x] The review identifies changed meaning and traces affected features, decisions, plans, code, symbols, tests, and acceptance evidence.
-- [ ] Every impact claim links to evidence from pinned revisions and states uncertainty and evidence coverage.
-- [ ] Unavailable product, design, code, or test sources are visible and never represented as unchanged.
+- [x] Every impact claim links to evidence from pinned revisions and states uncertainty and evidence coverage.
+- [x] Unavailable product, design, code, or test sources are visible and never represented as unchanged.
 - [x] The report remains reviewable draft context until a human publishes it.
 - [x] End-to-end tests cover relationship cycles, deleted artifacts, stale indexes, code-only workspaces, unavailable sources, and unsupported claims.
 
@@ -106,3 +106,20 @@ requirement path; reloading the saved Delivery draft preserved those same
 pairings and explanation. The deterministic interpretation covers simple
 limit statements; ambiguous replacements retain literal passages for
 human interpretation.
+
+Following evidence: on desktop and narrow screens the requirement-impact
+regression opened every citation in the report after the source advanced.
+The ten distinct destinations included the before/after wording, the
+feature, decision, plan and acceptance record, both sides of the deletion,
+and the implementation and test lines. The relationship links opened the
+artifact that actually declared each edge. The recorded application source
+showed the original lines rather than their replacements. The after revision
+showed the deleted path absent even though the source head had restored it.
+The design publication case followed both retained snapshot/object links and
+the mapped feature's Git revision after a subsequent snapshot removed the
+board. Both publication paths retained the links in the reviewed Markdown.
+
+When the Product source itself was unavailable, the report still showed the
+two recorded revisions and explicitly marked current Product impact unknown.
+The same browser case verified that switching to Core-only also denied the
+historical Product evidence endpoint (403).

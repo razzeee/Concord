@@ -42,23 +42,40 @@ import { Textarea } from "./components/ui/textarea.js";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
-function requirementImpactMarkdown(report: RequirementImpact) {
+function impactEvidenceLinks(workspaceId: string, report: RequirementImpact) {
+  const root = `${window.location.origin}/workspaces/${workspaceId}`;
+  return {
+    context: (path: string, revision: string) => `${root}/context-evidence?${new URLSearchParams({ connectionId: report.contextConnectionId, revision, path })}`,
+    code: (ref: RequirementImpact["features"][number]["references"][number]) => report.codeSource
+      ? `${root}/code/file?${new URLSearchParams({ connectionId: report.codeSource.connectionId, sourceGeneration: String(report.codeSource.sourceGeneration), path: ref.path, revision: ref.revision })}#L${ref.line}` : undefined,
+  };
+}
+
+function Citation({ href, children }: { href: string; children: React.ReactNode }) {
+  return <a className="break-all underline" href={href} target="_blank" rel="noreferrer">{children}</a>;
+}
+
+function requirementImpactMarkdown(report: RequirementImpact, links: ReturnType<typeof impactEvidenceLinks>) {
   const excerpt = (text: string) => text.split("\n").map(line => `    ${line}`).join("\n");
   const sections = [`## Changed meaning\n\n${report.change.explanation}`];
   for (const [label, version, passage] of [["Before", report.before, report.change.beforeExcerpt], ["After", report.after, report.change.afterExcerpt]] as const) {
     sections.push(`${label} evidence: ${version.path} @ ${version.revision}\n\n${passage ? excerpt(passage) : "No changed passage."}`);
+    sections.push(`[Open ${label.toLowerCase()} evidence](${links.context(version.path, version.revision)})`);
     if (version.text.trim() !== passage) sections.push(`## Full ${label.toLowerCase()} revision\n\n${version.path} @ ${version.revision}\n\n${excerpt(version.text)}`);
   }
   for (const artifact of [...report.features, ...report.relatedArtifacts]) {
     sections.push(`### ${artifact.text}\n\n${artifact.path} @ ${artifact.revision}\n\n${artifact.edge.source} ${artifact.edge.relationship} ${artifact.edge.target}`);
+    sections.push(`[Open cited artifact](${links.context(artifact.path, artifact.revision)}) · [Open recorded relationship](${links.context(artifact.edge.source, artifact.revision)})`);
     if ("references" in artifact) {
       for (const ref of artifact.references) {
         sections.push(`${ref.testFile ? "Test" : "Code"}: ${ref.path}:${ref.line}${ref.symbol ? ` · ${ref.symbol}` : ""} @ ${ref.revision}\n\n${excerpt(ref.text)}`);
+        if (links.code(ref)) sections.push(`[Open cited line](${links.code(ref)})`);
       }
     }
   }
   for (const item of report.deletedArtifacts) {
     sections.push(`### Deleted: ${item.stableId} · ${item.path}\n\nPresent at ${item.before}; absent at ${item.after}.\n\nBefore: ${item.edge.source} ${item.edge.relationship} ${item.edge.target}`);
+    sections.push(`[Inspect before](${links.context(item.path, item.before)}) · [Inspect after](${links.context(item.path, item.after)}) · [Open recorded relationship](${links.context(item.edge.source, item.before)})`);
   }
   sections.push(`## Coverage and uncertainty\n\nApplication revision: ${report.codeRevision ?? "unavailable"}\n\n${report.notes.join("\n\n")}`);
   return sections.join("\n\n");
@@ -70,6 +87,7 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
   const [before, setBefore] = useState("");
   const [after, setAfter] = useState("");
   const report = useMutation({ mutationFn: () => api<RequirementImpact>(`${url}/impact`, { method: "POST", body: JSON.stringify({ before, after }) }) });
+  const links = report.data && impactEvidenceLinks(workspaceId, report.data);
   return <Card><CardHeader><CardTitle>Requirement impact</CardTitle>
     <CardDescription>Compare two recorded versions and trace the relationships through features, decisions, plans and acceptance evidence.</CardDescription></CardHeader>
     <CardContent className="space-y-4">
@@ -84,7 +102,7 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
           </label>)}
           <Button type="button" disabled={!before || !after || before === after || report.isPending} onClick={() => report.mutate()}>Compare requirement revisions</Button>
         </>}
-      {report.isError ? <p role="alert">{report.error.message}</p> : report.data && <section aria-label="Requirement impact report" className="space-y-4">
+      {report.isError ? <p role="alert">{report.error.message}</p> : report.data && links && <section aria-label="Requirement impact report" className="space-y-4">
         <section aria-label="Changed meaning" className="space-y-2">
           <h3 className="font-semibold">Changed meaning</h3>
           <p>{report.data.change.explanation}</p>
@@ -92,7 +110,7 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
             const version = label === "Before" ? report.data.before : report.data.after;
             const quote = label === "Before" ? report.data.change.beforeExcerpt : report.data.change.afterExcerpt;
             return <div role="group" aria-label={`${label} evidence`} key={label}>
-              <p>{label} evidence: <code className="break-all">{version.path} @ {version.revision}</code></p>
+              <p>{label} evidence: <Citation href={links.context(version.path, version.revision)}>{version.path} @ {version.revision}</Citation></p>
               {quote ? <blockquote className="whitespace-pre-wrap">{quote}</blockquote> : <p>No changed passage.</p>}
             </div>;
           })}
@@ -103,26 +121,26 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
           <pre className="whitespace-pre-wrap">{report.data[key].text}</pre></div>)}</details>
         <h3 className="font-semibold">Affected features and application references</h3>
         {report.data.features.map(feature => <div key={`${feature.path}:${feature.relationship}`} className="space-y-1">
-          <p>{feature.text} · <code className="break-all">{feature.path} @ {feature.revision}</code></p>
-          <p className="break-all">{feature.edge.source} {feature.edge.relationship} {feature.edge.target}</p>
+          <p>{feature.text} · <Citation href={links.context(feature.path, feature.revision)}>{feature.path} @ {feature.revision}</Citation></p>
+          <Citation href={links.context(feature.edge.source, feature.revision)}>{feature.edge.source} {feature.edge.relationship} {feature.edge.target}</Citation>
           {feature.references.map((ref, index) => <details key={index}><summary className="cursor-pointer break-all">{ref.testFile ? "Test" : "Code"}: {ref.path}:{ref.line}{ref.symbol && ` · ${ref.symbol}`} @ {ref.revision}</summary>
-            <pre className="whitespace-pre-wrap">{ref.text}</pre></details>)}
+            <pre className="whitespace-pre-wrap">{ref.text}</pre>{links.code(ref) && <Citation href={links.code(ref)!}>Open {ref.path}:{ref.line}</Citation>}</details>)}
         </div>)}
         {report.data.relatedArtifacts.length > 0 && <h3 className="font-semibold">Decisions, plans and acceptance evidence</h3>}
         {report.data.relatedArtifacts.map(item => <div key={item.path} className="space-y-1">
-          <p>{item.text} · <code className="break-all">{item.path} @ {item.revision}</code></p>
-          <p className="break-all">{item.edge.source} {item.edge.relationship} {item.edge.target}</p>
+          <p>{item.text} · <Citation href={links.context(item.path, item.revision)}>{item.path} @ {item.revision}</Citation></p>
+          <Citation href={links.context(item.edge.source, item.revision)}>{item.edge.source} {item.edge.relationship} {item.edge.target}</Citation>
         </div>)}
         {report.data.deletedArtifacts.length > 0 && <h3 className="font-semibold">Deleted artifacts</h3>}
         {report.data.deletedArtifacts.map(item => <div key={item.path} className="space-y-1 break-all">
           <p>Deleted: {item.stableId} · {item.path}</p>
-          <p>Present at {item.before}; absent at {item.after}.</p>
-          <p>Before: {item.edge.source} {item.edge.relationship} {item.edge.target}</p>
+          <p><Citation href={links.context(item.path, item.before)}>Present at {item.before}</Citation>; <Citation href={links.context(item.path, item.after)}>absent at {item.after}</Citation>.</p>
+          <p>Before: <Citation href={links.context(item.edge.source, item.before)}>{item.edge.source} {item.edge.relationship} {item.edge.target}</Citation></p>
         </div>)}
         <h3 className="font-semibold">Coverage and uncertainty</h3>
         {report.data.notes.map(note => <p key={note}>{note}</p>)}
         {workspace.actions.includes("delivery.use") && <SaveImpactDraft context={{ workspaceId, owners, capabilities: workspace.capabilities, api }}
-          target={stableId} title={`Requirement impact: ${stableId}`} markdown={() => requirementImpactMarkdown(report.data)} />}
+          target={stableId} title={`Requirement impact: ${stableId}`} markdown={() => requirementImpactMarkdown(report.data, links)} />}
       </section>}
     </CardContent></Card>;
 }
@@ -1230,6 +1248,7 @@ export function StoryDesignLinksCard({
   workspaceId,
   storyArtifactId,
   artifactRevision,
+  connectionId,
   featurePath,
   draftContext,
   canEdit,
@@ -1238,6 +1257,7 @@ export function StoryDesignLinksCard({
   workspaceId: string;
   storyArtifactId: string;
   artifactRevision: string;
+  connectionId: string;
   featurePath?: string;
   draftContext?: ImpactDraftContext;
   canEdit: boolean;
@@ -1301,7 +1321,7 @@ export function StoryDesignLinksCard({
           <p className="break-all">Artifact revision {pin.artifactRevision}</p>
           {pin.unavailable ? "Design unavailable" : pin.stale ? "Revision changed" : null}
           <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId} api={api}
-            feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: pin.artifactRevision, draftContext } : undefined} />
+            feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: pin.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
         </div>)}
         {links.length > 0 ? (
           <div className="space-y-2.5">
@@ -1319,7 +1339,7 @@ export function StoryDesignLinksCard({
                     Confirmed mapping · artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} · design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}
                   </p>
                   <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId} api={api}
-                    feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: link.artifactRevision, draftContext } : undefined} />
+                    feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: link.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
                 </div>
                 {canEdit ? (
                   <div className="flex items-center gap-2">
