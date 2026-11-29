@@ -10,7 +10,7 @@
 - [ ] The plan records affected files and symbols, dependencies, required tests, acceptance evidence, risks, gaps, and source revisions.
 - [ ] Missing or unavailable capabilities reduce stated evidence coverage instead of blocking code-only planning or implying completeness.
 - [x] The generated plan remains a draft until a human reviews and publishes it to the context repository.
-- [ ] Workspace policy may create one linked Forgejo issue or pull request without duplicate effects after retry.
+- [x] Workspace policy may create one linked Forgejo issue or pull request without duplicate effects after retry.
 - [ ] End-to-end tests cover approval state, changed inputs, stale plans, unavailable design context, publication, and Forgejo failure recovery.
 
 ## Verification
@@ -44,3 +44,13 @@ Desktop verified base `52c4b9ca36aa641b250f1faf62f488a217c08e6e` through
 merge `883c9386b79b847cae745917486479ca54ad24cb`. The narrow run published
 a second plan at `9fb31f0b1a1737fa08e138826d810c28fa50b64a`. Neither run
 injected a Forgejo failure or tested duplicate effects after retry.
+
+Lost creation response: desktop Playwright (`implementation-plan.spec.ts`,
+`--grep 'creation response is lost'`) passed in 11.9 seconds. A loopback
+listener discarded Forgejo's successful creation response. With recovery
+paused, Forgejo had exactly one pull request and Concord showed the plan
+as reviewing but temporarily unavailable, with no recorded pull request.
+After the listener resumed, the review-opening queue looked up the existing
+request. Reloading plan `e74f9ef0-b8ef-453a-b3f7-b671d8a2ffe0` showed the
+same Forgejo URL, number and ID. The repository contained exactly one pull
+request across all states, at head `9bdb92bad9d52d40acb3940bd2d9e65221250d05`.

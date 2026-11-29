@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { createServer, request as forward } from "node:http";
 
 async function login(page: Page, email: string, password: string) {
   await page.goto("/login");
@@ -64,6 +65,90 @@ test("start an editable plan from an approved requirement and a selected design"
   }
   await page.getByRole("button", { name: "Save and preview" }).click();
   await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
+});
+
+test("recover the existing plan pull request when its creation response is lost", async ({ page, request }) => {
+  const workspace = process.env.PLAN_RECOVERY_WORKSPACE;
+  const remote = process.env.IMPACT_PUBLICATION_REPO_API;
+  const port = Number(process.env.PLAN_RECOVERY_PROXY_PORT);
+  test.skip(!workspace || !remote || !port, "Requires a dedicated protected Forgejo repository and connection via the fault listener");
+  test.setTimeout(180_000);
+  const target = new URL(remote!);
+  const listPath = `${target.pathname}/pulls`;
+  const author = { authorization: `token ${process.env.IMPACT_AUTHOR_TOKEN}` };
+  let creations = 0;
+  let lostResponse = false;
+  let reconciliations = 0;
+  let restore!: () => void;
+  const restored = new Promise<void>(resolve => { restore = resolve; });
+  // Only interrupt the response to a successful creation. Hold subsequent
+  // lookups until both sides of the partial failure have been observed.
+  const gateway = createServer(async (incoming, outgoing) => {
+    const path = incoming.url!.split("?")[0];
+    if (lostResponse && incoming.method === "GET" && path === listPath) {
+      await restored;
+      reconciliations++;
+    }
+    const upstream = forward({ hostname: target.hostname, port: target.port, method: incoming.method,
+      path: incoming.url, headers: { ...incoming.headers, host: target.host } }, response => {
+      if (incoming.method === "POST" && path === listPath && response.statusCode === 201) {
+        creations++;
+        if (!lostResponse) {
+          response.resume();
+          response.once("end", () => { lostResponse = true; outgoing.destroy(); });
+          return;
+        }
+      }
+      outgoing.writeHead(response.statusCode!, response.headers);
+      response.pipe(outgoing);
+    });
+    upstream.on("error", () => outgoing.destroy());
+    incoming.pipe(upstream);
+  });
+  await new Promise<void>((resolve, reject) => gateway.once("error", reject).listen(port, "127.0.0.1", resolve));
+  try {
+    const allPulls = async () => {
+      const response = await request.get(`${remote}/pulls?state=all&limit=50`, { headers: author });
+      expect(response.ok()).toBe(true);
+      return response.json();
+    };
+    expect(await allPulls()).toHaveLength(0);
+    await login(page, process.env.IMPACT_PUBLISHER_EMAIL!, process.env.IMPACT_PUBLISHER_PASSWORD!);
+    await page.goto(`/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md`);
+    const created = page.waitForResponse(r => r.url().endsWith("/implementation-plans") && r.request().method() === "POST");
+    await page.getByRole("button", { name: "Start implementation plan" }).click();
+    const draft = await (await created).json();
+    const draftUrl = `/api/workspaces/${workspace}/drafts/${draft.id}`;
+    await page.getByRole("button", { name: "Save and preview" }).click();
+    await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+    await expect(page.getByText("Review temporarily unavailable", { exact: true })).toBeVisible({ timeout: 60_000 });
+    expect(lostResponse).toBe(true);
+    const partial = await (await page.request.get(draftUrl)).json();
+    expect(partial).toMatchObject({ status: "reviewing", review: { state: "unavailable", pullRequest: null } });
+    const pulls = await allPulls();
+    expect(pulls).toHaveLength(1);
+    const [pr] = pulls;
+    expect(pr.head.sha).toBe(partial.review.head.revision);
+    expect(pr.body).toContain(draft.path);
+    restore();
+    // The real review-opening queue retries and reconciles against Forgejo.
+    const link = page.getByRole("link", { name: `Open pull request #${pr.number} in Forgejo` });
+    await expect(link).toHaveAttribute("href", pr.html_url, { timeout: 90_000 });
+    await page.reload();
+    await expect(link).toHaveAttribute("href", pr.html_url);
+    expect((await (await page.request.get(draftUrl)).json()).review).toMatchObject({
+      state: "open", pullRequest: { id: pr.id, number: pr.number, url: pr.html_url },
+    });
+    expect((await allPulls()).map((item: { id: number }) => item.id)).toEqual([pr.id]);
+    expect(creations).toBe(1);
+    expect(reconciliations).toBeGreaterThan(0);
+    console.info("Recovered plan review", { draft: draft.id, pr: pr.number, head: pr.head.sha, creations, reconciliations });
+  } finally {
+    restore();
+    gateway.closeAllConnections();
+    await new Promise<void>(resolve => gateway.close(() => resolve()));
+  }
 });
 
 test("publish the previewed implementation plan only after protected review and merge", async ({ page, request }) => {
