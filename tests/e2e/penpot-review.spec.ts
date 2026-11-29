@@ -3,10 +3,10 @@ import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
 
-async function login(page: Page) {
+async function login(page: Page, email = process.env.FEATURE_REVIEW_EMAIL!, password = process.env.FEATURE_REVIEW_PASSWORD!) {
   await page.goto("/login");
-  await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
-  await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
 }
@@ -130,6 +130,7 @@ test("compare two recorded design snapshots and cite the linked feature", async 
     await expect(report).toContainText("Affected feature: partial-refunds has a represented-by mapping");
     await expect(report).toContainText(`${path} · artifact revision ${pin.artifactRevision}`);
     await expect(report).not.toContainText("Unrelated screen");
+    await expect(report.getByRole("button", { name: "Save impact report as draft" })).toHaveCount(0);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: "dark" });
     await expect(report).toBeVisible();
@@ -293,4 +294,67 @@ test("a published feature keeps inspectable pins after remapping and object dele
   } finally {
     await database.end();
   }
+});
+
+test("publish a linked design comparison with both recorded snapshot citations", async ({ page, request }) => {
+  const workspace = process.env.PENPOT_REVIEW_WORKSPACE;
+  test.skip(!workspace || !process.env.IMPACT_PUBLISHER_EMAIL || !process.env.PENPOT_REVIEW_DISPOSABLE_DATABASE, "Requires the retained board history and a Delivery editor in a protected Forgejo workspace");
+  test.setTimeout(150_000);
+  const remote = process.env.PENPOT_REVIEW_REPO_API!;
+  const author = { authorization: `token ${process.env.PENPOT_REVIEW_AUTHOR_TOKEN}` };
+  const reviewer = { authorization: `token ${process.env.PENPOT_REVIEW_REVIEWER_TOKEN}` };
+  const head = async () => (await (await request.get(`${remote}/branches/main`, { headers: author })).json()).commit.id;
+  const base = await head();
+  await login(page, process.env.IMPACT_PUBLISHER_EMAIL, process.env.IMPACT_PUBLISHER_PASSWORD);
+  const root = `/api/workspaces/${workspace}`;
+  const path = "context/product/features/partial-refunds.md";
+  const mappings = await (await page.request.get(`${root}/stories/partial-refunds/design-links`)).json();
+  const pin = mappings.reviewedMappings.find((item: { objectId: string }) => item.objectId === process.env.PENPOT_REVIEW_OBJECT);
+  const history = await (await page.request.get(`${root}/penpot/sources/${pin.sourceId}/snapshots`)).json();
+  const before = history.snapshots.find((snapshot: { sourceRevision: string }) => snapshot.sourceRevision === "previous-confirmation");
+  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  const row = page.getByRole("group", { name: `Mapping: ${pin.name}`, exact: true });
+  await row.getByRole("button", { name: "Snapshot history" }).click();
+  await row.getByLabel("Before snapshot").selectOption(before.id);
+  await row.getByLabel("After snapshot").selectOption(pin.snapshotId);
+  await row.getByRole("button", { name: "Compare design snapshots" }).click();
+  const created = page.waitForResponse(r => r.url().endsWith("/drafts") && r.request().method() === "POST");
+  await row.getByRole("button", { name: "Save impact report as draft" }).click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  const draft = await response.json();
+  await expect(page).toHaveURL(new RegExp(`/drafts/${draft.id}$`));
+  await page.reload();
+  await expect(page.getByLabel("Markdown body")).toHaveValue(draft.artifact.markdown);
+  for (const citation of [
+    `Before: board “Review full refund” · revision ${before.sourceRevision} · snapshot ${before.id}`,
+    `After: board “${pin.name}” · revision ${pin.revision} · snapshot ${pin.snapshotId}`,
+    `Source ${pin.sourceId} · object ${pin.objectId}`, `${path} · artifact revision ${pin.artifactRevision}`,
+  ]) expect(draft.artifact.markdown).toContain(citation);
+  const contents = (ref: string) => request.get(`${remote}/contents/${draft.path}?ref=${ref}`, { headers: author });
+  expect(await head()).toBe(base);
+  expect((await contents("main")).status()).toBe(404);
+  const prepared = page.waitForResponse(r => r.url().endsWith(`/${draft.id}/preview`));
+  await page.getByRole("button", { name: "Save and preview" }).click();
+  const preview = await (await prepared).json();
+  expect(preview.errors).toEqual([]);
+  expect(preview.markdown).toContain(draft.artifact.markdown);
+  await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+  const external = page.getByRole("link", { name: /Open pull request #/ });
+  await expect(external).toBeVisible({ timeout: 60_000 });
+  const pr = `${remote}/pulls/${(await external.getAttribute("href"))!.split("/").at(-1)}`;
+  const proposed = (await (await request.get(pr, { headers: author })).json()).head.sha;
+  const markdown = async (ref: string) => Buffer.from((await (await contents(ref)).json()).content, "base64").toString();
+  expect(await markdown(proposed)).toBe(preview.markdown);
+  const merge = { Do: "merge", head_commit_id: proposed };
+  expect((await request.post(`${pr}/merge`, { headers: author, data: merge })).status()).toBe(405);
+  expect(await head()).toBe(base);
+  expect((await request.post(`${pr}/reviews`, { headers: reviewer, data: { event: "APPROVED", commit_id: proposed, body: "Confirmed both snapshot citations." } })).ok()).toBe(true);
+  await expect(page.getByText("Approved, waiting for merge", { exact: true })).toBeVisible({ timeout: 60_000 });
+  expect(await head()).toBe(base);
+  expect((await contents("main")).status()).toBe(404);
+  expect((await request.post(`${pr}/merge`, { headers: author, data: merge })).ok()).toBe(true);
+  await expect(page.getByText("Changes published", { exact: true })).toBeVisible({ timeout: 60_000 });
+  expect(await head()).not.toBe(base);
+  expect(await markdown("main")).toBe(preview.markdown);
 });

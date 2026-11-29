@@ -6,6 +6,7 @@ import { WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elemen
 import { lazy } from "react";
 import { RelativeTime } from "@/components/relative-time";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
+import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
 import { penpotReviewTarget, type PenpotReviewObject } from "@concord/contracts";
 const InteractiveWorkbenchPanel = lazy(() => import("@/interactive-workbench-view").then(m => ({ default: m.InteractiveWorkbenchPanel })));
 import type {
@@ -58,20 +59,11 @@ function requirementImpactMarkdown(report: RequirementImpact) {
 }
 
 export function RequirementImpactCard({ workspaceId, stableId, owners, workspace, api }: { workspaceId: string; stableId: string; owners: string[]; workspace: Workspace; api: ApiFn }) {
-  const navigate = useNavigate();
   const url = `/api/workspaces/${workspaceId}/requirements/${encodeURIComponent(stableId)}`;
   const revisions = useQuery({ queryKey: [url, "revisions"], queryFn: () => api<string[]>(`${url}/revisions`) });
   const [before, setBefore] = useState("");
   const [after, setAfter] = useState("");
   const report = useMutation({ mutationFn: () => api<RequirementImpact>(`${url}/impact`, { method: "POST", body: JSON.stringify({ before, after }) }) });
-  const save = useMutation({ mutationFn: (comparison: RequirementImpact) => {
-    const id = `impact-${stableId}-${crypto.randomUUID()}`;
-    return api<{ id: string }>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({
-      path: `context/delivery/impact-reviews/${id}.md`,
-      artifact: { id, type: "impact-review", title: `Requirement impact: ${stableId}`, status: "proposed", owners,
-        capabilities: workspace.capabilities, relationships: [{ type: "depends-on", target: stableId }], markdown: requirementImpactMarkdown(comparison) },
-    }) });
-  }, onSuccess: draft => navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } }) });
   return <Card><CardHeader><CardTitle>Requirement impact</CardTitle>
     <CardDescription>Compare two recorded versions and trace the relationships through features, decisions, plans and acceptance evidence.</CardDescription></CardHeader>
     <CardContent className="space-y-4">
@@ -105,8 +97,8 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
         </div>)}
         <h3 className="font-semibold">Coverage and uncertainty</h3>
         {report.data.notes.map(note => <p key={note}>{note}</p>)}
-        {workspace.actions.includes("delivery.use") && <Button disabled={save.isPending} onClick={() => save.mutate(report.data)}>Save impact report as draft</Button>}
-        {save.isError && <p role="alert">{save.error.message}</p>}
+        {workspace.actions.includes("delivery.use") && <SaveImpactDraft context={{ workspaceId, owners, capabilities: workspace.capabilities, api }}
+          target={stableId} title={`Requirement impact: ${stableId}`} markdown={() => requirementImpactMarkdown(report.data)} />}
       </section>}
     </CardContent></Card>;
 }
@@ -1215,6 +1207,7 @@ export function StoryDesignLinksCard({
   storyArtifactId,
   artifactRevision,
   featurePath,
+  draftContext,
   canEdit,
   api,
 }: {
@@ -1222,6 +1215,7 @@ export function StoryDesignLinksCard({
   storyArtifactId: string;
   artifactRevision: string;
   featurePath?: string;
+  draftContext?: ImpactDraftContext;
   canEdit: boolean;
   api: ApiFn;
 }) {
@@ -1283,7 +1277,7 @@ export function StoryDesignLinksCard({
           <p className="break-all">Artifact revision {pin.artifactRevision}</p>
           {pin.unavailable ? "Design unavailable" : pin.stale ? "Revision changed" : null}
           <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId} api={api}
-            feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: pin.artifactRevision } : undefined} />
+            feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: pin.artifactRevision, draftContext } : undefined} />
         </div>)}
         {links.length > 0 ? (
           <div className="space-y-2.5">
@@ -1301,7 +1295,7 @@ export function StoryDesignLinksCard({
                     Confirmed mapping · artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} · design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}
                   </p>
                   <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId} api={api}
-                    feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: link.artifactRevision } : undefined} />
+                    feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: link.artifactRevision, draftContext } : undefined} />
                 </div>
                 {canEdit ? (
                   <div className="flex items-center gap-2">

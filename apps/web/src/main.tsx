@@ -1773,6 +1773,7 @@ function ArtifactPage() {
             {artifact.id && workspace?.capabilities.includes("design") ? (
               <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} artifactRevision={detail.data.indexedRevision}
                 featurePath={artifact.type === "feature" ? artifact.path : undefined}
+                draftContext={workspace.actions.includes("delivery.use") ? { workspaceId, owners: artifact.owners, capabilities: workspace.capabilities, api } : undefined}
                 canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} api={api} />
             ) : null}
             {artifact.id && artifact.type === "requirement" && workspace?.actions.includes("product.use") &&

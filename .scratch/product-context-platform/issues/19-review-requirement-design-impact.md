@@ -10,7 +10,7 @@
 - [ ] The review identifies changed meaning and traces affected features, decisions, plans, code, symbols, tests, and acceptance evidence.
 - [ ] Every impact claim links to evidence from pinned revisions and states uncertainty and evidence coverage.
 - [ ] Unavailable product, design, code, or test sources are visible and never represented as unchanged.
-- [ ] The report remains reviewable draft context until a human publishes it.
+- [x] The report remains reviewable draft context until a human publishes it.
 - [ ] End-to-end tests cover relationship cycles, deleted artifacts, stale indexes, code-only workspaces, unavailable sources, and unsupported claims.
 
 ## Acceptance evidence
@@ -58,4 +58,14 @@ approval by the second account alone left the file absent (404). After
 merge, the canonical file matched the checked preview byte for byte,
 including the requirement pins (`26f4713b`, `121860cc`) and the separate
 application pin (`fb2d8867`). This covers requirement report publication;
-the linked design comparison still has no draft action.
+linked design report publication was verified separately below.
+
+Design report publication: `tests/e2e/penpot-review.spec.ts` confirmed a
+Product contributor could inspect the comparison but had no Delivery save
+action. A workspace owner saved and reloaded the comparison. Protected
+`main` remained unchanged after save, while the proposed head was awaiting
+approval, and after a separate reviewer approved it. An unapproved merge
+returned 405. The eventual merge (`c343e4ed` in the disposable repository)
+contained the exact preview bytes, citing both snapshots (`435766a9` and
+`bb67f0e5`), the mapped board and feature revision `41597a77`, and the
+metadata-only coverage note.

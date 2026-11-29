@@ -131,6 +131,9 @@ on that mapping. Select **Before snapshot** and **After snapshot**, then
 **Compare design snapshots**. The report cites both snapshots, compares the
 object's recorded name, kind, page and presence, and identifies the feature
 and Git revision where the mapping was accepted. Comparing does not re-pin it.
+With Delivery editing access, **Save impact report as draft** retains those
+citations and the comparison as shown. The draft uses the same preview and
+human publication workflow as a requirement impact report.
 Choose **Review with AI** on the saved draft. Expand **Review inputs** to
 inspect the pinned requirement excerpts, and **Inspect reviewed excerpt** to
 read the code behind a finding. **Add to proposal** inserts a recommendation in
