@@ -5,26 +5,33 @@ import { once } from "node:events";
 import { createServer, request as forward } from "node:http";
 import { createRequire } from "node:module";
 
-test("a replacement worker finishes the same checkpoint without another provider submission", async ({ page }) => {
+for (const unsafe of [false, true]) test(unsafe ? "an administrator restarts an unconfirmed dispatch as a new session" : "a replacement worker finishes the same checkpoint without another provider submission", async ({ page }) => {
   const workspace = process.env.PI_RECOVERY_WORKSPACE;
   const database = process.env.PI_RECOVERY_DISPOSABLE_DATABASE;
   test.skip(!workspace || !database || database !== process.env.DATABASE_URL, "Requires a dedicated database, an application without a worker, and a real provider behind the fixture listener");
+  test.skip(unsafe && !process.env.PI_RESTART_ADMIN, "Requires an administrator with workspace access");
   test.setTimeout(360_000);
   const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
   const db = new Pool({ connectionString: database });
   const barrier = await db.connect();
   let submissions = 0;
+  let withheld = false;
   // Block event persistence after dispatch, not journal writes or queue
   // heartbeats. The provider response and all checkpoint transitions are real.
   const gateway = createServer(async (req, res) => {
     if (req.method !== "POST" || req.url !== "/v1/chat/completions") { res.writeHead(404).end(); return; }
     submissions++;
-    if (submissions === 1) {
+    if (!unsafe && submissions === 1) {
       await barrier.query("begin");
       await barrier.query("lock table analysis_session_events in share mode");
     }
     const upstream = forward({ hostname: "127.0.0.1", port: Number(process.env.PI_RECOVERY_MODEL_PORT), method: "POST", path: req.url,
       headers: { "content-type": "application/json", authorization: req.headers.authorization! } }, response => {
+      if (unsafe && submissions === 1) {
+        withheld = true;
+        response.resume();
+        return;
+      }
       res.writeHead(response.statusCode!, response.headers);
       response.pipe(res);
     });
@@ -36,7 +43,7 @@ test("a replacement worker finishes the same checkpoint without another provider
   let worker = start();
   try {
     await page.goto("/login");
-    await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
+    await page.getByLabel("Email").fill(unsafe ? process.env.PI_RESTART_ADMIN! : process.env.FEATURE_REVIEW_EMAIL!);
     await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
     await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
@@ -50,7 +57,8 @@ test("a replacement worker finishes the same checkpoint without another provider
     await page.getByRole("button", { name: "Start analysis" }).click();
     const { session } = await (await created).json();
     const checkpoint = async () => (await db.query("select operation_id, checkpoint from pi_durable_operations where analysis_session_id=$1", [session.id])).rows;
-    await expect.poll(checkpoint, { timeout: 160_000 }).toMatchObject([{ checkpoint: { phase: "completed" } }]);
+    if (unsafe) await expect.poll(() => withheld, { timeout: 160_000 }).toBe(true);
+    await expect.poll(checkpoint, { timeout: 160_000 }).toMatchObject([{ checkpoint: { phase: unsafe ? "running" : "completed" } }]);
     const original = await checkpoint();
     const turn = original[0].checkpoint;
     const serialized = turn.request.instruction.split("\n\n").at(-1);
@@ -67,6 +75,32 @@ test("a replacement worker finishes the same checkpoint without another provider
     expect((await stopped)[1]).toBe("SIGKILL");
     await barrier.query("rollback");
     worker = start();
+    if (unsafe) {
+      await expect.poll(detail, { timeout: 150_000 }).toMatchObject({ session: { status: "failed", error: { code: "pi_durable_dispatch_unconfirmed", retryable: false } } });
+      const failed = await detail();
+      const abandoned = await checkpoint();
+      expect(submissions).toBe(1);
+      await page.reload();
+      const restart = page.waitForResponse(r => r.url().endsWith(`${url}/restart`) && r.request().method() === "POST");
+      await page.getByRole("button", { name: "Start new session from recorded inputs" }).click();
+      const response = await restart;
+      expect(response.status()).toBe(202);
+      const { session: next } = await response.json();
+      expect(next.id).not.toBe(session.id);
+      expect(next.sources).toEqual(failed.session.sources);
+      await expect(page).toHaveURL(new RegExp(`/sessions/${next.id}$`));
+      await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Completed", { timeout: 120_000 });
+      const replay = await page.request.post(`${url}/restart`, { data: {}, headers: { origin: new URL(page.url()).origin } });
+      expect(await replay.json()).toMatchObject({ session: { id: next.id } });
+      const { rows: [fresh] } = await db.query("select operation_id, checkpoint from pi_durable_operations where analysis_session_id=$1", [next.id]);
+      expect(fresh.operation_id).not.toBe(original[0].operation_id);
+      expect(fresh.checkpoint).toMatchObject({ phase: "completed", request: { sessionId: next.id, operationId: fresh.operation_id, inputHash: turn.request.inputHash, instruction: turn.request.instruction } });
+      expect(await detail()).toEqual(failed);
+      expect(await checkpoint()).toEqual(abandoned);
+      expect(submissions).toBe(2);
+      console.info("Restarted unconfirmed dispatch", { failed: session.id, replacement: next.id, inputHash: turn.request.inputHash, submissions });
+      return;
+    }
     await expect.poll(detail, { timeout: 150_000 }).toMatchObject({ session: { status: "completed", attemptCount: 1 } });
     await page.reload();
     await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Completed");

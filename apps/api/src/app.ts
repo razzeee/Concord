@@ -2169,6 +2169,41 @@ async function createOwnedApp(options: AppOptions) {
     return { session: await publicAnalysisSession(session) };
   });
 
+  app.post("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/restart", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    if (decideSystemAction(user.isAdministrator, "system.operate").outcome !== "allow")
+      throw new HttpError(403, "administrator_required", "Administrator access is required to restart an interrupted analysis");
+    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
+    const replacement = await db.transaction(async tx => {
+      const failed = await loadAnalysisSession(user.id, workspaceId, sessionId, tx, true);
+      if (failed.status !== "failed" || failed.errorCode !== "pi_durable_dispatch_unconfirmed" || failed.executionProvenance.agent !== "pi-durable")
+        throw new HttpError(409, "analysis_session_not_restartable", "The session has no unconfirmed analysis dispatch");
+      const [attempt] = await tx.select().from(analysisSessionAttempts).where(and(eq(analysisSessionAttempts.analysisSessionId, sessionId), eq(analysisSessionAttempts.attemptNumber, failed.attemptCount)));
+      const [dispatch] = attempt ? await tx.select().from(jobOutbox).where(and(eq(jobOutbox.id, attempt.operationId), eq(jobOutbox.queue, "analysis-session"))) : [];
+      const original = analysisSessionJobSchema.safeParse(dispatch?.payload);
+      if (!attempt || !original.success || original.data.workspaceId !== workspaceId || original.data.analysisSessionId !== sessionId || !original.data.agentProfileId)
+        throw new HttpError(409, "analysis_inputs_unavailable", "The recorded dispatch is unavailable");
+      await authorizeWorkspace(tx, user.id, workspaceId, original.data.action);
+      const [existing] = await tx.select({ session: analysisSessions }).from(auditEvents).innerJoin(analysisSessions, eq(auditEvents.targetId, sql`${analysisSessions.id}::text`))
+        .where(and(eq(auditEvents.workspaceId, workspaceId), eq(analysisSessions.workspaceId, workspaceId), eq(auditEvents.action, "analysis_session.restarted"), sql`${auditEvents.metadata}->>'sourceOperationId' = ${attempt.operationId}`));
+      if (existing) return existing.session;
+      const operationId = randomUUID();
+      const [created] = await tx.insert(analysisSessions).values({ workspaceId, requestedByUserId: user.id, operationId,
+        origin: failed.origin, instruction: failed.instruction, capabilities: failed.capabilities, executionProvenance: failed.executionProvenance, attemptCount: 1 }).returning();
+      if (!created) throw new Error("Replacement session was not created");
+      const sources = await tx.select().from(analysisSessionSources).where(eq(analysisSessionSources.analysisSessionId, sessionId));
+      await tx.insert(analysisSessionSources).values(sources.map(({ id, createdAt, ...source }) => ({ ...source, analysisSessionId: created.id })));
+      const [first] = await tx.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: created.id, attemptNumber: 1, operationId }).returning();
+      if (!first) throw new Error("Replacement attempt was not created");
+      await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: created.id, attemptId: first.id, sequence: 1, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis restarted from recorded inputs" } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.restarted", targetType: "analysis_session", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { sourceSessionId: sessionId, sourceOperationId: attempt.operationId } });
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { ...original.data, analysisSessionId: created.id, requestedByUserId: user.id, attemptId: first.id, attemptNumber: 1, operationId, restartedFrom: { sessionId, operationId: attempt.operationId } } });
+      return created;
+    });
+    return reply.code(202).send({ session: await publicAnalysisSession(replacement) });
+  });
+
   app.post("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/retry", async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;

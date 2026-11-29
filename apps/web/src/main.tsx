@@ -925,6 +925,10 @@ function AnalysisSessionPage() {
     onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: detailKey }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "session-diagnostics", sessionId] })]); },
   });
   const current = detail.data?.session;
+  const restart = useMutation({
+    mutationFn: () => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/restart`, { method: "POST", body: "{}" }),
+    onSuccess: ({ session }) => router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } }),
+  });
   const review = useMutation({
     mutationFn: ({ commandId, action, ...input }: { commandId: string; action: "approve" | "deny"; note: string; expectedDigest: string; expectedDestination?: string; expectedSecretName?: string }) => api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify(input) }),
     onSettled: async () => { await client.invalidateQueries({ queryKey: detailKey }); },
@@ -1007,6 +1011,8 @@ function AnalysisSessionPage() {
                   Cancel analysis
                 </Button></div>
               ) : null}
+              {account.data?.user.isAdministrator && workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.code === "pi_durable_dispatch_unconfirmed" &&
+                <Button size="sm" disabled={restart.isPending} onClick={() => restart.mutate()}>Start new session from recorded inputs</Button>}
               {workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.retryable ? (
                 <div className="flex flex-wrap items-end gap-2">{account.data?.user.isAdministrator && <Field className="w-auto"><FieldLabel htmlFor="analysis-redrive-reason">Redrive reason</FieldLabel>
                   <Input id="analysis-redrive-reason" value={redriveReason} required maxLength={1000} onChange={event => setRedriveReason(event.target.value)} /></Field>}
@@ -1019,6 +1025,7 @@ function AnalysisSessionPage() {
         </header>
 
         {transition.isError ? <RequestErrorAlert error={transition.error} /> : null}
+        {restart.isError ? <RequestErrorAlert error={restart.error} /> : null}
         {continueInWorktree.isError ? <RequestErrorAlert error={continueInWorktree.error} /> : null}
         {current.stale ? (
           <Alert role="status">

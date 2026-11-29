@@ -8,12 +8,22 @@
 
 - [x] Administrators can inspect job attempts, checkpoints, errors, related audit events, source revisions, and retained partial output.
 - [x] Recoverable work resumes from its pinned inputs and last durable checkpoint without duplicate external effects.
-- [ ] Unsafe work restarts as a new session from recorded inputs and leaves the failed session unchanged.
+- [x] Unsafe work restarts as a new session from recorded inputs and leaves the failed session unchanged.
 - [x] Administrators can cancel queued or running work and can redrive eligible failed jobs with an auditable reason.
 - [ ] Retention and cleanup policies remove expired containers, worktrees, logs, events, and objects without deleting referenced evidence.
 - [ ] Tests cover process interruption, worker restart, exhausted retries, duplicate dispatch, cancellation races, stale inputs, cleanup failure, and storage checksum mismatch.
 
 ## Verification
+
+Unsafe dispatch: the fixture withheld the real provider's response and
+killed the worker while its checkpoint was `running`. After queue redelivery,
+the session failed with `pi_durable_dispatch_unconfirmed` without another
+submission. An administrator started a new session from recorded inputs.
+It completed with a distinct operation ID, the same provider instruction,
+input hash and pinned sources. Repeating the restart returned the same
+replacement. The failed session detail and terminal checkpoint remained
+unchanged; the listener counted one submission per session. Desktop passed
+in 1.7 minutes and narrow in 1.4 minutes.
 
 Operator cancellation: an administrator cancelled another workspace member's
 queued and running sessions from their analysis pages. After reload, Activity

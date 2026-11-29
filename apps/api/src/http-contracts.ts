@@ -118,6 +118,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /analysis-sessions/:sessionId/evidence": read(c.analysisSessionEvidenceDetailSchema, c.analysisSessionEvidenceQuerySchema),
   "POST /analysis-sessions/:sessionId/cancel": response(200, session, c.cancelAnalysisSessionRequestSchema.optional()),
   "POST /analysis-sessions/:sessionId/retry": response(202, session, c.retryAnalysisSessionRequestSchema.optional()),
+  "POST /analysis-sessions/:sessionId/restart": response(202, session, z.object({}).strict()),
   "POST /analysis-sessions/:sessionId/commands/:commandId/approve": commandReview,
   "POST /analysis-sessions/:sessionId/commands/:commandId/destination": response(200, object({ destination: c.commandDestinationSchema }), c.requestCommandDestinationSchema),
   "POST /analysis-sessions/:sessionId/commands/:commandId/secret": response(200, object({ secretName: c.commandSecretNameSchema }), c.requestCommandSecretSchema),

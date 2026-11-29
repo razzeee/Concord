@@ -763,6 +763,7 @@ export const analysisSessionSchema = z.object({
 });
 export const analysisSessionResponseSchema = z.object({ session: analysisSessionSchema }).strict();
 export const analysisSessionJobSchema = z.object({
+  restartedFrom: z.object({ sessionId: idSchema, operationId: idSchema }).strict().optional(),
   workspaceId: idSchema,
   analysisSessionId: idSchema,
   attemptId: idSchema,
