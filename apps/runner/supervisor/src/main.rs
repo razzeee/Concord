@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 mod attestation;
+mod destination;
 mod quota;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::PermissionsExt;
@@ -72,7 +73,15 @@ fn run_process(
     stderr_limit: usize,
     cancel: Arc<AtomicBool>,
 ) -> io::Result<ProcessOutcome> {
-    run_observed_process(command, budget, stdout_limit, stderr_limit, cancel, false)
+    run_observed_process(
+        command,
+        budget,
+        stdout_limit,
+        stderr_limit,
+        cancel,
+        false,
+        None,
+    )
 }
 fn workload_status(pid: i32, blocking: bool) -> io::Result<Option<std::process::ExitStatus>> {
     loop {
@@ -113,6 +122,7 @@ fn run_observed_process(
     stderr_limit: usize,
     cancel: Arc<AtomicBool>,
     observe: bool,
+    destination: Option<&destination::Exchange>,
 ) -> io::Result<ProcessOutcome> {
     if observe {
         unsafe {
@@ -200,6 +210,9 @@ fn run_observed_process(
         } else {
             thread::sleep(Duration::from_millis(10));
         }
+    }
+    if let Some(exchange) = destination {
+        exchange.close();
     }
     // PID 1 can kill every workload descendant, including setsid children. Local
     // process tests deliberately have only process-group authority.
@@ -318,6 +331,8 @@ struct Control {
     command: Option<CommandSpec>,
     command_id: Option<String>,
     revision: Option<String>,
+    destination: Option<String>,
+    destination_response: Option<destination::Response>,
     artifact: Option<String>,
     offset: Option<usize>,
     configuration_digest: Option<String>,
@@ -336,6 +351,8 @@ fn configuration_digest(request: &Control) -> io::Result<String> {
         command_id: &'a str,
         command: &'a CommandSpec,
         revision: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        destination: Option<&'a str>,
     }
     let value = Configuration {
         version: VERSION,
@@ -352,6 +369,7 @@ fn configuration_digest(request: &Control) -> io::Result<String> {
             .revision
             .as_deref()
             .ok_or_else(|| io::Error::other("revision"))?,
+        destination: request.destination.as_deref(),
     };
     Ok(checksum(&serde_json::to_vec(&value)?))
 }
@@ -390,6 +408,7 @@ struct Execution {
     stderr: Vec<u8>,
     diff: Vec<u8>,
     collection_quiescent: bool,
+    destination: destination::Exchange,
 }
 fn copy_tree(source: &Path, target: &Path, deadline: Instant) -> io::Result<()> {
     for entry in fs::read_dir(source)? {
@@ -640,12 +659,24 @@ fn execute(request: Control, state: Arc<Mutex<Option<Execution>>>, cancelled: Ar
                 disk_error: None,
             });
         }
-        run_process(
+        let exchange = state.lock().unwrap().as_ref().unwrap().destination.clone();
+        let _listener = if let Some(origin) = &request.destination {
+            let path = Path::new("/workspace/destination.sock");
+            process
+                .env("CONCORD_DESTINATION_SOCKET", path)
+                .env("CONCORD_DESTINATION_ORIGIN", origin);
+            Some(exchange.listen(path)?)
+        } else {
+            None
+        };
+        run_observed_process(
             process,
             Duration::from_secs(300),
             10485760,
             10485760,
             cancelled,
+            false,
+            Some(&exchange),
         )
     };
     let oom_before = counter("/sys/fs/cgroup/memory.events", "oom_kill").ok();
@@ -773,6 +804,7 @@ fn execute(request: Control, state: Arc<Mutex<Option<Execution>>>, cancelled: Ar
         stderr,
         diff,
         collection_quiescent,
+        destination: destination::Exchange::default(),
     });
 }
 fn protect() -> io::Result<()> {
@@ -977,7 +1009,12 @@ fn serve() -> io::Result<()> {
         let Ok(request) = serde_json::from_slice::<Control>(&bytes) else {
             continue;
         };
-        if request.version != VERSION || request.token.len() != 64 || request.operation.len() != 36
+        if request.version != VERSION
+            || request.token.len() != 64
+            || request.operation.len() != 36
+            || (request.destination.is_some() && request.action != "configure")
+            || (request.destination_response.is_some()
+                != (request.action == "destination-response"))
         {
             continue;
         }
@@ -1020,6 +1057,7 @@ fn serve() -> io::Result<()> {
                 stderr: vec![],
                 diff: vec![],
                 collection_quiescent: false,
+                destination: destination::Exchange::default(),
             });
             let shared = state.clone();
             let stop = cancel.clone();
@@ -1042,6 +1080,7 @@ fn serve() -> io::Result<()> {
         }
         if request.action == "configure"
             && (execution.request.command != request.command
+                || execution.request.destination != request.destination
                 || execution.request.revision != request.revision
                 || execution.request.command_id != request.command_id
                 || execution.request.configuration_digest != request.configuration_digest)
@@ -1069,11 +1108,22 @@ fn serve() -> io::Result<()> {
                 }
             }
             "cancel" => {
+                execution.destination.close();
                 cancel.store(true, Ordering::SeqCst);
                 let _ = stream.write_all(b"{\"accepted\":true}");
             }
             "status" => {
-                let _ = serde_json::to_writer(&mut stream, &execution.metadata);
+                let mut status = execution.metadata.clone();
+                if let Some(pending) = execution.destination.pending() {
+                    status["destinationRequest"] = json!(pending);
+                }
+                let _ = serde_json::to_writer(&mut stream, &status);
+            }
+            "destination-response" => {
+                let accepted = execution
+                    .destination
+                    .respond(request.destination_response.as_ref().unwrap());
+                let _ = serde_json::to_writer(&mut stream, &json!({"accepted":accepted}));
             }
             "collection-quiescence" => {
                 let _ = serde_json::to_writer(
@@ -1629,6 +1679,7 @@ fn checked_git(mut command: Command, deadline: Instant, limit: usize) -> io::Res
         65536,
         Arc::new(AtomicBool::new(false)),
         true,
+        None,
     )?;
     if let Some(errno) = result.disk_error {
         return Err(io::Error::from_raw_os_error(errno));
@@ -2100,6 +2151,7 @@ mod tests {
             1024,
             Arc::new(AtomicBool::new(false)),
             true,
+            None,
         )
         .unwrap();
         assert_eq!(result.disk_error, None);
@@ -2112,6 +2164,7 @@ mod tests {
             1024,
             Arc::new(AtomicBool::new(false)),
             true,
+            None,
         )
         .unwrap();
         assert_eq!(result.disk_error, Some(libc::ENOSPC));

@@ -61,6 +61,34 @@ test("repeated status transport failure never acknowledges unread output or remo
   } finally { await f.close(); }
 });
 
+test("the attested configure and status exchange keep a destination bound to its execution", async () => {
+  const f = await runtimeFixture();
+  const id = f.request.executionOperationId;
+  const origin = "https://packages.example.org";
+  const command = commandRequestSchema.parse({ ...f.request.command, command: { executable: "node", arguments: ["index.js"], workingDirectory: "." } });
+  const digest = await digestCommandRequest(command);
+  Object.assign(f.request, { command, commandDigest: digest, reviewId: id,
+    policy: { outcome: "approval_required", policyVersion: "command-policy-v1", ruleId: "command.local-tool-review", reason: "local_tool_requires_review", limits: commandLimits },
+    destinationGrant: { origin, operationId: id, reviewId: id, commandDigest: digest, expiresAt: new Date(Date.now() + 60_000).toISOString() } });
+  let answered = false;
+  f.docker.control.mockImplementation(async (name, input, max) => {
+    if (input.action === "configure") expect(input.destination).toBe(origin);
+    if (input.action === "status" && !answered) return Buffer.from(JSON.stringify({ ...f.report(), state: "running",
+      destinationRequest: { id: 1, url: "https://different.example.org/" } }));
+    if (input.action === "destination-response") {
+      expect(input).toMatchObject({ operation: id, destinationResponse: { id: 1, status: 403 } });
+      answered = true;
+    }
+    return f.control(name, input, max);
+  });
+  try {
+    await expect(f.start()).rejects.toThrow("command_runtime_pending");
+    expect(answered).toBe(true);
+    f.advance();
+    expect(await f.recover()).toMatchObject({ state: "completed", commandDigest: digest });
+  } finally { await f.close(); }
+});
+
 test("runtime independently rejects ineligible identities before reconciliation, fencing or allocation", async () => {
   const f = await runtimeFixture();
   f.options.engineGuard.assert = async () => { throw new Error("Docker history"); };

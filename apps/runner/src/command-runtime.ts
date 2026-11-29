@@ -16,6 +16,7 @@ import { expectedAttestation, validateAttestation } from "./command-attestation.
 import { retainCommandOutput } from "./artifacts.js";
 import type { CommandPool } from "./command-pool.js";
 import { createRuntimeSocketCheck } from "./command-socket.js";
+import { createDestinationReader } from "./command-destination.js";
 
 type RuntimeOptions = { root: string; podman: CommandPodman; pool: CommandPool; image: string; sources: Pick<CommandSources, "fence" | "cleanup">; store: CommandArtifactStore; ready: () => Promise<boolean>; now?: () => number; engineGuard?: EngineGuard; checkSocket?:()=>Promise<void>; captureExpected?:typeof expectedAttestation; proveJournal: (identity: string) => Promise<void> };
 type Row = { id: string; decision: string; digest: string; body: string | null; body_digest: string | null; verification: string | null; fenced: number; cancelled: number; phase: string; token: string | null; container: string | null; result: string | null; snapshot: string | null; attempts: number; due: number; started: string | null; report: string | null; image: string | null; image_id: string | null; slot: string | null; descriptor: string | null; configuration_digest: string | null };
@@ -70,6 +71,8 @@ export async function createCommandRuntime(options: RuntimeOptions) {
     }
   }
   const active = new Map<string, Promise<CommandResult | null>>();
+  const readDestination = createDestinationReader(db);
+  const pendingReads = new Map<string, AbortController>();
   async function collect(request: CommandExecutionRequest): Promise<CommandResult | null> {
     return withCommandLock(root, `collect:${request.executionOperationId}`, async () => {
       // A collector must not mistake a still-running allocation callback for a
@@ -103,7 +106,19 @@ export async function createCommandRuntime(options: RuntimeOptions) {
           try {
           const status = JSON.parse((await control(name(stored.id), { version: "command-supervisor-v1", action: "status", operation: stored.id, token: stored.token }, 48 * 1024 * 1024)).toString());
            if (status.version !== "command-supervisor-v1" || status.operation !== stored.id || status.configurationDigest !== stored.configuration_digest) throw new Error("command_supervisor_identity_invalid");
-          if (status.state === "running") { db.prepare("DELETE FROM runtime_polls WHERE id=?").run(stored.id); return null; }
+          if (status.state === "running") {
+            if (request.destinationGrant && !row(stored.id)?.cancelled && typeof status.destinationRequest?.url === "string") {
+              const controller = new AbortController();
+              pendingReads.set(stored.id, controller);
+              try {
+                const result = await readDestination(request, status.destinationRequest.url, controller.signal);
+                await control(name(stored.id), { version: "command-supervisor-v1", action: "destination-response",
+                  operation: stored.id, token: stored.token, destinationResponse: { id: status.destinationRequest.id, ...result } });
+              } finally { pendingReads.delete(stored.id); }
+            }
+            db.prepare("DELETE FROM runtime_polls WHERE id=?").run(stored.id);
+            return null;
+          }
           const report = supervisorResultSchema.parse(status);
           if (report.operation !== stored.id || report.state !== "terminal") throw new Error("command_supervisor_result_invalid");
           commandResultSchema.shape.changedFiles.parse(report.changedFiles);
@@ -209,7 +224,10 @@ export async function createCommandRuntime(options: RuntimeOptions) {
       await guard.assert(request);
       const stored = bind(request);
       db.prepare("UPDATE executions SET fenced=1 WHERE id=?").run(stored.id);
-      if (cancel) db.prepare("UPDATE executions SET cancelled=1 WHERE id=?").run(stored.id);
+      if (cancel) {
+        db.prepare("UPDATE executions SET cancelled=1 WHERE id=?").run(stored.id);
+        pendingReads.get(stored.id)?.abort();
+      }
       if (stored.result) return { state: "started" };
       try {
         await daemon();
@@ -277,7 +295,8 @@ export async function createCommandRuntime(options: RuntimeOptions) {
         const token = randomBytes(32).toString("hex");
         const normalized = commandExecutionRequestSchema.parse(request);
         const body = JSON.stringify(normalized);
-        const configuration = { version: "command-supervisor-v1", operation: stored.id, commandId: normalized.command.commandRequestId, command: normalized.command.command, revision: sources.sources.find((s) => s.kind === "code")!.revision };
+        const configuration = { version: "command-supervisor-v1", operation: stored.id, commandId: normalized.command.commandRequestId, command: normalized.command.command, revision: sources.sources.find((s) => s.kind === "code")!.revision,
+          ...(normalized.destinationGrant ? { destination: normalized.destinationGrant.origin } : {}) };
         const configurationDigest = commandBodyDigest(JSON.stringify(configuration));
         const slot = await options.pool.lease(stored.id, (slot, transaction) => {
           transaction.prepare("UPDATE executions SET phase='creating',body=?,body_digest=?,verification=?,token=?,started=?,image=?,image_id=?,slot=?,descriptor=?,configuration_digest=? WHERE id=?").run(body, commandBodyDigest(body), verification, token, new Date().toISOString(), options.image, imageId, slot.id, sources.descriptorDigest, configurationDigest, stored.id);
@@ -319,7 +338,13 @@ export async function createCommandRuntime(options: RuntimeOptions) {
       if (!result) throw new Error("command_runtime_pending");
       return result;
     },
-    close: async () => { closed = true; clearInterval(sweep); await Promise.all(active.values()); db.close(); },
+    close: async () => {
+      closed = true;
+      clearInterval(sweep);
+      for (const read of pendingReads.values()) read.abort();
+      await Promise.all(active.values());
+      db.close();
+    },
   };
   async function sweepDue() {
     if (closed || active.size >= 2) return;

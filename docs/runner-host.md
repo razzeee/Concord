@@ -412,3 +412,20 @@ The physical retained-supervisor attack test uses an explicit workload barrier r
 - [Podman API service and socket activation](https://docs.podman.io/en/latest/markdown/podman-system-service.1.html)
 - [Approved Podman design](superpowers/specs/2026-09-08-podman-command-runtime-design.md)
 - [Implementation plan and version-qualified evidence](superpowers/plans/2026-09-08-podman-command-runtime.md)
+
+## One-use HTTPS reads for approved commands
+
+The command container keeps `network=none`. A separate review can authorize
+one HTTPS GET to an exact workspace-allowlisted origin. Commands with that
+grant receive `CONCORD_DESTINATION_ORIGIN` and `CONCORD_DESTINATION_SOCKET`.
+To read a resource, connect to that Unix socket, write its absolute HTTPS URL
+followed by a newline (maximum 4096 bytes including newline), then read the
+JSON reply to EOF. `status` is the HTTP status, and `bytes` is an optional
+array containing the response body (maximum 32 KiB). This interface does not
+grant general connectivity to package managers or follow redirects.
+
+The runner consumes the review before opening the TLS connection. A failed
+or interrupted read still consumes it. Requests for a different origin
+return 403 without consuming it. Expiry, cancellation and command exit
+close access; replaying a job cannot replenish a spent review. Recovery
+requires the original runner journal.

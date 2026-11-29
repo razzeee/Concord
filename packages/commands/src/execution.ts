@@ -1,6 +1,6 @@
 import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
-import { commandSourceTargets, commandSourceDeliveries } from "@concord/database";
+import { commandAccessPolicies, commandSourceTargets, commandSourceDeliveries } from "@concord/database";
 import { commandPreparationVerificationSchema, commandSourceDescriptorSchema, digestCommandSourceDescriptor, type CommandPreparationVerification } from "@concord/contracts";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, type createDatabase, jobOutbox, repositoryConnections, workspaceMemberships, workspaces } from "@concord/database";
 import { commandExecutionRequestSchema, commandJobSchema, commandNotStartedSchema, commandObjectPrefix, commandPolicyDecisionSchema, commandRequestSchema, commandResultSchema, workbenchExecutionRequestSchema, type Capability, type CommandJob, type CommandNotStarted, type CommandResult } from "@concord/contracts";
@@ -24,8 +24,7 @@ type Loaded = NonNullable<Awaited<ReturnType<typeof load>>>;
 
 async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockAccess = false, checkAttempt = true) {
   const { command, decision, execution, session, attempt } = row;
-  // The current execution protocol cannot enforce scoped access grants.
-  if (command.requestedDestination || command.requestedSecretName) return null;
+  if (command.requestedSecretName || (command.requestedDestination && (!execution.reviewId || command.workbenchCapture))) return null;
   const parsed = commandRequestSchema.safeParse(command.request);
   if (!parsed.success || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || parsed.data.generation !== command.generation || command.requestedByUserId !== session.requestedByUserId || await recordedRequestDigest(parsed.data, command.workbenchCapture) !== command.digest || execution.commandDigest !== command.digest || decision.commandDigest !== command.digest || (checkAttempt && attempt.attemptNumber !== session.attemptCount)) return null;
   const policy = commandPolicyDecisionSchema.safeParse({ outcome: decision.outcome, policyVersion: decision.policyVersion, ruleId: decision.ruleId, reason: decision.reason, limits: decision.limits });
@@ -43,6 +42,24 @@ async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockA
   if (command.workbenchCapture) {
     const { reviewDiff: _diff, ...capture } = command.workbenchCapture;
     return workbenchExecutionRequestSchema.parse({ version: "workbench-execution-v1", ...fields, capture });
+  }
+  if (command.requestedDestination) {
+    if (checkAccess) {
+      const query = tx.select({ destinations: commandAccessPolicies.destinations }).from(commandAccessPolicies)
+        .where(eq(commandAccessPolicies.workspaceId, command.workspaceId));
+      const [policy] = await (lockAccess ? query.for("share") : query);
+      if (!policy?.destinations.includes(command.requestedDestination) || !decision.expiresAt || decision.expiresAt.getTime() <= Date.now()) return null;
+    }
+    const [approval] = await tx.select({ metadata: auditEvents.metadata }).from(auditEvents).where(and(
+      eq(auditEvents.workspaceId, command.workspaceId), eq(auditEvents.targetId, command.id),
+      eq(auditEvents.action, "command.review_approved"), sql`${auditEvents.metadata}->>'reviewId' = ${execution.reviewId}`,
+    ));
+    if (approval?.metadata?.destination !== command.requestedDestination || approval.metadata.commandDigest !== command.digest ||
+        approval.metadata.operationId !== execution.operationId || !decision.expiresAt) return null;
+    return commandExecutionRequestSchema.parse({ version: "command-execution-v1", ...fields, destinationGrant: {
+      origin: command.requestedDestination, commandDigest: command.digest, reviewId: execution.reviewId,
+      operationId: execution.operationId, expiresAt: decision.expiresAt.toISOString(),
+    } });
   }
   return commandExecutionRequestSchema.parse({ version: "command-execution-v1", ...fields });
 }

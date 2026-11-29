@@ -23,7 +23,14 @@ function hasExecutionAuthority(body: Omit<z.infer<typeof executionFields>, "vers
   && body.objectPrefix === commandObjectPrefix(body.command.workspaceId, body.command.analysisSessionId, body.command.commandRequestId, body.executionId)
   && (body.policy.outcome === "allow" ? body.reviewId === null : body.policy.outcome === "approval_required" && body.reviewId !== null);
 }
-export const commandExecutionRequestSchema = executionFields.refine(hasExecutionAuthority, "Execution requires recorded authority and operation-scoped objects");
+export const commandExecutionRequestSchema = executionFields.extend({
+  destinationGrant: z.object({
+    origin: commandDestinationSchema, commandDigest: commandDigestSchema, reviewId: z.string().uuid(),
+    operationId: z.string().uuid(), expiresAt: z.string().datetime(),
+  }).strict().optional(),
+}).refine(body => hasExecutionAuthority(body) && (!body.destinationGrant ||
+  (body.destinationGrant.commandDigest === body.commandDigest && body.destinationGrant.reviewId === body.reviewId &&
+    body.destinationGrant.operationId === body.executionOperationId)), "Execution requires recorded authority and operation-scoped objects");
 export const workbenchExecutionRequestSchema = executionFields.extend({
   version: z.literal("workbench-execution-v1"),
   capture: workbenchCaptureSchema.omit({ reviewDiff: true }),

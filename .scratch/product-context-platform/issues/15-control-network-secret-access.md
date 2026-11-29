@@ -15,7 +15,21 @@
 
 ## Verification
 
-Unsupported destination execution: after a separate reviewer approved
+One-use HTTPS reads: desktop and narrow reviewers approved an exact origin
+and command digest. After reload, the verification API accepted the signed
+body for that operation and rejected a substituted origin. Both passed in
+16.7 seconds. Separately, a Node command ran in rootless Podman with
+`--network=none` against two live HTTPS listeners. Direct access to the second
+origin failed, its broker request returned 403, and the approved GET
+returned 200 with the expected bytes. The listeners saw one approved
+request and zero other requests. After exit the closed socket refused a new
+client, and replay against the reopened SQLite journal returned 403.
+The runner control regression exercised the configure/status/response path.
+The native test drove the supervisor exchange through a test peer; neither
+test qualified activation or execution on the dedicated reference host.
+This protocol supports a bounded HTTPS GET, not general network access.
+
+Previous protocol (before one-use reads): after a separate reviewer approved
 `https://packages.example.org` for the displayed argv, the worker dispatched
 the queued job when the test runner reported ready. Execution admission
 recorded `command.authority_rejected`; the receipt kept the approval but
