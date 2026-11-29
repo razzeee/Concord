@@ -9,7 +9,7 @@
 ## Acceptance criteria
 
 - [x] Product story detail or a saved story draft offers validation through the existing proposal-validation session pipeline. The input identifies the story, saved content hash/base revision where applicable, optional parent feature, and pinned available context/code sources. Unsaved browser values are not silently analyzed as saved content.
-- [ ] The configured Pi Durable adapter receives only authorized, revision-bound evidence. It exposes no shell, write, or general filesystem tools. Provider access uses the existing scoped credential and network policy. No parallel provider client or canned answer substitutes for this pipeline.
+- [x] The configured Pi Durable adapter receives only authorized, revision-bound evidence. It exposes no shell, write, or general filesystem tools. Provider access uses the existing scoped credential and network policy. No parallel provider client or canned answer substitutes for this pipeline.
 - [x] The report covers feasibility, affected code/symbols, acceptance-criteria gaps, requirement/design conflicts, risks, evidence coverage, and uncertainty. It exposes model, provider, adapter, session identity, input revisions/content identity, and timestamps with inspectable evidence references.
 - [ ] Missing optional design context and unavailable sources are explicit. Draft or repository movement marks results stale for the current proposal. Permission denial, unavailable runtime/provider, failure, cancellation, retry, durable progress, and reload are represented by real session state while manual authoring remains usable.
 - [ ] Human-confirmed and agent-discovered relationships remain distinguishable. Applying a finding creates or updates a normal draft for preview and policy-controlled publication/review; AI never makes its own findings authoritative.
@@ -26,6 +26,24 @@ Read-only review does not depend on command approval, execution or host qualific
 Follow the [spec](../spec.md). Add story targeting to the existing future proposal-validation contracts rather than implement the parent pipeline inside this ticket. Triage readiness describes the approved work, not completion or current runtime availability.
 
 ## Comments
+
+Provider permissions: desktop Playwright (`story-review.spec.ts`, `--grep
+'uses the scoped endpoint'`) passed in 1.7 minutes. Session
+`815f1d85-cf76-4355-9d38-1466286ae2c6` ran `local/gemma-4-e4b-it` via Pi
+Durable 1.6.1. A loopback listener at the profile's configured endpoint
+checked the real request in memory and forwarded it to llama.cpp for
+inference. The single `POST /v1/chat/completions` had no tools or functions,
+one bearer credential matching the profile's random credential, and no
+credential in the request body. An unrelated ambient OpenAI key was set.
+The request contained the saved story and context commit
+`ba18c41f3dfabb1a636b03d982df8a98429ba717`, but neither the excluded
+application revision nor its indexed implementation. The reloaded report
+matched draft SHA-256 `ffd0936540cab45626abf71bf875b81343b705c0c3f88199319c9fffcef902e8`.
+The checkpoint recorded `deny` for every permission and pattern. Worker
+TCP connection observations showed only PostgreSQL and the configured
+provider listener. The receipt retains boolean checks, not raw requests
+or credentials. This observed the configured local endpoint, not every
+supported provider or deployment's network policy.
 
 Provider outage and recovery: the desktop `story-review.spec.ts` case
 “a provider outage survives reload and the contributor retries the original

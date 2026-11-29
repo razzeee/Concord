@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { createServer, request as forward } from "node:http";
 import { createRequire } from "node:module";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -20,6 +21,74 @@ async function newStory(page: Page, workspace: string) {
   await page.getByRole("link", { name: "New story", exact: true }).click();
   await page.locator("#start-story").click();
 }
+
+test("a real saved-story provider request uses the scoped endpoint and exposes no tools", async ({ page }) => {
+  const workspace = process.env.STORY_WIRE_WORKSPACE;
+  test.skip(!workspace, "Requires a disposable Product-only profile pointed at the loopback verification listener");
+  test.setTimeout(360_000);
+  const port = Number(process.env.STORY_WIRE_PORT);
+  const host = `127.0.0.1:${port}`;
+  const model = process.env.STORY_REVIEW_MODEL!;
+  const digest = process.env.STORY_WIRE_CREDENTIAL_SHA256!;
+  const title = "Send a receipt after refund approval";
+  // Store only boolean checks. Never include a raw request, header or credential in test output.
+  const receipts: Record<string, boolean>[] = [];
+  const gateway = createServer(async (req, res) => {
+    try {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      const bytes = Buffer.concat(chunks);
+      const body = JSON.parse(bytes.toString());
+      const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+      const messages = JSON.stringify(body.messages);
+      const checks = {
+        endpoint: req.method === "POST" && req.headers.host === host && req.url === "/v1/chat/completions",
+        credential: Boolean(token && createHash("sha256").update(token).digest("hex") === digest),
+        soleCredential: req.rawHeaders.filter((_, i, pairs) => i % 2 === 0 && /authorization|cookie|api[-_]?key|token|secret|credential/i.test(pairs[i]!)).length === 1,
+        noTools: [body.tools, body.functions].every(list => list === undefined || (Array.isArray(list) && list.length === 0))
+          && [body.tool_choice, body.function_call].every(choice => choice === undefined || choice === "none"),
+        noSecretInBody: Boolean(token && !bytes.includes(Buffer.from(token))),
+        pinnedStory: messages.includes(title) && messages.includes(process.env.STORY_REVIEW_CONTEXT!),
+        productOnly: !messages.includes("export function remainingBalance") && !messages.includes(process.env.STORY_REVIEW_CODE!),
+        configuredModel: body.model === model,
+      };
+      receipts.push(checks);
+      if (!Object.values(checks).every(Boolean)) { res.writeHead(403).end(); return; }
+      const upstream = forward({ hostname: "127.0.0.1", port: Number(process.env.STORY_WIRE_MODEL_PORT),
+        method: "POST", path: "/v1/chat/completions", headers: { "content-type": "application/json", authorization: req.headers.authorization! } },
+      output => { res.writeHead(output.statusCode!, output.headers); output.pipe(res); });
+      upstream.on("error", () => res.destroy());
+      upstream.end(bytes);
+    } catch { res.writeHead(400).end(); }
+  });
+  await new Promise<void>((resolve, reject) => gateway.once("error", reject).listen(port, "127.0.0.1", resolve));
+  try {
+    await newStory(page, workspace!);
+    await page.getByLabel("Title", { exact: true }).fill(title);
+    await page.getByLabel("Description", { exact: true }).fill("As a shopper, I receive a receipt for a refund.");
+    await page.getByLabel("Acceptance criteria", { exact: true }).fill("Include the original payment reference and refund amount.");
+    const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+    await page.getByRole("button", { name: "Save draft", exact: true }).click();
+    const draft = await (await save).json();
+    const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
+    const queued = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(url));
+    await page.getByRole("button", { name: "Review with AI" }).click();
+    const { sessionId } = await (await queued).json();
+    const retained = async () => (await (await page.request.get(url)).json());
+    await expect.poll(async () => (await retained()).session.status, { timeout: 300_000, intervals: [1000, 2000] }).toMatch(/^(completed|failed)$/);
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toEqual({ endpoint: true, credential: true, soleCredential: true, noTools: true, noSecretInBody: true,
+      pinnedStory: true, productOnly: true, configuredModel: true });
+    await page.reload();
+    const { session, report } = await retained();
+    expect(session.status, session.error).toBe("completed");
+    expect(report).toMatchObject({ sessionId, model, codeRevision: null, contextRevision: process.env.STORY_REVIEW_CONTEXT,
+      draftContentHash: createHash("sha256").update(draft.markdown).digest("hex"), evidence: { adapter: "pi-durable-1.6.1", codeFilesSupplied: 0 } });
+    console.info("Verified provider request", { sessionId, model, ...receipts[0] });
+  } finally {
+    await new Promise<void>(resolve => gateway.close(() => resolve()));
+  }
+});
 
 test("a provider outage survives reload and the contributor retries the original saved story", async ({ page, request }) => {
   const workspace = process.env.STORY_OUTAGE_WORKSPACE;
