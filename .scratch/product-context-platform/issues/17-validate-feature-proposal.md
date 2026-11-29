@@ -8,7 +8,7 @@
 
 - [x] A contributor can create and review a canonical feature proposal without direct application-repository access.
 - [ ] The proposal can link requirements, decisions, personas, journeys, and available design artifacts through typed relationships.
-- [ ] Validation pins all available source revisions and reports unavailable optional capabilities before execution.
+- [x] Validation pins all available source revisions and reports unavailable optional capabilities before execution.
 - [ ] The resulting report covers feasibility, affected code and symbols, requirement or design gaps, risks, evidence coverage, and uncertainty.
 - [x] A reviewer can distinguish human-confirmed links from agent-discovered links and promote accepted findings through the normal draft review path.
 - [ ] End-to-end tests cover code-only, product-enabled, and design-enabled workspaces, stale proposals, unavailable sources, and unsupported claims.
@@ -63,3 +63,19 @@ Concord displayed **Changes published**. The canonical index then contained:
 The accounts and reviewer actions were automated for acceptance. The target
 was a canonical design artifact, not a direct mapping to a Penpot object.
 Optional-source preflight and the remaining relationship types are still open.
+
+Feature preflight acceptance (2026-11-29): the saved proposal page showed
+context `657252934c635e54a868a970f396dd0ce6df89e2` and application
+`c14b4cc5cfeaa701f54e9f54661f5ee25a8cf4e1`, one excerpt each, before
+creating a session. In the Design-enabled desktop view it also showed
+Penpot revision 1, snapshot `0a8a9ae1-04c2-4f18-bd73-6cb7004e7782`, and
+the metadata-only limitation. In the Product-enabled narrow/dark view it
+reported that Design was disabled. In the code-only configuration the same
+Product contributor was denied access, and no preflight evidence was shown.
+
+With Design re-enabled, removing the displayed snapshot before the click
+returned 409 with zero sessions queued. The refreshed preflight reported the
+missing Penpot snapshot. A second, explicit click ran local `gemma-4-e4b-it`
+through the normal worker: session `8d0fbd54-dca5-4eb3-934e-a94d44a6dc80`
+completed against the displayed repository revisions without design
+evidence. The browser run used disposable services and seeded indexes.

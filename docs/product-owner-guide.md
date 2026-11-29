@@ -92,6 +92,11 @@ An artifact marked approved can still be an unpublished draft.
 
 For a feature proposal, create or open a **feature** draft under
 `context/product/features/`. Enter confirmed relationships in **Relationships**.
+Before starting a review, read **Sources for this review**. It shows the saved
+feature hash, model, repository revisions, excerpt counts, and any Penpot
+snapshots the selected profile can read. Missing optional evidence does not
+prevent review. If the saved draft or evidence changes before you start,
+Concord refreshes the sources and asks you to review them again.
 Choose **Review with AI** on the saved draft. Expand **Review inputs** to
 inspect the pinned requirement excerpts, and **Inspect reviewed excerpt** to
 read the code behind a finding. **Add to proposal** inserts a recommendation in

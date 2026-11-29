@@ -1109,7 +1109,18 @@ export type AgentsViewSearchHit = z.infer<typeof agentsViewSearchHitSchema>;
 export const draftAiReviewRequestSchema = z.object({
   agentProfileId: idSchema.optional(),
   model: z.string().trim().min(1).max(160).optional(),
+  preflightDigest: z.string().regex(/^[0-9a-f]{64}$/).optional(),
 }).strict();
+const reviewSourcePreview = z.object({
+  revision: z.string().nullable(), excerpts: z.number().int().nonnegative(), note: z.string().nullable(),
+}).strict();
+export const featureReviewPreflightSchema = z.object({
+  digest: z.string().regex(/^[0-9a-f]{64}$/), baseRevision: z.string(), contentHash: z.string(),
+  provider: z.string(), model: z.string(), context: reviewSourcePreview, code: reviewSourcePreview,
+  designs: z.array(z.object({ name: z.string(), revision: z.string(), snapshotId: idSchema }).strict()),
+  designNotes: z.array(z.string()),
+}).strict();
+export type FeatureReviewPreflight = z.infer<typeof featureReviewPreflightSchema>;
 export const draftAiReviewResponseSchema = z.object({
   suggestedDesignLinks: z.array(z.object({ target: applicationRepositoryPathSchema, reason: z.string().trim().min(1).max(2000) }).strict()).max(25).optional(),
   draftId: idSchema,

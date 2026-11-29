@@ -178,19 +178,44 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       await database.db.insert(indexedContextArtifacts).values({ runId: run!.id, path: designPath, type: "screen", capabilities: ["design"], markdown: "Refund confirmation", authoritative: true, searchDocument: "confirmation" });
       const [profile] = await database.db.insert(workspaceAgentProfiles).values({ workspaceId, scope: "workspace_bot", name: "Product", provider: "local", model: "test",
         allowedCapabilities: ["product"], createdByUserId: owner!.id }).returning();
-      const request = () => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review`, headers: { cookie: ownerCookie }, payload: { agentProfileId: profile!.id } });
-      const queued = await request();
+      const request = (preflightDigest?: string, preview = false) => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review${preview ? "/preflight" : ""}`, headers: { cookie: ownerCookie }, payload: { agentProfileId: profile!.id, preflightDigest } });
+      await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
+      const product = await request(undefined, true);
+      expect(product.statusCode, product.body).toBe(200);
+      expect(product.json()).toMatchObject({ baseRevision: revision, context: { revision, excerpts: 1 }, code: { revision: null, excerpts: 0, note: "The selected profile cannot read application code." },
+        designs: [], designNotes: ["Design is not enabled in this workspace."] });
+      expect((await request()).statusCode).toBe(409);
+      expect(await database.db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId))).toHaveLength(0);
+      await database.db.update(contextDrafts).set({ renderedMarkdown: "Revised partial refunds", updatedAt: new Date() }).where(eq(contextDrafts.id, draft!.id));
+      expect((await request(product.json().digest)).statusCode).toBe(409);
+      expect(await database.db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId))).toHaveLength(0);
+      const refreshed = await request(undefined, true);
+      expect(refreshed.json().contentHash).not.toEqual(product.json().contentHash);
+      const queued = await request(refreshed.json().digest);
       expect(queued.statusCode, queued.body).toBe(202);
       const [input] = await database.db.select().from(proposalReviewInputs).where(eq(proposalReviewInputs.sessionId, queued.json().sessionId));
       expect(input?.evidence).toMatchObject({ contextRevision: revision, codeRevision: null, designSnapshotIds: [], designTargets: [], contextExcerpts: [{ path: "context/product/requirements/refunds.md", content: "Only for product" }] });
       expect(input?.instruction).not.toContain("Only for design");
-      await database.db.update(workspaceAgentProfiles).set({ allowedCapabilities: ["product", "design"] }).where(eq(workspaceAgentProfiles.id, profile!.id));
-      const designReview = await request();
+      await database.db.update(workspaces).set({ capabilities: ["core", "product", "design"] }).where(eq(workspaces.id, workspaceId));
+      expect((await request(undefined, true)).json().designNotes).toEqual(["The selected profile cannot read Design."]);
+      await database.db.update(workspaceAgentProfiles).set({ allowedCapabilities: ["core", "product", "design"] }).where(eq(workspaceAgentProfiles.id, profile!.id));
+      const emptyDesign = await request(undefined, true);
+      expect(emptyDesign.json()).toMatchObject({ code: { revision: null, note: "code repository is not configured" }, designNotes: ["No Penpot snapshots available."] });
+      const [connection] = await database.db.insert(penpotConnections).values({ workspaceId, baseUrl: "https://design.example", accountName: "Designer", accountId: randomUUID(), apiTokenEncrypted: "unused", status: "current" }).returning();
+      const [source] = await database.db.insert(penpotSources).values({ connectionId: connection!.id, fileId: randomUUID(), name: "Refund screen", status: "current" }).returning();
+      const [snapshot] = await database.db.insert(penpotSnapshots).values({ sourceId: source!.id, sourceGeneration: 1, sourceRevision: "7", checksum: "a".repeat(64), sourceUrl: "https://design.example/refund", sourceModifiedAt: new Date(), objects: [], documentKey: "fixture", documentChecksum: "c".repeat(64), documentBytes: 2 }).returning();
+      await database.db.update(penpotSources).set({ currentSnapshotId: snapshot!.id }).where(eq(penpotSources.id, source!.id));
+      expect((await request(emptyDesign.json().digest)).statusCode).toBe(409);
+      const design = await request(undefined, true);
+      expect(design.json()).toMatchObject({ designs: [{ name: "Refund screen", revision: "7", snapshotId: snapshot!.id }], designNotes: [expect.stringContaining("Only indexed object metadata")] });
+      const designReview = await request(design.json().digest);
       expect(designReview.statusCode, designReview.body).toBe(202);
       const [withDesign] = await database.db.select().from(proposalReviewInputs).where(eq(proposalReviewInputs.sessionId, designReview.json().sessionId));
       expect(withDesign?.evidence.designTargets).toEqual([designPath]);
+      expect(withDesign?.evidence.designSnapshotIds).toEqual([snapshot!.id]);
       await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, workspaceId));
       expect((await request()).statusCode).toBe(403);
+      expect((await request(undefined, true)).statusCode).toBe(403);
     } finally {
       await database.db.delete(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId));
       await database.db.delete(workspaces).where(eq(workspaces.id, workspaceId));

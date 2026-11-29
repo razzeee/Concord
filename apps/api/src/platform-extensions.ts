@@ -1528,17 +1528,21 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }
     const [code, context] = await Promise.all([latestApplicationRun(loaded.ctx.workspaceId), latestContextRun(loaded.ctx.workspaceId)]);
     const { report } = review;
-    const sourcesChanged = (code?.revision ?? null) !== report.codeRevision || (context?.revision ?? null) !== report.contextRevision
-      || Boolean(code && !code.current) || Boolean(context && !context.current);
+    const reviewedCode = loaded.draft.artifact.type !== "feature" || !review.capabilities || review.capabilities.includes("core");
+    const sourcesChanged = (reviewedCode && ((code?.revision ?? null) !== report.codeRevision || Boolean(code && !code.current)))
+      || (context?.revision ?? null) !== report.contextRevision || Boolean(context && !context.current);
     return { report, sourcesChanged, session: session ?? null };
   });
 
-  app.post("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", async (request, reply) => {
+  app.post("/api/workspaces/:workspaceId/drafts/:draftId/ai-review/preflight", (request, reply) => prepareReview(request, reply, true));
+  app.post("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", (request, reply) => prepareReview(request, reply, false));
+
+  async function prepareReview(request: FastifyRequest, reply: FastifyReply, previewOnly: boolean) {
     const loaded = await loadReviewDraft(request, reply);
     if (!loaded) return;
     const { ctx, draft } = loaded;
     const input = draftAiReviewRequestSchema.parse(request.body ?? {});
-    const sessionId = crypto.randomUUID();
+    if (previewOnly && draft.artifact.type !== "feature") throw new ExtensionHttpError(400, "feature_required", "Select a saved feature proposal");
 
     const profiles = await db.select().from(workspaceAgentProfiles)
       .where(and(
@@ -1558,10 +1562,15 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }
     const capabilities = ctx.access.capabilities.filter(capability => profile.allowedCapabilities.includes(capability));
 
-    const [codePin, contextPin] = await db.transaction(tx => Promise.all([
-      options.pinnedAnalysisSource(ctx.workspaceId, "code", tx),
-      options.pinnedAnalysisSource(ctx.workspaceId, "context", tx),
-    ]));
+    const feature = draft.artifact.type === "feature";
+    const workspaceId = ctx.workspaceId;
+    async function reviewPin(kind: "code" | "context", tx: Parameters<PlatformExtensionOptions["pinnedAnalysisSource"]>[2]): Promise<typeof analysisSessionSources.$inferInsert> {
+      if (feature && kind === "code" && !capabilities.includes("core")) {
+        return { workspaceId, analysisSessionId: "", kind, availability: "unavailable", unavailableReason: "The selected profile cannot read application code." };
+      }
+      return options.pinnedAnalysisSource(workspaceId, kind, tx);
+    }
+    const [codePin, contextPin] = await db.transaction(tx => Promise.all([reviewPin("code", tx), reviewPin("context", tx)]));
     const appRun = codePin.applicationIndexRunId ? { id: codePin.applicationIndexRunId, revision: codePin.revision } : null;
     const ctxRun = contextPin.contextIndexRunId ? { id: contextPin.contextIndexRunId, revision: contextPin.revision } : null;
     const codeFiles = appRun && capabilities.includes("core")
@@ -1571,7 +1580,6 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         .orderBy(asc(indexedApplicationFiles.path))
         .limit(15)
       : [];
-    const feature = draft.artifact.type === "feature";
     const contextArtifacts = ctxRun
       ? await db.select({ path: indexedContextArtifacts.path, stableId: indexedContextArtifacts.stableId, type: indexedContextArtifacts.type, title: indexedContextArtifacts.title, status: indexedContextArtifacts.status,
           ...(feature ? { excerpt: sql<string>`left(${indexedContextArtifacts.markdown}, 1200)` } : {}) })
@@ -1587,7 +1595,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       : [];
     const designContext = capabilities.includes("design")
       ? await loadWorkspaceDesignContext(db, ctx.workspaceId, feature ? undefined : { storyArtifactId: draft.artifact.id })
-      : { briefs: [], promptBlock: "Design evidence is outside this review's scope." };
+      : { briefs: [], promptBlock: "Design evidence is outside this review's scope.", gaps: [ctx.access.capabilities.includes("design") ? "The selected profile cannot read Design." : "Design is not enabled in this workspace."] };
     const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
     const promptData = JSON.stringify({
       draft: {
@@ -1622,9 +1630,25 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       promptData,
     ].join("\n\n");
 
-    const operationId = crypto.randomUUID();
+    const contentHash = createHash("sha256").update(draft.renderedMarkdown).digest("hex");
+    if (feature) {
+      const summary = {
+        baseRevision: draft.baseRevision, contentHash, provider: profile.provider, model: effectiveReviewModel,
+        context: { revision: ctxRun?.revision ?? null, excerpts: contextArtifacts.length,
+          note: contextPin.unavailableReason ?? (contextArtifacts.length ? null : "No authorized context artifacts in the pinned index.") },
+        code: { revision: appRun?.revision ?? null, excerpts: suppliedCode.length,
+          note: codePin.unavailableReason ?? (suppliedCode.length ? null : "No files in the pinned application index.") },
+        designs: designContext.briefs.map(brief => ({ name: brief.sourceName, revision: brief.revision, snapshotId: brief.snapshotId })),
+        designNotes: designContext.gaps.length || designContext.briefs.length ? designContext.gaps : ["No Penpot snapshots available."],
+      };
+      const digest = createHash("sha256").update(JSON.stringify([ctx.workspaceId, draft.id, draft.updatedAt, profile.id, capabilities,
+        ctxRun?.id, appRun?.id, summary, instruction])).digest("hex");
+      if (previewOnly) return { ...summary, digest };
+      if (input.preflightDigest !== digest) throw new ExtensionHttpError(409, "review_preflight_required", "Review the current sources before starting this feature review");
+    }
+    const sessionId = crypto.randomUUID(), operationId = crypto.randomUUID();
     await db.transaction(async tx => {
-      const pins = await Promise.all((["context", "code"] as const).map(kind => options.pinnedAnalysisSource(ctx.workspaceId, kind, tx)));
+      const pins = await Promise.all((["context", "code"] as const).map(kind => reviewPin(kind, tx)));
       if ((pins[0]?.contextIndexRunId ?? null) !== (ctxRun?.id ?? null) || (pins[1]?.applicationIndexRunId ?? null) !== (appRun?.id ?? null)) {
         throw new ExtensionHttpError(409, "review_sources_changed", "The source indexes changed. Reload the draft before reviewing it.");
       }
@@ -1634,7 +1658,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         executionProvenance: { agent: feature ? "feature-reviewer" : "story-reviewer", adapter: `pi-durable-${piDurableVersion}`, provider: profile.provider, model: effectiveReviewModel } });
       await tx.insert(analysisSessionSources).values(pins.map(pin => ({ ...pin, analysisSessionId: sessionId })));
       await tx.insert(proposalReviewInputs).values({ sessionId, draftId: draft.id, instruction, evidence: {
-        capabilities, draftContentHash: createHash("sha256").update(draft.renderedMarkdown).digest("hex"), draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
+        capabilities, draftContentHash: contentHash, draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
         ...(feature ? { designTargets, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
@@ -1649,7 +1673,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         requestId: request.id, outcome: "succeeded", metadata: { draftId: draft.id, profileId: profile.id } });
     });
     return reply.code(202).send({ sessionId, draftId: draft.id });
-  });
+  }
 
   // ==================== 2C. IN-APP STORY IMPLEMENTATION (BRANCH + FORGEJO PR) ====================
 

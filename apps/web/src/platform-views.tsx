@@ -15,6 +15,7 @@ import type {
   CreateAgentSkill,
   CreatedMcpToken,
   DiscoveredAgentModels,
+  FeatureReviewPreflight,
   QueuedDraftReview,
   RetainedDraftReview,
   ImplementStoryResponse,
@@ -721,12 +722,20 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
     queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
   });
   const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled && a.allowedCapabilities.includes("product"));
+  const selection = selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {};
+  const preflight = useQuery({
+    queryKey: [...reviewKey, "preflight", draftUpdatedAt, selection],
+    queryFn: () => api<FeatureReviewPreflight>(`${reviewUrl}/preflight`, { method: "POST", body: JSON.stringify(selection) }),
+    enabled: kind === "feature" && enabledAgents.length > 0 && !dirty,
+    retry: false,
+  });
   const reviewMutation = useMutation({
     mutationFn: () => api<QueuedDraftReview>(reviewUrl, {
       method: "POST",
-      body: JSON.stringify(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
+      body: JSON.stringify({ ...selection, preflightDigest: kind === "feature" ? preflight.data?.digest : undefined }),
     }),
     onSuccess: (report) => queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "drafts", report.draftId, "ai-review"] }),
+    onError: () => { if (kind === "feature") void preflight.refetch(); },
   });
   const result = retained.data?.report;
   const session = retained.data?.session;
@@ -754,7 +763,23 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               disabled={reviewMutation.isPending}
               allowedAgentIds={enabledAgents.map(agent => agent.id)}
             />
-            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending || active || dirty} onClick={() => reviewMutation.mutate()}>
+            {kind === "feature" && !dirty ? <section className="basis-full text-sm" aria-label="Feature review sources">
+              <h3 className="font-medium">Sources for this review</h3>
+              {preflight.isError ? <p role="alert">{preflight.error.message} <Button type="button" variant="outline" size="sm" onClick={() => void preflight.refetch()}>Refresh sources</Button></p>
+                : !preflight.data ? <p role="status">Checking available evidence…</p>
+                : <dl className="grid gap-1 break-words">
+                  <dt>Saved feature</dt><dd className="break-all">Base {preflight.data.baseRevision} · SHA-256 {preflight.data.contentHash}</dd>
+                  <dt>Model</dt><dd>{preflight.data.provider}/{preflight.data.model}</dd>
+                  {(["context", "code"] as const).map(kind => <div key={kind}>
+                    <dt>{kind === "code" ? "Application code" : "Product context"}</dt>
+                    <dd className="break-all">{preflight.data[kind].revision && `${preflight.data[kind].revision} (${preflight.data[kind].excerpts} ${preflight.data[kind].excerpts === 1 ? "excerpt" : "excerpts"})`} {preflight.data[kind].note}</dd>
+                  </div>)}
+                  <dt>Penpot designs</dt>
+                  {preflight.data.designs.map(pin => <dd className="break-all" key={pin.snapshotId}>{pin.name}: revision {pin.revision}, snapshot {pin.snapshotId}</dd>)}
+                  {preflight.data.designNotes.map((note, index) => <dd key={index}>{note}</dd>)}
+                </dl>}
+            </section> : null}
+            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending || active || dirty || (kind === "feature" && (!preflight.data || preflight.isFetching || preflight.isError))} onClick={() => reviewMutation.mutate()}>
               {reviewMutation.isPending ? "Reviewing draft..." : "Review with AI"}
             </Button>
             {dirty ? <p className="text-xs text-muted-foreground">Save your changes before requesting a review.</p> : null}

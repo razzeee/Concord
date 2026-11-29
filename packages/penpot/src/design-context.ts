@@ -45,6 +45,7 @@ async function readSnapshotDocument(snapshot: typeof penpotSnapshots.$inferSelec
 }
 
 export interface LoadedWorkspaceDesignContext {
+  gaps: string[];
   briefs: PenpotDesignBrief[];
   promptBlock: string;
   linkedCount: number;
@@ -101,6 +102,7 @@ export async function loadWorkspaceDesignContext(
 
   return {
     briefs,
+    gaps,
     promptBlock: [formatDesignBriefsForPrompt(briefs), ...gaps].filter(Boolean).join("\n"),
     linkedCount: links.length,
   };

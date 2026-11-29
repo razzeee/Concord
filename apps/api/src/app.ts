@@ -118,7 +118,7 @@ async function createOwnedApp(options: AppOptions) {
       if (!methods.includes("POST")) return;
       if (route.url.startsWith("/api/webhooks/")) {
         route.config = { ...route.config, rateLimit: { max: 120 } };
-      } else if (/\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|rev-engine\/run|stories\/implement|drafts\/:draftId\/ai-review)$/.test(route.url)) {
+      } else if (/\/(?:workbench\/threads(?:\/:threadId\/(?:messages|compact|fork))?|analysis-sessions(?:\/:sessionId\/(?:retry|continue))?|rev-engine\/run|stories\/implement|drafts\/:draftId\/ai-review(?:\/preflight)?)$/.test(route.url)) {
         route.config = { ...route.config, rateLimit: { max: 20, keyGenerator: async request => {
           const user = await getSessionUser(db, request.cookies[sessionCookieName]);
           return user ? `user:${user.id}` : `ip:${request.ip}`;
