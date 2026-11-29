@@ -976,6 +976,9 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               <p>{finding.detail}</p>
               <blockquote>{finding.draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
               {finding.requirement && <><blockquote>{finding.requirement.quote}</blockquote><small className="break-all">{finding.requirement.path} @ {result.contextRevision}</small></>}
+              {finding.kind === "acceptance_gap" && <Button type="button" variant="outline" size="sm"
+                disabled={!addFinding || isStale || retained.data?.sourcesChanged}
+                onClick={() => addFinding?.("acceptance_criteria", finding.detail)}>Add to acceptance criteria</Button>}
             </section>)}
             {kind === "story" && Boolean(result.evidence?.coverageNotes?.length) && <section aria-label="Story evidence coverage">
               <h3 className={eyebrow}>Evidence coverage</h3>

@@ -20,6 +20,80 @@ async function newStory(page: Page, workspace: string) {
   await page.locator("#start-story").click();
 }
 
+test("a contributor applies a story review finding and publishes only after protected review", async ({ page, request }) => {
+  const workspace = process.env.STORY_PUBLICATION_WORKSPACE;
+  const remote = process.env.IMPACT_PUBLICATION_REPO_API;
+  test.skip(!workspace || !remote, "Requires a real model and disposable Forgejo main with one required approval");
+  test.setTimeout(420_000);
+  const path = "context/product/stories/refund-receipt.md";
+  const author = { authorization: `token ${process.env.IMPACT_AUTHOR_TOKEN}` };
+  const reviewer = { authorization: `token ${process.env.IMPACT_REVIEWER_TOKEN}` };
+  const head = async () => (await (await request.get(`${remote}/branches/main`, { headers: author })).json()).commit.id;
+  const markdown = async (ref: string) => {
+    const response = await request.get(`${remote}/contents/${path}?ref=${ref}`, { headers: author });
+    expect(response.ok()).toBe(true);
+    return Buffer.from((await response.json()).content, "base64").toString();
+  };
+  const base = await head();
+  const original = await markdown(base);
+  const unchanged = async () => {
+    expect(await head()).toBe(base);
+    expect(await markdown("main")).toBe(original);
+  };
+  await login(page);
+  await page.goto(`/workspaces/${workspace}/artifact?${new URLSearchParams({ path, revision: base })}`);
+  await page.getByRole("button", { name: "Edit draft" }).click();
+  const queued = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/ai-review"));
+  await page.getByRole("button", { name: "Review with AI" }).click();
+  const response = await queued;
+  expect(response.status()).toBe(202);
+  const { sessionId, draftId } = await response.json();
+  const reviewUrl = response.url();
+  await expect.poll(async () => (await (await page.request.get(reviewUrl)).json()).session?.status,
+    { timeout: 300_000, intervals: [1000, 2000] }).toMatch(/^(completed|failed)$/);
+  await page.reload();
+  const { session, report } = await (await page.request.get(reviewUrl)).json();
+  expect(session.status, session.error).toBe("completed");
+  expect(report).toMatchObject({ sessionId, baseRevision: base, model: process.env.STORY_REVIEW_MODEL, evidence: { adapter: "pi-durable-1.6.1" } });
+  const gap = page.getByRole("region", { name: "Acceptance criteria gap" }).first();
+  const addition = await gap.locator("p").innerText();
+  expect(report.storyFindings).toContainEqual(expect.objectContaining({ kind: "acceptance_gap", detail: addition }));
+  const criteria = page.getByLabel("Acceptance criteria", { exact: true });
+  const prior = await criteria.inputValue();
+  await gap.getByRole("button", { name: "Add to acceptance criteria", exact: true }).click();
+  await expect(criteria).toHaveValue(`${prior.trimEnd()}\n\n${addition}`);
+  await expect(page.getByRole("button", { name: "Request review" })).toBeDisabled();
+  await unchanged();
+  const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith(`/drafts/${draftId}`));
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  expect((await save).ok()).toBe(true);
+  const checked = page.waitForResponse(r => r.url().endsWith(`/${draftId}/preview`) && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Check changes" }).click();
+  const preview = await (await checked).json();
+  expect(preview.errors).toEqual([]);
+  expect(preview.diff).toContain(`+${addition.split("\n")[0]}`);
+  expect(preview.markdown).toContain(addition);
+  await page.getByText("Technical details: checks, Git diff and Markdown").click();
+  await expect(page.getByText("Exact Git diff", { exact: true })).toBeVisible();
+  await unchanged();
+  await page.getByRole("button", { name: "Request review" }).click();
+  const link = page.getByRole("link", { name: /Open pull request #/ });
+  await expect(link).toBeVisible({ timeout: 60_000 });
+  const pr = `${remote}/pulls/${(await link.getAttribute("href"))!.split("/").at(-1)}`;
+  const proposed = (await (await request.get(pr, { headers: author })).json()).head.sha;
+  expect(await markdown(proposed)).toBe(preview.markdown);
+  const merge = { Do: "merge", head_commit_id: proposed };
+  expect((await request.post(`${pr}/merge`, { headers: author, data: merge })).status()).toBe(405);
+  await unchanged();
+  expect((await request.post(`${pr}/reviews`, { headers: reviewer, data: { event: "APPROVED", commit_id: proposed, body: "Reviewed the updated acceptance criteria." } })).ok()).toBe(true);
+  await expect(page.getByText("Approved, waiting for merge", { exact: true })).toBeVisible({ timeout: 60_000 });
+  await unchanged();
+  expect((await request.post(`${pr}/merge`, { headers: author, data: merge })).ok()).toBe(true);
+  await expect(page.getByText("Changes published", { exact: true })).toBeVisible({ timeout: 60_000 });
+  expect(await head()).not.toBe(base);
+  expect(await markdown("main")).toBe(preview.markdown);
+});
+
 test("a reloaded story review opens the affected symbol at its pinned implementation line", async ({ page }) => {
   const workspace = process.env.STORY_SYMBOL_WORKSPACE;
   test.skip(!workspace, "Requires indexed remainingBalance code, a changed Git head and a real provider");

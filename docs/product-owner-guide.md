@@ -176,6 +176,11 @@ the saved story and links to the specific object in the accepted snapshot.
 Opening that link still shows the reviewed object after the source advances.
 Under **Affected symbols**, select a symbol to open its declaration line
 in the application commit used by the review.
+On an **Acceptance criteria gap**, **Add to acceptance criteria** copies
+the finding into your editable story. Revise its wording as needed, then
+choose **Save draft** and **Check changes** to inspect the Git diff. In a
+review-protected workspace, **Request review** proposes that diff; the
+canonical story changes only when the approved pull request is merged.
 Save first if the review should include your latest edits. You can close the
 draft while the review is queued or running. **Cancel review** stops that session;
 **Retry review**, when available, uses the same saved inputs. Reopen the draft to

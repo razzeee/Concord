@@ -27,6 +27,17 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+Protected story publication: desktop Playwright (`story-review.spec.ts`,
+`--grep 'publishes only after protected review'`) passed in 1.4 minutes.
+Session `4b60f9e4-aab5-4e55-90f0-baab5d21a550` used local `gemma-4-e4b-it`
+via Pi Durable to identify the missing email receipt criterion. A Product
+contributor reloaded the report, added that finding to the existing story,
+saved, checked the Git diff and requested Forgejo review. The proposed head
+matched the preview. Forgejo rejected the author's preapproval merge (405).
+After a separate reviewer approved the exact head, `main` still held the
+original story at `b7136688a99d0541ca809b489d9a603527b57ef3`. Only after
+merge did the story match the preview at `a8f7508b1876d89ce4232b1b057e04df41227616`.
+
 Affected symbol: the desktop `story-review.spec.ts` case “a reloaded story
 review opens the affected symbol at its pinned implementation line” passed
 in 1.8 minutes. Session `7cb9fd88-8fc9-45bb-be9a-9e310a5b2dc3` used
