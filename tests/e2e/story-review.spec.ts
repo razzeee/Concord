@@ -20,6 +20,40 @@ async function newStory(page: Page, workspace: string) {
   await page.locator("#start-story").click();
 }
 
+test("a saved story distinguishes a duplicate refund risk from unknown implementation safeguards", async ({ page }) => {
+  const workspace = process.env.STORY_RISK_WORKSPACE;
+  test.skip(!workspace, "Requires a Product-only profile with a real provider");
+  test.setTimeout(360_000);
+  await newStory(page, workspace!);
+  await page.getByLabel("Title", { exact: true }).fill("Retry timed-out refund requests");
+  await page.getByLabel("Description", { exact: true }).fill("As a cashier I want to retry a refund when the first response is lost.");
+  await page.getByLabel("Acceptance criteria", { exact: true }).fill("After a timeout, submit the same refund a second time without checking whether the first refund succeeded.");
+  const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const draft = await (await save).json();
+  const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
+  const queued = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(url));
+  await page.getByRole("button", { name: "Review with AI" }).click();
+  expect((await queued).status()).toBe(202);
+  await expect.poll(async () => (await (await page.request.get(url)).json()).session?.status,
+    { timeout: 300_000, intervals: [1000, 2000] }).toMatch(/^(completed|failed)$/);
+  await page.reload();
+  const { session, report } = await (await page.request.get(url)).json();
+  expect(session.status, session.error).toBe("completed");
+  expect(report).toMatchObject({ codeRevision: null, affectedFiles: [], model: process.env.STORY_REVIEW_MODEL,
+    evidence: { adapter: "pi-durable-1.6.1", codeFilesSupplied: 0 } });
+  const risk = page.getByRole("region", { name: "Story risks" }).locator("div").filter({ hasText: /duplicate|double|twice/i }).first();
+  await expect(risk.locator("p")).toContainText(/duplicate|double|twice/i);
+  await expect(risk).toContainText(createHash("sha256").update(draft.markdown).digest("hex"));
+  const quote = await risk.locator("blockquote").innerText();
+  expect(quote).toMatch(/retry|second time/i);
+  expect(draft.markdown).toContain(quote);
+  const unknown = page.getByRole("region", { name: "Unresolved story questions" }).locator("div")
+    .filter({ hasText: "The selected profile cannot read application code." }).filter({ hasText: /idempoten|duplicate|deduplicat|double|retry/i }).first();
+  await expect(unknown.locator("p")).toContainText(/\?/);
+  await expect(unknown.locator("small")).toHaveText("The selected profile cannot read application code.");
+});
+
 test("a contributor applies a story review finding and publishes only after protected review", async ({ page, request }) => {
   const workspace = process.env.STORY_PUBLICATION_WORKSPACE;
   const remote = process.env.IMPACT_PUBLICATION_REPO_API;

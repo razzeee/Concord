@@ -10,7 +10,7 @@
 
 - [x] Product story detail or a saved story draft offers validation through the existing proposal-validation session pipeline. The input identifies the story, saved content hash/base revision where applicable, optional parent feature, and pinned available context/code sources. Unsaved browser values are not silently analyzed as saved content.
 - [ ] The configured Pi Durable adapter receives only authorized, revision-bound evidence. It exposes no shell, write, or general filesystem tools. Provider access uses the existing scoped credential and network policy. No parallel provider client or canned answer substitutes for this pipeline.
-- [ ] The report covers feasibility, affected code/symbols, acceptance-criteria gaps, requirement/design conflicts, risks, evidence coverage, and uncertainty. It exposes model, provider, adapter, session identity, input revisions/content identity, and timestamps with inspectable evidence references.
+- [x] The report covers feasibility, affected code/symbols, acceptance-criteria gaps, requirement/design conflicts, risks, evidence coverage, and uncertainty. It exposes model, provider, adapter, session identity, input revisions/content identity, and timestamps with inspectable evidence references.
 - [ ] Missing optional design context and unavailable sources are explicit. Draft or repository movement marks results stale for the current proposal. Permission denial, unavailable runtime/provider, failure, cancellation, retry, durable progress, and reload are represented by real session state while manual authoring remains usable.
 - [ ] Human-confirmed and agent-discovered relationships remain distinguishable. Applying a finding creates or updates a normal draft for preview and policy-controlled publication/review; AI never makes its own findings authoritative.
 - [ ] Shared-contract and API/session tests cover story origins, input binding, permissions, stale evidence, malformed/unsupported claims, failure, and replay. Deterministic adapter tests are labeled as orchestration tests.
@@ -26,6 +26,17 @@ Read-only review does not depend on command approval, execution or host qualific
 Follow the [spec](../spec.md). Add story targeting to the existing future proposal-validation contracts rather than implement the parent pipeline inside this ticket. Triage readiness describes the approved work, not completion or current runtime availability.
 
 ## Comments
+
+Risk and uncertainty: desktop Playwright (`story-review.spec.ts`, `--grep
+'unknown implementation safeguards'`) passed in 1.5 minutes with the
+Product-only `local/gemma-4-e4b-it` profile via Pi Durable. Reloading
+`/workspaces/0cc66e41-c164-4597-a471-fee5d05a7b47/sessions/e88de9be-1b89-458b-9bae-3c82a9733f2f`'s
+report showed a potential duplicate refund, quoting the draft's instruction
+to resubmit without checking the first result. In a separate section it
+asked whether the refund API handles retries idempotently, citing the
+profile's lack of application code access. The report contained no affected
+files or code revision. Saved draft SHA-256:
+`d396eab355677511233f741bdda39aada846e329f6cfcafe13f261a7cc70b72e`.
 
 Protected story publication: desktop Playwright (`story-review.spec.ts`,
 `--grep 'publishes only after protected review'`) passed in 1.4 minutes.

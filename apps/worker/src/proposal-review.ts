@@ -33,6 +33,10 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
       try { value = JSON.parse(raw); } catch { /* Reject malformed and unsupported findings together. */ }
       const findings = draftAiReviewFindingsSchema.safeParse(value);
       const story = findings.data?.storyAssessment;
+      const storyUnknowns = story?.unknowns?.flatMap(({ question, coverageIndex }) => {
+        const coverageNote = input.evidence.coverageNotes?.[coverageIndex];
+        return coverageNote ? [{ question, coverageNote }] : [];
+      });
       const storyCode = input.evidence.storyCode;
       const affectedSymbols = story?.affectedSymbols?.flatMap(({ symbolIndex, reason }) => {
         const symbol = storyCode?.symbols[symbolIndex];
@@ -59,6 +63,7 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
       });
       const { files, contextArtifactsSupplied, designSnapshotIds, draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision } = input.evidence;
       if (!findings.success || !supportedStory || storyDesignConflicts?.length !== story?.designConflicts?.length
+        || storyUnknowns?.length !== story?.unknowns?.length || story?.risks?.some(risk => !input.evidence.storyMarkdown?.includes(risk.draftQuote))
         || affectedSymbols?.length !== story?.affectedSymbols?.length || (storyCode?.symbols.length && !affectedSymbols)
         || (input.evidence.confirmedDesigns?.length && !storyDesignConflicts)
         || suggestedPenpotObjects?.length !== findings.data.suggestedPenpotObjects?.length || !supportedAssessment(findings.data.assessment, input.evidence) || findings.data.affectedFiles.some(file => !files.some(source => source.path === file.path))
@@ -77,6 +82,7 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
       }
       const { storyAssessment: _storyAssessment, ...validated } = findings.data;
       report = draftAiReviewResponseSchema.parse({ ...validated, storyFindings, storyDesignConflicts, reviewKind: input.evidence.reviewKind, suggestedPenpotObjects, draftId: input.draftId, sessionId: input.sessionId,
+        storyRisks: story?.risks, storyUnknowns,
         storyCodeImpact: storyCode ? { connectionId: storyCode.connectionId, sourceGeneration: storyCode.sourceGeneration, symbols: affectedSymbols ?? [] } : undefined,
         draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision, completedAt: new Date().toISOString(),
         provider: turn.output.providerID, model: turn.output.modelID, evidence: { adapter: executionProvenance.adapter, codeFilesSupplied: files.length,

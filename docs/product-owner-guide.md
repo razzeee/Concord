@@ -181,6 +181,9 @@ the finding into your editable story. Revise its wording as needed, then
 choose **Save draft** and **Check changes** to inspect the Git diff. In a
 review-protected workspace, **Request review** proposes that diff; the
 canonical story changes only when the approved pull request is merged.
+**Risks** quotes the saved story to show why a proposed behavior could
+cause a problem. **What remains unknown** lists questions the available
+sources cannot answer and identifies the missing evidence for each one.
 Save first if the review should include your latest edits. You can close the
 draft while the review is queued or running. **Cancel review** stops that session;
 **Retry review**, when available, uses the same saved inputs. Reopen the draft to

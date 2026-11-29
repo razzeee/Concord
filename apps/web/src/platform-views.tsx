@@ -955,6 +955,18 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               </dl>
             </details>
             <p className="leading-relaxed">{result.summary}</p>
+            {result.storyRisks && <section aria-label="Story risks">
+              <h3 className={eyebrow}>Risks</h3>
+              {result.storyRisks.length ? result.storyRisks.map((risk, index) => <div key={index}>
+                <p>{risk.detail}</p><blockquote>{risk.draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
+              </div>) : <p>No risks identified from the supplied evidence.</p>}
+            </section>}
+            {result.storyUnknowns && <section aria-label="Unresolved story questions">
+              <h3 className={eyebrow}>What remains unknown</h3>
+              {result.storyUnknowns.length ? result.storyUnknowns.map((item, index) => <div key={index}>
+                <p>{item.question}</p><small>{item.coverageNote}</small>
+              </div>) : <p>No unresolved questions attributed to a coverage gap.</p>}
+            </section>}
             {result.storyCodeImpact && result.codeRevision && <section aria-label="Affected story symbols">
               <h3 className={eyebrow}>Affected symbols</h3>
               {result.storyCodeImpact.symbols.length ? <ul>{result.storyCodeImpact.symbols.map((symbol, index) =>

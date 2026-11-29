@@ -1178,6 +1178,8 @@ const storyFindingSchema = z.object({
   requirement: z.object({ path: z.string().min(1), quote: z.string().trim().min(1).max(1200) }).nullable(),
 }).strict();
 export const draftAiReviewResponseSchema = z.object({
+  storyRisks: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true })).max(25).optional(),
+  storyUnknowns: z.array(z.object({ question: z.string().trim().min(1).max(2000), coverageNote: z.string() })).max(25).optional(),
   storyCodeImpact: z.object({
     connectionId: idSchema, sourceGeneration: z.number().int().positive(),
     symbols: z.array(featureAssessmentSchema.shape.affectedSymbols.element.extend({ reason: z.string().trim().min(1).max(2000) })).max(100),
@@ -1241,6 +1243,8 @@ export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema.pick({
   suggestedDesignLinks: true,
   feasibility: true, summary: true, affectedFiles: true, recommendations: true, questions: true,
 }).extend({ storyAssessment: z.object({
+  risks: draftAiReviewResponseSchema.shape.storyRisks,
+  unknowns: z.array(z.object({ question: z.string().trim().min(1).max(2000), coverageIndex: z.number().int().nonnegative() }).strict()).max(25).optional(),
   affectedSymbols: z.array(z.object({ symbolIndex: z.number().int().nonnegative(), reason: z.string().trim().min(1).max(2000) }).strict()).max(100).optional(),
   designConflicts: z.array(storyFindingSchema.pick({ detail: true, draftQuote: true }).extend({
     designIndex: z.number().int().nonnegative(),

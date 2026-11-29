@@ -1705,6 +1705,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ...(impact ? { previousFeature: baseFeature ? { markdown: baseFeature.markdown, relationships: baseFeature.relationships, revision: draft.baseRevision } : null } : {}),
       existingContextArtifacts: contextArtifacts,
       coverageNotes,
+      ...(!feature ? { coverageGaps: coverageNotes.map((note, index) => ({ index, note })) } : {}),
       ...(feature ? { designTargets, penpotObjects: designContext.objects, indexedSymbols: symbols,
         citationSources: [draft.path, ...suppliedCode.map(file => file.path), ...contextArtifacts.map(item => item.path), ...designContext.briefs.map(brief => brief.snapshotId)] } : {}),
       designBriefs: designContext.briefs,
@@ -1729,6 +1730,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         feasibility: "ready|needs_clarification|high_risk", summary: "...", affectedFiles: [{ path: "...", reason: "..." }],
         recommendations: [{ area: "acceptance_criteria|scope|architecture|edge_case|clarity", title: "...", detail: "..." }], questions: ["..."],
         ...(!feature ? { storyAssessment: {
+          risks: [{ detail: "...", draftQuote: "..." }],
+          ...(coverageNotes.length ? { unknowns: [{ question: "...?", coverageIndex: 0 }] } : {}),
           acceptanceGaps: [{ detail: "Which promised outcome lacks a testable criterion?", draftQuote: "exact promised outcome from description" }],
           ...(storyCode?.symbols.length ? { affectedSymbols: [{ symbolIndex: 0, reason: "..." }] } : {}),
           requirementConflicts: [{ detail: "Which proposed behavior contradicts which rule?", draftQuote: "exact story passage", requirementQuote: "exact requirement passage" }],
@@ -1743,6 +1746,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ...(feature && designContext.objects.length ? ['For relevant Penpot objects include "suggestedPenpotObjects": [{"snapshotId":"exact snapshotId from penpotObjects","objectId":"exact objectId from that same entry","reason":"how this object represents the proposal"}]. Use [] if none match.'] : []),
       ...(confirmedDesigns.length ? ["Compare the story with the human-confirmed objects in confirmedDesigns. In each storyAssessment.designConflicts detail describe both what this draft demands and what the accepted object indicates. Cite the object's index and copy a verbatim draftQuote. Rely only on retained evidence; do not infer visual behavior. Use [] if there is no supported contradiction."] : []),
       ...(storyCode?.symbols.length ? ["For storyAssessment.affectedSymbols, select only indexedSymbols affected by the proposed behavior. Give each symbol's numeric index and explain why its implementation matters. Use [] when none are supported."] : []),
+      ...(!feature ? ["Separate supported risks from unknowns. For risks describe a possible consequence and quote its exact supporting passage from draft.markdown. For each risk consider what existing safeguards might mitigate it. When code is unavailable, ask whether the implementation has the relevant safeguard and cite the code coverageGaps index. Do not conclude safeguards are present or absent. Design gaps concern design evidence only. Use empty arrays when no evidence supports an entry."] : []),
       promptData,
     ].join("\n\n");
 
