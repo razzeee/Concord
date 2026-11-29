@@ -357,14 +357,13 @@ export interface InteractiveSessionHandle {
 
 export async function openInteractivePiSession(config: {
   storageDir: string;
-  worktreeDir: string;
   provider: string;
   model: string;
   baseUrl?: string | null;
   apiKey?: string | null;
   systemContext?: string;
   workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
-}): Promise<InteractiveSessionHandle> {
+} & ({ env: ExecutionEnv; worktreeDir?: never } | { worktreeDir: string; env?: never })): Promise<InteractiveSessionHandle> {
   const { models, credentials } = await createConfiguredModelsWithStore({
     provider: config.provider,
     model: config.model,
@@ -386,7 +385,7 @@ export async function openInteractivePiSession(config: {
     workspaceSkills: config.workspaceSkills,
   }));
 
-  const env = new NodeExecutionEnv({ cwd: config.worktreeDir });
+  const env = config.worktreeDir === undefined ? config.env : new NodeExecutionEnv({ cwd: config.worktreeDir });
   const storage = await openNodeJsonlStorage(config.storageDir, BACKGROUND_CONTEXT);
   const harness = await Harness.open(
     storage,
@@ -408,9 +407,12 @@ export async function openInteractivePiSession(config: {
   const conversation = await harness.root(BACKGROUND_CONTEXT, {
     agent: {
       model: { provider: config.provider, modelId: config.model },
-      cwd: config.worktreeDir,
+      cwd: env.cwd,
     },
   });
+  if ((await conversation.agent(BACKGROUND_CONTEXT)).cwd !== env.cwd) {
+    await conversation.configure({ cwd: env.cwd }, BACKGROUND_CONTEXT);
+  }
   harness.resume();
 
   return {

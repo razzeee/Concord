@@ -2,7 +2,7 @@
 
 Date: 2026-09-15
 
-Status: Identity, retention, recovery and test boundaries approved by the user. Written design and review refinements, including the raw-diagnostic policy, pending final user review. Design only; no implementation, installation or physical qualification is claimed by this document.
+Status: Historical proposal for the QEMU qualification path. The [Pi migration](../../../.scratch/product-context-platform/issues/14-approve-execute-isolated-command.md#cutover) does not require this broker. No implementation, installation or physical qualification is claimed by this document.
 
 Issue: [14, approve and execute an isolated command](../../../.scratch/product-context-platform/issues/14-approve-execute-isolated-command.md).
 

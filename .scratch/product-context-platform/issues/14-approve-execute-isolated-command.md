@@ -1,6 +1,6 @@
 # 14: Approve and execute an isolated command
 
-**What to build:** Let an agent session request a command, pause for human approval when required, execute it in a disposable rootless Docker workspace, and expose the complete result and audit trail.
+**What to build:** Run Workbench file and command tools through Pi's `RemoteExecutionEnv` in an isolated workspace. Bind commands to Concord's policy decision, obtain any required human approval, and expose the complete result and audit trail.
 
 **Blocked by:** 13: Run an evidence-backed fake agent session.
 
@@ -13,7 +13,22 @@
 - [ ] Output, exit status, changed files, cancellation, timeout, cleanup, and failure remain visible and audited.
 - [ ] Isolation tests prove no host Docker socket, host workspace mutation, production credentials, or cross-workspace files are accessible.
 
+## Cutover
+
+Use Pi for file and process transport and the sandbox backend for isolation and limits. Keep Concord's policy decisions, one-use execution authority, signed internal requests, cancellation, durable receipts and audit. The QEMU storage broker and dedicated XFS host recipe in the historical notes below are not acceptance requirements for the Pi backend.
+
+- [ ] Run a Workbench conversation against its pinned remote workspace. Skill discovery, direct tools, codemode and child conversations must use the same scoped environment. Verify diff, fork, reload and publication against those same files.
+- [ ] Route command requests from these entry points through Concord's policy and review. Submit the approved executable and argument vector unchanged to Pi. A free-form shell string is not an approved argument vector.
+- [ ] Exercise approval, denial, cancellation and restart through the real conversation and reviewer controls. Verify a replay cannot run the command twice and that loss of the environment cannot trigger a local fallback.
+- [ ] Verify the limits and isolation above on the replacement backend, then retire the superseded executor and its deployment requirements.
+
+Read-only story validation can proceed separately using pinned evidence with no shell or write tools.
+
 ## Comments
+
+2026-11-29: A Workbench session opened with `RemoteExecutionEnv` completed a tool round in a fresh rootless Podman container. A scripted provider requested a shell command that wrote and read a marker; the Workbench transcript and an independent read inside the container agreed. This exercised the session and tool transport, not human approval or deployment. The production API still selects a host worktree.
+
+The existing command authority binds an analysis session and attempt to indexed source revisions. An interactive thread identifies a branch and a mutable worktree; its uncommitted edits are not in those revisions. Running an approved command against that live directory would let its inputs change after review. Define which snapshot the reviewer approves before switching the production command path.
 
 2026-11-28: The [rootless Pi trial](https://github.com/razzeee/Concord/blob/9b4fa137c0c9d4815eb4241a32b395b09d404ebd/packages/agents/prototype/pi-env/trial.mjs) passed all 29 upstream Pi Durable 1.6.1 `ExecutionEnv` conformance cases, including optional file listing and symlink handling. Each case used a fresh rootless container. This verifies the tool interface on that backend, not Concord's command approval, resource enforcement, or dedicated-host qualification. The read-only prerequisite check still fails before physical acceptance.
 

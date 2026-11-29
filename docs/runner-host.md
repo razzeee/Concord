@@ -1,5 +1,7 @@
 # Runner host operations
 
+This guide applies to the existing command executor. The [Pi migration](../.scratch/product-context-platform/issues/14-approve-execute-isolated-command.md#cutover) retains the product guarantees but does not require this host layout for the replacement backend.
+
 Concord's isolated-command runtime uses Podman 5.8.4 with crun 1.28, a dedicated rootless systemd user socket and a separate disk-backed XFS workspace mount. The application services remain in Docker Compose. The command service does not replace or share the rootful Docker socket used to start that stack. There is no Docker execution fallback.
 
 ## Current status
