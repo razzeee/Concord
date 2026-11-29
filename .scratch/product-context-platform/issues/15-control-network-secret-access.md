@@ -15,6 +15,15 @@
 
 ## Verification
 
+Cross-workspace secret isolation: two indexed workspaces allowed the same
+secret name and a reviewer approved identical argv in both. Only A had
+the secret file. B failed sandbox setup before command launch, retained no
+output or secret value, and completed cleanup. A then read the synthetic
+value and exited 0. The runner journal recorded exactly one secret use,
+bound to A. Sending B's signed execution with A's grant returned HTTP 400
+(`invalid_request`). The desktop and narrow integration tests both passed
+in 50 seconds using the same runner and secret directory for A and B.
+
 The browser-to-runner integration now also covers `PACKAGE_READ_TOKEN`.
 For both successful and deliberately failing commands, a separate reviewer
 approved the exact argv and name. A network-disabled Node container read
