@@ -15,6 +15,20 @@
 
 ## Verification
 
+The `command-destination-execution.spec.mts` integration test follows one
+review through the queued worker job, signed runner request, runtime journal,
+Podman command, and terminal session receipt. On desktop the receipt retained
+execution `e7e06e3c-a403-4375-9ab1-30af0f37f1a3` and reviewed digest
+`8028c10a6035dd7f84dd92e62c9d263630f561516fed07a484c63c1f56fa81c1`.
+The process printed its approved operation ID and the bytes returned by
+the HTTPS server. The approved origin saw one GET; the other saw none.
+After exit the spent grant returned 403, and redelivering the same signed
+operation returned the cached receipt without starting a second process.
+Desktop and narrow passed in 1.1 minutes. The test uses a fixture command
+proposer, prepared-source and attestation fixtures, and a supervisor test
+peer. It exercises the production worker, runner admission and destination
+collector together, not provisioning or activation on the reference host.
+
 One-use HTTPS reads: desktop and narrow reviewers approved an exact origin
 and command digest. After reload, the verification API accepted the signed
 body for that operation and rejected a substituted origin. Both passed in

@@ -1,0 +1,188 @@
+import { expect, test } from "@playwright/test";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { createServer } from "node:https";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
+import { DatabaseSync } from "node:sqlite";
+import tls from "node:tls";
+
+test("the browser-reviewed command spends its own HTTPS grant through the worker and runner", async ({ page, browser, baseURL }) => {
+  const env = process.env, workspace = env.COMMAND_DESTINATION_WORKSPACE, image = env.CONCORD_DESTINATION_NODE_IMAGE;
+  test.skip(!workspace || !image || !env.COMMAND_SCOPE_DATABASE || env.COMMAND_SCOPE_DATABASE !== env.DATABASE_URL ||
+    !env.COMMAND_BOUND_WORKER_PORT || !env.RUNNER_VERIFICATION_TOKEN, "Requires a disposable indexed workspace, API, and exclusive worker database");
+  test.setTimeout(180_000);
+  const root = await mkdtemp(join(tmpdir(), "reviewed-https-"));
+  const req = createRequire(`${process.cwd()}/apps/worker/package.json`);
+  const { startWorker } = await import(`${process.cwd()}/apps/worker/dist/service.js`);
+  const { createCommandRunnerClient } = await import(`${process.cwd()}/apps/worker/dist/commands.js`);
+  const runner = `${process.cwd()}/apps/runner/dist`;
+  const { createRunnerApp } = await import(`${runner}/app.js`);
+  const { createCommandRuntime } = await import(`${runner}/command-runtime.js`);
+  const { createCommandPool } = await import(`${runner}/command-pool.js`);
+  const { runtimeBinding, inventory, attestationFixture, podmanContainerFixture } = await import(`${runner}/command-runtime-fixtures.js`);
+  const { createDestinationReader } = await import(`${runner}/command-destination.js`);
+  const { digestCommandRequest } = await import(req.resolve("@concord/contracts"));
+  const { createDeterministicCommandAnalysisAdapter } = await import(req.resolve("@concord/agents"));
+  const cert = join(root, "cert.pem"), key = join(root, "key.pem");
+  const hits = [0, 0], challenge = randomUUID(), trusted = tls.getCACertificates("default");
+  const cleanup: Array<() => unknown> = [];
+  try {
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+      "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", cert], { stdio: "ignore" });
+    const credentials = { cert: await readFile(cert, "utf8"), key: await readFile(key) };
+    tls.setDefaultCACertificates([...trusted, credentials.cert]);
+    const origins = await Promise.all(hits.map(async (_, i) => {
+      const server = createServer(credentials, (_request, reply) => { hits[i]!++; reply.end(challenge); });
+      server.listen(0, "127.0.0.1"); await once(server, "listening");
+      cleanup.push(() => server.close());
+      return `https://127.0.0.1:${(server.address() as { port: number }).port}`;
+    }));
+    const command = { executable: "node", workingDirectory: ".", arguments: ["-e", `
+      async function read(url) {
+        const socket = require('node:net').connect(process.env.CONCORD_DESTINATION_SOCKET);
+        socket.write(url + '\\n');
+        let reply = ''; for await (const chunk of socket) reply += chunk;
+        return JSON.parse(reply);
+      }
+      (async () => {
+        const denied = await read(process.argv[1]), allowed = await read(process.argv[2]);
+        console.log(JSON.stringify({ operation: process.env.CONCORD_EXECUTION_OPERATION_ID, denied: denied.status,
+          allowed: allowed.status, content: Buffer.from(allowed.bytes).toString() }));
+      })().catch(e => { console.error(e); process.exitCode = 1; });`, origins[1], origins[0]] };
+    const fixture = createDeterministicCommandAnalysisAdapter();
+    const adapter = { ...fixture, async *analyze(input, signal) {
+      if (!input.commandOutcome) yield { sequence: 1, type: "command", command };
+      else yield* fixture.analyze(input, signal);
+    } };
+    const socket = join(root, "destination.sock");
+    const peer = spawn("cargo", ["test", "--locked", "--manifest-path", "apps/runner/supervisor/Cargo.toml", "destination_test_peer",
+      "--", "--ignored", "--nocapture"], { env: { ...env, DESTINATION_TEST_SOCKET: socket }, stdio: ["pipe", "pipe", "inherit"] });
+    cleanup.push(() => { if (!peer.stdin.writableEnded) peer.stdin.end("exit\n"); });
+    const lines = createInterface({ input: peer.stdout })[Symbol.asyncIterator]();
+    const next = async (prefix: string) => {
+      for (;;) {
+        const line = await lines.next();
+        if (line.done) throw Error("supervisor peer exited");
+        if (line.value.startsWith(prefix)) return line.value.slice(prefix.length);
+      }
+    };
+    await next("destination-ready");
+    const imageDigest = execFileSync("podman", ["image", "inspect", "--format", "{{.Digest}}", image!], { encoding: "utf8" }).trim();
+    const pool = await createCommandPool(join(root, "pool"), inventory, async () => true);
+    cleanup.push(() => pool.close());
+    await pool.verify();
+    const identity = async () => ({ engineKind: "rootless-podman", version: "5.8.4", runtime: "crun-1.28" });
+    const binding = await runtimeBinding(root, pool, identity);
+    let container, configuration, exitCode, launched = 0, responses = 0, stdout = "", stderr = "", startedAt;
+    const hash = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
+    // Substitute host activation and supervisor control transport. The actual
+    // runtime collector polls the socket requests and authorizes each HTTPS read.
+    const podman = { identity, image: async () => imageDigest, inspect: async () => container ?? null,
+      create: async spec => { container = { ...podmanContainerFixture(spec), Image: imageDigest }; return container.Id; },
+      start: async () => {}, remove: async () => { container = null; },
+      control: async (_name, input) => {
+        if (input.action === "attest") return attestationFixture(input);
+        if (input.action === "configure") {
+          configuration = input; launched++; startedAt = new Date().toISOString();
+          const child = spawn("podman", ["run", "--rm", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL",
+            "--security-opt=no-new-privileges", "--security-opt=label=disable", "--userns=keep-id", "-v", `${socket}:/destination.sock:ro`,
+            "-e", "CONCORD_DESTINATION_SOCKET=/destination.sock", "-e", `CONCORD_EXECUTION_OPERATION_ID=${input.operation}`,
+            image!, input.command.executable, ...input.command.arguments], { stdio: ["ignore", "pipe", "pipe"] });
+          child.stdout.on("data", b => { stdout += b; });
+          child.stderr.on("data", b => { stderr += b; });
+          child.once("close", code => { exitCode = code; peer.stdin.end("exit\n"); });
+        }
+        if (input.action === "status") {
+          const base = { version: configuration.version, operation: configuration.operation, configurationDigest: configuration.configurationDigest };
+          if (exitCode === undefined) {
+            if (responses >= 2) return Buffer.from(JSON.stringify({ ...base, state: "running" }));
+            peer.stdin.write("next\n");
+            return Buffer.from(JSON.stringify({ ...base, state: "running", destinationRequest: JSON.parse(await next("destination-request ")) }));
+          }
+          return Buffer.from(JSON.stringify({ ...base, state: "terminal", reason: "process_exited", exitCode, signal: null, startedAt,
+            completedAt: new Date().toISOString(), stdoutBytes: Buffer.byteLength(stdout), stderrBytes: Buffer.byteLength(stderr),
+            stdoutChecksum: hash(stdout), stderrChecksum: hash(stderr), diffBytes: 0, diffChecksum: hash(""), changedFiles: { complete: true, files: [] } }));
+        }
+        if (input.action === "destination-response") { responses++; peer.stdin.write(JSON.stringify(input.destinationResponse) + "\n"); }
+        if (input.action === "read-artifact") return Buffer.from(input.artifact === "stdout" ? stdout : stderr).subarray(input.offset);
+        return Buffer.from('{"accepted":true}');
+      } };
+    const sources = { recoverExecution: async body => ({ executionOperationId: body.executionOperationId, descriptorDigest: hash("source fixture"),
+      sources: body.command.sources.filter(pin => pin.kind === "code" && pin.availability === "available").map(pin => ({ ...pin, path: root })) }),
+      fence: async () => {}, cleanup: async () => "completed", lock: async (_id, fn) => fn() };
+    const objects = new Map();
+    const runtime = await createCommandRuntime({ root, pool, ready: async () => true, image: `local/node@${imageDigest}`, podman, sources,
+      store: { bucket: "test-output", put: async (key, bytes) => objects.set(key, bytes), get: async ref => objects.get(ref.key) }, ...binding });
+    cleanup.push(() => runtime.close());
+    const signingKey = { keyId: "v1", key: env.RUNNER_SIGNING_KEY };
+    const app = await createRunnerApp({ checkoutRoot: root, token: env.RUNNER_TOKEN, logger: false, commands: {
+      engineGuard: binding.engineGuard, runtime, sources, signingKeys: { v1: signingKey.key },
+      verifyDecision: async (id, operationId, signedBodyDigest) => (await fetch(new URL(`/api/internal/command-policy-decisions/${id}/verify`, env.INTERNAL_API_URL),
+        { method: "POST", headers: { authorization: `Bearer ${env.RUNNER_VERIFICATION_TOKEN}`, "content-type": "application/json" },
+          body: JSON.stringify({ operationId, signedBodyDigest }) })).json() } });
+    const runnerUrl = await app.listen({ host: "127.0.0.1", port: 0 });
+    cleanup.push(() => app.close());
+    const client = createCommandRunnerClient(runnerUrl, env.RUNNER_TOKEN, signingKey);
+    const stop = await startWorker(env.DATABASE_URL, Number(env.COMMAND_BOUND_WORKER_PORT), { encryptionKey: env.REPOSITORY_ENCRYPTION_KEY,
+      analysisAdapter: adapter, commandRunner: client, resolver: async () => { throw Error("unexpected repository synchronization"); } });
+    cleanup.push(stop);
+    const headers = { origin: new URL(baseURL!).origin }, api = `/api/workspaces/${workspace}`;
+    const login = async (http, email) => expect((await http.post("/api/auth/login", { headers, data: { email, password: env.COMMAND_ACCESS_PASSWORD } })).ok()).toBe(true);
+    await login(page.request, env.COMMAND_ACCESS_OWNER);
+    expect((await page.request.put(`${api}/command-access-policy`, { headers, data: { destinations: [origins[0]], secretNames: [] } })).ok()).toBe(true);
+    const response = await page.request.post(`${api}/analysis-sessions`, { headers, data: { origin: { kind: "task", taskId: randomUUID() },
+      instruction: "Read the approved manifest", capabilities: ["core"] } });
+    expect(response.ok()).toBe(true);
+    const { session } = await response.json();
+    const path = `/workspaces/${workspace}/sessions/${session.id}`;
+    const detail = async () => (await (await page.request.get(`${api}/analysis-sessions/${session.id}`)).json()).commands[0];
+    await page.goto(path);
+    await page.getByLabel("Requested HTTPS origin").fill(origins[0]);
+    await page.getByRole("button", { name: "Request destination access" }).click();
+    const reviewer = await browser.newContext({ baseURL, viewport: page.viewportSize()! });
+    cleanup.push(() => reviewer.close());
+    await login(reviewer.request, env.COMMAND_ACCESS_REVIEWER);
+    const view = await reviewer.newPage();
+    await view.goto(path);
+    await expect(view.getByRole("region", { name: "Destination approval scope" })).toContainText(origins[0]);
+    await expect(view.locator('[aria-label="Command receipt"] pre').first()).toHaveText(JSON.stringify(["node", ...command.arguments], null, 2));
+    const approved = view.waitForResponse(r => r.url().endsWith("/approve") && r.request().method() === "POST");
+    await view.getByRole("button", { name: "Approve command" }).click();
+    const approval = await approved;
+    expect(approval.ok()).toBe(true);
+    const { expectedDigest: digest, expectedDestination } = approval.request().postDataJSON();
+    expect(expectedDestination).toBe(origins[0]);
+    const { review } = await approval.json();
+    expect(review.commandDigest).toBe(digest);
+    const queued = await detail();
+    const operation = queued.audit.find(event => event.action === "command.review_approved" && event.metadata.reviewId === review.id).metadata.operationId;
+    const executionId = queued.execution.id;
+    await expect.poll(async () => (await detail()).status, { timeout: 120_000 }).toBe("completed");
+    await view.reload();
+    const result = (await detail()).execution;
+    expect(result).toMatchObject({ id: executionId, result: { commandDigest: digest, executionOperationId: operation, exitCode: 0 } });
+    expect(JSON.parse(result.result.stdout.head)).toEqual({ operation, denied: 403, allowed: 200, content: challenge });
+    const db = new DatabaseSync(pool.databasePath);
+    try {
+      const { body } = db.prepare("select body from executions where id=?").get(operation);
+      const envelope = JSON.parse(body);
+      expect(envelope).toMatchObject({ executionId, reviewId: review.id, commandDigest: digest,
+        destinationGrant: { origin: origins[0], reviewId: review.id, operationId: operation, commandDigest: digest } });
+      expect(await digestCommandRequest(envelope.command)).toBe(digest);
+      expect(db.prepare("select operation,digest,review from destination_uses").all()).toEqual([{ operation, digest, review: review.id }]);
+      expect(await createDestinationReader(db)(envelope, origins[0], new AbortController().signal)).toEqual({ status: 403 });
+      expect(await client.execute(envelope)).toEqual(result.result);
+    } finally { db.close(); }
+    expect(launched).toBe(1);
+    expect(hits).toEqual([1, 0]);
+    console.info("Reviewed HTTPS execution", { operation, executionId, digest, launches: launched, hits, replay: 403 });
+  } finally {
+    try { for (const close of cleanup.reverse()) await close(); }
+    finally { tls.setDefaultCACertificates(trusted); await rm(root, { recursive: true, force: true }); }
+  }
+});
