@@ -11,9 +11,18 @@
 - [x] Missing or unavailable capabilities reduce stated evidence coverage instead of blocking code-only planning or implying completeness.
 - [x] The generated plan remains a draft until a human reviews and publishes it to the context repository.
 - [x] Workspace policy may create one linked Forgejo issue or pull request without duplicate effects after retry.
-- [ ] End-to-end tests cover approval state, changed inputs, stale plans, unavailable design context, publication, and Forgejo failure recovery.
+- [x] End-to-end tests cover approval state, changed inputs, stale plans, unavailable design context, publication, and Forgejo failure recovery.
 
 ## Verification
+
+Stale plans: desktop and narrow Playwright independently previewed a plan,
+changed the approved refund limit from $50 to $35 in Git, synchronized the
+context repository and waited for the replacement index. Reload showed
+the stale warning and no publication action. The preserved plan opened the
+original $50 requirement, implementation symbol and test line. Submitting
+the original preview hash returned `409 stale_base`; the replacement commit
+remained `main` and contained no plan. Desktop passed in 11.0 seconds and
+narrow in 10.8 seconds.
 
 Design disabled: desktop and narrow Playwright created a plan from the
 approved requirement in a Core, Product and Delivery workspace. Before

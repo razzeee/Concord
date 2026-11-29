@@ -2167,7 +2167,15 @@ function DraftPage() {
     {current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "abandoned" ? <Alert className="mt-8"><AlertTitle>Draft abandoned</AlertTitle><AlertDescription>Decision recorded. Git was not changed.</AlertDescription></Alert> : current.status === "stale" ? <Alert variant="destructive" className="mt-8"><AlertTitle>Context repository changed</AlertTitle><AlertDescription><p>Your content is preserved. The source moved from <code>{current.baseRevision}</code>{current.conflictRevision ? <> to <code>{current.conflictRevision}</code></> : null} after this draft started.</p><div className="mt-4 flex flex-wrap gap-3"><Button disabled={rebase.isPending} onClick={() => rebase.mutate()}>{rebase.isPending ? "Comparing revisions..." : "Rebase draft"}</Button><Button variant="outline" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon draft</Button></div></AlertDescription></Alert> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : current.status === "publishing" ? <><Alert className="mt-8"><AlertTitle>Publication queued</AlertTitle><AlertDescription>Checking settings before creating the draft branch.</AlertDescription></Alert><PublicationIntent mode={workspace?.contextPublicationMode} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : <ArtifactDraftEditor key={current.updatedAt} draft={current} mode={workspace?.contextPublicationMode} preview={preview}
       saving={save.isPending} publishing={publish.isPending} abandoning={abandon.isPending} onSave={save.mutate}
       onPublish={() => publish.mutate()} onAbandon={() => abandon.mutate()} onChange={() => setPreview(undefined)} />}
+    {current.status === "stale" && current.artifact.type === "plan" && <SavedImplementationPlan draft={current} />}
   </> : null}</section></WorkspaceShell>;
+}
+
+function SavedImplementationPlan({ draft }: { draft: ContextDraft }) {
+  return <section aria-label="Saved implementation plan" className={`${markdownBody} break-words`}>
+    <h2>Saved implementation plan</h2>
+    <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null }}>{draft.artifact.markdown}</Markdown>
+  </section>;
 }
 
 function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandoning, onSave, onPublish, onAbandon, onChange }: {
@@ -2213,10 +2221,7 @@ function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandon
       </div>
     </form>
     <div className="min-w-0"><DraftPreview preview={preview} />
-      {draft.artifact.type === "plan" && <section aria-label="Saved implementation plan" className={`${markdownBody} break-words`}>
-        <h2>Saved implementation plan</h2>
-        <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null }}>{draft.artifact.markdown}</Markdown>
-      </section>}
+      {draft.artifact.type === "plan" && <SavedImplementationPlan draft={draft} />}
       {draft.artifact.type === "feature" && draft.path.startsWith("context/product/features/") && draft.status === "draft" ? <DraftAiReviewCard kind="feature" workspaceId={draft.workspaceId} draftId={draft.id} draftUpdatedAt={draft.updatedAt} dirty={dirty || saving} api={api} addFinding={addFinding} addDesignLink={addDesignLink} /> : null}
     </div>
   </div>;

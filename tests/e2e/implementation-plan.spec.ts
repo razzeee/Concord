@@ -1,5 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import { createServer, request as forward } from "node:http";
+import { execFileSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 async function login(page: Page, email: string, password: string) {
   await page.goto("/login");
@@ -94,6 +97,63 @@ test("a plan retains pinned implementation and tests when Design is disabled", a
   await expect(plan).toContainText("Design evidence is unavailable because Design is disabled in this workspace.");
   await expect(plan).not.toContainText("Show the remaining balance before confirmation.");
   await followRefundCitations(page, process.env.IMPACT_CODE!);
+});
+
+test("a stale plan preserves its citations and rejects the obsolete preview", async ({ page }) => {
+  const workspace = process.env.PLAN_STALE_WORKSPACE;
+  const repo = process.env.PLAN_STALE_DISPOSABLE_CHECKOUT;
+  test.skip(!workspace || !repo, "Requires an owner and a dedicated disposable context checkout");
+  const git = (...args: string[]) => execFileSync("git", ["-C", repo!, ...args], { encoding: "utf8" }).trim();
+  const path = "context/product/requirements/refunds.md";
+  const before = process.env.IMPACT_AFTER!;
+  expect(git("rev-parse", "HEAD")).toBe(before);
+  await login(page, process.env.FEATURE_REVIEW_EMAIL!, process.env.FEATURE_REVIEW_PASSWORD!);
+  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  await page.getByLabel("Design context", { exact: true }).selectOption("context/design/screens/refund-confirmation.md");
+  const created = page.waitForResponse(r => r.url().endsWith("/implementation-plans") && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Start implementation plan" }).click();
+  const draft = await (await created).json();
+  const draftUrl = `/api/workspaces/${workspace}/drafts/${draft.id}`;
+  const checked = page.waitForResponse(r => r.url().endsWith(`/${draft.id}/preview`) && r.request().method() === "POST");
+  await page.getByRole("button", { name: "Save and preview" }).click();
+  const preview = await (await checked).json();
+  expect(preview.errors).toEqual([]);
+  const publish = page.getByRole("button", { name: "Publish validated draft" });
+  await expect(publish).toBeEnabled();
+
+  const original = "The limit is $50 across all refunds on one payment.";
+  const replacement = "The limit is $35 across all refunds on one payment.";
+  const file = join(repo!, path);
+  const contents = readFileSync(file, "utf8");
+  expect(contents).toContain(original);
+  writeFileSync(file, contents.replace(original, replacement));
+  git("-c", "user.name=Fixture", "-c", "user.email=test@example.test", "commit", "-m", "Lower approved refund limit", "--", path);
+  git("push", "origin", "HEAD:main");
+  const after = git("rev-parse", "HEAD");
+  const headers = { origin: new URL(page.url()).origin };
+  const sync = await page.request.post(`/api/workspaces/${workspace}/repositories/context/synchronize`, { headers });
+  expect(sync.status()).toBe(202);
+  await expect.poll(async () => (await (await page.request.get(`/api/workspaces/${workspace}/artifacts?type=requirement`)).json()).indexedRevision,
+    { timeout: 60_000 }).toBe(after);
+  await page.reload();
+  await expect(page.getByText("Context repository changed", { exact: true })).toBeVisible();
+  await expect(publish).toHaveCount(0);
+  const saved = await (await page.request.get(draftUrl)).json();
+  expect(saved).toMatchObject({ status: "stale", baseRevision: before, conflictRevision: after, artifact: draft.artifact });
+  const plan = page.getByRole("region", { name: "Saved implementation plan" });
+  await expect(plan).toContainText(original);
+  await expect(plan).not.toContainText(replacement);
+  await plan.getByRole("link", { name: `${path} @ ${before}`, exact: true }).first().click();
+  await expect(page).toHaveURL(/context-evidence/);
+  expect(new URL(page.url()).searchParams.get("revision")).toBe(before);
+  await expect(page.getByText(original, { exact: false }).first()).toBeVisible();
+  await page.goBack();
+  await followRefundCitations(page, process.env.IMPACT_CODE!);
+  const rejected = await page.request.post(`${draftUrl}/publish`, { headers, data: { contentHash: preview.contentHash } });
+  expect(rejected.status()).toBe(409);
+  expect(await rejected.json()).toMatchObject({ error: { code: "stale_base" } });
+  expect(git("ls-remote", "origin", "refs/heads/main").split(/\s/)[0]).toBe(after);
+  expect(git("ls-tree", "HEAD", "--", draft.path)).toBe("");
 });
 
 test("recover the existing plan pull request when its creation response is lost", async ({ page, request }) => {
