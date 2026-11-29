@@ -1,37 +1,45 @@
 import { expect, test } from "@playwright/test";
 
-test("a separate reviewer approves one destination for the displayed command only", async ({ page, browser, baseURL }) => {
+for (const kind of ["destination", "secret"] as const) test(`a separate reviewer approves one ${kind} for the displayed command only`, async ({ page, browser, baseURL }) => {
   const workspace = process.env.COMMAND_DESTINATION_WORKSPACE;
   test.skip(!workspace, "Requires an owner, a separate reviewer and a command-analysis worker");
   const root = `/api/workspaces/${workspace}`;
   const headers = { origin: new URL(baseURL!).origin };
   const destination = "https://packages.example.org";
+  const secretName = "PACKAGE_READ_TOKEN";
+  const isSecret = kind === "secret";
+  const value = isSecret ? secretName : destination;
+  const scopeTitle = isSecret ? "Secret approval scope" : "Destination approval scope";
+  const canary = process.env.COMMAND_SECRET_TEST_CANARY;
+  test.skip(isSecret && !canary, "Requires synthetic secret material in the service environment");
   const password = process.env.COMMAND_ACCESS_PASSWORD!;
   expect((await page.request.post("/api/auth/login", { headers, data: { email: process.env.COMMAND_ACCESS_OWNER, password } })).ok()).toBe(true);
-  expect((await page.request.put(`${root}/command-access-policy`, { headers, data: { destinations: [destination], secretNames: [] } })).ok()).toBe(true);
+  expect((await page.request.put(`${root}/command-access-policy`, { headers, data: { destinations: [destination], secretNames: [secretName] } })).ok()).toBe(true);
   const started = await page.request.post(`${root}/analysis-sessions`, { headers, data: {
-    origin: { kind: "task", taskId: "review-destination" }, instruction: "Prepare the command for review", capabilities: ["core"],
+    origin: { kind: "task", taskId: `review-${kind}` }, instruction: "Prepare the command for review", capabilities: ["core"],
   } });
   expect(started.ok()).toBe(true);
   const { session } = await started.json();
   const path = `/workspaces/${workspace}/sessions/${session.id}`;
   await page.goto(path);
-  await page.getByLabel("Requested HTTPS origin").fill(destination);
-  await page.getByRole("button", { name: "Request destination access" }).click();
-  await expect(page.getByRole("region", { name: "Destination approval scope" })).toContainText(destination);
+  if (isSecret) await page.getByLabel("Access type").selectOption("secret");
+  await page.getByLabel(isSecret ? "Secret name (never its value)" : "Requested HTTPS origin").fill(value);
+  await page.getByRole("button", { name: `Request ${kind} access` }).click();
+  await expect(page.getByRole("region", { name: scopeTitle })).toContainText(value);
   const detail = `${root}/analysis-sessions/${session.id}`;
   const [command] = (await (await page.request.get(detail)).json()).commands;
   const approve = `${detail}/commands/${command.id}/approve`;
-  const approval = { expectedDigest: command.digest, expectedDestination: destination };
+  const approval = { expectedDigest: command.digest, ...(isSecret ? { expectedSecretName: secretName } : { expectedDestination: destination }) };
   expect((await page.request.post(approve, { headers, data: approval })).status()).toBe(409);
   const reviewer = await browser.newContext({ baseURL, viewport: page.viewportSize()! });
   try {
     expect((await reviewer.request.post("/api/auth/login", { headers, data: { email: process.env.COMMAND_ACCESS_REVIEWER, password } })).ok()).toBe(true);
     const view = await reviewer.newPage();
     await view.goto(path);
-    const scope = view.getByRole("region", { name: "Destination approval scope" });
-    for (const value of [destination, session.id, command.requestedByUserId, command.decision.expiresAt, "One use for this command only"])
-      await expect(scope).toContainText(value);
+    const scope = view.getByRole("region", { name: scopeTitle });
+    for (const field of [value, session.id, command.requestedByUserId, command.decision.expiresAt, "One use for this command only"])
+      await expect(scope).toContainText(field);
+    if (isSecret) expect(await view.content()).not.toContain(canary!);
     const argv = [command.request.command.executable, ...command.request.command.arguments];
     await expect(view.locator('[aria-label="Command receipt"] pre').first()).toHaveText(JSON.stringify(argv, null, 2));
     expect((await reviewer.request.post(approve, { headers, data: { expectedDigest: command.digest } })).status()).toBe(409);
@@ -44,11 +52,17 @@ test("a separate reviewer approves one destination for the displayed command onl
     expect(review.reviewerUserId).not.toBe(command.requestedByUserId);
     expect((await reviewer.request.post(approve, { headers, data: approval })).status()).toBe(409);
     await view.reload();
-    await expect(view.getByRole("region", { name: "Destination approval scope" })).toContainText(destination);
+    await expect(view.getByRole("region", { name: scopeTitle })).toContainText(value);
     await expect(view.getByText(`approved by ${review.reviewerUserId}`, { exact: false }).first()).toBeVisible();
-    const [retained] = (await (await reviewer.request.get(detail)).json()).commands;
+    const saved = await (await reviewer.request.get(detail)).json();
+    if (isSecret) {
+      expect(JSON.stringify(saved)).not.toContain(canary!);
+      expect(JSON.stringify(await recorded.json())).not.toContain(canary!);
+      expect(await view.content()).not.toContain(canary!);
+    }
+    const [retained] = saved.commands;
     expect(retained.audit.filter((event: { action: string }) => event.action === "command.review_approved")).toEqual([
-      expect.objectContaining({ actorId: review.reviewerUserId, metadata: expect.objectContaining({ destination, commandDigest: command.digest }) }),
+      expect.objectContaining({ actorId: review.reviewerUserId, metadata: expect.objectContaining({ ...(isSecret ? { secretName } : { destination }), commandDigest: command.digest }) }),
     ]);
   } finally {
     await reviewer.close();

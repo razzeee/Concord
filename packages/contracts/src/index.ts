@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { commandDestinationSchema } from "./commands.js";
+import { commandDestinationSchema, commandSecretNameSchema } from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
 
 export * from "./commands.js";
@@ -51,7 +51,7 @@ export const capabilitySchema = z.enum(["core", "product", "design", "delivery"]
 export const contextPublicationModeSchema = z.enum(["direct", "forgejo_review"]);
 export const commandAccessPolicySchema = z.object({
   destinations: z.array(commandDestinationSchema).max(64),
-  secretNames: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/)).max(64),
+  secretNames: z.array(commandSecretNameSchema).max(64),
 }).strict().refine(policy => [policy.destinations, policy.secretNames].every(list => list.length === new Set(list).size), {
   message: "Policy entries must be unique.",
 });

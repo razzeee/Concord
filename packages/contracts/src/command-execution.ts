@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { commandDestinationSchema } from "./commands.js";
+import { commandDestinationSchema, commandSecretNameSchema } from "./commands.js";
 import { commandLimits, commandLimitsSchema, commandPolicyDecisionSchema, commandRequestSchema, workbenchCaptureSchema } from "./commands.js";
 import { commandPreparationRequiredSchema, commandPreparationFailureReasonSchema, commandSourceCleanupSchema, commandPreparationVisibilitySchema } from "./command-source-preparation.js";
 
@@ -82,6 +82,7 @@ export const commandCapabilitiesSchema = z.object({ execution: z.boolean(), work
 // arbitrary errors, output or future metadata fields through the audit API.
 export const commandAuditMetadataSchema = z.object({
   destination: commandDestinationSchema.optional(),
+  secretName: commandSecretNameSchema.optional(),
   commandDigest: commandDigestSchema.optional(), operationId: z.string().uuid().nullable().optional(), policyDecisionId: z.string().uuid().optional(), reviewId: z.string().uuid().nullable().optional(), cancellationOperationId: z.string().uuid().optional(),
   code: z.string().max(128).optional(), ruleId: z.string().max(128).optional(), policyVersion: z.string().max(128).optional(), reason: z.string().max(128).optional(), state: z.string().max(32).optional(),
   exitCode: z.number().int().nullable().optional(), cleanup: z.enum(["pending", "completed", "failed"]).optional(), stale: z.boolean().optional(), limits: commandLimitsSchema.optional(), generation: z.number().int().positive().optional(),
@@ -91,6 +92,7 @@ export const commandAuditMetadataSchema = z.object({
 
 export const commandReceiptSchema = z.object({
   requestedDestination: commandDestinationSchema.optional(),
+  requestedSecretName: commandSecretNameSchema.optional(),
   capture: workbenchCaptureSchema.optional(),
   id: z.string().uuid(), requestedByUserId: z.string().uuid(), generation: z.number().int().positive(), request: commandRequestSchema, digest: commandDigestSchema, status: commandStatusSchema,
   createdAt: z.string().datetime(), completedAt: z.string().datetime().nullable(),

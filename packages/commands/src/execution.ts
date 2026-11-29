@@ -24,8 +24,8 @@ type Loaded = NonNullable<Awaited<ReturnType<typeof load>>>;
 
 async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockAccess = false, checkAttempt = true) {
   const { command, decision, execution, session, attempt } = row;
-  // The current execution protocol cannot enforce a destination-scoped grant.
-  if (command.requestedDestination) return null;
+  // The current execution protocol cannot enforce scoped access grants.
+  if (command.requestedDestination || command.requestedSecretName) return null;
   const parsed = commandRequestSchema.safeParse(command.request);
   if (!parsed.success || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || parsed.data.generation !== command.generation || command.requestedByUserId !== session.requestedByUserId || await recordedRequestDigest(parsed.data, command.workbenchCapture) !== command.digest || execution.commandDigest !== command.digest || decision.commandDigest !== command.digest || (checkAttempt && attempt.attemptNumber !== session.attemptCount)) return null;
   const policy = commandPolicyDecisionSchema.safeParse({ outcome: decision.outcome, policyVersion: decision.policyVersion, ruleId: decision.ruleId, reason: decision.reason, limits: decision.limits });

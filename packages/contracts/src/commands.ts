@@ -129,7 +129,10 @@ export const commandDestinationSchema = z.string().max(255).url().refine(value =
   return url?.protocol === "https:" && url.origin === value && !url.hostname.includes("*");
 }, { message: "Use an exact HTTPS origin without credentials, a path or a wildcard." });
 export const requestCommandDestinationSchema = z.object({ destination: commandDestinationSchema, expectedDigest: snapshotChecksum }).strict();
+export const commandSecretNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}(?![\s\S])/);
+export const requestCommandSecretSchema = z.object({ secretName: commandSecretNameSchema, expectedDigest: snapshotChecksum }).strict();
 export const commandReviewRequestSchema = z.object({
+  expectedSecretName: commandSecretNameSchema.optional(),
   expectedDestination: commandDestinationSchema.optional(),
   expectedDigest: snapshotChecksum.optional(),
   note: z.string().max(1000).optional(),

@@ -8,7 +8,10 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 
-export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelled, onReview, onDestination }: { receipt: CommandReceipt; userId: string; canReview: boolean; stale: boolean; cancelled: boolean; onReview: (commandId: string, action: "approve" | "deny", note: string) => Promise<unknown>; onDestination?: (destination: string) => Promise<void> }) {
+export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelled, onReview, onAccessRequest }: { receipt: CommandReceipt; userId: string; canReview: boolean; stale: boolean; cancelled: boolean; onReview: (commandId: string, action: "approve" | "deny", note: string) => Promise<unknown>; onAccessRequest?: (scope: { destination: string } | { secretName: string }) => Promise<void> }) {
+  const [requestSecret, setRequestSecret] = useState(false);
+  const scopeTitle = receipt.requestedSecretName ? "Secret approval scope" : "Destination approval scope";
+  const requestedAccess = receipt.requestedSecretName ?? receipt.requestedDestination;
   const [now, setNow] = useState(Date.now());
   const [note, setNote] = useState("");
   const [pendingAction, setPendingAction] = useState<"approve" | "deny" | null>(null);
@@ -38,25 +41,27 @@ export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelle
     finally { setPendingAction(null); }
   }
   return <Card className="min-w-0" aria-label="Command receipt">
-    <CardHeader><CardTitle>Isolated command</CardTitle><CardDescription>{receipt.requestedDestination
-      ? "This review includes the destination shown below. Destination-scoped execution is not available."
+    <CardHeader><CardTitle>Isolated command</CardTitle><CardDescription>{requestedAccess
+      ? "This review includes the access shown below. Execution with scoped access is not available."
       : "Approving a command doesn't give it network access or secrets."}</CardDescription></CardHeader>
     <CardContent className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-wrap gap-2"><Badge variant="outline">{receipt.status.replaceAll("_", " ")}</Badge><Badge variant="secondary">{receipt.decision.policy.outcome.replaceAll("_", " ")}</Badge>{receipt.execution?.stale ? <Badge variant="destructive">Stale receipt</Badge> : null}</div>
       <pre className="max-w-full wrap-anywhere whitespace-pre-wrap font-mono text-sm">{JSON.stringify([receipt.request.command.executable, ...receipt.request.command.arguments], null, 2)}</pre>
-      {receipt.requestedDestination ? <section aria-label="Destination approval scope" className="space-y-2 wrap-anywhere text-sm">
-        <h3 className="font-medium">Destination approval scope</h3>
-        <p>{receipt.requestedDestination}</p><p>Session: {receipt.request.analysisSessionId}</p>
+      {requestedAccess ? <section aria-label={scopeTitle} className="space-y-2 wrap-anywhere text-sm">
+        <h3 className="font-medium">{scopeTitle}</h3>
+        <p>{requestedAccess}</p><p>Session: {receipt.request.analysisSessionId}</p>
         <p>Requested by: {receipt.requestedByUserId}</p><p>Expires: {receipt.decision.expiresAt}</p>
         <p>One use for this command only. No other destinations or secrets.</p>
-      </section> : onDestination && isSelfRequest && receipt.status === "waiting_for_approval" && !expired && !stale && !cancelled ?
+      </section> : onAccessRequest && isSelfRequest && receipt.status === "waiting_for_approval" && !expired && !stale && !cancelled ?
         <form className="grid gap-2" onSubmit={async event => {
           event.preventDefault(); setError(null);
-          const destination = String(new FormData(event.currentTarget).get("destination")).trim();
-          try { await onDestination(destination); } catch (failure) { setError(failure instanceof Error ? failure.message : "Access request failed."); }
-        }}><FieldLabel htmlFor={`destination-${receipt.id}`}>Requested HTTPS origin</FieldLabel>
-          <Input id={`destination-${receipt.id}`} type="url" name="destination" required />
-          <Button type="submit" className="w-fit" variant="outline">Request destination access</Button></form> : null}
+          const value = String(new FormData(event.currentTarget).get("scope")).trim();
+          try { await onAccessRequest(requestSecret ? { secretName: value } : { destination: value }); } catch (failure) { setError(failure instanceof Error ? failure.message : "Access request failed."); }
+        }}><label>Access type <select value={requestSecret ? "secret" : "destination"} onChange={event => setRequestSecret(event.target.value === "secret")}>
+            <option value="destination">Destination</option><option value="secret">Secret</option></select></label>
+          <FieldLabel htmlFor={`access-${receipt.id}`}>{requestSecret ? "Secret name (never its value)" : "Requested HTTPS origin"}</FieldLabel>
+          <Input key={String(requestSecret)} id={`access-${receipt.id}`} type={requestSecret ? "text" : "url"} pattern={requestSecret ? "[A-Z][A-Z0-9_]{0,63}" : undefined} name="scope" autoComplete="off" required />
+          <Button type="submit" className="w-fit" variant="outline">Request {requestSecret ? "secret" : "destination"} access</Button></form> : null}
       {receipt.capture ? <section className="min-w-0 space-y-2">
         <h3 className="font-medium">Frozen Workbench changes</h3>
         <p className="wrap-anywhere text-sm">Thread {receipt.capture.threadId} · base {receipt.request.sources.find(source => source.kind === "code")?.revision}</p>

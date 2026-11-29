@@ -24,6 +24,7 @@ export async function readCommandReceipts(db: Omit<ReturnType<typeof createDatab
       const target = preparations.find((row) => row.executionOperationId === execution?.operationId);
       return commandReceiptSchema.parse({ id: command.id, requestedByUserId: command.requestedByUserId, generation: command.generation, request: command.request, capture: command.workbenchCapture ?? undefined, digest: command.digest, status: command.status, createdAt: command.createdAt.toISOString(), completedAt: command.completedAt?.toISOString() ?? null,
         requestedDestination: command.requestedDestination ?? undefined,
+        requestedSecretName: command.requestedSecretName ?? undefined,
         decision: { id: decision.id, policy: { outcome: decision.outcome, policyVersion: decision.policyVersion, ruleId: decision.ruleId, reason: decision.reason, limits: decision.limits }, expiresAt: decision.expiresAt?.toISOString() ?? null },
         review: review ? { id: review.id, reviewerUserId: review.reviewerUserId, outcome: review.outcome, note: review.note, decidedAt: review.decidedAt.toISOString() } : null,
         execution: execution ? { id: execution.id, state: execution.state, stale: execution.stale, result: execution.result, preparation: target ? { state: target.state, reason: target.reason, reconciliation: target.reconciliation, sourceCleanup: target.sourceCleanup } : null } : null,

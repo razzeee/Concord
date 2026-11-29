@@ -761,6 +761,7 @@ export const commandRequests = pgTable("command_requests", {
   generation: integer("generation").notNull(),
   agentEventIdentity: text("agent_event_identity").notNull(),
   requestedDestination: text("requested_destination"),
+  requestedSecretName: text("requested_secret_name"),
   workbenchCapture: jsonb("workbench_capture").$type<WorkbenchCapture>(),
   request: jsonb("request").$type<NormalizedCommandRequest>().notNull(),
   digest: text("digest").notNull(),

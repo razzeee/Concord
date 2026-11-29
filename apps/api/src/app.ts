@@ -7,7 +7,7 @@ import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/c
 import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { commandAccessPolicies, commandPolicyDecisions, commandRequests, proposalReviewInputs } from "@concord/database";
-import { commandAccessPolicySchema, requestCommandDestinationSchema } from "@concord/contracts";
+import { commandAccessPolicySchema, requestCommandDestinationSchema, requestCommandSecretSchema } from "@concord/contracts";
 import { reviewedDesignMappings } from "@concord/penpot/design-context";
 import { implementationPlanEvidence } from "./requirement-impact.js";
 import { analysisSessionJobSchema, createStoryDraftSchema, startImplementationPlanSchema, storyDraftCollectionSchema } from "@concord/contracts";
@@ -2040,11 +2040,14 @@ async function createOwnedApp(options: AppOptions) {
     return { session: await publicAnalysisSession(session), findings, events, commands: await readCommandReceipts(db, workspaceId, sessionId) };
   });
 
-  app.post("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/destination", async (request, reply) => {
+  for (const kind of ["destination", "secret"] as const) app.post(`/api/workspaces/:workspaceId/analysis-sessions/:sessionId/commands/:commandId/${kind}`, async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId, sessionId, commandId } = request.params as { workspaceId: string; sessionId: string; commandId: string };
-    const { destination, expectedDigest } = requestCommandDestinationSchema.parse(request.body);
+    const input = (kind === "destination" ? requestCommandDestinationSchema : requestCommandSecretSchema).parse(request.body);
+    const { expectedDigest, ...scope } = input;
+    const requestedDestination = "destination" in input ? input.destination : null;
+    const requestedSecretName = "secretName" in input ? input.secretName : null;
     await db.transaction(async tx => {
       await authorizeWorkspace(tx, user.id, workspaceId, "engineering.use");
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`);
@@ -2055,16 +2058,19 @@ async function createOwnedApp(options: AppOptions) {
       const [decision] = await tx.select().from(commandPolicyDecisions).where(and(eq(commandPolicyDecisions.commandId, commandId),
         sql`${commandPolicyDecisions.expiresAt} > clock_timestamp()`));
       if (session.status !== "waiting_for_approval" || session.staleAt || session.cancellationRequestedAt || command.status !== "waiting_for_approval"
-        || command.digest !== expectedDigest || decision?.outcome !== "approval_required" || (command.requestedDestination && command.requestedDestination !== destination))
+        || command.digest !== expectedDigest || decision?.outcome !== "approval_required"
+        || (command.requestedDestination && command.requestedDestination !== requestedDestination)
+        || (command.requestedSecretName && command.requestedSecretName !== requestedSecretName))
         throw new HttpError(409, "command_state_changed", "This command no longer accepts access requests");
       const [policy] = await tx.select().from(commandAccessPolicies).where(eq(commandAccessPolicies.workspaceId, workspaceId)).for("share");
-      if (!policy?.destinations.includes(destination)) throw new HttpError(403, "command_destination_denied", "The workspace policy does not allow this destination");
-      if (command.requestedDestination) return;
-      await tx.update(commandRequests).set({ requestedDestination: destination }).where(eq(commandRequests.id, commandId));
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "command.destination_requested", targetType: "command", targetId: commandId,
-        outcome: "succeeded", requestId: request.id, metadata: { commandDigest: expectedDigest, destination, policyDecisionId: decision.id } });
+      if (requestedDestination && !policy?.destinations.includes(requestedDestination)) throw new HttpError(403, "command_destination_denied", "The workspace policy does not allow this destination");
+      if (requestedSecretName && !policy?.secretNames.includes(requestedSecretName)) throw new HttpError(403, "command_secret_denied", "The workspace policy does not allow this secret name");
+      if (command.requestedDestination || command.requestedSecretName) return;
+      await tx.update(commandRequests).set({ requestedDestination, requestedSecretName }).where(eq(commandRequests.id, commandId));
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: `command.${kind}_requested`, targetType: "command", targetId: commandId,
+        outcome: "succeeded", requestId: request.id, metadata: { commandDigest: expectedDigest, ...scope, policyDecisionId: decision.id } });
     });
-    return { destination };
+    return scope;
   });
 
   for (const action of ["approve", "deny"] as const) {

@@ -896,7 +896,7 @@ function AnalysisSessionPage() {
   });
   const current = detail.data?.session;
   const review = useMutation({
-    mutationFn: ({ commandId, action, note, expectedDigest, expectedDestination }: { commandId: string; action: "approve" | "deny"; note: string; expectedDigest: string; expectedDestination?: string }) => api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify({ note, expectedDigest, expectedDestination }) }),
+    mutationFn: ({ commandId, action, ...input }: { commandId: string; action: "approve" | "deny"; note: string; expectedDigest: string; expectedDestination?: string; expectedSecretName?: string }) => api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify(input) }),
     onSettled: async () => { await client.invalidateQueries({ queryKey: detailKey }); },
   });
   const origin = current?.origin.kind === "task" ? current.origin.taskId : current?.origin.artifactId;
@@ -1015,9 +1015,10 @@ function AnalysisSessionPage() {
                 canReview={Boolean(account.data && workspace?.actions.includes("reviews.manage"))}
                 stale={current.stale}
                 cancelled={Boolean(current.cancellation)}
-                onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note, expectedDigest: receipt.digest, expectedDestination: receipt.requestedDestination })}
-                onDestination={async destination => {
-                  await api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${receipt.id}/destination`, { method: "POST", body: JSON.stringify({ destination, expectedDigest: receipt.digest }) });
+                onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note, expectedDigest: receipt.digest, expectedDestination: receipt.requestedDestination, expectedSecretName: receipt.requestedSecretName })}
+                onAccessRequest={async scope => {
+                  const kind = "destination" in scope ? "destination" : "secret";
+                  await api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${receipt.id}/${kind}`, { method: "POST", body: JSON.stringify({ ...scope, expectedDigest: receipt.digest }) });
                   await client.invalidateQueries({ queryKey: detailKey });
                 }}
               />
