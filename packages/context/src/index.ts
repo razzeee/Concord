@@ -16,6 +16,8 @@ const canonicalDirectories: Record<string, { type: ArtifactType; capability: Exc
   "context/product/stories": { type: "story", capability: "product" },
   "context/product/requirements": { type: "requirement", capability: "product" },
   "context/product/decisions": { type: "decision", capability: "product" },
+  "context/product/personas": { type: "persona", capability: "product" },
+  "context/product/journeys": { type: "journey", capability: "product" },
   "context/design/flows": { type: "flow", capability: "design" },
   "context/design/screens": { type: "screen", capability: "design" },
   "context/design/components": { type: "component", capability: "design" },

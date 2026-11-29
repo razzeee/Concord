@@ -7,7 +7,7 @@
 **Status:** ready-for-agent
 
 - [x] A contributor can create and review a canonical feature proposal without direct application-repository access.
-- [ ] The proposal can link requirements, decisions, personas, journeys, and available design artifacts through typed relationships.
+- [x] The proposal can link requirements, decisions, personas, journeys, and available design artifacts through typed relationships.
 - [x] Validation pins all available source revisions and reports unavailable optional capabilities before execution.
 - [ ] The resulting report covers feasibility, affected code and symbols, requirement or design gaps, risks, evidence coverage, and uncertainty.
 - [x] A reviewer can distinguish human-confirmed links from agent-discovered links and promote accepted findings through the normal draft review path.
@@ -79,3 +79,21 @@ missing Penpot snapshot. A second, explicit click ran local `gemma-4-e4b-it`
 through the normal worker: session `8d0fbd54-dca5-4eb3-934e-a94d44a6dc80`
 completed against the displayed repository revisions without design
 evidence. The browser run used disposable services and seeded indexes.
+
+Relationship acceptance (2026-11-29): a non-administrator Product contributor
+created a feature draft in a disposable Product-only workspace against a Git
+repository containing a decision, a persona, and a journey. After reload,
+**Save and preview** returned zero validation errors and **Publish validated
+draft** returned 202. The configured context branch at
+`98a8674f0e1e629f52de4471d7ffef04c497d923` matched the preview byte-for-byte.
+The worker indexed that commit. Using the contributor's session, the
+neighborhood API returned three resolved edges from `partial-refunds.md`:
+
+| Relationship | Target ID | Canonical Product path |
+| --- | --- | --- |
+| `depends-on` | `decision-refund-policy` | `decisions/refund-policy.md` |
+| `depends-on` | `persona-shopper` | `personas/shopper.md` |
+| `implements` | `journey-return-purchase` | `journeys/return-purchase.md` |
+
+Each target's detail response was authoritative at that same revision and
+included the incoming relationship from the published feature.

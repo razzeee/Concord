@@ -92,6 +92,10 @@ An artifact marked approved can still be an unpublished draft.
 
 For a feature proposal, create or open a **feature** draft under
 `context/product/features/`. Enter confirmed relationships in **Relationships**.
+Use one `type: target` per line. For example, `depends-on: decision-refund-policy`,
+`depends-on: persona-shopper`, and `implements: journey-return-purchase` link
+to the stable IDs of existing Product artifacts. Personas belong under
+`context/product/personas/` and journeys under `context/product/journeys/`.
 Before starting a review, read **Sources for this review**. It shows the saved
 feature hash, model, repository revisions, excerpt counts, and any Penpot
 snapshots the selected profile can read. Missing optional evidence does not

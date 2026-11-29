@@ -347,7 +347,7 @@ export const applicationFileDetailSchema = applicationIndexMetadataSchema.extend
   symbols: z.array(symbolSearchResultSchema),
 }).strict();
 
-export const artifactTypeSchema = z.enum(["initiative", "feature", "story", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"]);
+export const artifactTypeSchema = z.enum(["initiative", "feature", "story", "requirement", "decision", "persona", "journey", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"]);
 export const artifactStatusSchema = z.enum(["proposed", "active", "approved", "deprecated", "superseded", "archived"]);
 export const artifactRelationshipTypeSchema = z.enum(["implements", "verified-by", "represented-by", "depends-on", "supersedes", "part-of"]);
 export const artifactValidationErrorSchema = z.object({ code: z.string(), field: z.string().optional(), message: z.string() }).strict();
@@ -430,7 +430,7 @@ export const artifactNeighborhoodSchema = artifactIndexMetadataSchema.extend({
 }).strict();
 
 export const draftStatusSchema = z.enum(["draft", "publishing", "reviewing", "published", "stale", "conflicted", "abandoned"]);
-export const contextDraftPathSchema = z.string().regex(/^context\/(?:product\/(?:initiatives|features|stories|requirements|decisions)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/);
+export const contextDraftPathSchema = z.string().regex(/^context\/(?:product\/(?:initiatives|features|stories|requirements|decisions|personas|journeys)|design\/(?:flows|screens|components|research)|delivery\/(?:plans|impact-reviews|acceptance-evidence))\/[a-z0-9]+(?:-[a-z0-9]+)*\.md$/);
 export const draftArtifactInputSchema = z.object({
   id: z.string(),
   type: artifactTypeSchema,

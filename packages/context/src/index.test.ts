@@ -6,6 +6,8 @@ const canonicalPaths = {
   "context/product/features/feature.md": "feature",
   "context/product/requirements/requirement.md": "requirement",
   "context/product/decisions/decision.md": "decision",
+  "context/product/personas/persona.md": "persona",
+  "context/product/journeys/journey.md": "journey",
   "context/design/flows/flow.md": "flow",
   "context/design/screens/screen.md": "screen",
   "context/design/components/component.md": "component",
@@ -171,13 +173,13 @@ describe("parseContextSnapshot", () => {
 
   test.each([
     { capabilities: ["core"] as const, authoritative: 0 },
-    { capabilities: ["core", "product"] as const, authoritative: 4 },
+    { capabilities: ["core", "product"] as const, authoritative: 6 },
     { capabilities: ["core", "design"] as const, authoritative: 4 },
     { capabilities: ["core", "delivery"] as const, authoritative: 3 },
-    { capabilities: ["core", "product", "design"] as const, authoritative: 8 },
-    { capabilities: ["core", "product", "delivery"] as const, authoritative: 7 },
+    { capabilities: ["core", "product", "design"] as const, authoritative: 10 },
+    { capabilities: ["core", "product", "delivery"] as const, authoritative: 9 },
     { capabilities: ["core", "design", "delivery"] as const, authoritative: 7 },
-    { capabilities: ["core", "product", "design", "delivery"] as const, authoritative: 11 },
+    { capabilities: ["core", "product", "design", "delivery"] as const, authoritative: 13 },
   ])("validates canonical fixtures against $capabilities workspace capabilities", ({ capabilities, authoritative }) => {
     const files = Object.entries(canonicalPaths).map(([path, type]) => ({ path, content: artifact(path, type) }));
     const snapshot = parseContextSnapshot(files, capabilities);

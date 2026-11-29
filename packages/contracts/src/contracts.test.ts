@@ -122,6 +122,8 @@ describe("workspace contract", () => {
 
   it("allows only canonical, traversal-safe draft paths and reference-only publication jobs", () => {
     expect(contextDraftPathSchema.parse("context/product/features/checkout.md")).toBe("context/product/features/checkout.md");
+    expect(contextDraftPathSchema.safeParse("context/product/personas/shopper.md").success).toBe(true);
+    expect(contextDraftPathSchema.safeParse("context/product/journeys/return-purchase.md").success).toBe(true);
     expect(contextDraftPathSchema.safeParse("context/product/features/../../../outside.md").success).toBe(false);
     const job = { workspaceId: crypto.randomUUID(), draftId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "product.use" };
     expect(contextDraftPublicationJobSchema.parse(job)).toEqual(job);

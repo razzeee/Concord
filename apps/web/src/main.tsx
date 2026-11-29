@@ -2,7 +2,7 @@ import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useRef, useStat
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
-import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, codeSearchScopeSchema, idSchema, type IndexedContextArtifact } from "@concord/contracts";
+import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, artifactTypeSchema, codeSearchScopeSchema, idSchema, type IndexedContextArtifact } from "@concord/contracts";
 import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { RelativeTime } from "@/components/relative-time";
 import { Toaster, toast } from "@/components/ui/toast";
@@ -91,7 +91,7 @@ const ledgerHead = "flex items-baseline justify-between gap-4 border-b pb-3";
 const ledgerCount = "text-xs font-medium text-muted-foreground tabular-nums";
 const traceabilityRow = "flex min-w-0 flex-col gap-1 border-b pb-4 last:border-b-0 last:pb-0";
 const markdownBody = "markdown-body max-w-[68ch] text-[1.0625rem] leading-[1.7] [&>:first-child]:mt-0 [&_:is(h1,h2,h3)]:mt-[1.6em] [&_:is(h1,h2,h3)]:mb-[.5em] [&_:is(h1,h2,h3)]:font-heading [&_:is(h1,h2,h3)]:leading-[1.15] [&_:is(h1,h2,h3)]:font-medium [&_h1]:text-[2rem] [&_h2]:text-[1.625rem] [&_h3]:text-[1.3125rem] [&_h4]:mt-[1.4em] [&_h4]:mb-[.4em] [&_h4]:font-semibold [&_p]:my-4 [&_ul]:my-4 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1 [&_a]:text-primary [&_a]:underline [&_pre]:my-5 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-secondary [&_pre]:p-4 [&_code]:font-mono [&_code]:text-[.84em] [&_blockquote]:my-5 [&_blockquote]:border-l-2 [&_blockquote]:border-primary [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground";
-const artifactTypes: ArtifactType[] = ["initiative", "feature", "story", "requirement", "decision", "flow", "screen", "component", "research", "plan", "impact-review", "acceptance-evidence"];
+const artifactTypes = artifactTypeSchema.options;
 const artifactStatuses: ArtifactStatus[] = ["proposed", "active", "approved", "deprecated", "superseded", "archived"];
 const codeScopes = codeSearchScopeSchema.options;
 const applicationSymbolKinds = applicationSymbolKindSchema.options;
