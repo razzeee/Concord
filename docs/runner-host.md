@@ -429,3 +429,20 @@ or interrupted read still consumes it. Requests for a different origin
 return 403 without consuming it. Expiry, cancellation and command exit
 close access; replaying a job cannot replenish a spent review. Recovery
 requires the original runner journal.
+
+## One-use secret files for approved commands
+
+Provision each secret as a regular file of 1 to 8192 bytes at
+`/run/concord-command-secrets/<workspace UUID>/<approved name>` in the
+**runner** namespace. Keep the directory read-only to the runner and
+outside the command container. A policy entry approves a name; it does
+not create the file or import a variable from the service environment.
+
+After attestation, the runner spends the review in its SQLite journal and
+sends the bytes over supervisor control stdin. The command reads the file
+at `$CONCORD_SECRET_FILE`, a sealed, anonymous file exposed through procfs.
+The sandbox has no external network access. The supervisor discards stdout
+and stderr and skips diff and filename collection for the entire command;
+the receipt retains its exit status and marks output as withheld. All
+descriptors close with the command tree and supervisor cleanup. The
+operator's source file remains available for separately approved commands.

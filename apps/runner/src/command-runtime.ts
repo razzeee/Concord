@@ -17,8 +17,9 @@ import { retainCommandOutput } from "./artifacts.js";
 import type { CommandPool } from "./command-pool.js";
 import { createRuntimeSocketCheck } from "./command-socket.js";
 import { createDestinationReader } from "./command-destination.js";
+import { createSecretDelivery } from "./command-secret.js";
 
-type RuntimeOptions = { root: string; podman: CommandPodman; pool: CommandPool; image: string; sources: Pick<CommandSources, "fence" | "cleanup">; store: CommandArtifactStore; ready: () => Promise<boolean>; now?: () => number; engineGuard?: EngineGuard; checkSocket?:()=>Promise<void>; captureExpected?:typeof expectedAttestation; proveJournal: (identity: string) => Promise<void> };
+type RuntimeOptions = { root: string; secretRoot?: string; podman: CommandPodman; pool: CommandPool; image: string; sources: Pick<CommandSources, "fence" | "cleanup">; store: CommandArtifactStore; ready: () => Promise<boolean>; now?: () => number; engineGuard?: EngineGuard; checkSocket?:()=>Promise<void>; captureExpected?:typeof expectedAttestation; proveJournal: (identity: string) => Promise<void> };
 type Row = { id: string; decision: string; digest: string; body: string | null; body_digest: string | null; verification: string | null; fenced: number; cancelled: number; phase: string; token: string | null; container: string | null; result: string | null; snapshot: string | null; attempts: number; due: number; started: string | null; report: string | null; image: string | null; image_id: string | null; slot: string | null; descriptor: string | null; configuration_digest: string | null };
 
 export async function createCommandRuntime(options: RuntimeOptions) {
@@ -72,6 +73,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
   }
   const active = new Map<string, Promise<CommandResult | null>>();
   const readDestination = createDestinationReader(db);
+  const deliverSecret = createSecretDelivery(db, options.secretRoot);
   const pendingReads = new Map<string, AbortController>();
   async function collect(request: CommandExecutionRequest): Promise<CommandResult | null> {
     return withCommandLock(root, `collect:${request.executionOperationId}`, async () => {
@@ -101,6 +103,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
       else {
         const empty = { head: "", tail: "", omittedBytes: 0, artifact: null };
         snapshot = { version: "command-result-v1", executionOperationId: stored.id, commandDigest: stored.digest, verificationDigest: stored.verification!, state: "failed", reason: stored.phase === "created" ? "sandbox_setup_failed" : "collection_failed", exitCode: null, signal: null, limits: commandLimits, runtime: { kind: "rootless-podman", imageDigest: stored.image!.split("@")[1]! }, stdout: empty, stderr: empty, diff: null, changedFiles: { complete: false, files: [] }, cleanup: "completed", sourceCleanup: "pending", startedAt: stored.started!, completedAt: new Date().toISOString() };
+        if (request.secretGrant) snapshot.outputWithheld = "secret";
         if (["creating", "create_rejected", "created", "unconfigured"].includes(stored.phase)) { snapshot.reason = stored.cancelled ? "cancelled" : "sandbox_setup_failed"; snapshot.state = stored.cancelled ? "cancelled" : "failed"; }
         if (container?.State?.Running && !["created", "unconfigured"].includes(stored.phase)) {
           try {
@@ -126,7 +129,11 @@ export async function createCommandRuntime(options: RuntimeOptions) {
           snapshot = { ...snapshot, reason: report.reason, state: report.reason === "process_exited" ? "completed" : report.reason === "cancelled" ? "cancelled" : report.reason === "wall_time_limit" ? "timed_out" : "failed", exitCode: report.exitCode, signal: report.signal, changedFiles: report.changedFiles, startedAt: report.startedAt, completedAt: report.completedAt, ...(report.diffBytesLowerBound !== undefined ? { diffBytesLowerBound: report.diffBytesLowerBound } : {}) };
           // This private snapshot is not a receipt until every retained object is
           // verified and cleanup has completed or exhausted its bounded retries.
-          db.prepare("UPDATE executions SET snapshot=?,report=?,phase='collecting' WHERE id=?").run(JSON.stringify(snapshot), JSON.stringify(report), stored.id);
+          if (request.secretGrant) {
+            snapshot.changedFiles = { complete: false, files: [] };
+            delete snapshot.diffBytesLowerBound;
+          }
+          db.prepare("UPDATE executions SET snapshot=?,report=?,phase='collecting' WHERE id=?").run(JSON.stringify(snapshot), request.secretGrant ? null : JSON.stringify(report), stored.id);
           db.prepare("DELETE FROM runtime_polls WHERE id=?").run(stored.id);
            } catch {
              // Unread status is not evidence that a running sandbox is finished.
@@ -190,7 +197,7 @@ export async function createCommandRuntime(options: RuntimeOptions) {
         if (uploadFailed) {
           snapshot.state = "failed"; snapshot.reason = "object_upload_failed";
         }
-        if (snapshot.state === "completed" && (!snapshot.stdout.artifact || !snapshot.stderr.artifact || !snapshot.diff || !snapshot.changedFiles.complete)) { snapshot.state = "failed"; snapshot.reason = "collection_failed"; }
+        if (snapshot.state === "completed" && !snapshot.outputWithheld && (!snapshot.stdout.artifact || !snapshot.stderr.artifact || !snapshot.diff || !snapshot.changedFiles.complete)) { snapshot.state = "failed"; snapshot.reason = "collection_failed"; }
         db.prepare("UPDATE executions SET snapshot=?,phase='cleanup',attempts=0,due=0 WHERE id=?").run(JSON.stringify(snapshot), stored.id);
         if (container?.State?.Running && report) await acknowledge(stored.id, "ack-collected", { token: stored.token }).catch(() => {});
       }
@@ -296,7 +303,8 @@ export async function createCommandRuntime(options: RuntimeOptions) {
         const normalized = commandExecutionRequestSchema.parse(request);
         const body = JSON.stringify(normalized);
         const configuration = { version: "command-supervisor-v1", operation: stored.id, commandId: normalized.command.commandRequestId, command: normalized.command.command, revision: sources.sources.find((s) => s.kind === "code")!.revision,
-          ...(normalized.destinationGrant ? { destination: normalized.destinationGrant.origin } : {}) };
+          ...(normalized.destinationGrant ? { destination: normalized.destinationGrant.origin } : {}),
+          ...(normalized.secretGrant ? { secretName: normalized.secretGrant.name } : {}) };
         const configurationDigest = commandBodyDigest(JSON.stringify(configuration));
         const slot = await options.pool.lease(stored.id, (slot, transaction) => {
           transaction.prepare("UPDATE executions SET phase='creating',body=?,body_digest=?,verification=?,token=?,started=?,image=?,image_id=?,slot=?,descriptor=?,configuration_digest=? WHERE id=?").run(body, commandBodyDigest(body), verification, token, new Date().toISOString(), options.image, imageId, slot.id, sources.descriptorDigest, configurationDigest, stored.id);
@@ -331,7 +339,10 @@ export async function createCommandRuntime(options: RuntimeOptions) {
         db.prepare("INSERT OR REPLACE INTO runtime_attestations VALUES(?,?)").run(stored.id, JSON.stringify(binding));
         validateAttestation(await control(name(stored.id), { version: "command-supervisor-v1", action: "attest", token, ...binding }, 262144), binding);
         db.prepare("UPDATE executions SET phase='configuring' WHERE id=?").run(stored.id);
-        await acknowledge(stored.id, "configure", { token, ...configuration, configurationDigest, challenge });
+        const configure = { token, ...configuration, configurationDigest, challenge };
+        if (normalized.secretGrant) {
+          await deliverSecret(normalized, bytes => acknowledge(stored.id, "configure", { ...configure, secretBytes: bytes }));
+        } else await acknowledge(stored.id, "configure", configure);
         db.prepare("UPDATE executions SET phase='running' WHERE id=?").run(stored.id);
       }));
       const result = await runtime.recover(request, verification);

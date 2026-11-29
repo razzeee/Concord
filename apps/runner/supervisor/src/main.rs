@@ -6,6 +6,7 @@ use std::io::{self, Read, Write};
 mod attestation;
 mod destination;
 mod quota;
+mod secret;
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
@@ -332,6 +333,8 @@ struct Control {
     command_id: Option<String>,
     revision: Option<String>,
     destination: Option<String>,
+    secret_name: Option<String>,
+    secret_bytes: Option<Vec<u8>>,
     destination_response: Option<destination::Response>,
     artifact: Option<String>,
     offset: Option<usize>,
@@ -353,6 +356,8 @@ fn configuration_digest(request: &Control) -> io::Result<String> {
         revision: &'a str,
         #[serde(skip_serializing_if = "Option::is_none")]
         destination: Option<&'a str>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        secret_name: Option<&'a str>,
     }
     let value = Configuration {
         version: VERSION,
@@ -370,6 +375,7 @@ fn configuration_digest(request: &Control) -> io::Result<String> {
             .as_deref()
             .ok_or_else(|| io::Error::other("revision"))?,
         destination: request.destination.as_deref(),
+        secret_name: request.secret_name.as_deref(),
     };
     Ok(checksum(&serde_json::to_vec(&value)?))
 }
@@ -498,7 +504,12 @@ fn bound_metadata(metadata: &mut Value, diff: &mut Vec<u8>) {
         diff.clear();
     }
 }
-fn execute(request: Control, state: Arc<Mutex<Option<Execution>>>, cancelled: Arc<AtomicBool>) {
+fn execute(
+    request: Control,
+    mut secret_bytes: Option<Vec<u8>>,
+    state: Arc<Mutex<Option<Execution>>>,
+    cancelled: Arc<AtomicBool>,
+) {
     let started = timestamp();
     let mut metadata = json!({"version":VERSION,"operation":request.operation,"configurationDigest":request.configuration_digest,"state":"running","reason":"sandbox_setup_failed","exitCode":null,"signal":null,"startedAt":started,"completedAt":started,"stdoutBytes":0,"stderrBytes":0,"diffBytes":null,"changedFiles":{"complete":false,"files":[]}});
     let mut stdout = Vec::new();
@@ -669,6 +680,11 @@ fn execute(request: Control, state: Arc<Mutex<Option<Execution>>>, cancelled: Ar
         } else {
             None
         };
+        let _secret_file = match (&request.secret_name, secret_bytes.as_mut()) {
+            (Some(_), Some(bytes)) => Some(secret::attach(&mut process, bytes)?),
+            (None, None) => None,
+            _ => return Err(io::Error::other("secret unavailable")),
+        };
         run_observed_process(
             process,
             Duration::from_secs(300),
@@ -742,39 +758,47 @@ fn execute(request: Control, state: Arc<Mutex<Option<Execution>>>, cancelled: Ar
                 Ok(())
             });
             collection_quiescent = quiescent.is_ok();
-            match quiescent.and_then(|_| {
-                collect(
-                    Path::new("/workspace"),
-                    Path::new("/workspace/repo"),
-                    Path::new("/inputs/code"),
-                    request.revision.as_deref().unwrap_or(""),
-                    Duration::from_secs(60),
-                )
-            }) {
-                Ok(collection) => {
-                    metadata["changedFiles"] =
-                        json!({"complete":collection.complete,"files":collection.files});
-                    metadata["diffBytes"] = json!(collection.diff.as_ref().map(Vec::len));
-                    diff = collection.diff.unwrap_or_default();
-                    if let Some(size) = collection.lower_bound {
-                        metadata["diffBytesLowerBound"] = json!(size);
-                    }
-                    if let Some(reason) = collection.reason {
-                        if result.reason == "process_exited" {
-                            metadata["reason"] = json!(reason);
+            if request.secret_name.is_some() {
+                // File contents and names are also workload-controlled output.
+                // Never run diff collection or expose paths for this command.
+                if !collection_quiescent {
+                    metadata["reason"] = json!("collection_failed");
+                }
+            } else {
+                match quiescent.and_then(|_| {
+                    collect(
+                        Path::new("/workspace"),
+                        Path::new("/workspace/repo"),
+                        Path::new("/inputs/code"),
+                        request.revision.as_deref().unwrap_or(""),
+                        Duration::from_secs(60),
+                    )
+                }) {
+                    Ok(collection) => {
+                        metadata["changedFiles"] =
+                            json!({"complete":collection.complete,"files":collection.files});
+                        metadata["diffBytes"] = json!(collection.diff.as_ref().map(Vec::len));
+                        diff = collection.diff.unwrap_or_default();
+                        if let Some(size) = collection.lower_bound {
+                            metadata["diffBytesLowerBound"] = json!(size);
+                        }
+                        if let Some(reason) = collection.reason {
+                            if result.reason == "process_exited" {
+                                metadata["reason"] = json!(reason);
+                            }
                         }
                     }
-                }
-                Err(error) => {
-                    if result.reason == "process_exited" {
-                        metadata["reason"] = json!(if matches!(
-                            error.raw_os_error(),
-                            Some(libc::EDQUOT | libc::ENOSPC)
-                        ) {
-                            "disk_limit"
-                        } else {
-                            "collection_failed"
-                        });
+                    Err(error) => {
+                        if result.reason == "process_exited" {
+                            metadata["reason"] = json!(if matches!(
+                                error.raw_os_error(),
+                                Some(libc::EDQUOT | libc::ENOSPC)
+                            ) {
+                                "disk_limit"
+                            } else {
+                                "collection_failed"
+                            });
+                        }
                     }
                 }
             }
@@ -1006,13 +1030,23 @@ fn serve() -> io::Result<()> {
         if (&mut stream).take(262145).read_to_end(&mut bytes).is_err() || bytes.len() > 262144 {
             continue;
         }
-        let Ok(request) = serde_json::from_slice::<Control>(&bytes) else {
+        let Ok(mut request) = serde_json::from_slice::<Control>(&bytes) else {
             continue;
         };
+        bytes.fill(0);
+        let secret_bytes = request.secret_bytes.take();
         if request.version != VERSION
             || request.token.len() != 64
             || request.operation.len() != 36
             || (request.destination.is_some() && request.action != "configure")
+            || (request.secret_name.is_some() != secret_bytes.is_some())
+            || (request.secret_name.is_some()
+                && (request.action != "configure"
+                    || request.destination.is_some()
+                    || std::env::args().nth(1).as_deref() != Some("serve")))
+            || secret_bytes
+                .as_ref()
+                .is_some_and(|bytes| bytes.is_empty() || bytes.len() > 8192)
             || (request.destination_response.is_some()
                 != (request.action == "destination-response"))
         {
@@ -1066,7 +1100,7 @@ fn serve() -> io::Result<()> {
             if mode=="probe"||mode=="clean" {
                 let (start,ready)=std::sync::mpsc::channel();maintenance_start=Some(start);
                 thread::spawn(move||{if ready.recv().is_err(){return;}let expected=expected.unwrap();let result=if mode=="probe"{probe(expected.project_id,&expected)}else{clean()};shared.lock().unwrap().as_mut().unwrap().metadata=json!({"version":VERSION,"operation":configured.operation,"configurationDigest":configured.configuration_digest,"state":"terminal","success":result.is_ok()});});
-            } else {thread::spawn(move || execute(configured, shared, stop));}
+            } else {thread::spawn(move || execute(configured, secret_bytes, shared, stop));}
             });
             if !accepted {
                 continue;
@@ -1081,6 +1115,7 @@ fn serve() -> io::Result<()> {
         if request.action == "configure"
             && (execution.request.command != request.command
                 || execution.request.destination != request.destination
+                || execution.request.secret_name != request.secret_name
                 || execution.request.revision != request.revision
                 || execution.request.command_id != request.command_id
                 || execution.request.configuration_digest != request.configuration_digest)

@@ -24,11 +24,15 @@ function hasExecutionAuthority(body: Omit<z.infer<typeof executionFields>, "vers
   && (body.policy.outcome === "allow" ? body.reviewId === null : body.policy.outcome === "approval_required" && body.reviewId !== null);
 }
 export const commandExecutionRequestSchema = executionFields.extend({
+  secretGrant: z.object({ name: commandSecretNameSchema, commandDigest: commandDigestSchema, reviewId: z.string().uuid(),
+    executionId: z.string().uuid(), operationId: z.string().uuid(), expiresAt: z.string().datetime() }).strict().optional(),
   destinationGrant: z.object({
     origin: commandDestinationSchema, commandDigest: commandDigestSchema, reviewId: z.string().uuid(),
     operationId: z.string().uuid(), expiresAt: z.string().datetime(),
   }).strict().optional(),
-}).refine(body => hasExecutionAuthority(body) && (!body.destinationGrant ||
+}).refine(body => hasExecutionAuthority(body) && (!body.secretGrant || (!body.destinationGrant &&
+  body.secretGrant.executionId === body.executionId && body.secretGrant.commandDigest === body.commandDigest &&
+  body.secretGrant.reviewId === body.reviewId && body.secretGrant.operationId === body.executionOperationId)) && (!body.destinationGrant ||
   (body.destinationGrant.commandDigest === body.commandDigest && body.destinationGrant.reviewId === body.reviewId &&
     body.destinationGrant.operationId === body.executionOperationId)), "Execution requires recorded authority and operation-scoped objects");
 export const workbenchExecutionRequestSchema = executionFields.extend({
@@ -55,13 +59,17 @@ export const commandResultSchema = z.object({
   exitCode: z.number().int().min(0).max(255).nullable(), signal: z.string().regex(/^SIG[A-Z0-9]+$/).max(32).nullable(),
   limits: commandLimitsSchema, runtime: z.object({ kind: z.enum(["rootless-docker", "rootless-podman"]), imageDigest: z.string().regex(/^sha256:[0-9a-f]{64}$/) }).strict(),
   stdout: commandOutputSchema, stderr: commandOutputSchema, diff: commandArtifactSchema.nullable(),
+  outputWithheld: z.literal("secret").optional(),
   diffBytesLowerBound: z.number().int().nonnegative().optional(),
   changedFiles: z.object({ complete: z.boolean(), files: z.array(z.object({ path, previousPath: path.optional(), change: z.enum(["added", "modified", "deleted", "renamed", "mode_changed"]) }).strict()).max(commandLimits.changedFiles) }).strict(),
   cleanup: z.enum(["completed", "failed"]), sourceCleanup: commandSourceCleanupSchema.optional(), startedAt: z.string().datetime(), completedAt: z.string().datetime(),
 }).strict().superRefine((result, context) => {
   const invalid = (message: string) => context.addIssue({ code: "custom", message });
   if (Date.parse(result.completedAt) < Date.parse(result.startedAt)) invalid("Terminal time precedes execution start");
-  if (result.state === "completed" && (result.reason !== "process_exited" || (result.exitCode === null && result.signal === null) || result.cleanup !== "completed" || !result.stdout.artifact || !result.stderr.artifact || !result.diff || !result.changedFiles.complete)) invalid("Completed execution requires a complete receipt and cleanup");
+  if (result.outputWithheld && (result.diff || result.diffBytesLowerBound !== undefined || result.changedFiles.complete || result.changedFiles.files.length ||
+      [result.stdout, result.stderr].some(output => output.artifact || output.head || output.tail || output.omittedBytes))) invalid("Secret-bearing output must be withheld");
+  if (result.state === "completed" && (result.reason !== "process_exited" || (result.exitCode === null && result.signal === null) || result.cleanup !== "completed" ||
+      (!result.outputWithheld && (!result.stdout.artifact || !result.stderr.artifact || !result.diff || !result.changedFiles.complete)))) invalid("Completed execution requires a complete receipt and cleanup");
   if (result.state === "failed" && result.reason === "process_exited") invalid("A process exit is not an orchestration failure");
   if ((result.state === "timed_out") !== (result.reason === "wall_time_limit")) invalid("Timeout state and reason must agree");
   if ((result.state === "cancelled") !== (result.reason === "cancelled")) invalid("Cancellation state and reason must agree");

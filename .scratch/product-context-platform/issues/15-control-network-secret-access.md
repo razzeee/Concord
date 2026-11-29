@@ -9,11 +9,24 @@
 - [x] Workspace policy defines network allowlists and which scoped secrets a command may request.
 - [x] Approval clearly identifies the command, destination or secret, session, actor, expiry, and one-time scope.
 - [ ] The runner denies network and secret access when no matching valid approval exists.
-- [ ] Approved secrets are mounted only for the command, redacted from logs and audit metadata, and removed afterward.
+- [x] Approved secrets are mounted only for the command, redacted from logs and audit metadata, and removed afterward.
 - [ ] Approved network access is limited to declared destinations and closes when execution ends.
 - [ ] Security tests cover approval reuse, changed commands, denied destinations, secret leakage, cleanup after failure, and cross-workspace access.
 
 ## Verification
+
+The browser-to-runner integration now also covers `PACKAGE_READ_TOKEN`.
+For both successful and deliberately failing commands, a separate reviewer
+approved the exact argv and name. A network-disabled Node container read
+a fresh synthetic value from a sealed file, checked its SHA-256, and tried
+to print it on both streams. Expected exits 0 and 17 proved the reads.
+The supervisor test peer observed empty streams and a closed descriptor
+after each exit. No output objects were stored and the session receipt,
+including command audit events, contained no value. A reopened journal
+denied a second delivery; replaying the signed command returned the
+original receipt without relaunch. Desktop and narrow passed all six
+secret and HTTPS cases. This covers the production worker, runner and
+secret file implementation with fixture host activation and transport.
 
 The `command-destination-execution.spec.mts` integration test follows one
 review through the queued worker job, signed runner request, runtime journal,

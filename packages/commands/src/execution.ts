@@ -24,7 +24,8 @@ type Loaded = NonNullable<Awaited<ReturnType<typeof load>>>;
 
 async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockAccess = false, checkAttempt = true) {
   const { command, decision, execution, session, attempt } = row;
-  if (command.requestedSecretName || (command.requestedDestination && (!execution.reviewId || command.workbenchCapture))) return null;
+  if ((command.requestedSecretName && command.requestedDestination) ||
+      ((command.requestedSecretName || command.requestedDestination) && (!execution.reviewId || command.workbenchCapture))) return null;
   const parsed = commandRequestSchema.safeParse(command.request);
   if (!parsed.success || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || parsed.data.generation !== command.generation || command.requestedByUserId !== session.requestedByUserId || await recordedRequestDigest(parsed.data, command.workbenchCapture) !== command.digest || execution.commandDigest !== command.digest || decision.commandDigest !== command.digest || (checkAttempt && attempt.attemptNumber !== session.attemptCount)) return null;
   const policy = commandPolicyDecisionSchema.safeParse({ outcome: decision.outcome, policyVersion: decision.policyVersion, ruleId: decision.ruleId, reason: decision.reason, limits: decision.limits });
@@ -43,23 +44,26 @@ async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockA
     const { reviewDiff: _diff, ...capture } = command.workbenchCapture;
     return workbenchExecutionRequestSchema.parse({ version: "workbench-execution-v1", ...fields, capture });
   }
-  if (command.requestedDestination) {
+  if (command.requestedDestination || command.requestedSecretName) {
     if (checkAccess) {
-      const query = tx.select({ destinations: commandAccessPolicies.destinations }).from(commandAccessPolicies)
+      const query = tx.select().from(commandAccessPolicies)
         .where(eq(commandAccessPolicies.workspaceId, command.workspaceId));
       const [policy] = await (lockAccess ? query.for("share") : query);
-      if (!policy?.destinations.includes(command.requestedDestination) || !decision.expiresAt || decision.expiresAt.getTime() <= Date.now()) return null;
+      if (!policy || (command.requestedDestination && !policy.destinations.includes(command.requestedDestination)) ||
+          (command.requestedSecretName && !policy.secretNames.includes(command.requestedSecretName)) ||
+          !decision.expiresAt || decision.expiresAt.getTime() <= Date.now()) return null;
     }
     const [approval] = await tx.select({ metadata: auditEvents.metadata }).from(auditEvents).where(and(
       eq(auditEvents.workspaceId, command.workspaceId), eq(auditEvents.targetId, command.id),
       eq(auditEvents.action, "command.review_approved"), sql`${auditEvents.metadata}->>'reviewId' = ${execution.reviewId}`,
     ));
-    if (approval?.metadata?.destination !== command.requestedDestination || approval.metadata.commandDigest !== command.digest ||
+    if (!approval || (approval.metadata.destination ?? null) !== command.requestedDestination ||
+        (approval.metadata.secretName ?? null) !== command.requestedSecretName || approval.metadata.commandDigest !== command.digest ||
         approval.metadata.operationId !== execution.operationId || !decision.expiresAt) return null;
-    return commandExecutionRequestSchema.parse({ version: "command-execution-v1", ...fields, destinationGrant: {
-      origin: command.requestedDestination, commandDigest: command.digest, reviewId: execution.reviewId,
-      operationId: execution.operationId, expiresAt: decision.expiresAt.toISOString(),
-    } });
+    const grant = { commandDigest: command.digest, reviewId: execution.reviewId, operationId: execution.operationId, expiresAt: decision.expiresAt.toISOString() };
+    return commandExecutionRequestSchema.parse({ version: "command-execution-v1", ...fields, ...(command.requestedSecretName
+      ? { secretGrant: { ...grant, name: command.requestedSecretName, executionId: execution.id } }
+      : { destinationGrant: { ...grant, origin: command.requestedDestination } }) });
   }
   return commandExecutionRequestSchema.parse({ version: "command-execution-v1", ...fields });
 }
@@ -182,6 +186,7 @@ export async function finishCommandExecution(db: Database, job: CommandJob, inpu
     const expectedVerification = commandBodyDigest(`command-verification-v1\n${row.decision.id}\n${job.operationId}\n${row.execution.signedBodyDigest}`);
     if (row.command.workbenchCapture && !row.execution.workbenchDispatchedAt) throw new Error("command_not_dispatched");
     if (result.executionOperationId !== job.operationId || result.commandDigest !== row.command.digest || result.verificationDigest !== expectedVerification) throw new Error("command_result_identity_invalid");
+    if (Boolean(result.outputWithheld) !== Boolean(row.command.requestedSecretName)) throw new Error("command_result_disclosure_invalid");
     const prefix = commandObjectPrefix(job.workspaceId, job.analysisSessionId, job.commandId, row.execution.id);
     for (const artifact of [result.stdout.artifact, result.stderr.artifact, result.diff]) if (artifact && !artifact.key.startsWith(`${prefix}/`)) throw new Error("command_result_artifact_invalid");
     const now = new Date(), stale = Boolean(row.session.staleAt), cancelled = Boolean(row.session.cancellationRequestedAt);

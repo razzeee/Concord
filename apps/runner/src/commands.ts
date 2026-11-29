@@ -68,6 +68,7 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
   }
   function runtimeReceipt(body: CommandExecutionRequest | WorkbenchExecutionRequest, verificationDigest: string, input: unknown) {
     const receipt = commandResultSchema.parse(input);
+    if (Boolean(receipt.outputWithheld) !== (body.version === "command-execution-v1" && Boolean(body.secretGrant))) throw new Error("invalid_command_runtime_receipt");
     if (receipt.runtime.kind !== "rootless-podman") throw new Error("invalid_result");
     if (receipt.executionOperationId !== body.executionOperationId || receipt.commandDigest !== body.commandDigest || receipt.verificationDigest !== verificationDigest) throw new Error("invalid_result");
     for (const artifact of [receipt.stdout.artifact, receipt.stderr.artifact, receipt.diff]) if (artifact && !artifact.key.startsWith(`${body.objectPrefix}/`)) throw new Error("invalid_artifact");
