@@ -1,4 +1,5 @@
-// Run with npm run trial:snapshot after building @concord/contracts and @concord/policy.
+// Build @concord/commands and its dependencies. Configure S3_ENDPOINT, S3_BUCKET,
+// S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY for a disposable bucket, then run npm run trial:snapshot.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -9,6 +10,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Connection, localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
 import { commandLimits, commandRequestSchema, digestWorkbenchCommandRequest } from "../../../contracts/dist/index.js";
 import { decideCommand } from "../../../policy/dist/index.js";
+import { createCommandArtifactStore } from "../../../commands/dist/artifact-store.js";
 
 const directory = mkdtempSync(join(tmpdir(), "concord-snapshot-"));
 const daemon = join(directory, "pi-env");
@@ -122,16 +124,44 @@ try {
   });
   // Fixture for the reviewer's decision. Production must consume this binding in Concord's review transaction.
   const approved = await binding(request, frozen);
+  const prefix = `workspaces/${request.workspaceId}/threads/${threadId}/commands/${request.commandRequestId}/${approved}`;
+  const store = createCommandArtifactStore();
+  if (!store) throw new Error("Configure a disposable command artifact bucket for the retained snapshot trial");
+  async function retain(name, bytes) {
+    const artifact = { bucket: store.bucket, key: `${prefix}/${name}`, bytes: bytes.length,
+      checksum: sha256(bytes), mediaType: "application/octet-stream" };
+    await store.put(artifact.key, bytes, artifact.checksum);
+    return artifact;
+  }
+  let retained;
+  try {
+    retained = await Promise.all([retain("worktree", frozen), retain("review", Buffer.from(reviewDiff)), retain("base-git", baseMetadata)]);
+  } finally {
+    store.close();
+  }
   await write("story.txt", "later edits\n");
   const later = capture(live);
   assert.notEqual(await binding(request, later), approved);
   assert.notEqual(await binding({ ...request, command: { ...request.command, arguments: ["status"] } }, frozen), approved);
 
+  // Drop the sole writable mount (and therefore its tmpfs) before dispatch.
+  podman(["rm", "-f", "-t", "0", live.id]);
+  containers.splice(containers.indexOf(live.id), 1);
+  podman(["volume", "rm", live.volume]);
+  volumes.splice(volumes.indexOf(live.volume), 1);
+  const reader = createCommandArtifactStore();
+  let savedWorktree, savedReview, savedMetadata;
+  try {
+    [savedWorktree, savedReview, savedMetadata] = await Promise.all(retained.map(artifact => reader.get(artifact)));
+  } finally {
+    reader.close();
+  }
   const execution = workspace(image);
-  restore(execution.id, baseMetadata);
+  restore(execution.id, savedMetadata);
   assert.equal((await exec(execution.env, ["git", "rev-parse", "HEAD"])).trim(), revision);
-  assert.equal(await binding(request, frozen), approved);
-  restore(execution.id, frozen);
+  assert.equal(savedReview.toString(), reviewDiff);
+  assert.equal(await binding(request, savedWorktree), approved);
+  restore(execution.id, savedWorktree);
   const output = await exec(execution.env, [request.command.executable, ...request.command.arguments]);
   assert.ok(output.includes("+review these edits") && !output.includes("later edits"));
   assert.equal((await execution.env.exists("obsolete.txt", context)).value, false);
