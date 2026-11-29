@@ -119,6 +119,13 @@ symbol, and `[refund tests](app:tests/refund.test.ts)` refers to a test file.
 Expand a citation to inspect its source excerpt. Missing files and ambiguous
 symbols are reported as unresolved. A linked test is not a test execution.
 
+With Delivery editing access, choose **Save impact report as draft** to
+keep the displayed requirement comparison, including its source excerpts,
+revision pins and coverage notes. Reloading the draft does not recompute
+the comparison. **Save and preview** shows what will be written to Git.
+In a workspace that requires Forgejo review, the report reaches `main`
+only when the approved pull request is merged.
+
 For a published feature with a linked Penpot object, open **Snapshot history**
 on that mapping. Select **Before snapshot** and **After snapshot**, then
 **Compare design snapshots**. The report cites both snapshots, compares the

@@ -1776,7 +1776,7 @@ function ArtifactPage() {
                 canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} api={api} />
             ) : null}
             {artifact.id && artifact.type === "requirement" && workspace?.actions.includes("product.use") &&
-              <RequirementImpactCard key={`${workspaceId}:${artifact.id}`} workspaceId={workspaceId} stableId={artifact.id} api={api} />}
+              <RequirementImpactCard key={`${workspaceId}:${artifact.id}`} workspaceId={workspaceId} stableId={artifact.id} owners={artifact.owners} workspace={workspace} api={api} />}
           </div>
 
           <aside className="flex min-w-0 flex-col gap-5 xl:sticky xl:top-6 xl:self-start">

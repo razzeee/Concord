@@ -56,3 +56,70 @@ test("compare recorded refund limits and follow their pinned feature, symbol and
   await expect(panel).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Compare requirement revisions" })).toBeDisabled();
 });
+
+test("a saved requirement impact report changes main only after human publication", async ({ page, request }) => {
+  const workspace = process.env.REQUIREMENT_IMPACT_WORKSPACE;
+  const remote = process.env.IMPACT_PUBLICATION_REPO_API;
+  test.skip(!workspace || !remote, "Requires a disposable protected Forgejo repository and workspace owner");
+  test.setTimeout(150_000);
+  const author = { authorization: `token ${process.env.IMPACT_AUTHOR_TOKEN}` };
+  const reviewer = { authorization: `token ${process.env.IMPACT_REVIEWER_TOKEN}` };
+  const head = async () => (await (await request.get(`${remote}/branches/main`, { headers: author })).json()).commit.id;
+  const base = await head();
+  const before = process.env.IMPACT_BEFORE!;
+  const after = process.env.IMPACT_AFTER!;
+  const code = process.env.IMPACT_CODE!;
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(process.env.IMPACT_PUBLISHER_EMAIL!);
+  await page.getByLabel("Password").fill(process.env.IMPACT_PUBLISHER_PASSWORD!);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+  await page.goto(`/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md`);
+  await page.getByLabel("Before revision").selectOption(before);
+  await page.getByLabel("After revision").selectOption(after);
+  await page.getByRole("button", { name: "Compare requirement revisions" }).click();
+  const created = page.waitForResponse(response => response.url().endsWith("/drafts") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Save impact report as draft" }).click();
+  const response = await created;
+  expect(response.status()).toBe(201);
+  const draft = await response.json();
+  await expect(page).toHaveURL(new RegExp(`/drafts/${draft.id}$`));
+  await page.reload();
+  const body = page.locator('textarea[name="markdown"]');
+  await expect(body).toHaveValue(draft.artifact.markdown);
+  for (const citation of [
+    `context/product/requirements/refunds.md @ ${before}`, `context/product/requirements/refunds.md @ ${after}`,
+    `context/product/features/partial-refunds.md @ ${after}`, `context/product/decisions/cumulative-limit.md @ ${after}`,
+    `context/delivery/plans/refund-rollout.md @ ${after}`, `context/delivery/acceptance-evidence/refund-receipt.md @ ${after}`,
+    `src/refund.ts:2 · remainingBalance @ ${code}`, `tests/refund.test.ts:1 @ ${code}`,
+    "Unresolved application reference: src/refund.ts#imaginarySymbol",
+  ]) expect(draft.artifact.markdown).toContain(citation);
+  expect(await head()).toBe(base);
+  const contents = (ref: string) => request.get(`${remote}/contents/${draft.path}?ref=${ref}`, { headers: author });
+  expect((await contents("main")).status()).toBe(404);
+  const prepared = page.waitForResponse(response => response.url().endsWith(`/${draft.id}/preview`));
+  await page.getByRole("button", { name: "Save and preview" }).click();
+  const preview = await (await prepared).json();
+  expect(preview.errors).toEqual([]);
+  expect(await head()).toBe(base);
+  await page.getByRole("button", { name: "Send for Forgejo review" }).click();
+  const external = page.getByRole("link", { name: /Open pull request #/ });
+  await expect(external).toBeVisible({ timeout: 60_000 });
+  const number = (await external.getAttribute("href"))!.split("/").at(-1);
+  const pr = `${remote}/pulls/${number}`;
+  const proposed = (await (await request.get(pr, { headers: author })).json()).head.sha;
+  const markdown = async (ref: string) => Buffer.from((await (await contents(ref)).json()).content, "base64").toString();
+  expect(await markdown(proposed)).toBe(preview.markdown);
+  const merge = { Do: "merge", head_commit_id: proposed };
+  expect((await request.post(`${pr}/merge`, { headers: author, data: merge })).status()).toBe(405);
+  expect(await head()).toBe(base);
+  expect((await request.post(`${pr}/reviews`, { headers: reviewer, data: { event: "APPROVED", commit_id: proposed, body: "Verified report citations." } })).ok()).toBe(true);
+  await expect(page.getByText("Approved, waiting for merge", { exact: true })).toBeVisible({ timeout: 60_000 });
+  expect(await head()).toBe(base);
+  expect((await contents("main")).status()).toBe(404);
+  expect((await request.post(`${pr}/merge`, { headers: author, data: merge })).ok()).toBe(true);
+  await expect(page.getByText("Changes published", { exact: true })).toBeVisible({ timeout: 60_000 });
+  expect(await head()).not.toBe(base);
+  expect(await markdown("main")).toBe(preview.markdown);
+  expect(preview.markdown).toContain(draft.artifact.markdown);
+});

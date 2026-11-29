@@ -48,3 +48,14 @@ report cited each of the four connected artifacts once at context revision
 walking the graph in either direction. Code and test excerpts remained
 pinned to the separate application revision `8bdb565d`. This exercises the
 cycle case; retained report publication and the rest of the matrix remain open.
+
+Requirement report publication: the desktop and narrow cases in
+`tests/e2e/requirement-impact.spec.ts` saved the displayed comparison to a
+Delivery impact-review draft, reloaded it and checked the full citations
+and uncertainty note. Reading protected Forgejo `main` showed that neither
+save nor preview wrote the report. An unapproved merge failed (405), and
+approval by the second account alone left the file absent (404). After
+merge, the canonical file matched the checked preview byte for byte,
+including the requirement pins (`26f4713b`, `121860cc`) and the separate
+application pin (`fb2d8867`). This covers requirement report publication;
+the linked design comparison still has no draft action.

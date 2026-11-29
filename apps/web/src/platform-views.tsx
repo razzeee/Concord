@@ -41,12 +41,37 @@ import { Textarea } from "./components/ui/textarea.js";
 
 type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
-export function RequirementImpactCard({ workspaceId, stableId, api }: { workspaceId: string; stableId: string; api: ApiFn }) {
+function requirementImpactMarkdown(report: RequirementImpact) {
+  const excerpt = (text: string) => text.split("\n").map(line => `    ${line}`).join("\n");
+  const sections = [report.before, report.after].map((version, index) =>
+    `## ${index === 0 ? "Before" : "After"}\n\n${version.path} @ ${version.revision}\n\n${excerpt(version.text)}`);
+  for (const artifact of [...report.features, ...report.relatedArtifacts]) {
+    sections.push(`### ${artifact.text}\n\n${artifact.path} @ ${artifact.revision}\n\n${artifact.edge.source} ${artifact.edge.relationship} ${artifact.edge.target}`);
+    if ("references" in artifact) {
+      for (const ref of artifact.references) {
+        sections.push(`${ref.testFile ? "Test" : "Code"}: ${ref.path}:${ref.line}${ref.symbol ? ` · ${ref.symbol}` : ""} @ ${ref.revision}\n\n${excerpt(ref.text)}`);
+      }
+    }
+  }
+  sections.push(`## Coverage and uncertainty\n\nApplication revision: ${report.codeRevision ?? "unavailable"}\n\n${report.notes.join("\n\n")}`);
+  return sections.join("\n\n");
+}
+
+export function RequirementImpactCard({ workspaceId, stableId, owners, workspace, api }: { workspaceId: string; stableId: string; owners: string[]; workspace: Workspace; api: ApiFn }) {
+  const navigate = useNavigate();
   const url = `/api/workspaces/${workspaceId}/requirements/${encodeURIComponent(stableId)}`;
   const revisions = useQuery({ queryKey: [url, "revisions"], queryFn: () => api<string[]>(`${url}/revisions`) });
   const [before, setBefore] = useState("");
   const [after, setAfter] = useState("");
   const report = useMutation({ mutationFn: () => api<RequirementImpact>(`${url}/impact`, { method: "POST", body: JSON.stringify({ before, after }) }) });
+  const save = useMutation({ mutationFn: (comparison: RequirementImpact) => {
+    const id = `impact-${stableId}-${crypto.randomUUID()}`;
+    return api<{ id: string }>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({
+      path: `context/delivery/impact-reviews/${id}.md`,
+      artifact: { id, type: "impact-review", title: `Requirement impact: ${stableId}`, status: "proposed", owners,
+        capabilities: workspace.capabilities, relationships: [{ type: "depends-on", target: stableId }], markdown: requirementImpactMarkdown(comparison) },
+    }) });
+  }, onSuccess: draft => navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } }) });
   return <Card><CardHeader><CardTitle>Requirement impact</CardTitle>
     <CardDescription>Compare two recorded versions and trace the relationships through features, decisions, plans and acceptance evidence.</CardDescription></CardHeader>
     <CardContent className="space-y-4">
@@ -80,6 +105,8 @@ export function RequirementImpactCard({ workspaceId, stableId, api }: { workspac
         </div>)}
         <h3 className="font-semibold">Coverage and uncertainty</h3>
         {report.data.notes.map(note => <p key={note}>{note}</p>)}
+        {workspace.actions.includes("delivery.use") && <Button disabled={save.isPending} onClick={() => save.mutate(report.data)}>Save impact report as draft</Button>}
+        {save.isError && <p role="alert">{save.error.message}</p>}
       </section>}
     </CardContent></Card>;
 }
