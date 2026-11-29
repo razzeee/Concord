@@ -5,6 +5,7 @@ import { contextIndexRuns, indexedApplicationFiles, indexedApplicationSymbols, i
   indexedContextRelationships, repositoryConnections, type createDatabase } from "@concord/database";
 
 type Reader = Pick<ReturnType<typeof createDatabase>["db"], "select">;
+type CodePin = { runId?: string | null; revision?: string | null; connectionId?: string | null; sourceGeneration?: number | null; unavailableReason?: string | null };
 
 export function requirementVersions(db: Reader, workspaceId: string, stableId: string, capabilities: Capability[], revisions?: string[]) {
   return db.select({ id: indexedContextArtifacts.id, runId: contextIndexRuns.id, revision: contextIndexRuns.revision, path: indexedContextArtifacts.path,
@@ -54,7 +55,7 @@ async function traceImpact(db: Reader, runId: string, rootId: string, capabiliti
 }
 
 export async function compareRequirement(db: Reader, workspaceId: string, stableId: string, capabilities: Capability[],
-  selection: { before: string; after: string }, code: { runId?: string | null; revision?: string | null; connectionId?: string | null; sourceGeneration?: number | null; unavailableReason?: string | null }): Promise<RequirementImpact | null> {
+  selection: { before: string; after: string }, code: CodePin): Promise<RequirementImpact | null> {
   const versions = await requirementVersions(db, workspaceId, stableId, capabilities, [selection.before, selection.after]);
   const before = versions.find(version => version.revision === selection.before);
   const after = versions.find(version => version.revision === selection.after);
@@ -86,8 +87,23 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
     if (type !== "decision" && type !== "plan" && type !== "acceptance-evidence") return [];
     return [{ path: artifact.path, type, revision: after.revision, text: artifact.title ?? artifact.path, edge }];
   });
-  const links = dependencies.length ? await db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, after.runId),
-    eq(indexedContextLinks.kind, "markdown"), inArray(indexedContextLinks.sourceArtifactId, dependencies.map(item => item.id)))).orderBy(asc(indexedContextLinks.start)) : [];
+  const { codeRevision, referencesByArtifact } = await resolveApplicationReferences(db, after.runId, dependencies.map(item => item.id), code, notes);
+  const features = dependencies.map(feature => ({
+    path: feature.path, revision: after.revision, text: feature.title ?? feature.path, relationship: feature.edge.relationship, edge: feature.edge,
+    references: referencesByArtifact.get(feature.id) ?? [],
+  }));
+  if (!features.length) notes.add("No connected feature was found in the after revision.");
+  if (codeRevision && !features.some(feature => feature.references.some(reference => reference.testFile))) notes.add("No linked test was verified in the application index.");
+  notes.add("A recorded relationship identifies work to review. It does not establish that the code implements the change or that a test passes.");
+  return { before: { path: before.path, revision: before.revision, text: before.text! }, after: { path: after.path, revision: after.revision, text: after.text! },
+    contextConnectionId: after.connectionId, codeSource: codeRevision && code.connectionId && code.sourceGeneration
+      ? { connectionId: code.connectionId, sourceGeneration: code.sourceGeneration } : null,
+    change: explainRequirementChange(before.text!, after.text!), codeRevision, features, relatedArtifacts, deletedArtifacts, notes: [...notes] };
+}
+
+async function resolveApplicationReferences(db: Reader, runId: string, artifactIds: string[], code: CodePin, notes: Set<string>) {
+  const links = artifactIds.length ? await db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, runId),
+    eq(indexedContextLinks.kind, "markdown"), inArray(indexedContextLinks.sourceArtifactId, artifactIds))).orderBy(asc(indexedContextLinks.start)) : [];
   const references = links.filter(link => link.target.startsWith("app:")).flatMap(link => {
     const [path, symbol, extra] = link.target.slice(4).split("#");
     if (!applicationRepositoryPathSchema.safeParse(path).success || extra !== undefined || symbol === "") {
@@ -103,25 +119,57 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
     .where(and(eq(indexedApplicationSymbols.runId, code.runId!), inArray(indexedApplicationSymbols.fileId, files.map(file => file.id)), inArray(indexedApplicationSymbols.name, names))) : [];
   const codeRevision = code.runId ? code.revision ?? null : null;
   if (!codeRevision) notes.add(`Code and test coverage is unknown: ${code.unavailableReason ?? "no application index is available"}.`);
-  const features = dependencies.map(feature => ({
-    path: feature.path, revision: after.revision, text: feature.title ?? feature.path, relationship: feature.edge.relationship, edge: feature.edge,
-    references: references.filter(reference => reference.featureId === feature.id && codeRevision).flatMap(reference => {
+  const referencesByArtifact = new Map<string, RequirementImpact["features"][number]["references"]>();
+  if (codeRevision) {
+    for (const reference of references) {
       const file = files.find(item => item.path === reference.path);
       const matches = symbols.filter(symbol => symbol.fileId === file?.id && symbol.name === reference.symbol);
       if (!file || (reference.symbol && matches.length !== 1)) {
         notes.add(`Unresolved application reference: ${reference.path}${reference.symbol ? `#${reference.symbol}` : ""}`);
-        return [];
+        continue;
       }
       const line = matches[0]?.startLine ?? 1;
-      return [{ path: file.path, revision: codeRevision!, symbol: reference.symbol, line, text: file.content.split("\n").slice(line - 1, line + 2).join("\n"),
-        testFile: /(?:^|\/)(?:tests?|__tests__)\//.test(file.path) || /\.(?:test|spec)\.[^/]+$/.test(file.path) }];
-    }),
-  }));
-  if (!features.length) notes.add("No connected feature was found in the after revision.");
-  if (codeRevision && !features.some(feature => feature.references.some(reference => reference.testFile))) notes.add("No linked test was verified in the application index.");
-  notes.add("A recorded relationship identifies work to review. It does not establish that the code implements the change or that a test passes.");
-  return { before: { path: before.path, revision: before.revision, text: before.text! }, after: { path: after.path, revision: after.revision, text: after.text! },
-    contextConnectionId: after.connectionId, codeSource: codeRevision && code.connectionId && code.sourceGeneration
-      ? { connectionId: code.connectionId, sourceGeneration: code.sourceGeneration } : null,
-    change: explainRequirementChange(before.text!, after.text!), codeRevision, features, relatedArtifacts, deletedArtifacts, notes: [...notes] };
+      const resolved = referencesByArtifact.get(reference.featureId) ?? [];
+      resolved.push({ path: file.path, revision: codeRevision, symbol: reference.symbol, line, text: file.content.split("\n").slice(line - 1, line + 2).join("\n"),
+        testFile: /(?:^|\/)(?:tests?|__tests__)\//.test(file.path) || /\.(?:test|spec)\.[^/]+$/.test(file.path) });
+      referencesByArtifact.set(reference.featureId, resolved);
+    }
+  }
+  return { codeRevision, referencesByArtifact };
+}
+
+export async function implementationPlanEvidence(db: Reader, workspaceId: string, requirementId: string, revision: string,
+  connectionId: string, designPath: string | undefined, capabilities: Capability[], code: CodePin, webOrigin: string) {
+  const versions = await requirementVersions(db, workspaceId, requirementId, capabilities, [revision]);
+  const root = versions.find(item => item.connectionId === connectionId);
+  if (!root) return "## Evidence coverage\n\nThe requirement has no completed context index at the selected revision. Code, tests and dependencies are unknown.";
+  const reached = await traceImpact(db, root.runId, root.id, capabilities);
+  const sources = [{ id: root.id, path: root.path }, ...reached.map(item => item.artifact)];
+  if (designPath) {
+    const [design] = await db.select({ id: indexedContextArtifacts.id, path: indexedContextArtifacts.path }).from(indexedContextArtifacts)
+      .where(and(eq(indexedContextArtifacts.runId, root.runId), eq(indexedContextArtifacts.path, designPath),
+        eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, capabilities)));
+    if (design) sources.push(design);
+  }
+  const notes = new Set<string>();
+  const { referencesByArtifact } = await resolveApplicationReferences(db, root.runId, sources.map(item => item.id), code, notes);
+  const base = `${webOrigin.replace(/\/$/, "")}/workspaces/${workspaceId}`;
+  const contextCitation = (path: string) => `[${path} @ ${revision}](${base}/context-evidence?${new URLSearchParams({ connectionId, revision, path })})`;
+  const implementation: string[] = [], tests: string[] = [];
+  for (const source of sources) {
+    for (const ref of referencesByArtifact.get(source.id) ?? []) {
+      if (!code.connectionId || !code.sourceGeneration) continue;
+      const query = new URLSearchParams({ connectionId: code.connectionId, sourceGeneration: String(code.sourceGeneration), path: ref.path, revision: ref.revision });
+      const citation = `[${ref.path}:${ref.line}${ref.symbol ? ` · ${ref.symbol}` : ""} @ ${ref.revision}](${base}/code/file?${query}#L${ref.line})`;
+      (ref.testFile ? tests : implementation).push(`${ref.testFile ? "Run" : "Review"} ${citation} (referenced by ${contextCitation(source.path)}).\n\n    ${ref.text.split("\n")[0]}`);
+    }
+  }
+  const dependencies = reached.map(({ edge }) => `${contextCitation(edge.source)} ${edge.relationship} ${contextCitation(edge.target)}.`);
+  const acceptance = reached.filter(({ artifact }) => artifact.type === "acceptance-evidence")
+    .map(({ artifact }) => `Check ${artifact.title ?? artifact.path}: ${contextCitation(artifact.path)}.`);
+  return ["## Implementation work", ...(implementation.length ? implementation : ["No linked implementation was verified."]),
+    "## Tests to run", ...(tests.length ? tests : ["No linked test was verified."]),
+    "## Dependencies", ...(dependencies.length ? dependencies : ["No connected dependency was found."]),
+    "## Acceptance evidence", ...(acceptance.length ? acceptance : ["No connected acceptance record was found."]),
+    "## Risks and evidence gaps", ...notes, "Linked code and tests identify work to review. Test execution and acceptance outcomes are unverified."].join("\n\n");
 }

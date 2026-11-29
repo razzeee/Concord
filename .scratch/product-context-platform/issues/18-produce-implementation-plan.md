@@ -22,3 +22,13 @@ source paths, Git revision, passages and relationships. The normal draft
 editor produced a valid Git preview. A proposed requirement had no planning
 action and the API refused it with `409 approved_requirement_required`.
 This covers the planning entry point, not code analysis or publication.
+
+Pinned implementation evidence: after reloading the editable plan, desktop
+and narrow Playwright followed `remainingBalance` to `src/refund.ts:2` and
+the cumulative-refund test to `tests/refund.test.ts:1`, both at application
+commit `1c9c7e8fd02379e23e6ba03120ae0c68e138faba`. The test asserted the
+actual source on each line. The plan also cited the related decision and
+acceptance record at context commit `f15245f2a70582b64474dfaad6fca4e1613d2794`.
+The missing `imaginarySymbol` was reported as unresolved, not work verified
+by the index. The plan identifies tests to run, not passing test results.
+Both browser cases passed in 13.6 seconds.

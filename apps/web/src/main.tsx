@@ -2213,6 +2213,10 @@ function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandon
       </div>
     </form>
     <div className="min-w-0"><DraftPreview preview={preview} />
+      {draft.artifact.type === "plan" && <section aria-label="Saved implementation plan" className={`${markdownBody} break-words`}>
+        <h2>Saved implementation plan</h2>
+        <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null }}>{draft.artifact.markdown}</Markdown>
+      </section>}
       {draft.artifact.type === "feature" && draft.path.startsWith("context/product/features/") && draft.status === "draft" ? <DraftAiReviewCard kind="feature" workspaceId={draft.workspaceId} draftId={draft.id} draftUpdatedAt={draft.updatedAt} dirty={dirty || saving} api={api} addFinding={addFinding} addDesignLink={addDesignLink} /> : null}
     </div>
   </div>;

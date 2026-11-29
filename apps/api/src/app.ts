@@ -8,6 +8,7 @@ import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { proposalReviewInputs } from "@concord/database";
 import { reviewedDesignMappings } from "@concord/penpot/design-context";
+import { implementationPlanEvidence } from "./requirement-impact.js";
 import { analysisSessionJobSchema, createStoryDraftSchema, startImplementationPlanSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";
@@ -1483,13 +1484,17 @@ async function createOwnedApp(options: AppOptions) {
     if (input.designPath && !design?.id) throw new HttpError(409, "design_unavailable", "The selected design is not available at this revision.");
     const id = `plan-${randomUUID()}`;
     const path = `context/delivery/plans/${id}.md`;
+    const capabilities = [...new Set<Capability>(["core", "delivery", ...requirement.capabilities, ...(design?.capabilities ?? [])])];
+    const code = await pinnedAnalysisSource(workspaceId, "code", db);
+    const work = await implementationPlanEvidence(db, workspaceId, requirement.id, source.revision, source.connection.id, design?.path, capabilities,
+      { ...code, runId: code.applicationIndexRunId }, options.webOrigin);
     const artifact = draftArtifactInputSchema.parse({
       id, type: "plan", status: "proposed", title: `Implementation plan: ${requirement.title}`, owners: requirement.owners,
-      capabilities: [...new Set(["delivery", ...requirement.capabilities, ...(design?.capabilities ?? [])])],
+      capabilities,
       relationships: [{ type: "implements", target: requirement.id }, ...(design ? [{ type: "depends-on", target: design.id }] : [])],
       markdown: [`## Approved requirement`, `${requirement.path} @ ${source.revision}`, requirement.markdown.trim(),
         "## Design context", ...(design ? [`${design.path} @ ${source.revision}`, design.markdown.trim()] : ["No design selected."]),
-        "## Implementation work", "Identify affected code, dependencies, tests and acceptance evidence before publication."].join("\n\n"),
+        work].join("\n\n"),
     });
     const draft = await db.transaction(async tx => {
       const access = await authorizeWorkspace(tx, user.id, workspaceId, "delivery.use");

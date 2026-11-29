@@ -40,6 +40,24 @@ test("start an editable plan from an approved requirement and a selected design"
   await expect(body).toBeEditable();
   for (const passage of [`${approved} @ ${revision}`, `${designPath} @ ${revision}`, "The limit is $50 across all refunds on one payment.", "Show the remaining balance before confirmation."])
     expect(await body.inputValue()).toContain(passage);
+  const code = process.env.IMPACT_CODE!;
+  const plan = page.getByRole("region", { name: "Saved implementation plan" });
+  await expect(plan).toContainText(`context/product/decisions/cumulative-limit.md @ ${revision}`);
+  await expect(plan).toContainText(`context/delivery/acceptance-evidence/refund-receipt.md @ ${revision}`);
+  await expect(plan).toContainText("Unresolved application reference: src/refund.ts#imaginarySymbol");
+  await expect(plan).toContainText("Test execution and acceptance outcomes are unverified.");
+  for (const [label, file, line, expected] of [
+    [`src/refund.ts:2 · remainingBalance @ ${code}`, "src/refund.ts", "2", "export function remainingBalance(paid: number, refunded: number) { return paid - refunded; }"],
+    [`tests/refund.test.ts:1 @ ${code}`, "tests/refund.test.ts", "1", 'test("rejects cumulative over-refunds"'],
+  ]) {
+    await plan.getByRole("link", { name: label, exact: true }).click();
+    const citation = new URL(page.url());
+    expect(citation.searchParams.get("revision")).toBe(code);
+    expect(citation.searchParams.get("path")).toBe(file);
+    expect(citation.hash).toBe(`#L${line}`);
+    await expect(page.locator(citation.hash)).toContainText(expected!);
+    await page.goBack();
+  }
   await page.getByRole("button", { name: "Save and preview" }).click();
   await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
 });
