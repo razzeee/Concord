@@ -27,6 +27,18 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+Core revocation and manual editing: a Product contributor saved a story
+through the desktop editor. Removing Core while leaving Product on the
+workspace was rejected by PostgreSQL (`23514`, `workspace_capabilities_valid`).
+Membership assigns a role, not individual capability grants. A separate owner
+therefore removed the contributor's membership while the editor was open.
+**Review with AI**, **Save draft**, and reloading the draft each returned 404;
+no analysis session was created. Restoring the contributor role revealed the
+original criteria, and a new manual edit survived reload. The Playwright
+regression `revoking workspace membership` passed in 5.6 seconds. Revocation
+is enforced, but the existing access model cannot express the requested
+Core-only denial with continued Product editing.
+
 Indexed repository movement: desktop Playwright (`story-review.spec.ts`,
 `--grep 'reindexing after story review'`) passed in 1.3 minutes. After
 session `a2c7fe71-8a0e-481d-aa47-f42e8e01944a` completed with

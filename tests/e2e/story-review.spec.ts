@@ -22,6 +22,73 @@ async function newStory(page: Page, workspace: string) {
   await page.locator("#start-story").click();
 }
 
+test("revoking workspace membership denies both AI validation and a stale Product editor's save", async ({ page, browser, baseURL }) => {
+  const workspace = process.env.STORY_REVOCATION_WORKSPACE;
+  const database = process.env.STORY_REVIEW_DISPOSABLE_DATABASE;
+  const ownerEmail = process.env.STORY_REVOCATION_OWNER_EMAIL;
+  test.skip(!workspace || !ownerEmail || !database || database !== process.env.DATABASE_URL,
+    "Requires a disposable indexed workspace with a separate owner and Product contributor");
+  const headers = { origin: new URL(baseURL!).origin };
+  const api = `/api/workspaces/${workspace}`;
+  const owner = await browser.newContext({ baseURL });
+  const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+  const db = new Pool({ connectionString: database });
+  const criteria = page.getByLabel("Acceptance criteria", { exact: true });
+  const save = async () => {
+    const saved = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+    await page.getByRole("button", { name: "Save draft", exact: true }).click();
+    return saved;
+  };
+  const contributor = process.env.FEATURE_REVIEW_EMAIL!;
+  const member = { email: contributor, role: "product_contributor" };
+  const restore = () => owner.request.post(`${api}/members`, { headers, data: member });
+  let removed = false;
+  try {
+    expect((await owner.request.post("/api/auth/login", { headers, data: {
+      email: ownerEmail, password: process.env.FEATURE_REVIEW_PASSWORD,
+    } })).ok()).toBe(true);
+    await newStory(page, workspace!);
+    await page.getByLabel("Title", { exact: true }).fill("Refund receipt");
+    await page.getByLabel("Description", { exact: true }).fill("Show the receipt after refunding an order.");
+    await criteria.fill("Show the amount refunded.");
+    const initial = await save();
+    expect(initial.ok()).toBe(true);
+    const draft = await initial.json();
+    const draftUrl = `${api}/drafts/${draft.id}`;
+    await expect(page.getByRole("button", { name: "Review with AI" })).toBeEnabled();
+    // Core cannot be removed while retaining Product on the workspace.
+    await expect(db.query("update workspaces set capabilities=array_remove(capabilities,'core') where id=$1", [workspace]))
+      .rejects.toMatchObject({ code: "23514", constraint: "workspace_capabilities_valid" });
+    const actor = (await db.query("select id from users where email=$1", [contributor])).rows[0];
+    expect((await owner.request.delete(`${api}/members/${actor.id}`, { headers })).status()).toBe(204);
+    removed = true;
+    const validation = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(`${draftUrl}/ai-review`));
+    await page.getByRole("button", { name: "Review with AI" }).click();
+    const denied = await validation;
+    expect(denied.status()).toBe(404);
+    await criteria.fill("This edit must not persist after revocation.");
+    const deniedSave = await save();
+    expect(deniedSave.status()).toBe(404);
+    const reload = page.waitForResponse(r => r.request().method() === "GET" && r.url().endsWith(draftUrl));
+    await page.reload();
+    expect((await reload).status()).toBe(404);
+    expect((await db.query("select count(*)::int as count from analysis_sessions where workspace_id=$1", [workspace])).rows[0].count).toBe(0);
+    expect((await restore()).status()).toBe(201);
+    removed = false;
+    await page.reload();
+    await expect(criteria).toHaveValue("Show the amount refunded.");
+    await criteria.fill("Show the refunded amount and currency.");
+    expect((await save()).ok()).toBe(true);
+    await page.reload();
+    await expect(criteria).toHaveValue("Show the refunded amount and currency.");
+    console.info("Revocation result", { draft: draft.id, coreOnly: "workspace_capabilities_valid", review: denied.status(),
+      save: deniedSave.status(), reload: 404, sessionsCreated: 0, restoredSave: "persisted" });
+  } finally {
+    try { if (removed) expect((await restore()).status()).toBe(201); }
+    finally { await owner.close(); await db.end(); }
+  }
+});
+
 for (const race of [false, true]) test(race
   ? "a provider response racing cancellation leaves exactly one cancelled outcome"
   : "cancelling an active story review persists after the provider finishes and the draft stays editable", async ({ page }) => {
