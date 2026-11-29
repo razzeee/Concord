@@ -5,6 +5,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { lazy } from "react";
 import { RelativeTime } from "@/components/relative-time";
+import { penpotReviewTarget, type PenpotReviewObject } from "@concord/contracts";
 const InteractiveWorkbenchPanel = lazy(() => import("@/interactive-workbench-view").then(m => ({ default: m.InteractiveWorkbenchPanel })));
 import type {
   AgentProfile,
@@ -855,10 +856,16 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               {result.suggestedDesignLinks.map(link => <div key={link.target} className="rounded-sm border p-3 text-xs">
                 <code>{link.target}</code><p className="my-2">{link.reason}</p>
                 <Button type="button" size="sm" variant="outline" disabled={isStale || retained.data?.sourcesChanged}
-                  onClick={() => addDesignLink(link.target)}>Add design link to draft</Button>
+                  onClick={() => addDesignLink(`/${link.target}`)}>Add design link to draft</Button>
               </div>)}
             </section> : null}
 
+            {addDesignLink && result.suggestedPenpotObjects?.map(object => <section key={`${object.snapshotId}:${object.objectId}`} className="space-y-2 rounded-sm border p-3 text-sm">
+              <h3 className="font-medium">Suggested Penpot {object.kind}: {object.name}</h3>
+              <p>{object.reason}</p><p className="break-all">Object {object.objectId} · revision {object.revision} · snapshot {object.snapshotId}</p>
+              <Button type="button" size="sm" variant="outline" disabled={isStale || retained.data?.sourcesChanged}
+                onClick={() => addDesignLink(penpotReviewTarget(result.sessionId, object))}>Add Penpot object to draft</Button>
+            </section>)}
             {result.recommendations.length > 0 ? (
               <div className="space-y-2">
                 <p className={eyebrow}>Recommendations ({result.recommendations.length})</p>
@@ -1119,7 +1126,7 @@ export function StoryDesignLinksCard({
   const queryKey = ["workspaces", workspaceId, "stories", storyArtifactId, "design-links"] as const;
   const linksQuery = useQuery({
     queryKey,
-    queryFn: () => api<{ links: StoryDesignLinkItem[]; availableObjects: AvailablePenpotObject[] }>(
+    queryFn: () => api<{ reviewedMappings: (PenpotReviewObject & { target: string; artifactRevision: string; unavailable: boolean; stale: boolean })[]; links: StoryDesignLinkItem[]; availableObjects: AvailablePenpotObject[] }>(
       `/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links`,
     ),
   });
@@ -1147,6 +1154,7 @@ export function StoryDesignLinksCard({
   });
 
   const links = linksQuery.data?.links ?? [];
+  const reviewed = linksQuery.data?.reviewedMappings ?? [];
   const history = useQuery({
     queryKey: ["workspaces", workspaceId, "penpot", inspectedLink?.penpotSourceId, "snapshots"],
     enabled: inspectedLink !== null,
@@ -1154,11 +1162,12 @@ export function StoryDesignLinksCard({
   });
   const available = linksQuery.data?.availableObjects ?? [];
   const linkedIds = new Set(links.map((l) => `${l.penpotSourceId}:${l.penpotObjectId}`));
+  for (const pin of reviewed) linkedIds.add(`${pin.sourceId}:${pin.objectId}`);
   const unlinked = available.filter((obj) => !linkedIds.has(`${obj.penpotSourceId}:${obj.penpotObjectId}`));
   const selectedObject = unlinked.find(obj => `${obj.penpotSourceId}:${obj.penpotObjectId}:${obj.currentSnapshotId}` === selectedKey);
 
   if (linksQuery.isError) return <Alert variant="destructive"><AlertTitle>Could not load design mappings</AlertTitle><AlertDescription>{linksQuery.error.message}</AlertDescription></Alert>;
-  if (available.length === 0 && links.length === 0) return null;
+  if (available.length === 0 && links.length === 0 && !reviewed.length) return null;
 
   return (
     <Card className="bg-card">
@@ -1169,6 +1178,12 @@ export function StoryDesignLinksCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 pt-5">
+        {reviewed.map(pin => <div className="space-y-1 rounded-sm border p-3 text-sm" key={pin.target}>
+          <strong>{pin.name}</strong> · {pin.kind} · proposed by agent, published through draft
+          <p className="break-all">Object {pin.objectId} · revision {pin.revision} · snapshot {pin.snapshotId}</p>
+          <p className="break-all">Artifact revision {pin.artifactRevision}</p>
+          {pin.unavailable ? "Design unavailable" : pin.stale ? "Revision changed" : null}
+        </div>)}
         {links.length > 0 ? (
           <div className="space-y-2.5">
             {links.map((link) => (

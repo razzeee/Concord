@@ -477,6 +477,9 @@ importers:
       '@aws-sdk/client-s3':
         specifier: ^3.0.0
         version: 3.1127.0
+      '@concord/contracts':
+        specifier: workspace:*
+        version: link:../contracts
       '@concord/database':
         specifier: workspace:*
         version: link:../database

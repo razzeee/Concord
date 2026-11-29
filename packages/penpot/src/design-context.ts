@@ -45,6 +45,7 @@ async function readSnapshotDocument(snapshot: typeof penpotSnapshots.$inferSelec
 }
 
 export interface LoadedWorkspaceDesignContext {
+  objects: import("@concord/contracts").PenpotReviewObject[];
   gaps: string[];
   briefs: PenpotDesignBrief[];
   promptBlock: string;
@@ -76,6 +77,7 @@ export async function loadWorkspaceDesignContext(
     : [];
   const gaps: string[] = [];
   const briefs: PenpotDesignBrief[] = [];
+  const objects: LoadedWorkspaceDesignContext["objects"] = [];
   for (const src of sources) {
     const mapped = links.filter(link => link.penpotSourceId === src.sourceId);
     const pins = options?.storyArtifactId ? mapped.map(link => link.pinnedSnapshotId) : [src.currentSnapshotId];
@@ -89,6 +91,11 @@ export async function loadWorkspaceDesignContext(
         continue;
       }
       const document = await readSnapshotDocument(snap);
+      if (src.connectionStatus === "current" && src.sourceStatus === "current") {
+        for (const object of snap.objects.slice(0, 100 - objects.length)) {
+          objects.push({ sourceId: src.sourceId, revision: snap.sourceRevision, snapshotId: snap.id, objectId: object.id, name: object.name, kind: object.kind });
+        }
+      }
       if (!document) gaps.push(`Only indexed object metadata is available for Penpot snapshot ${snap.id}.`);
       if (mapped.length && snapshotId !== src.currentSnapshotId) gaps.push(`The mapped Penpot snapshot ${snap.id} is not the current snapshot.`);
       briefs.push(extractPenpotDesignBrief({
@@ -101,6 +108,7 @@ export async function loadWorkspaceDesignContext(
   if (options?.storyArtifactId && !links.length) gaps.push("No pinned Penpot design is mapped to this artifact.");
 
   return {
+    objects,
     briefs,
     gaps,
     promptBlock: [formatDesignBriefsForPrompt(briefs), ...gaps].filter(Boolean).join("\n"),

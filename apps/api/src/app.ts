@@ -7,6 +7,7 @@ import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/c
 import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { proposalReviewInputs } from "@concord/database";
+import { reviewedDesignMappings } from "./reviewed-design-mappings.js";
 import { analysisSessionJobSchema, createStoryDraftSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";
@@ -647,6 +648,17 @@ async function createOwnedApp(options: AppOptions) {
     if (!options.repositoryDraftPreviewer) throw new HttpError(503, "repository_previewer_unavailable", "Draft preview is temporarily unavailable");
     const errors = validateContextDraft(source.files, draft.path, draft.renderedMarkdown, source.capabilities)
       .map(({ path, ...item }) => ({ ...item, field: item.field ? `${path}:${item.field}` : path }));
+    const targets = draft.artifact.relationships.filter(link => link.type === "represented-by" && link.target.startsWith("penpot:")).map(link => link.target);
+    const pins = await reviewedDesignMappings(db, { ...draft, stableId: draft.artifact.id }, targets, draft.id);
+    if (targets.some(target => !pins.some(pin => pin.target === target))) {
+      errors.push({ code: "unsupported_penpot_mapping", field: "relationships", message: "Choose a Penpot object suggested in a retained review of this feature." });
+    }
+    if (!source.capabilities.includes("design") && targets.length) {
+      const previous = source.artifacts.find(artifact => artifact.path === draft.path)?.relationships ?? [];
+      if (targets.some(target => !previous.some(link => link.type === "represented-by" && link.target === target))) {
+        errors.push({ code: "design_disabled", field: "relationships", message: "Design must be enabled to add a Penpot mapping." });
+      }
+    }
     const { diff } = await options.repositoryDraftPreviewer({ path: draft.path, baseContent: draft.baseContent, content: draft.renderedMarkdown });
     const contentHash = draftPreviewHash(draft);
     return contextDraftPreviewSchema.parse({ contentHash, markdown: draft.renderedMarkdown, diff, errors });

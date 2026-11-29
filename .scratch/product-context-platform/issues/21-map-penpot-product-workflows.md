@@ -7,10 +7,10 @@
 **Status:** ready-for-agent
 
 - [ ] A permitted user can map a Penpot file, board, flow, screen, or component to a canonical artifact with a `represented-by` relationship.
-- [ ] Mappings retain both canonical artifact revision and Penpot snapshot revision and identify whether a human or agent proposed them.
+- [x] Mappings retain both canonical artifact revision and Penpot snapshot revision and identify whether a human or agent proposed them.
 - [x] Users can inspect current and prior design snapshots and see when a mapping has become stale or unavailable.
 - [ ] Feature validation and impact review include only the pinned mapped snapshot and report design evidence coverage.
-- [ ] Accepted agent-discovered mappings follow the normal human review and context-draft publication path.
+- [x] Accepted agent-discovered mappings follow the normal human review and context-draft publication path.
 - [ ] End-to-end tests cover mapping, remapping, deleted design objects, changed snapshots, unavailable Penpot, stale relationships, and code-only behavior.
 
 ## Acceptance
@@ -18,3 +18,16 @@
 2026-11-29: A designer used the artifact detail page, backed by PostgreSQL and seeded design snapshots, to map a requirement, inspect two named revisions, confirm the new snapshot, reload on desktop/light and narrow/dark layouts, see a deleted board marked unavailable, and unlink it. The API regression rejects a changed artifact revision, an unexpected snapshot and a code-only workspace. Confirmations retain the canonical revision, pinned snapshot, confirming user and audit event. Old mappings with no retained artifact revision show that the revision is unknown.
 
 This verifies human mappings. Agent-proposed mappings still need a draft publication flow, and the validation and impact workflows have not passed end-to-end acceptance.
+
+Subsequent Forgejo acceptance: `tests/e2e/penpot-review.spec.ts` promoted a
+suggestion for board `64bac365-c3a3-4870-83a5-434b26369bc0` in retained
+snapshot `a67a777e-2624-4763-8baa-82e7713676b3`, Penpot revision `1`.
+The worker used a scripted provider with seeded snapshot metadata. A Product
+contributor added the object to a feature draft. Substituting an unreviewed
+object failed preview; restoring the suggestion produced a valid preview.
+The PR head `a925dade` matched that preview byte for byte. Protected `main`
+remained at `72196088`, with no published mapping, both before and after a
+separate account approved; an unapproved merge returned 405. After merge at
+`82a9b874`, the indexed `represented-by` target contained the retained review,
+snapshot and board IDs. The artifact page displayed the agent provenance and
+merged artifact revision. Pinned-only validation and impact review remain open.

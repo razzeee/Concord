@@ -1,4 +1,5 @@
 import { posix } from "node:path";
+import { parsePenpotReviewTarget } from "@concord/contracts";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { isMap, isSeq, parseDocument } from "yaml";
 import { projectStoryMarkdown } from "./story.js";
@@ -237,6 +238,7 @@ export function parseContextSnapshot(files: readonly { path: string; content: st
   for (const artifact of artifacts) {
     if (artifact.relationships.filter((item) => item.type === "part-of").length > 1) error(artifact.errors, "duplicate_story_parent", "A story can have at most one parent feature", "relationships");
     artifact.relationships = artifact.relationships.map((relationship, index) => {
+      if (relationship.type === "represented-by" && parsePenpotReviewTarget(relationship.target)) return relationship;
       const targetPath = resolveTarget(artifact.path, relationship.target);
       if (!targetPath) error(artifact.errors, "unresolved_relationship", `Relationship target ${relationship.target} could not be resolved`, `relationships.${index}.target`);
       if (relationship.type === "part-of" && (artifact.type !== "story" || targetPath === artifact.path || (targetPath && byPath.get(targetPath)?.type !== "feature"))) error(artifact.errors, "invalid_story_parent", "part-of must link a story to a different feature in this snapshot", `relationships.${index}.target`);

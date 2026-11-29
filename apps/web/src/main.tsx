@@ -2120,7 +2120,7 @@ function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandon
   function addDesignLink(target: string) {
     const relationships = form.current?.elements.namedItem("relationships");
     if (!(relationships instanceof HTMLTextAreaElement)) return;
-    const link = `represented-by: /${target}`;
+    const link = `represented-by: ${target}`;
     if (!relationships.value.split("\n").some(line => line.trim() === link)) {
       relationships.value = [relationships.value.trimEnd(), link].filter(Boolean).join("\n");
       markEdited();

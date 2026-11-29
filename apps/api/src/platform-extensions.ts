@@ -82,6 +82,7 @@ import {
 import { createConfiguredModels, createPiDurableDriver, piDurableVersion, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
+import { reviewedDesignMappings } from "./reviewed-design-mappings.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -1596,7 +1597,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       : [];
     const designContext = capabilities.includes("design")
       ? await loadWorkspaceDesignContext(db, ctx.workspaceId, feature ? undefined : { storyArtifactId: draft.artifact.id })
-      : { briefs: [], promptBlock: "Design evidence is outside this review's scope.", gaps: [ctx.access.capabilities.includes("design") ? "The selected profile cannot read Design." : "Design is not enabled in this workspace."] };
+      : { briefs: [], objects: [], promptBlock: "Design evidence is outside this review's scope.", gaps: [ctx.access.capabilities.includes("design") ? "The selected profile cannot read Design." : "Design is not enabled in this workspace."] };
     const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
     const symbols = feature && appRun && suppliedCode.length ? await db.select({
       path: indexedApplicationFiles.path, name: indexedApplicationSymbols.name, line: indexedApplicationSymbols.startLine,
@@ -1620,7 +1621,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       },
       contextRevision: ctxRun?.revision ?? null,
       existingContextArtifacts: contextArtifacts,
-      ...(feature ? { designTargets, indexedSymbols: symbols, coverageNotes,
+      ...(feature ? { designTargets, penpotObjects: designContext.objects, indexedSymbols: symbols, coverageNotes,
         citationSources: [draft.path, ...suppliedCode.map(file => file.path), ...contextArtifacts.map(item => item.path), ...designContext.briefs.map(brief => brief.snapshotId)] } : {}),
       designBriefs: designContext.briefs,
       applicationCodeSnapshot: {
@@ -1645,6 +1646,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       })}`,
       ...(feature ? ["Copy affected symbols exactly from indexedSymbols. For each requirement or design gap, risk and uncertainty, explain the implication and copy every source verbatim from citationSources. Use empty arrays for gaps, risks or affected symbols if none are supported. The uncertainty object is required even then."] : []),
       ...(designTargets.length ? ['Include "suggestedDesignLinks": [{"target":"exact path from designTargets","reason":"how this design represents the feature"}] for relevant designs not already linked. Use [] if none match.'] : []),
+      ...(feature && designContext.objects.length ? ['For relevant Penpot objects include "suggestedPenpotObjects": [{"snapshotId":"exact snapshotId from penpotObjects","objectId":"exact objectId from that same entry","reason":"how this object represents the proposal"}]. Use [] if none match.'] : []),
       promptData,
     ].join("\n\n");
 
@@ -1678,7 +1680,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       await tx.insert(proposalReviewInputs).values({ sessionId, draftId: draft.id, instruction, evidence: {
         capabilities, draftContentHash: contentHash, draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
-        ...(feature ? { designTargets, featureAssessment: { draftPath: draft.path, symbols, coverageNotes }, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
+        ...(feature ? { designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols, coverageNotes }, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
       } });
       const attemptId = crypto.randomUUID();
@@ -2156,7 +2158,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         .from(penpotSources)
         .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
         .where(eq(penpotConnections.workspaceId, ctx.workspaceId)),
-      db.select({ revision: contextIndexRuns.revision }).from(contextIndexRuns)
+      db.select({ revision: contextIndexRuns.revision, artifactId: indexedContextArtifacts.id, path: indexedContextArtifacts.path, connectionId: repositoryConnections.id }).from(contextIndexRuns)
         .innerJoin(repositoryConnections, eq(contextIndexRuns.connectionId, repositoryConnections.id))
         .innerJoin(indexedContextArtifacts, eq(indexedContextArtifacts.runId, contextIndexRuns.id))
         .where(and(eq(contextIndexRuns.workspaceId, ctx.workspaceId), eq(contextIndexRuns.current, true),
@@ -2197,7 +2199,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       }
     }
 
+    const indexedLinks = currentArtifact ? await db.select({ target: indexedContextRelationships.target }).from(indexedContextRelationships)
+      .where(and(eq(indexedContextRelationships.sourceArtifactId, currentArtifact.artifactId), eq(indexedContextRelationships.type, "represented-by"))) : [];
+    const reviewed = currentArtifact ? await reviewedDesignMappings(db, { ...currentArtifact, workspaceId: ctx.workspaceId, stableId: storyArtifactId }, indexedLinks.map(link => link.target)) : [];
     return {
+      reviewedMappings: reviewed.map(pin => ({ ...pin,
+        unavailable: !availableObjects.some(object => object.penpotSourceId === pin.sourceId && object.penpotObjectId === pin.objectId),
+        stale: currentSnapshotBySource.get(pin.sourceId) !== pin.snapshotId || currentArtifact?.revision !== pin.artifactRevision })),
       links: links.map((link) => {
         const currentSnapshotId = currentSnapshotBySource.get(link.penpotSourceId) ?? null;
         return {

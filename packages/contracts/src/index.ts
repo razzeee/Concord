@@ -1121,6 +1121,23 @@ export const featureReviewPreflightSchema = z.object({
   designNotes: z.array(z.string()),
 }).strict();
 export type FeatureReviewPreflight = z.infer<typeof featureReviewPreflightSchema>;
+export const penpotReviewObjectSchema = z.object({
+  snapshotId: idSchema, objectId: z.string().min(1).max(512), name: z.string(), kind: z.enum(["file", "board", "flow", "component"]),
+  revision: z.string(), sourceId: idSchema,
+}).strict();
+export type PenpotReviewObject = z.infer<typeof penpotReviewObjectSchema>;
+export function penpotReviewTarget(sessionId: string, object: Pick<PenpotReviewObject, "snapshotId" | "objectId">) {
+  return `penpot:${sessionId}/${object.snapshotId}/${encodeURIComponent(object.objectId)}`;
+}
+export function parsePenpotReviewTarget(target: string) {
+  const match = /^penpot:([^/]+)\/([^/]+)\/([^/]+)$/.exec(target);
+  if (!match || !idSchema.safeParse(match[1]).success || !idSchema.safeParse(match[2]).success) return null;
+  try {
+    const objectId = decodeURIComponent(match[3]!);
+    if (objectId.length > 512 || penpotReviewTarget(match[1]!, { snapshotId: match[2]!, objectId }) !== target) return null;
+    return { sessionId: match[1]!, snapshotId: match[2]!, objectId };
+  } catch { return null; }
+}
 const featureFindingSchema = z.object({
   detail: z.string().trim().min(1).max(2000),
   sources: z.array(z.string().min(1)).min(1).max(25),
@@ -1132,6 +1149,7 @@ const featureAssessmentSchema = z.object({
   uncertainty: featureFindingSchema,
 }).strict();
 export const draftAiReviewResponseSchema = z.object({
+  suggestedPenpotObjects: z.array(penpotReviewObjectSchema.extend({ reason: z.string().trim().min(1).max(2000) })).max(25).optional(),
   assessment: featureAssessmentSchema.optional(),
   suggestedDesignLinks: z.array(z.object({ target: applicationRepositoryPathSchema, reason: z.string().trim().min(1).max(2000) }).strict()).max(25).optional(),
   draftId: idSchema,
@@ -1183,7 +1201,8 @@ export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema.pick({
   assessment: true,
   suggestedDesignLinks: true,
   feasibility: true, summary: true, affectedFiles: true, recommendations: true, questions: true,
-});
+}).extend({ suggestedPenpotObjects: z.array(penpotReviewObjectSchema.pick({ snapshotId: true, objectId: true })
+  .extend({ reason: z.string().trim().min(1).max(2000) })).max(25).optional() });
 
 // In-App Story Implementation (Branch + Commits + Forgejo PR)
 export const implementStoryRequestSchema = z.object({
