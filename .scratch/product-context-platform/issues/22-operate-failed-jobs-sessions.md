@@ -15,6 +15,15 @@
 
 ## Verification
 
+Checksum mismatch: desktop Playwright started two analyses against the
+same Penpot snapshot and board. The first real provider request included
+the verified board name. Between runs, the test overwrote the same MinIO
+key with different valid JSON of exactly 157 bytes and confirmed the new
+SHA-256 by reading it back. The second session completed with only indexed
+object metadata and an explicit evidence gap. Neither document's board name
+appeared in its provider messages or its checkpoint; the first checkpoint
+remained unchanged. The browser regression passed in 48.2 seconds.
+
 Stored Penpot documents: desktop and narrow Playwright each used two MinIO
 objects whose listing timestamps the fixture aged past the 30-day cutoff.
 A completed Pi Durable session retained a snapshot and board from the first
