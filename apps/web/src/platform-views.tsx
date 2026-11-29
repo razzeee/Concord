@@ -706,7 +706,7 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
 
 // ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
-export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, addFinding, dirty, kind = "story" }: { kind?: "story" | "feature"; workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn; addFinding?: (area: string, text: string) => void; dirty: boolean }) {
+export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, addFinding, addDesignLink, dirty, kind = "story" }: { kind?: "story" | "feature"; workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn; addFinding?: (area: string, text: string) => void; addDesignLink?: (path: string) => void; dirty: boolean }) {
   const queryClient = useQueryClient();
   const reviewKey = ["workspaces", workspaceId, "drafts", draftId, "ai-review"];
   const reviewUrl = `/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`;
@@ -810,6 +810,14 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               </dl>
             </details>
             <p className="leading-relaxed">{result.summary}</p>
+            {addDesignLink && result.suggestedDesignLinks?.length ? <section className="flex flex-col gap-2">
+              <h3 className={eyebrow}>Suggested design links</h3>
+              {result.suggestedDesignLinks.map(link => <div key={link.target} className="rounded-sm border p-3 text-xs">
+                <code>{link.target}</code><p className="my-2">{link.reason}</p>
+                <Button type="button" size="sm" variant="outline" disabled={isStale || retained.data?.sourcesChanged}
+                  onClick={() => addDesignLink(link.target)}>Add design link to draft</Button>
+              </div>)}
+            </section> : null}
 
             {result.recommendations.length > 0 ? (
               <div className="space-y-2">

@@ -174,14 +174,21 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       })));
       const [draft] = await database.db.insert(contextDrafts).values({ workspaceId, connectionId: repo!.id, path: "context/product/features/refunds.md", baseRevision: revision,
         artifact: { id: "refunds", type: "feature", title: "Refunds", status: "proposed", capabilities: ["product"], owners: ["Payments"], relationships: [], markdown: "Partial refunds" }, renderedMarkdown: "Partial refunds" }).returning();
+      const designPath = "context/design/screens/confirmation.md";
+      await database.db.insert(indexedContextArtifacts).values({ runId: run!.id, path: designPath, type: "screen", capabilities: ["design"], markdown: "Refund confirmation", authoritative: true, searchDocument: "confirmation" });
       const [profile] = await database.db.insert(workspaceAgentProfiles).values({ workspaceId, scope: "workspace_bot", name: "Product", provider: "local", model: "test",
         allowedCapabilities: ["product"], createdByUserId: owner!.id }).returning();
       const request = () => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review`, headers: { cookie: ownerCookie }, payload: { agentProfileId: profile!.id } });
       const queued = await request();
       expect(queued.statusCode, queued.body).toBe(202);
       const [input] = await database.db.select().from(proposalReviewInputs).where(eq(proposalReviewInputs.sessionId, queued.json().sessionId));
-      expect(input?.evidence).toMatchObject({ contextRevision: revision, codeRevision: null, designSnapshotIds: [], contextExcerpts: [{ path: "context/product/requirements/refunds.md", content: "Only for product" }] });
+      expect(input?.evidence).toMatchObject({ contextRevision: revision, codeRevision: null, designSnapshotIds: [], designTargets: [], contextExcerpts: [{ path: "context/product/requirements/refunds.md", content: "Only for product" }] });
       expect(input?.instruction).not.toContain("Only for design");
+      await database.db.update(workspaceAgentProfiles).set({ allowedCapabilities: ["product", "design"] }).where(eq(workspaceAgentProfiles.id, profile!.id));
+      const designReview = await request();
+      expect(designReview.statusCode, designReview.body).toBe(202);
+      const [withDesign] = await database.db.select().from(proposalReviewInputs).where(eq(proposalReviewInputs.sessionId, designReview.json().sessionId));
+      expect(withDesign?.evidence.designTargets).toEqual([designPath]);
       await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, workspaceId));
       expect((await request()).statusCode).toBe(403);
     } finally {
@@ -197,7 +204,8 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       artifact: { id: "refund", title: "Refund", type: "story", status: "proposed", capabilities: ["product"], relationships: [], owners: [], markdown: "Require a payment reference." },
       renderedMarkdown: "Require a payment reference.",
     }).returning();
-    const findings = { feasibility: "needs_clarification", summary: "Define the missing-reference case.", affectedFiles: [] as { path: string; reason: string }[], recommendations: [], questions: [] };
+    const findings = { feasibility: "needs_clarification", summary: "Define the missing-reference case.", affectedFiles: [] as { path: string; reason: string }[],
+      suggestedDesignLinks: [] as { target: string; reason: string }[], recommendations: [], questions: [] };
     let providerCalls = 0;
     const provider = createServer((_req, res) => {
       providerCalls++;
@@ -257,6 +265,9 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       await runWorker(thirdId);
       expect(providerCalls).toBe(3);
       expect((await app.inject({ url, headers })).json()).toMatchObject({ session: { status: "cancelled" }, report: { sessionId: secondId } });
+      findings.suggestedDesignLinks.push({ target: "context/design/screens/unseen.md", reason: "Not in the reviewed evidence" });
+      await runWorker((await review()).json().sessionId);
+      expect((await app.inject({ url, headers })).json()).toMatchObject({ session: { status: "failed", retryable: true }, report: { sessionId: secondId } });
       expect((await app.inject({ url: url.replace(workspaceId, otherWorkspaceId), headers })).statusCode).toBe(404);
     } finally {
       provider.close();

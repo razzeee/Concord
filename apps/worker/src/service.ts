@@ -894,7 +894,7 @@ async function processForgejoReviewWebhookDelivery(db: Database, data: ForgejoWe
       pullRequestNumber: event.pullRequest.number,
       pullRequestUrl: event.pullRequest.url,
       state,
-      approvedBy: state === "approved" ? "forgejo" : null,
+      approvedBy: state === "approved" ? ("reviewer" in event && event.reviewer || "forgejo") : null,
       approvedAt: state === "approved" ? timestamp : null,
       closedAt: state === "closed" ? timestamp : null,
       errorCode: null,

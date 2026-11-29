@@ -25,7 +25,8 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
       try { value = JSON.parse(raw); } catch { /* Reject malformed and unsupported findings together. */ }
       const findings = draftAiReviewFindingsSchema.safeParse(value);
       const { files, contextArtifactsSupplied, designSnapshotIds, draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision } = input.evidence;
-      if (!findings.success || findings.data.affectedFiles.some(file => !files.some(source => source.path === file.path))) {
+      if (!findings.success || findings.data.affectedFiles.some(file => !files.some(source => source.path === file.path))
+        || findings.data.suggestedDesignLinks?.some(link => !input.evidence.designTargets?.includes(link.target))) {
         yield { sequence: 2, type: "failure", code: "ai_review_invalid_findings", message: "The report contains invalid or unsupported findings.", retryable: true };
         return;
       }

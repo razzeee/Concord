@@ -10,7 +10,7 @@
 - [ ] The proposal can link requirements, decisions, personas, journeys, and available design artifacts through typed relationships.
 - [ ] Validation pins all available source revisions and reports unavailable optional capabilities before execution.
 - [ ] The resulting report covers feasibility, affected code and symbols, requirement or design gaps, risks, evidence coverage, and uncertainty.
-- [ ] A reviewer can distinguish human-confirmed links from agent-discovered links and promote accepted findings through the normal draft review path.
+- [x] A reviewer can distinguish human-confirmed links from agent-discovered links and promote accepted findings through the normal draft review path.
 - [ ] End-to-end tests cover code-only, product-enabled, and design-enabled workspaces, stale proposals, unavailable sources, and unsupported claims.
 
 ## Acceptance evidence
@@ -40,3 +40,26 @@ requirements when the selected profile cannot read Design. The worker test
 checks source advancement and reindexing for directly published features.
 This does not qualify proposal-specific Forgejo review, promotion of individual
 suggested design links, or the full optional-source acceptance matrix.
+
+Subsequent Forgejo acceptance (2026-11-29): Pi Durable session
+`f66b75ff-6b2d-4c08-b5f2-8c09716cfc69` suggested that the partial-refunds
+feature was represented by `context/design/screens/refund.md`, a canonical
+screen in the pinned context index. A Product contributor used **Add design
+link to draft**, checked that a second click did not duplicate the relationship,
+removed it, restored it, and used **Save and preview** and **Send for Forgejo
+review**. The reviewed proposal preserved its existing requirement relationship.
+
+In disposable Forgejo 11.0.8, protected `main` remained at `1e2f12a2`
+while the PR head `936fceb3` contained the exact preview. A merge attempt
+without approval returned HTTP 405 (`Does not have enough approvals`). A
+separate reviewer account approved that head. Concord displayed **Approved,
+waiting for merge**, and `main` remained unchanged. After explicit merge,
+Concord displayed **Changes published**. The canonical index then contained:
+
+```text
+6304fefa4185154cf56f027c0ee0013d226b5098 | context/product/features/partial-refunds.md | represented-by | context/design/screens/refund.md
+```
+
+The accounts and reviewer actions were automated for acceptance. The target
+was a canonical design artifact, not a direct mapping to a Penpot object.
+Optional-source preflight and the remaining relationship types are still open.

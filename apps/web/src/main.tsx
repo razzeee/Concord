@@ -2117,6 +2117,16 @@ function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandon
     markEdited();
     body.focus();
   }
+  function addDesignLink(target: string) {
+    const relationships = form.current?.elements.namedItem("relationships");
+    if (!(relationships instanceof HTMLTextAreaElement)) return;
+    const link = `represented-by: /${target}`;
+    if (!relationships.value.split("\n").some(line => line.trim() === link)) {
+      relationships.value = [relationships.value.trimEnd(), link].filter(Boolean).join("\n");
+      markEdited();
+    }
+    relationships.focus();
+  }
   return <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
     <form ref={form} onChange={markEdited} onSubmit={event => { event.preventDefault(); onSave(artifactInput(new FormData(event.currentTarget))); }}>
       <ArtifactFields artifact={draft.artifact} /><PublicationIntent mode={mode} />
@@ -2127,7 +2137,7 @@ function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandon
       </div>
     </form>
     <div className="min-w-0"><DraftPreview preview={preview} />
-      {draft.artifact.type === "feature" && draft.path.startsWith("context/product/features/") && draft.status === "draft" ? <DraftAiReviewCard kind="feature" workspaceId={draft.workspaceId} draftId={draft.id} draftUpdatedAt={draft.updatedAt} dirty={dirty || saving} api={api} addFinding={addFinding} /> : null}
+      {draft.artifact.type === "feature" && draft.path.startsWith("context/product/features/") && draft.status === "draft" ? <DraftAiReviewCard kind="feature" workspaceId={draft.workspaceId} draftId={draft.id} draftUpdatedAt={draft.updatedAt} dirty={dirty || saving} api={api} addFinding={addFinding} addDesignLink={addDesignLink} /> : null}
     </div>
   </div>;
 }

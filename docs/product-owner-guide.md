@@ -98,6 +98,13 @@ read the code behind a finding. **Add to proposal** inserts a recommendation in
 the Markdown body. Edit or remove it before **Save and preview**, then publish
 or send the previewed draft for review under the workspace's publication policy.
 
+If the review suggests a design, **Add design link to draft** inserts a
+`represented-by` relationship to the pinned screen, flow, or component in
+**Relationships**. You can remove it before saving. With Forgejo review
+enabled, approval alone leaves the canonical feature unchanged. Merge the
+reviewed draft to publish the relationship. To enforce independent approval,
+configure the target branch in Forgejo to require a reviewer.
+
 With an enabled agent profile that allows Product, open the saved draft and choose **Review with AI**.
 Save first if the review should include your latest edits. You can close the
 draft while the review is queued or running. **Cancel review** stops that session;

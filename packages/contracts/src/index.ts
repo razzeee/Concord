@@ -1111,6 +1111,7 @@ export const draftAiReviewRequestSchema = z.object({
   model: z.string().trim().min(1).max(160).optional(),
 }).strict();
 export const draftAiReviewResponseSchema = z.object({
+  suggestedDesignLinks: z.array(z.object({ target: applicationRepositoryPathSchema, reason: z.string().trim().min(1).max(2000) }).strict()).max(25).optional(),
   draftId: idSchema,
   sessionId: idSchema,
   completedAt: z.string().datetime(),
@@ -1156,6 +1157,7 @@ export type RetainedDraftReview = z.infer<typeof retainedDraftReviewSchema>;
 export type QueuedDraftReview = z.infer<typeof queuedDraftReviewSchema>;
 
 export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema.pick({
+  suggestedDesignLinks: true,
   feasibility: true, summary: true, affectedFiles: true, recommendations: true, questions: true,
 });
 

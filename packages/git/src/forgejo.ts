@@ -75,6 +75,7 @@ export type ForgejoPullRequestReviewWebhookEvent = "pull_request_approved" | "pu
 
 export interface ForgejoPullRequestReviewEvent {
   repositoryId: number;
+  reviewer?: string;
   action: "approved" | "rejected";
   pullRequest: ForgejoPullRequest;
   sourceTimestamp: string;
@@ -206,13 +207,15 @@ export function normalizeForgejoPullRequestReviewEvent(
 ): ForgejoPullRequestReviewEvent {
   const message = "Invalid Forgejo pull request review event";
   if (event !== "pull_request_approved" && event !== "pull_request_rejected") throw new Error(message);
-  const expectedReviewType = event === "pull_request_approved" ? "approve" : "reject";
+  const expectedTypes = event === "pull_request_approved"
+    ? ["approve", "pull_request_review_approved"]
+    : ["reject", "pull_request_review_rejected"];
   if (!isRecord(payload)
     || payload.action !== "reviewed"
     || !Number.isSafeInteger(payload.number)
     || (payload.number as number) <= 0
     || !isRecord(payload.review)
-    || payload.review.type !== expectedReviewType
+    || typeof payload.review.type !== "string" || !expectedTypes.includes(payload.review.type)
     || typeof payload.review.content !== "string"
     || !validRepositoryId(payload.repository)) {
     throw new Error(message);
@@ -223,6 +226,7 @@ export function normalizeForgejoPullRequestReviewEvent(
     return {
       repositoryId: (payload.repository as Record<string, unknown>).id as number,
       action: event === "pull_request_approved" ? "approved" : "rejected",
+      ...(isRecord(payload.sender) && typeof payload.sender.login === "string" && payload.sender.login ? { reviewer: payload.sender.login } : {}),
       pullRequest: parsed.pullRequest,
       sourceTimestamp: parsed.updatedAt,
     };

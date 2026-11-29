@@ -595,15 +595,19 @@ describe("normalizeForgejoPullRequestReviewEvent", () => {
   it.each([
     ["pull_request_approved", "approve", "approved"],
     ["pull_request_rejected", "reject", "rejected"],
+    ["pull_request_approved", "pull_request_review_approved", "approved"],
+    ["pull_request_rejected", "pull_request_review_rejected", "rejected"],
   ] as const)("normalizes %s", (event, reviewType, action) => {
     expect(normalizeForgejoPullRequestReviewEvent({
       action: "reviewed",
       number: 12,
       review: { type: reviewType, content: "Looks good" },
+      sender: { login: "reviewer" },
       repository: { id: 42 },
       pull_request: pullRequestPayload(),
     }, event)).toEqual({
       repositoryId: 42,
+      reviewer: "reviewer",
       action,
       pullRequest: expect.objectContaining({ id: 91, number: 12 }),
       sourceTimestamp: "2026-09-03T12:30:00.000Z",

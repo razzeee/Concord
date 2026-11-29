@@ -629,6 +629,7 @@ export const proposalReviewInputs = pgTable("proposal_review_inputs", {
     contextRevision: string | null; codeRevision: string | null;
     files: { path: string; content: string }[]; contextArtifactsSupplied: number; designSnapshotIds: string[];
     contextExcerpts?: { path: string; content: string }[];
+    designTargets?: string[];
   }>(),
 }, t => [index("proposal_review_draft_idx").on(t.draftId)]);
 

@@ -1582,6 +1582,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       : [];
 
     const effectiveReviewModel = input.model?.trim() || profile.model;
+    const designTargets = feature && capabilities.includes("design")
+      ? contextArtifacts.filter(item => item.path.startsWith("context/design/") && ["flow", "screen", "component"].includes(item.type ?? "")).map(item => item.path)
+      : [];
     const designContext = capabilities.includes("design")
       ? await loadWorkspaceDesignContext(db, ctx.workspaceId, feature ? undefined : { storyArtifactId: draft.artifact.id })
       : { briefs: [], promptBlock: "Design evidence is outside this review's scope." };
@@ -1598,6 +1601,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       },
       contextRevision: ctxRun?.revision ?? null,
       existingContextArtifacts: contextArtifacts,
+      ...(feature ? { designTargets } : {}),
       designBriefs: designContext.briefs,
       applicationCodeSnapshot: {
         revision: appRun?.revision ?? null,
@@ -1614,6 +1618,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       "Evaluate technical feasibility, acceptance-criteria completeness, alignment with Penpot boards/copy/states, edge cases, conflicts with existing features/requirements, and affected codebase files.",
       "Only cite file paths that actually appear in applicationCodeSnapshot.files. If no code is indexed, say so explicitly.",
       'Return ONLY valid JSON: {"feasibility":"ready|needs_clarification|high_risk","summary":"...","affectedFiles":[{"path":"...","reason":"..."}],"recommendations":[{"area":"acceptance_criteria|scope|architecture|edge_case|clarity","title":"...","detail":"..."}],"questions":["..."]}.',
+      ...(designTargets.length ? ['Include "suggestedDesignLinks": [{"target":"exact path from designTargets","reason":"how this design represents the feature"}] for relevant designs not already linked. Use [] if none match.'] : []),
       promptData,
     ].join("\n\n");
 
@@ -1631,7 +1636,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       await tx.insert(proposalReviewInputs).values({ sessionId, draftId: draft.id, instruction, evidence: {
         capabilities, draftContentHash: createHash("sha256").update(draft.renderedMarkdown).digest("hex"), draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
-        ...(feature ? { contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
+        ...(feature ? { designTargets, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
       } });
       const attemptId = crypto.randomUUID();
