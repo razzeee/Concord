@@ -27,10 +27,11 @@ test("a reviewed Workbench session requests exact argv without executing a shell
   let session;
   try {
     session = await openInteractivePiSession({ ...config, env, requestCommand });
-    await session.submit("Inspect the diff");
+    const requester = crypto.randomUUID();
+    await session.submit("Inspect the diff", "follow-up", requester);
     await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
     expect(exec).not.toHaveBeenCalled();
-    expect(requestCommand).toHaveBeenCalledExactlyOnceWith(command, expect.any(String));
+    expect(requestCommand).toHaveBeenCalledExactlyOnceWith(command, expect.any(String), requester);
     expect((await session.snapshot()).items).toContainEqual(expect.objectContaining({ kind: "tool_result", text: expect.stringContaining("waiting_for_approval") }));
   } finally {
     await session?.close();

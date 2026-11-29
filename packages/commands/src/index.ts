@@ -79,6 +79,12 @@ export async function recordCommandRequest(db: Database, input: NormalizedComman
 async function queueCommandOutcome(tx: Transaction, command: typeof commandRequests.$inferSelect, now: Date, decision: typeof commandPolicyDecisions.$inferSelect, review?: typeof commandReviews.$inferSelect) {
   const operationId = review?.consumingOperationId ?? crypto.randomUUID();
   const execute = decision.outcome === "allow" || review?.outcome === "approved";
+  if (!execute && command.workbenchCapture) {
+    const terminal = { status: "completed" as const, completedAt: now, updatedAt: now };
+    await tx.update(analysisSessions).set(terminal).where(eq(analysisSessions.id, command.analysisSessionId));
+    await tx.update(analysisSessionAttempts).set(terminal).where(eq(analysisSessionAttempts.id, command.attemptId));
+    return;
+  }
   if (execute) {
     await tx.insert(commandExecutions).values({ workspaceId: command.workspaceId, analysisSessionId: command.analysisSessionId, attemptId: command.attemptId, commandId: command.id, policyDecisionId: decision.id, policyOutcome: decision.outcome === "allow" ? "allow" : "approval_required", reviewId: review?.id, operationId, commandDigest: command.digest, appliedLimits: decision.limits });
     await recordTransition(tx, command, "execution_queued", review?.reviewerUserId ?? command.requestedByUserId, operationId, { operationId, policyDecisionId: decision.id, reviewId: review?.id ?? null, limits: decision.limits });

@@ -5,7 +5,7 @@ import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources,
 import { cancelPendingCommands, expireCommandReview, recordCommandRequest, reviewCommand } from "./index.js";
 import { applicationIndexRuns, interactiveThreads, repositoryConnections, workspaceAgentProfiles } from "@concord/database";
 import { commandBodyDigest } from "./protocol.js";
-import { prepareCommandExecution, verifyExecutionAuthority } from "./execution.js";
+import { finishCommandExecution, prepareCommandExecution, verifyExecutionAuthority } from "./execution.js";
 import { readCommandReceipts } from "./receipts.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
@@ -109,6 +109,14 @@ integration("durable command approval", () => {
       expect(claims.filter(Boolean)).toHaveLength(1);
       expect(await prepareCommandExecution(other.db, job)).toEqual(body);
       expect(await verifyExecutionAuthority(other.db, job.policyDecisionId, job.operationId, digest, true)).toBeNull();
+      const stream = { head: "", tail: "", omittedBytes: 0, artifact: null };
+      const at = new Date().toISOString();
+      await finishCommandExecution(other.db, job, { version: "command-result-v1", executionOperationId: job.operationId, commandDigest: command.digest,
+        verificationDigest: claims.find(Boolean)!.verificationDigest, state: "failed", reason: "collection_failed", exitCode: null, signal: null,
+        limits: commandLimits, runtime: { kind: "rootless-podman", imageDigest: `sha256:${"a".repeat(64)}` }, stdout: stream, stderr: stream,
+        diff: null, changedFiles: { complete: false, files: [] }, cleanup: "completed", startedAt: at, completedAt: at });
+      expect(await other.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId))).toMatchObject([{ status: "failed", errorCode: "collection_failed" }]);
+      expect(await other.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "analysis-command-resume"))).toEqual([]);
     } finally { await other.pool.end(); }
   });
 

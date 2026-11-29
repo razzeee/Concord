@@ -35,6 +35,7 @@ export interface CommandRuntime {
 export interface WorkbenchRuntime {
   available(): Promise<boolean>;
   execute(body: WorkbenchExecutionRequest, claim: () => Promise<string>): Promise<CommandResult>;
+  recover?(body: WorkbenchExecutionRequest, verificationDigest: string): Promise<CommandResult>;
   cancel(body: CommandCancellationRequest): ReturnType<CommandRuntime["cancel"]>;
 }
 export type CommandRunnerOptions = { signingKeys: Record<string, string>; runtime?: CommandRuntime; workbench?: WorkbenchRuntime; claimWorkbench?: (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>; engineGuard?: EngineGuard; verifyDecision?: (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>; verifyPreparation?: (decisionId: string, request: CommandPreparationVerification, signal: AbortSignal) => Promise<unknown>; sources?: Pick<CommandSources, "prepare" | "recoverExecution" | "fence" | "cleanup" | "lock">; trustedHttpOrigins?: string[]; preparationDeadline?: () => CommandSourceDeadline };
@@ -110,9 +111,14 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
         const row = state.prepare("SELECT verification_digest,result FROM operations WHERE id=?").get(body.requestOperationId)!;
         if (typeof row.result === "string") return commandResultSchema.parse(JSON.parse(row.result));
         // A lost receipt after launch is not evidence that the process never ran.
-        if (row.verification_digest) return reply.code(409).send({ error: { code: "workbench_dispatch_unconfirmed" } });
+        if (typeof row.verification_digest === "string") {
+          if (!runtime.recover) return reply.code(409).send({ error: { code: "workbench_dispatch_unconfirmed" } });
+          const receipt = runtimeReceipt(body, row.verification_digest, await runtime.recover(body, row.verification_digest));
+          state.prepare("UPDATE operations SET result=? WHERE id=?").run(JSON.stringify(receipt), body.requestOperationId);
+          return receipt;
+        }
         let verified: string | undefined;
-        const result = await runtime.execute(body, async () => {
+        const result = await runtime.execute(body, () => withCommandLock(root, `workbench-launch:${body.executionOperationId}`, async () => {
           await engineGuard.assert(identity);
           if (state.prepare("SELECT id FROM operations WHERE execution_id=? AND action IN ('cancel','revoke')").get(body.executionOperationId)) throw Error("command_verification_denied");
           const decision = commandVerificationOutcomeSchema.parse(await claim(body.policyDecisionId, body.executionOperationId, auth.bodyDigest));
@@ -120,7 +126,7 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
           state.prepare("UPDATE operations SET verification_digest=? WHERE id=?").run(decision.verificationDigest, body.requestOperationId);
           verified = decision.verificationDigest;
           return verified;
-        });
+        }));
         if (!verified) throw Error("command_verification_missing");
         const receipt = runtimeReceipt(body, verified, result);
         state.prepare("UPDATE operations SET result=? WHERE id=?").run(JSON.stringify(receipt), body.requestOperationId);
@@ -252,7 +258,12 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
             const original = workbenchExecutionRequestSchema.parse(JSON.parse(workbench.body));
             if (original.commandDigest !== body.commandDigest || original.policyDecisionId !== body.policyDecisionId) return reply.code(409).send();
             if (prior.result) return JSON.parse(prior.result) as unknown;
-            const outcome = workbench.result ? { state: "started" } : await options?.workbench?.cancel(body);
+            const outcome = await withCommandLock(root, `workbench-launch:${body.executionOperationId}`, async () => {
+              if (workbench.result) return { state: "started" };
+              const original = state.prepare("SELECT verification_digest FROM operations WHERE id=?").get(body.executionOperationId);
+              if (!original?.verification_digest) return { state: "not_started" };
+              return options?.workbench?.cancel(body);
+            });
             if (!outcome || outcome.state === "unknown") return reply.code(503).send();
             const response = { accepted: true, started: outcome.state === "started" };
             state.prepare("UPDATE operations SET result=? WHERE id=?").run(JSON.stringify(response), body.requestOperationId);

@@ -170,11 +170,15 @@ export async function finishCommandExecution(db: Database, job: CommandJob, inpu
     await tx.update(commandExecutions).set({ state: terminal.state, result: terminal, stale, completedAt: now }).where(eq(commandExecutions.id, row.execution.id));
     await tx.update(commandSourceTargets).set({ runtimeState: "existing", sourceCleanup: terminal.sourceCleanup ?? "pending", reconciliation: terminal.sourceCleanup === "completed" ? "completed" : "pending" }).where(eq(commandSourceTargets.executionOperationId, job.operationId));
     await tx.update(commandRequests).set({ status: terminal.state, completedAt: now, updatedAt: now }).where(eq(commandRequests.id, row.command.id));
-    const lifecycle = { status: cancelled ? "cancelled" as const : stale ? "failed" as const : "queued" as const, completedAt: cancelled || stale ? now : null, updatedAt: now, ...(stale && !cancelled ? { errorCode: "analysis_sources_stale", errorMessage: "Analysis sources changed", errorRetryable: false } : {}) };
+    const finishedWorkbench = Boolean(row.command.workbenchCapture);
+    const failure = stale ? { errorCode: "analysis_sources_stale", errorMessage: "Analysis sources changed", errorRetryable: false }
+      : finishedWorkbench && terminal.state !== "completed" ? { errorCode: terminal.reason, errorMessage: `Workbench command: ${terminal.reason.replaceAll("_", " ")}`, errorRetryable: false } : undefined;
+    const lifecycle = { status: cancelled ? "cancelled" as const : failure ? "failed" as const : finishedWorkbench ? "completed" as const : "queued" as const,
+      completedAt: cancelled || stale || finishedWorkbench ? now : null, updatedAt: now, ...(cancelled ? {} : failure) };
     await tx.update(analysisSessions).set(lifecycle).where(eq(analysisSessions.id, row.session.id));
     await tx.update(analysisSessionAttempts).set(lifecycle).where(eq(analysisSessionAttempts.id, row.attempt.id));
     await transition(tx, row, "finished", { state: terminal.state, reason: terminal.reason, exitCode: terminal.exitCode, cleanup: terminal.cleanup, stale, checksums: [terminal.stdout.artifact?.checksum, terminal.stderr.artifact?.checksum, terminal.diff?.checksum] });
-    if (!cancelled && !stale) {
+    if (!cancelled && !stale && !finishedWorkbench) {
       const operationId = crypto.randomUUID();
       await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-command-resume", payload: { ...job, operationId } });
     }

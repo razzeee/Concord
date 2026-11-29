@@ -349,7 +349,7 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
 
 export interface InteractiveSessionHandle {
   conversation: Conversation;
-  submit(content: string, mode?: "steer" | "follow-up"): Promise<{ submissionId: string }>;
+  submit(content: string, mode?: "steer" | "follow-up", actorId?: string): Promise<{ submissionId: string }>;
   setModel(next: { provider: string; model: string; baseUrl?: string | null; apiKey?: string | null }): Promise<void>;
   getModel(): { provider: string; model: string };
   abort(): Promise<void>;
@@ -361,13 +361,14 @@ export interface InteractiveSessionHandle {
 
 export async function openInteractivePiSession(config: {
   storageDir: string;
+  closeEnvironment?: () => void;
   provider: string;
   model: string;
   baseUrl?: string | null;
   apiKey?: string | null;
   systemContext?: string;
   workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
-} & ({ env: ExecutionEnv; worktreeDir?: never; requestCommand?: (command: Command, taskId: string) => Promise<{ id: string; status: string }> } | { worktreeDir: string; env?: never; requestCommand?: never })): Promise<InteractiveSessionHandle> {
+} & ({ env: ExecutionEnv; worktreeDir?: never; requestCommand?: (command: Command, taskId: string, actorId?: string) => Promise<{ id: string; status: string }> } | { worktreeDir: string; env?: never; requestCommand?: never })): Promise<InteractiveSessionHandle> {
   const { models, credentials } = await createConfiguredModelsWithStore({
     provider: config.provider,
     model: config.model,
@@ -389,7 +390,10 @@ export async function openInteractivePiSession(config: {
         parameters: obj({ executable: str(), arguments: arr(str()), workingDirectory: str() }),
         replay: "unsafe",
         execute: async (args, api) => {
-          const receipt = await requestCommand(commandSchema.parse(args), String(api.taskId));
+          const placed = await storage.scanSubmissions({ conversationId: conversation.id, status: "placed" }, 128, undefined, BACKGROUND_CONTEXT);
+          const actors = new Set(placed.items.map(input => input.requestId?.split(":")[0]));
+          const actorId = !placed.next && actors.size === 1 ? [...actors][0] : undefined;
+          const receipt = await requestCommand(commandSchema.parse(args), String(api.taskId), actorId);
           return { output: [{ type: "text", text: JSON.stringify(receipt) }] };
         },
       })],
@@ -439,11 +443,10 @@ export async function openInteractivePiSession(config: {
 
   return {
     conversation,
-    async submit(content: string, mode: "steer" | "follow-up" = "follow-up") {
+    async submit(content: string, mode: "steer" | "follow-up" = "follow-up", actorId?: string) {
       const sub = await conversation.submit(
-        mode === "steer"
-          ? { type: "input", content, whenBusy: "steer" }
-          : { type: "input", content },
+        { type: "input", content, ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
+          ...(actorId ? { requestId: `${actorId}:${crypto.randomUUID()}` } : {}) },
         BACKGROUND_CONTEXT,
       );
       return { submissionId: String(sub.id) };
@@ -487,7 +490,7 @@ export async function openInteractivePiSession(config: {
       };
     },
     async close() {
-      await harness.close(BACKGROUND_CONTEXT);
+      try { await harness.close(BACKGROUND_CONTEXT); } finally { config.closeEnvironment?.(); }
     },
   };
 }

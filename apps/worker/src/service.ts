@@ -1613,25 +1613,28 @@ export async function processCommandContinuation(db: Database, input: unknown, j
   await processAnalysisSession(db, { workspaceId: job.workspaceId, analysisSessionId: job.analysisSessionId, attemptId: attempt.id, attemptNumber: attempt.attemptNumber, operationId: attempt.operationId, requestedByUserId: session.requestedByUserId, action: "engineering.use" }, jobId, adapter, job);
 }
 
-export async function dispatchOutbox(db: Database, sender: JobSender, commandExecutionAvailable = false) {
+export async function dispatchOutbox(db: Database, sender: JobSender, commandExecutionAvailable = false, workbenchAvailable = false) {
   if (process.env.CONCORD_INSTALLATION_ID) {
     await db.transaction(async tx => {
       const state = await lockPilotState(tx);
       await assertPilotRecovery(tx);
-      await dispatchOwnedOutbox(tx, sender, commandExecutionAvailable, state?.phase === "draining" ? state.drainOperations : undefined);
+      await dispatchOwnedOutbox(tx, sender, commandExecutionAvailable, workbenchAvailable, state?.phase === "draining" ? state.drainOperations : undefined);
     });
     return;
   }
-  await dispatchOwnedOutbox(db, sender, commandExecutionAvailable);
+  await dispatchOwnedOutbox(db, sender, commandExecutionAvailable, workbenchAvailable);
 }
 
-async function dispatchOwnedOutbox(db: Database | Transaction, sender: JobSender, commandExecutionAvailable: boolean, draining?: string[]) {
+async function dispatchOwnedOutbox(db: Database | Transaction, sender: JobSender, commandExecutionAvailable: boolean, workbenchAvailable: boolean, draining?: string[]) {
   await reconcileStaleCommands(db);
   const drainPredicate = draining === undefined ? undefined : draining.length === 0 ? sql`false` : and(
     inArray(jobOutbox.queue, ['command-execute', 'command-cancel', 'command-source-reconcile']),
     inArray(sql<string>`coalesce(${jobOutbox.payload}->>'executionOperationId', ${jobOutbox.payload}->>'operationId', '')`, draining),
   );
-  const pending = await db.select().from(jobOutbox).where(and(isNull(jobOutbox.dispatchedAt), sql`${jobOutbox.availableAt} <= now()`, drainPredicate, commandExecutionAvailable ? undefined : sql`(${jobOutbox.queue} <> 'command-execute' or exists (select 1 from ${commandExecutions} where ${commandExecutions.operationId}::text = ${jobOutbox.payload}->>'operationId' and ${commandExecutions.state} <> 'queued'))`)).orderBy(asc(jobOutbox.createdAt)).limit(20);
+  const pending = await db.select().from(jobOutbox).where(and(isNull(jobOutbox.dispatchedAt), sql`${jobOutbox.availableAt} <= now()`, drainPredicate, commandExecutionAvailable && workbenchAvailable ? undefined : sql`(${jobOutbox.queue} <> 'command-execute' or exists (
+    select 1 from ${commandExecutions} join ${commandRequests} on ${commandRequests.id} = ${commandExecutions.commandId}
+    where ${commandExecutions.operationId}::text = ${jobOutbox.payload}->>'operationId' and (${commandExecutions.state} <> 'queued'
+      or case when ${commandRequests.workbenchCapture} is null then ${commandExecutionAvailable}::boolean else ${workbenchAvailable}::boolean end)))`)).orderBy(asc(jobOutbox.createdAt)).limit(20);
   for (const item of pending) {
     const generation = ["context-reindex", "application-reindex"].includes(item.queue) && typeof item.payload.generation === "number" ? item.payload.generation : null;
     await sender.send(item.queue, item.payload, { singletonKey: generation === null ? item.id : `${item.id}:${generation}` });
@@ -1772,28 +1775,28 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
     }
   });
   await sweepCommandSourceReconciliation(db);
-  await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false);
+  await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false, await repositoryOptions?.commandRunner?.workbenchAvailable?.().catch(() => false) ?? false);
   let nextSourceSweep = Date.now() + 10_000;
   let dispatchError: unknown;
   healthServer = await createHealthServer(port, async () => {
     if (dispatchError) throw dispatchError;
     await db.select({ id: jobOutbox.id }).from(jobOutbox).limit(1);
   });
-  let dispatching = false;
+  let dispatching: Promise<void> | undefined;
   outboxInterval = setInterval(() => {
     if (dispatching) return;
-    dispatching = true;
-    void (async () => {
+    dispatching = (async () => {
       if (Date.now() >= nextSourceSweep) { await sweepCommandSourceReconciliation(db); nextSourceSweep = Date.now() + 10_000; }
-      await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false);
+      await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false, await repositoryOptions?.commandRunner?.workbenchAvailable?.().catch(() => false) ?? false);
     })()
       .then(() => { dispatchError = undefined; })
       .catch((error) => { dispatchError = error; console.error(error); })
-      .finally(() => { dispatching = false; });
+      .finally(() => { dispatching = undefined; });
   }, 1000);
 
   return async () => {
     clearInterval(outboxInterval);
+    await dispatching;
     await healthServer?.close();
     await boss.stop({ graceful: true });
     await pool.end();
