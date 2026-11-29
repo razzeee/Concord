@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { canonicalizeCommandRequest, commandPolicyDecisionSchema, commandRequestSchema, commandSchema, digestCommandRequest } from "./index.js";
+import { canonicalizeCommandRequest, commandPolicyDecisionSchema, commandRequestSchema, commandSchema, digestCommandRequest, digestWorkbenchCommandRequest, workbenchCommandRequestSchema } from "./index.js";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const source = { kind: "context", availability: "available", connectionId: id, sourceGeneration: 1, snapshotId: id, revision: "a".repeat(40) };
@@ -10,6 +10,22 @@ const request = {
   limits: { profile: "isolated-command-v1", cpus: 1, memoryBytes: 536870912, processes: 128, workspaceBytes: 1073741824, wallTimeMs: 300000, stdoutBytes: 10485760, stderrBytes: 10485760, diffBytes: 20971520, changedFiles: 10000 },
   resultContractVersion: "command-result-v1",
 };
+
+test("Workbench review binds the thread, command, frozen workspace, base and displayed diff", async () => {
+  const frozen = workbenchCommandRequestSchema.parse({
+    version: "workbench-command-request-v1", threadId: id, request,
+    baseChecksum: "a".repeat(64), worktreeChecksum: "b".repeat(64), reviewDiffChecksum: "c".repeat(64),
+  });
+  const digest = await digestWorkbenchCommandRequest(frozen);
+  for (const key of ["baseChecksum", "worktreeChecksum", "reviewDiffChecksum"] as const) {
+    expect(await digestWorkbenchCommandRequest({ ...frozen, [key]: "0".repeat(64) })).not.toBe(digest);
+    await expect(digestWorkbenchCommandRequest({ ...frozen, [key]: "invalid" })).rejects.toThrow();
+  }
+  expect(await digestWorkbenchCommandRequest({ ...frozen, threadId: crypto.randomUUID() })).not.toBe(digest);
+  const changed = commandRequestSchema.parse({ ...request, command: { ...request.command, arguments: ["status"] } });
+  expect(await digestWorkbenchCommandRequest({ ...frozen, request: changed })).not.toBe(digest);
+  expect(commandRequestSchema.safeParse(frozen).success).toBe(false);
+});
 
 test("normalizes only bounded argv commands without changing their meaning", () => {
   const command = { executable: "node", arguments: ["-e", " console.log('hello') "], workingDirectory: "." };

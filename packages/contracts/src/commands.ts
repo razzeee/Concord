@@ -78,6 +78,20 @@ export const commandRequestSchema = z.object({
 
 export type NormalizedCommandRequest = z.infer<typeof commandRequestSchema>;
 
+// Kept distinct from command-request-v1: a revision-only runner must reject
+// this envelope rather than silently execute its command on the base checkout.
+const snapshotChecksum = z.string().regex(/^[0-9a-f]{64}(?![\s\S])/);
+export const workbenchCommandRequestSchema = z.object({
+  version: z.literal("workbench-command-request-v1"),
+  threadId: z.string().uuid(),
+  request: commandRequestSchema,
+  baseChecksum: snapshotChecksum,
+  worktreeChecksum: snapshotChecksum,
+  reviewDiffChecksum: snapshotChecksum,
+}).strict().refine(({ request }) => request.sources.some((source) =>
+  source.kind === "code" && source.availability === "available"), "Workbench commands require a pinned code revision");
+export type WorkbenchCommandRequest = z.infer<typeof workbenchCommandRequestSchema>;
+
 function commandDecisionSchema<O extends string, R extends string, S extends string>(outcome: O, ruleId: R, reason: S) {
   return z.object({
     outcome: z.literal(outcome),
@@ -114,6 +128,14 @@ export function canonicalizeCommandRequest(request: NormalizedCommandRequest): s
 }
 
 export async function digestCommandRequest(request: NormalizedCommandRequest): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(canonicalizeCommandRequest(request)));
+  return digestCanonicalRequest(canonicalizeCommandRequest(request));
+}
+
+export async function digestWorkbenchCommandRequest(request: WorkbenchCommandRequest): Promise<string> {
+  return digestCanonicalRequest(JSON.stringify(workbenchCommandRequestSchema.parse(request)));
+}
+
+async function digestCanonicalRequest(json: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(json));
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
