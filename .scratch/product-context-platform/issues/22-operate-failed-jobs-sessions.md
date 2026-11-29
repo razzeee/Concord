@@ -15,6 +15,18 @@
 
 ## Verification
 
+Stored Penpot documents: desktop and narrow Playwright each used two MinIO
+objects whose listing timestamps the fixture aged past the 30-day cutoff.
+A completed Pi Durable session retained a snapshot and board from the first
+document; the second had no snapshot reference. The fixture refused the
+first orphan DELETE. Both objects were readable during the retry delay.
+The same cleanup job retried once, removed the orphan (GET returned 404),
+and never requested deletion of the referenced key. Reading the retained
+bytes verified the length and SHA-256 on the pinned snapshot; the session
+checkpoint remained unchanged after cleanup. Desktop passed in 1.3 minutes
+and narrow in 1.2 minutes. This covers Penpot snapshot documents on existing
+sources, not command output, containers, worktrees, logs or events.
+
 Dispatch retention: the worker schedules hourly cleanup of up to 500
 analysis dispatch records sent more than 30 days ago. A retained session
 or attempt protects its dispatch. Desktop and narrow Playwright aged two

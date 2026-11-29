@@ -9,7 +9,13 @@ import type { PenpotProvider, PenpotSnapshot } from "@concord/penpot";
 import { createPenpotQueues } from "./queue-bootstrap.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
-export type PenpotDocumentStorage = { put(key: string, document: string): Promise<void> };
+export type PenpotDocumentStorage = {
+  put(key: string, document: string): Promise<void>;
+  retention?: {
+    expired(cutoff: Date): AsyncIterable<{ key: string; etag: string }>;
+    remove(key: string, etag: string): Promise<void>;
+  } | undefined;
+};
 export type PenpotWorkerOptions = { encryptionKey: string; providerFactory(baseUrl: string, token: string): PenpotProvider; storage: PenpotDocumentStorage };
 class SynchronizationError extends Error {
   constructor(public code: string) { super(code); }
@@ -60,6 +66,27 @@ export async function processPenpotWebhookDelivery(db: Database, deliveryId: str
 
 export async function registerPenpotWorkers(boss: PgBoss, db: Database, options?: PenpotWorkerOptions) {
   await createPenpotQueues(boss);
+  const retention = options?.storage.retention;
+  if (retention) {
+    await boss.work("penpot-document-cleanup", async () => {
+      for await (const { key, etag } of retention.expired(new Date(Date.now() - 30 * 86400_000))) {
+        const parts = key.split("/");
+        if (parts.length !== 4 || parts[0] !== "penpot" || !idSchema.safeParse(parts[1]).success ||
+          !idSchema.safeParse(parts[2]).success || !/^[a-f0-9]{64}\.json$/.test(parts[3]!)) continue;
+        await db.transaction(async tx => {
+          // Synchronization claims this same source row before uploading, then
+          // publishes snapshot references under its renewable lease.
+          const [source] = await tx.select({ leaseExpiresAt: penpotSources.leaseExpiresAt }).from(penpotSources)
+            .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
+            .where(and(eq(penpotConnections.workspaceId, parts[1]!), eq(penpotSources.id, parts[2]!))).for("update", { of: penpotSources });
+          if (!source || (source.leaseExpiresAt && source.leaseExpiresAt > new Date())) return;
+          const [snapshot] = await tx.select({ id: penpotSnapshots.id }).from(penpotSnapshots).where(eq(penpotSnapshots.documentKey, key)).limit(1);
+          if (!snapshot) await retention.remove(key, etag);
+        });
+      }
+    });
+    await boss.schedule("penpot-document-cleanup", "15 * * * *");
+  }
   await boss.work<PenpotSynchronizationJob>("penpot-synchronize", async (jobs) => {
     for (const job of jobs) {
       if (!options) throw new SynchronizationError("penpot_unavailable");

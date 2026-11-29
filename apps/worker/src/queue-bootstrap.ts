@@ -24,6 +24,7 @@ export async function createWorkerQueues(boss: QueueClient) {
 }
 
 export async function createPenpotQueues(boss: QueueClient) {
+  await boss.createQueue("penpot-document-cleanup", { retryLimit: 2, retryDelay: 10 });
   await boss.createQueue("penpot-synchronize", { retryLimit: 2, retryDelay: 10, retryBackoff: true });
   await boss.createQueue("penpot-webhook", { retryLimit: 2, retryDelay: 10 });
   await boss.createQueue("penpot-poll", { retryLimit: 2, retryDelay: 10 });

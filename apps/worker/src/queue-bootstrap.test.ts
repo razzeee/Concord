@@ -15,7 +15,8 @@ test("queue bootstrap uses supported SQL and queue API without starting consumer
   expect(createQueue).toHaveBeenCalledWith("penpot-webhook", { retryLimit: 2, retryDelay: 10 });
   expect(createQueue).toHaveBeenCalledWith("penpot-poll", { retryLimit: 2, retryDelay: 10 });
   expect(createQueue).toHaveBeenCalledWith("analysis-dispatch-cleanup", { retryLimit: 2, retryDelay: 10 });
-  expect(createQueue).toHaveBeenCalledTimes(17);
+  expect(createQueue).toHaveBeenCalledWith("penpot-document-cleanup", { retryLimit: 2, retryDelay: 10 });
+  expect(createQueue).toHaveBeenCalledTimes(18);
 });
 
 test.skipIf(!process.env.CONCORD_BOOTSTRAP_TEST_DATABASE_URL)("fresh PostgreSQL receives real PgBoss schema/queues and no jobs", async () => {
