@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { createRequire } from "node:module";
+import { expect, test, type Page } from "@playwright/test";
 
 // Opt-in real-provider acceptance, with a Product contributor and an indexed
 // partial-refunds feature. The workspace must have an enabled Pi review profile.
 test.use({ trace: "off", video: "off" });
-test("review a saved Product story against its selected parent feature", async ({ page }) => {
-  const workspace = process.env.STORY_REVIEW_WORKSPACE;
-  test.skip(!workspace, "Requires a disposable Product workspace with a configured real model");
-  test.setTimeout(360_000);
+async function newStory(page: Page, workspace: string) {
   page.setDefaultTimeout(15_000);
   await page.goto("/login");
   await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
@@ -17,6 +15,13 @@ test("review a saved Product story against its selected parent feature", async (
   await page.goto(`/workspaces/${workspace}`);
   await page.getByRole("link", { name: "New story", exact: true }).click();
   await page.locator("#start-story").click();
+}
+
+test("review a saved Product story against its selected parent feature", async ({ page }) => {
+  const workspace = process.env.STORY_REVIEW_WORKSPACE;
+  test.skip(!workspace, "Requires a disposable Product workspace with a configured real model");
+  test.setTimeout(360_000);
+  await newStory(page, workspace!);
   await page.getByLabel("Title", { exact: true }).fill("Refund the remaining balance");
   const description = page.getByLabel("Description", { exact: true });
   const savedDescription = "As a shopper, I can request a partial refund against my original payment.";
@@ -53,4 +58,58 @@ test("review a saved Product story against its selected parent feature", async (
   await expect(parent).toContainText("partial-refunds");
   await expect(parent).toContainText(`context/product/features/partial-refunds.md @ ${report.contextRevision}`);
   await expect(parent).toContainText("app:src/refund.ts#remainingBalance");
+});
+
+test("a Product-only profile reviews without application code and the contributor can still edit", async ({ page }) => {
+  const workspace = process.env.STORY_PRODUCT_ONLY_WORKSPACE;
+  const databaseUrl = process.env.STORY_REVIEW_DISPOSABLE_DATABASE;
+  test.skip(!workspace || !databaseUrl, "Requires an indexed application, a Product-only real-model profile and disposable database");
+  test.setTimeout(360_000);
+  await newStory(page, workspace!);
+  await page.getByLabel("Title", { exact: true }).fill("Request a refund receipt");
+  await page.getByLabel("Description", { exact: true }).fill("As a shopper, I can request a receipt for my refund.");
+  const criteria = page.getByLabel("Acceptance criteria", { exact: true });
+  await criteria.fill("Identify the original payment on the receipt.");
+  const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const draft = await (await save).json();
+  const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
+  const queued = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(url));
+  await page.getByRole("button", { name: "Review with AI" }).click();
+  const response = await queued;
+  expect(response.status()).toBe(202);
+  const { sessionId } = await response.json();
+  const reason = "The selected profile cannot read application code.";
+  const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+  const db = new Pool({ connectionString: databaseUrl });
+  try {
+    const { rows: [file] } = await db.query(`select r.revision, f.content, f.path from indexed_application_files f
+      join application_index_runs r on r.id = f.run_id where r.workspace_id = $1 and r.current and f.path = 'src/refund.ts'`, [workspace]);
+    expect(file.content).toContain("export function remainingBalance");
+    const { rows: [input] } = await db.query("select instruction, evidence from proposal_review_inputs where session_id=$1", [sessionId]);
+    expect(input.evidence).toMatchObject({ capabilities: ["product"], codeRevision: null, files: [] });
+    expect(input.instruction).not.toContain(file.revision);
+    expect(input.instruction).not.toContain(file.path);
+    expect(input.instruction).not.toContain("export function remainingBalance");
+    const payload = JSON.parse(input.instruction.split("\n\n").at(-1));
+    expect(payload.applicationCodeSnapshot).toEqual({ revision: null, files: [] });
+    expect(payload.coverageNotes).toContain(reason);
+  } finally { await db.end(); }
+  await expect.poll(async () => (await (await page.request.get(url)).json()).session?.status,
+    { timeout: 300_000, intervals: [1000, 2000] }).toMatch(/^(completed|failed)$/);
+  await page.reload();
+  const { session, report } = await (await page.request.get(url)).json();
+  expect(session.status, JSON.stringify(session.error)).toBe("completed");
+  expect(report).toMatchObject({ sessionId, codeRevision: null, affectedFiles: [], model: process.env.STORY_REVIEW_MODEL,
+    evidence: { adapter: "pi-durable-1.6.1", codeFilesSupplied: 0, citedExcerpts: [], coverageNotes: expect.arrayContaining([reason]) } });
+  await expect(page.getByRole("region", { name: "Story evidence coverage" })).toContainText(reason);
+  expect((await (await page.request.get(url)).json()).sourcesChanged).toBe(false);
+  const edit = "Identify the original payment and show the refund date on the receipt.";
+  await criteria.fill(edit);
+  const edited = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().endsWith(`/drafts/${draft.id}`));
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  expect((await edited).ok()).toBe(true);
+  await page.reload();
+  await expect(criteria).toHaveValue(edit);
+  await expect(page.getByText(/This draft was saved again/)).toBeVisible();
 });

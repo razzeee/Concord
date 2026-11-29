@@ -923,7 +923,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               </Badge>
               <span className="font-mono text-xs text-muted-foreground">
                 {result.provider}/{result.model}
-                {result.codeRevision ? ` · code ${result.codeRevision.slice(0, 8)}` : " · no code indexed"}
+                {result.codeRevision ? ` · code ${result.codeRevision.slice(0, 8)}` : " · no code supplied"}
               </span>
             </div>
             {isStale ? (
@@ -951,10 +951,14 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
                 <dt>Saved draft SHA-256</dt><dd>{result.draftContentHash}</dd>
                 <dt>Draft base revision</dt><dd>{result.baseRevision}</dd>
                 <dt>Context revision</dt><dd>{result.contextRevision ?? "No context indexed"}</dd>
-                <dt>Code revision</dt><dd>{result.codeRevision ?? "No code indexed"}</dd>
+                <dt>Code revision</dt><dd>{result.codeRevision ?? "No code supplied"}</dd>
               </dl>
             </details>
             <p className="leading-relaxed">{result.summary}</p>
+            {kind === "story" && Boolean(result.evidence?.coverageNotes?.length) && <section aria-label="Story evidence coverage">
+              <h3 className={eyebrow}>Evidence coverage</h3>
+              {result.evidence?.coverageNotes?.map(note => <p key={note}>{note}</p>)}
+            </section>}
             {result.assessment && <section aria-label="Feature assessment" className="flex flex-col gap-3">
               <h3 className={eyebrow}>Affected symbols</h3>
               {result.assessment.affectedSymbols.length ? <ul>{result.assessment.affectedSymbols.map((symbol, index) =>

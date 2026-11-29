@@ -167,6 +167,10 @@ For a linked story, **Review inputs** shows the parent feature selected in
 the saved draft, the context commit, and the parent excerpt supplied to the
 model. If the parent cannot be resolved in the authorized index, the review
 records the saved target and marks the feature unavailable.
+With a Product-only agent profile, **Evidence coverage** explains that the
+profile cannot read application code, even if the workspace has an index.
+You can still edit and save the story. Saving marks the previous review
+as applying to an older draft.
 Save first if the review should include your latest edits. You can close the
 draft while the review is queued or running. **Cancel review** stops that session;
 **Retry review**, when available, uses the same saved inputs. Reopen the draft to

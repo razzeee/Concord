@@ -1578,7 +1578,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }
     const [code, context] = await Promise.all([latestApplicationRun(loaded.ctx.workspaceId), latestContextRun(loaded.ctx.workspaceId)]);
     const { report } = review;
-    const reviewedCode = loaded.draft.artifact.type !== "feature" || !review.capabilities || review.capabilities.includes("core");
+    const reviewedCode = !review.capabilities || review.capabilities.includes("core");
     const sourcesChanged = (reviewedCode && ((code?.revision ?? null) !== report.codeRevision || Boolean(code && !code.current)))
       || (context?.revision ?? null) !== report.contextRevision || Boolean(context && !context.current);
     return { report, sourcesChanged, session: session ?? null };
@@ -1698,7 +1698,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ...(parentFeature ? { parentFeature } : {}),
       ...(impact ? { previousFeature: baseFeature ? { markdown: baseFeature.markdown, relationships: baseFeature.relationships, revision: draft.baseRevision } : null } : {}),
       existingContextArtifacts: contextArtifacts,
-      ...(feature ? { designTargets, penpotObjects: designContext.objects, indexedSymbols: symbols, coverageNotes,
+      coverageNotes,
+      ...(feature ? { designTargets, penpotObjects: designContext.objects, indexedSymbols: symbols,
         citationSources: [draft.path, ...suppliedCode.map(file => file.path), ...contextArtifacts.map(item => item.path), ...designContext.briefs.map(brief => brief.snapshotId)] } : {}),
       designBriefs: designContext.briefs,
       applicationCodeSnapshot: {
@@ -1715,7 +1716,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ...(poSkills ? [poSkills] : []),
       ...(!feature && designContext.promptBlock ? [designContext.promptBlock] : []),
       "Evaluate technical feasibility, acceptance-criteria completeness, alignment with Penpot boards/copy/states, edge cases, conflicts with existing features/requirements, and affected codebase files.",
-      "Use only paths from applicationCodeSnapshot.files in affectedFiles. If no code is indexed, say so explicitly.",
+      "Use only paths from applicationCodeSnapshot.files in affectedFiles. If no code is supplied, leave affectedFiles empty and explain the limitation from coverageNotes.",
       `Return ONLY valid JSON: ${JSON.stringify({
         feasibility: "ready|needs_clarification|high_risk", summary: "...", affectedFiles: [{ path: "...", reason: "..." }],
         recommendations: [{ area: "acceptance_criteria|scope|architecture|edge_case|clarity", title: "...", detail: "..." }], questions: ["..."],
@@ -1759,7 +1760,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         capabilities, draftContentHash: contentHash, draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
         ...(parentFeature ? { parentFeature } : {}),
-        ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols, coverageNotes }, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
+        coverageNotes,
+        ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols }, contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
       } });
       const attemptId = crypto.randomUUID();

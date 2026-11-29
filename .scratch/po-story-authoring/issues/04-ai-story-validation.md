@@ -27,6 +27,19 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+Product-only review: `pnpm exec playwright test story-review.spec.ts
+--project=desktop --grep 'Product-only profile' --retries=0` passed in 4.4
+minutes against the real local llama.cpp provider (`gemma-4-e4b-it`) via Pi
+Durable 1.6.1. Session `4b18360e-d257-4a87-b682-853fd3321b17` retained
+context `9d04a85b11425f6a8e4ca9bf64346d0eed3d4c14` and draft SHA-256
+`eab4236ca55fef14346f48525f4f73b9854e8eee4b646356f084775fca0741aa`.
+The application index contained `src/refund.ts`; the retained model input
+contained neither its path, its implementation nor its commit. The report
+had zero code excerpts, no affected files and an explicit profile-scope
+note. Reload did not falsely flag the excluded code index as changed. The
+contributor edited the acceptance criteria, saved and reloaded the change,
+and saw the older-draft notice on the retained review.
+
 Linked-story acceptance: `pnpm exec playwright test story-review.spec.ts
 --project=desktop --retries=0` passed in 3.2 minutes. A Product contributor
 used **New story** on the workspace overview, selected `partial-refunds` and
