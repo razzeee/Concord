@@ -570,7 +570,7 @@ export const sessionDiagnosticsSchema = z.object({
     errorCode: z.string().nullable(), errorMessage: z.string().nullable(),
     checkpoint: z.object({ version: z.number().int().nonnegative(), phase: z.string(), requestHash: z.string() }).nullable(),
   })),
-  audit: z.array(z.object({ action: z.string(), outcome: z.string(), actorId: idSchema.nullable(), at: z.string().datetime(), requestId: z.string(), reason: z.string().nullable() })),
+  audit: z.array(z.object({ action: z.string(), outcome: z.string(), actorId: idSchema.nullable(), at: z.string().datetime(), requestId: z.string(), reason: z.string().nullable(), attemptNumber: z.number().int().positive().nullable() })),
 });
 export type SessionDiagnostics = z.infer<typeof sessionDiagnosticsSchema>;
 export const analysisSessionSourceKindSchema = z.enum(["context", "code"]);
@@ -724,7 +724,9 @@ export const createAnalysisSessionRequestSchema = z.object({
 export const cancelAnalysisSessionRequestSchema = z.object({
   reason: z.string().trim().min(1).max(1_000).optional(),
 }).strict();
-export const retryAnalysisSessionRequestSchema = z.object({}).strict();
+export const retryAnalysisSessionRequestSchema = z.union([z.object({}).strict(), z.object({
+  reason: z.string().trim().min(1).max(1000), expectedAttemptNumber: z.number().int().positive(),
+}).strict()]);
 export const analysisSessionErrorSchema = z.object({
   code: z.string().trim().min(1).max(255),
   message: z.string().trim().min(1).max(2_000),

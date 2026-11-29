@@ -2050,7 +2050,8 @@ async function createOwnedApp(options: AppOptions) {
         .where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId)))
         .orderBy(asc(analysisSessionAttempts.attemptNumber));
       const audit = await tx.select({ action: auditEvents.action, outcome: auditEvents.outcome, actorId: auditEvents.actorId,
-        at: auditEvents.createdAt, requestId: auditEvents.requestId, reason: sql<string | null>`${auditEvents.metadata}->>'reason'` }).from(auditEvents)
+        at: auditEvents.createdAt, requestId: auditEvents.requestId, reason: sql<string | null>`${auditEvents.metadata}->>'reason'`,
+        attemptNumber: sql<number | null>`(${auditEvents.metadata}->>'attemptNumber')::int` }).from(auditEvents)
         .where(and(eq(auditEvents.workspaceId, workspaceId), eq(auditEvents.targetType, "analysis_session"), eq(auditEvents.targetId, sessionId)))
         .orderBy(asc(auditEvents.id));
       return { attempts: rows.map(({ version, phase, requestHash, ...attempt }) => ({ ...attempt,
@@ -2172,11 +2173,18 @@ async function createOwnedApp(options: AppOptions) {
     const user = await requireUser(request, reply);
     if (!user) return;
     const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
-    retryAnalysisSessionRequestSchema.parse(request.body ?? {});
+    const input = retryAnalysisSessionRequestSchema.parse(request.body ?? {});
+    const redrive = "reason" in input ? input : null;
+    if (redrive && decideSystemAction(user.isAdministrator, "system.operate").outcome !== "allow")
+      throw new HttpError(403, "administrator_required", "Administrator access is required to redrive a job");
     const session = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${sessionId}`}))`);
       const current = await loadAnalysisSession(user.id, workspaceId, sessionId, tx, true);
       if (current.status !== "failed" || current.errorRetryable !== true) throw new HttpError(409, "analysis_session_not_retryable", "Analysis session is not retryable");
+      if (user.isAdministrator && current.requestedByUserId !== user.id && !redrive)
+        throw new HttpError(400, "redrive_reason_required", "A reason and the displayed attempt number are required to redrive another member's job");
+      if (redrive && redrive.expectedAttemptNumber !== current.attemptCount)
+        throw new HttpError(409, "analysis_session_state_changed", "The displayed attempt is no longer current");
       const [original] = await tx.select({ payload: jobOutbox.payload }).from(jobOutbox)
         .where(and(eq(jobOutbox.id, current.operationId), eq(jobOutbox.queue, "analysis-session")));
       const originalJob = analysisSessionJobSchema.safeParse(original?.payload);
@@ -2193,8 +2201,8 @@ async function createOwnedApp(options: AppOptions) {
       if (!attempt) throw new Error("Analysis retry attempt was not created");
       const sequence = await nextAnalysisEventSequence(tx, workspaceId, sessionId);
       await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: sessionId, attemptId: attempt.id, sequence, type: "lifecycle", idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Analysis retry queued" } });
-      await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.retry_requested", targetType: "analysis_session", targetId: sessionId, requestId: request.id, outcome: "succeeded", metadata: { attemptNumber } });
-      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { ...originalJob.data, attemptId: attempt.id, attemptNumber, operationId, requestedByUserId: user.id } });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "analysis_session.retry_requested", targetType: "analysis_session", targetId: sessionId, requestId: request.id, outcome: "succeeded", metadata: { attemptNumber, ...(redrive && { reason: redrive.reason }) } });
+      await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { ...originalJob.data, attemptId: attempt.id, attemptNumber, operationId, requestedByUserId: redrive ? current.requestedByUserId : user.id } });
       return updated;
     });
     return reply.code(202).send({ session: await publicAnalysisSession(session) });

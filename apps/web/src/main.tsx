@@ -875,7 +875,7 @@ function SessionJobInspection({ workspaceId, sessionId }: { workspaceId: string;
           {attempt.errorCode && <ReceiptRow term="Error" value={[attempt.errorCode, attempt.errorMessage].filter(Boolean).join(": ")} />}
         </dl></div>)}
       <div><h3>Session audit events</h3><ol>{inspection.data.audit.map((event, index) =>
-        <li key={index} className="text-sm">{event.at} · {event.action}: {event.outcome} · {event.actorId ?? "System"} · {event.requestId}{event.reason && <p>Reason: {event.reason}</p>}</li>)}</ol></div>
+        <li key={index} className="text-sm">{event.at} · {event.action}: {event.outcome} · {event.actorId ?? "System"} · {event.requestId}{event.attemptNumber && <p>Attempt {event.attemptNumber}</p>}{event.reason && <p>Reason: {event.reason}</p>}</li>)}</ol></div>
     </section>}
   </details>;
 }
@@ -887,7 +887,8 @@ function AnalysisSessionPage() {
   const account = useQuery(sessionQuery());
   const detailKey = ["workspaces", workspaceId, "analysis-sessions", sessionId] as const;
   const [cancellationNote, setCancellationNote] = useState("");
-  useEffect(() => setCancellationNote(""), [sessionId]);
+  const [redriveReason, setRedriveReason] = useState("");
+  useEffect(() => { setCancellationNote(""); setRedriveReason(""); }, [sessionId]);
   const detail = useQuery({
     queryKey: detailKey,
     queryFn: () => api<AnalysisSessionDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`),
@@ -916,7 +917,11 @@ function AnalysisSessionPage() {
     return () => source.close();
   }, [client, detail.isSuccess, sessionId, workspaceId]);
   const transition = useMutation({
-    mutationFn: (action: "cancel" | "retry") => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/${action}`, { method: "POST", body: JSON.stringify(action === "cancel" ? { reason: cancellationNote.trim() || undefined } : {}) }),
+    mutationFn: (action: "cancel" | "retry") => {
+      const input = action === "cancel" ? { reason: cancellationNote.trim() || undefined }
+        : account.data?.user.isAdministrator ? { reason: redriveReason.trim(), expectedAttemptNumber: detail.data?.session.attemptCount } : {};
+      return api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/${action}`, { method: "POST", body: JSON.stringify(input) });
+    },
     onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: detailKey }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "session-diagnostics", sessionId] })]); },
   });
   const current = detail.data?.session;
@@ -1003,9 +1008,11 @@ function AnalysisSessionPage() {
                 </Button></div>
               ) : null}
               {workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.retryable ? (
-                <Button size="sm" disabled={transition.isPending} onClick={() => transition.mutate("retry")}>
+                <div className="flex flex-wrap items-end gap-2">{account.data?.user.isAdministrator && <Field className="w-auto"><FieldLabel htmlFor="analysis-redrive-reason">Redrive reason</FieldLabel>
+                  <Input id="analysis-redrive-reason" value={redriveReason} required maxLength={1000} onChange={event => setRedriveReason(event.target.value)} /></Field>}
+                <Button size="sm" disabled={!account.data || transition.isPending || (account.data.user.isAdministrator && !redriveReason.trim())} onClick={() => transition.mutate("retry")}>
                   Retry analysis
-                </Button>
+                </Button></div>
               ) : null}
             </div>
           </div>

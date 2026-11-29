@@ -9,7 +9,7 @@
 - [x] Administrators can inspect job attempts, checkpoints, errors, related audit events, source revisions, and retained partial output.
 - [x] Recoverable work resumes from its pinned inputs and last durable checkpoint without duplicate external effects.
 - [ ] Unsafe work restarts as a new session from recorded inputs and leaves the failed session unchanged.
-- [ ] Administrators can cancel queued or running work and can redrive eligible failed jobs with an auditable reason.
+- [x] Administrators can cancel queued or running work and can redrive eligible failed jobs with an auditable reason.
 - [ ] Retention and cleanup policies remove expired containers, worktrees, logs, events, and objects without deleting referenced evidence.
 - [ ] Tests cover process interruption, worker restart, exhausted retries, duplicate dispatch, cancellation races, stale inputs, cleanup failure, and storage checksum mismatch.
 
@@ -22,7 +22,15 @@ The queued job was delivered after the worker started, but made no provider
 submission and created no checkpoint. The running job had already submitted
 once; its Pi Durable checkpoint ended cancelled. The fixture listener held
 that request pending without generating output. Desktop and narrow Playwright
-both passed (22.3 seconds). Redrive with a reason remains unverified.
+both passed (22.3 seconds).
+
+Operator redrive: a different member's story review failed against the
+offline provider. From the session page, the administrator entered a reason
+and queued attempt 2. The provider remained offline so the retry also failed.
+Replaying the request for attempt 1 then returned 409. After reload, Activity
+showed one retry audit event with the administrator ID, attempt 2 and the
+entered reason. The session had exactly two attempts and one queued event for
+attempt 2. Desktop and narrow Playwright both passed (1.4 minutes).
 
 Desktop and narrow Playwright started analysis with the configured model
 service offline. An administrator reopened each failed session from the

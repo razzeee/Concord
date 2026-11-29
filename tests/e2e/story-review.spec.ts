@@ -175,6 +175,61 @@ test("a real saved-story provider request uses the scoped endpoint and exposes n
   }
 });
 
+test("administrator redrive queues one retry and retains its reason after reload", async ({ page, browser }) => {
+  const workspace = process.env.REDRIVE_WORKSPACE;
+  test.skip(!workspace, "Requires an indexed workspace, an offline review provider and a separate administrator");
+  test.setTimeout(140_000);
+  await newStory(page, workspace!);
+  await page.getByLabel("Title", { exact: true }).fill("Display the refund receipt");
+  await page.getByLabel("Description", { exact: true }).fill("As a shopper I can view a receipt for my refund.");
+  await page.getByLabel("Acceptance criteria", { exact: true }).fill("Show the amount refunded.");
+  const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  expect((await save).ok()).toBe(true);
+  const created = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith("/ai-review"));
+  await page.getByRole("button", { name: "Review with AI" }).click();
+  const { sessionId } = await (await created).json();
+  await expect(page.getByRole("status").filter({ hasText: "Review failed" })).toBeVisible({ timeout: 60_000 });
+  const admin = await browser.newPage({ baseURL: new URL(page.url()).origin, viewport: page.viewportSize() });
+  try {
+    await admin.goto("/login");
+    await admin.getByLabel("Email").fill(process.env.REDRIVE_ADMIN!);
+    await admin.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
+    await admin.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(admin.getByRole("button", { name: "Account menu" })).toBeVisible();
+    const { user } = await (await admin.request.get("/api/session")).json();
+    const path = `/workspaces/${workspace}/sessions/${sessionId}`;
+    const endpoint = `/api/workspaces/${workspace}/analysis-sessions/${sessionId}`;
+    await admin.goto(path);
+    const retry = admin.getByRole("button", { name: "Retry analysis" });
+    await expect(retry).toBeDisabled();
+    const reason = "Retry the interrupted refund review after checking the provider configuration.";
+    await admin.getByLabel("Redrive reason").fill(reason);
+    const queued = admin.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(`${endpoint}/retry`));
+    await retry.click();
+    const response = await queued;
+    expect(response.status()).toBe(202);
+    expect(await response.json()).toMatchObject({ session: { status: "queued", attemptCount: 2 } });
+    await expect.poll(async () => (await (await admin.request.get(endpoint)).json()).session, { timeout: 60_000 })
+      .toMatchObject({ attemptCount: 2, status: "failed", error: { retryable: true } });
+    const headers = { origin: new URL(admin.url()).origin };
+    expect((await admin.request.post(`${endpoint}/retry`, { headers, data: { expectedAttemptNumber: 1, reason } })).status()).toBe(409);
+    await admin.reload();
+    await admin.getByRole("tab", { name: /Activity/ }).click();
+    await admin.getByText("Inspect job attempts", { exact: true }).click();
+    const audit = admin.getByRole("region", { name: "Job diagnostics" }).getByRole("listitem").filter({ hasText: "analysis_session.retry_requested" });
+    await expect(audit).toHaveCount(1);
+    for (const text of [user.id, "Attempt 2", `Reason: ${reason}`]) await expect(audit).toContainText(text);
+    const diagnostics = await (await admin.request.get(`${endpoint}/diagnostics`)).json();
+    expect(diagnostics.attempts).toHaveLength(2);
+    expect(diagnostics.attempts[1]).toMatchObject({ attemptNumber: 2, jobId: expect.any(String) });
+    const detail = await (await admin.request.get(endpoint)).json();
+    expect(detail.events.filter((e: { status?: string; attemptNumber?: number }) => e.attemptNumber === 2 && e.status === "queued")).toHaveLength(1);
+  } finally {
+    await admin.close();
+  }
+});
+
 test("a provider outage survives reload and the contributor retries the original saved story", async ({ page, request }) => {
   const workspace = process.env.STORY_OUTAGE_WORKSPACE;
   const provider = process.env.STORY_OUTAGE_DISPOSABLE_CONTAINER;
