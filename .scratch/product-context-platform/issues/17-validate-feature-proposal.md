@@ -4,16 +4,32 @@
 
 **Blocked by:** 16: Run Pi Durable against pinned repositories.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] A contributor can create and review a canonical feature proposal without direct application-repository access.
 - [x] The proposal can link requirements, decisions, personas, journeys, and available design artifacts through typed relationships.
 - [x] Validation pins all available source revisions and reports unavailable optional capabilities before execution.
 - [x] The resulting report covers feasibility, affected code and symbols, requirement or design gaps, risks, evidence coverage, and uncertainty.
 - [x] A reviewer can distinguish human-confirmed links from agent-discovered links and promote accepted findings through the normal draft review path.
-- [ ] End-to-end tests cover code-only, product-enabled, and design-enabled workspaces, stale proposals, unavailable sources, and unsupported claims.
+- [x] End-to-end tests cover code-only, product-enabled, and design-enabled workspaces, stale proposals, unavailable sources, and unsupported claims.
 
 ## Acceptance evidence
+
+The three desktop Playwright cases in `tests/e2e/feature-review.spec.ts`
+passed together in 2.1 minutes on disposable API, web, worker, runner and
+PostgreSQL services. A code-only contributor saw **Draft access unavailable**;
+preflight and dispatch both returned 403, and the workspace had zero sessions.
+The Design-enabled case completed a local Gemma review against both repository
+pins and retained Penpot metadata. In the Product-only workspace, the
+contributor saw missing code and disabled Design before dispatch. Review
+completed using only the pinned Product evidence.
+
+The Product-only case used a scripted model endpoint to vary one citation
+while keeping the rest of the findings fixed. Saving an edit disabled applying
+the old recommendation; posting the previous preflight digest returned 409
+without another provider call. A fresh review with the unsupported citation
+failed with `ai_review_invalid_findings`. The original report remained intact
+and was still marked stale after reload.
 
 2026-11-29: A Product contributor created `context/product/features/partial-refunds.md`
 through **New context draft**, linked `implements: requirement-refund`, and
