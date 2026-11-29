@@ -11,7 +11,7 @@
 - [ ] Every impact claim links to evidence from pinned revisions and states uncertainty and evidence coverage.
 - [ ] Unavailable product, design, code, or test sources are visible and never represented as unchanged.
 - [x] The report remains reviewable draft context until a human publishes it.
-- [ ] End-to-end tests cover relationship cycles, deleted artifacts, stale indexes, code-only workspaces, unavailable sources, and unsupported claims.
+- [x] End-to-end tests cover relationship cycles, deleted artifacts, stale indexes, code-only workspaces, unavailable sources, and unsupported claims.
 
 ## Acceptance evidence
 
@@ -77,3 +77,14 @@ Desktop and narrow reports cited the `implements` edge and the commits
 where the feature was present and absent. Both identified the context index
 as stale, named the indexed commit and source head, and excluded the restored
 title. The unindexed commit was not a selectable comparison revision.
+
+Unavailable application index and code-only access: the desktop and narrow
+cases in `tests/e2e/requirement-impact.spec.ts` compared `ae1771b1` to
+`a370aa1c` with the application index unavailable. The report still cited
+the Product feature, returned a null application revision and no application
+references, and explicitly marked code and test coverage unknown. After the
+same workspace became Core-only, the still-signed-in contributor could no
+longer see the comparison or retrieve the known revisions or report (403
+from both routes, with neither commit disclosed). This verifies application
+coverage and Product access denial; it does not establish coverage reporting
+for every unavailable source.

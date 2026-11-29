@@ -100,7 +100,7 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
   const symbols = files.length && names.length ? await db.select({ fileId: indexedApplicationSymbols.fileId, name: indexedApplicationSymbols.name, startLine: indexedApplicationSymbols.startLine }).from(indexedApplicationSymbols)
     .where(and(eq(indexedApplicationSymbols.runId, code.runId!), inArray(indexedApplicationSymbols.fileId, files.map(file => file.id)), inArray(indexedApplicationSymbols.name, names))) : [];
   const codeRevision = code.runId ? code.revision ?? null : null;
-  if (!codeRevision) notes.add(code.unavailableReason ?? "Application index unavailable.");
+  if (!codeRevision) notes.add(`Code and test coverage is unknown: ${code.unavailableReason ?? "no application index is available"}.`);
   const features = dependencies.map(feature => ({
     path: feature.path, revision: after.revision, text: feature.title ?? feature.path, relationship: feature.edge.relationship, edge: feature.edge,
     references: references.filter(reference => reference.featureId === feature.id && codeRevision).flatMap(reference => {
@@ -116,7 +116,7 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
     }),
   }));
   if (!features.length) notes.add("No connected feature was found in the after revision.");
-  if (!features.some(feature => feature.references.some(reference => reference.testFile))) notes.add("No linked test was verified in the application index.");
+  if (codeRevision && !features.some(feature => feature.references.some(reference => reference.testFile))) notes.add("No linked test was verified in the application index.");
   notes.add("A recorded relationship identifies work to review. It does not establish that the code implements the change or that a test passes.");
   return { before: { path: before.path, revision: before.revision, text: before.text! }, after: { path: after.path, revision: after.revision, text: after.text! },
     codeRevision, features, relatedArtifacts, deletedArtifacts, notes: [...notes] };

@@ -1,9 +1,70 @@
 import { expect, test } from "@playwright/test";
+import { createRequire } from "node:module";
 
 // Disposable workspace with two indexed versions of the refund-limit requirement
 // and a feature explicitly linking its implementation and test in the application.
 // Include tests/fixtures/requirement-impact in the after commit and enable Delivery.
 test.use({ trace: "off", video: "off" });
+
+test("unavailable application evidence is unknown and code-only access cannot retrieve the comparison", async ({ page }) => {
+  const workspace = process.env.REQUIREMENT_IMPACT_WORKSPACE;
+  const databaseUrl = process.env.IMPACT_DISPOSABLE_DATABASE;
+  test.skip(!workspace || !databaseUrl, "Requires a disposable indexed requirement workspace");
+  const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+  const db = new Pool({ connectionString: databaseUrl });
+  const root = `/api/workspaces/${workspace}/requirements/refund-limit`;
+  const before = process.env.IMPACT_BEFORE!;
+  const after = process.env.IMPACT_AFTER!;
+  try {
+    const { rows: runs } = await db.query("update application_index_runs set current = false where workspace_id = $1 and current returning id", [workspace]);
+    try {
+      expect(runs).toHaveLength(1);
+      await page.goto("/login");
+      await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
+      await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
+      await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+      await page.goto(`/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md`);
+      await page.getByLabel("Before revision").selectOption(before);
+      await page.getByLabel("After revision").selectOption(after);
+      const response = page.waitForResponse(r => r.url().endsWith(`${root}/impact`));
+      await page.getByRole("button", { name: "Compare requirement revisions" }).click();
+      const result = await response;
+      expect(result.status()).toBe(200);
+      const report = await result.json();
+      expect(report.codeRevision).toBeNull();
+      expect(report.features).toContainEqual(expect.objectContaining({ path: "context/product/features/partial-refunds.md", revision: after, references: [] }));
+      const panel = page.getByRole("region", { name: "Requirement impact report" });
+      await expect(panel).toContainText("Code and test coverage is unknown");
+      await expect(panel).toContainText("code index is unavailable");
+      await expect(panel).not.toContainText("No linked test was verified");
+      await expect(panel).not.toContainText("export function remainingBalance");
+
+      const { rows: [access] } = await db.query("select capabilities from workspaces where id = $1", [workspace]);
+      await db.query("update workspaces set capabilities = ARRAY['core'] where id = $1", [workspace]);
+      try {
+        await page.reload();
+        await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+        await expect(page.getByRole("button", { name: "Compare requirement revisions" })).toHaveCount(0);
+        await expect(panel).toHaveCount(0);
+        const selection = { before, after };
+        for (const denied of [await page.request.get(`${root}/revisions`), await page.request.post(`${root}/impact`, {
+          data: selection, headers: { origin: new URL(page.url()).origin },
+        })]) {
+          expect(denied.status()).toBe(403);
+          expect(await denied.json()).toMatchObject({ error: { message: "Product access is required for requirement impact review" } });
+          for (const pin of [before, after]) expect(await denied.text()).not.toContain(pin);
+        }
+      } finally {
+        await db.query("update workspaces set capabilities = $1 where id = $2", [access.capabilities, workspace]);
+      }
+    } finally {
+      await db.query("update application_index_runs set current = true where id = any($1::uuid[])", [runs.map((run: { id: string }) => run.id)]);
+    }
+  } finally {
+    await db.end();
+  }
+});
 // Include requirement-impact-deletion/before in the before commit, remove
 // manual-refunds.md from the after commit, then restore it with the title
 // below in a third commit. Record that head on the source without indexing it.
