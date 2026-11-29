@@ -564,6 +564,15 @@ export const runnerDraftPublicationResponseSchema = z.object({
 }).strict();
 
 export const analysisSessionLifecycleSchema = z.enum(["queued", "running", "completed", "failed", "cancelled", "waiting_for_approval"]);
+export const sessionDiagnosticsSchema = z.object({
+  attempts: z.array(z.object({
+    attemptNumber: z.number().int().positive(), operationId: idSchema, jobId: z.string().nullable(), status: analysisSessionLifecycleSchema,
+    errorCode: z.string().nullable(), errorMessage: z.string().nullable(),
+    checkpoint: z.object({ version: z.number().int().nonnegative(), phase: z.string(), requestHash: z.string() }).nullable(),
+  })),
+  audit: z.array(z.object({ action: z.string(), outcome: z.string(), actorId: idSchema.nullable(), at: z.string().datetime(), requestId: z.string() })),
+});
+export type SessionDiagnostics = z.infer<typeof sessionDiagnosticsSchema>;
 export const analysisSessionSourceKindSchema = z.enum(["context", "code"]);
 export const analysisSessionUncertaintySchema = z.enum(["low", "medium", "high"]);
 export const analysisSessionRelationshipProvenanceSchema = z.enum(["human_confirmed", "agent_discovered"]);

@@ -15,6 +15,7 @@ import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOpti
 import { apiLogger } from "./logging.js";
 import { and, arrayContained, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
+import { auditEvents, piDurableOperations } from "@concord/database";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
 import { addWorkspaceMemberSchema, analysisSessionEvidenceDetailSchema, analysisSessionEvidenceQuerySchema, analysisSessionEventSchema, analysisSessionFindingSchema, analysisSessionResponseSchema, applicationFileDetailSchema, applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, cancelAnalysisSessionRequestSchema, capabilitySchema, changeWorkspaceMemberRoleSchema, codeSearchCollectionSchema, codeSearchScopeSchema, contextDraftPreviewSchema, contextDraftSchema, createAnalysisSessionRequestSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, retryAnalysisSessionRequestSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateAvatarSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type AnalysisSessionEvent, type AnalysisSessionFinding, type AnalysisSessionPinnedSource, type AnalysisSessionSourceKind, type ApplicationSymbolKind, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type CodeSearchFilters, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
 import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
@@ -2028,6 +2029,32 @@ async function createOwnedApp(options: AppOptions) {
         checksum: file.checksum,
         location,
       },
+    });
+  });
+
+  app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/diagnostics", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const decision = decideSystemAction(user.isAdministrator, "system.operate");
+    if (decision.outcome !== "allow") throw new HttpError(403, decision.reason, "Administrator access is required to inspect job attempts");
+    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
+    return db.transaction(async tx => {
+      await tx.execute(sql`set transaction isolation level repeatable read, read only`);
+      await loadAnalysisSession(user.id, workspaceId, sessionId, tx, false, true);
+      const rows = await tx.select({ attemptNumber: analysisSessionAttempts.attemptNumber, operationId: analysisSessionAttempts.operationId,
+        jobId: analysisSessionAttempts.jobId, status: analysisSessionAttempts.status, errorCode: analysisSessionAttempts.errorCode,
+        errorMessage: analysisSessionAttempts.errorMessage, version: piDurableOperations.version, requestHash: piDurableOperations.requestHash,
+        phase: sql<string | null>`${piDurableOperations.checkpoint}->>'phase'`,
+      }).from(analysisSessionAttempts).leftJoin(piDurableOperations, and(eq(piDurableOperations.operationId, analysisSessionAttempts.operationId),
+        eq(piDurableOperations.workspaceId, workspaceId), eq(piDurableOperations.analysisSessionId, sessionId)))
+        .where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId)))
+        .orderBy(asc(analysisSessionAttempts.attemptNumber));
+      const audit = await tx.select({ action: auditEvents.action, outcome: auditEvents.outcome, actorId: auditEvents.actorId,
+        at: auditEvents.createdAt, requestId: auditEvents.requestId }).from(auditEvents)
+        .where(and(eq(auditEvents.workspaceId, workspaceId), eq(auditEvents.targetType, "analysis_session"), eq(auditEvents.targetId, sessionId)))
+        .orderBy(asc(auditEvents.id));
+      return { attempts: rows.map(({ version, phase, requestHash, ...attempt }) => ({ ...attempt,
+        checkpoint: version === null ? null : { version, phase, requestHash } })), audit: audit.map(event => ({ ...event, at: event.at.toISOString() })) };
     });
   });
 

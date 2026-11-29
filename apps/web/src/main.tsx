@@ -29,6 +29,7 @@ const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ 
 const WorkspaceAgentsView = lazy(() => import("@/platform-views").then(m => ({ default: m.WorkspaceAgentsView })));
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
+import type { SessionDiagnostics } from "@concord/contracts";
 import type { CommandAccessPolicy, CommandReceipt, PenpotSnapshotHistory } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -857,6 +858,28 @@ function SessionsPage() {
   </section></WorkspaceShell>;
 }
 
+function SessionJobInspection({ workspaceId, sessionId }: { workspaceId: string; sessionId: string }) {
+  const [open, setOpen] = useState(false);
+  const inspection = useQuery({ queryKey: ["workspaces", workspaceId, "session-diagnostics", sessionId], enabled: open,
+    queryFn: () => api<SessionDiagnostics>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/diagnostics`) });
+  return <details className="mt-5" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary className="cursor-pointer font-medium">Inspect job attempts</summary>
+    {inspection.error && <RequestErrorAlert error={inspection.error} />}
+    {open && inspection.isPending && <p role="status">Loading job attempts...</p>}
+    {inspection.data && <section aria-label="Job diagnostics" className="mt-4 grid gap-4 break-words">
+      {inspection.data.attempts.map(attempt => <div key={attempt.operationId}>
+        <h3>Attempt {attempt.attemptNumber}: {attempt.status}</h3>
+        <dl><ReceiptRow term="Job" value={attempt.jobId ?? "Not dispatched"} /><ReceiptRow term="Operation" value={attempt.operationId} />
+          <ReceiptRow term="Checkpoint" value={attempt.checkpoint ? `${attempt.checkpoint.phase} (version ${attempt.checkpoint.version})` : "No checkpoint recorded"} />
+          {attempt.checkpoint && <ReceiptRow term="Request hash" value={attempt.checkpoint.requestHash} />}
+          {attempt.errorCode && <ReceiptRow term="Error" value={[attempt.errorCode, attempt.errorMessage].filter(Boolean).join(": ")} />}
+        </dl></div>)}
+      <div><h3>Session audit events</h3><ol>{inspection.data.audit.map((event, index) =>
+        <li key={index} className="text-sm">{event.at} · {event.action}: {event.outcome} · {event.actorId ?? "System"} · {event.requestId}</li>)}</ol></div>
+    </section>}
+  </details>;
+}
+
 function AnalysisSessionPage() {
   const { workspaceId, sessionId } = analysisSessionRoute.useParams();
   const { data: workspace } = useQuery(workspaceFor(workspaceId));
@@ -1085,6 +1108,7 @@ function AnalysisSessionPage() {
                 <div className="max-w-4xl">
                   {events.map((event) => <AnalysisEventRevision event={event} key={event.id} />)}
                   {events.length === 0 ? <Revision time="Now" title="Loading replay" description="Loading events..." /> : null}
+                  {account.data?.user.isAdministrator && <SessionJobInspection key={sessionId} workspaceId={workspaceId} sessionId={sessionId} />}
                 </div>
               </CardContent>
             </Card>

@@ -114,6 +114,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /analysis-sessions": read(object({ sessions: z.array(c.analysisSessionSchema) })),
   "POST /analysis-sessions": response(202, session, c.createAnalysisSessionRequestSchema),
   "GET /analysis-sessions/:sessionId": read(session.extend({ findings: z.array(c.analysisSessionFindingSchema), events: z.array(c.analysisSessionEventSchema), commands: z.array(c.commandReceiptSchema) })),
+  "GET /analysis-sessions/:sessionId/diagnostics": read(c.sessionDiagnosticsSchema),
   "GET /analysis-sessions/:sessionId/evidence": read(c.analysisSessionEvidenceDetailSchema, c.analysisSessionEvidenceQuerySchema),
   "POST /analysis-sessions/:sessionId/cancel": response(200, session, c.cancelAnalysisSessionRequestSchema.optional()),
   "POST /analysis-sessions/:sessionId/retry": response(202, session, c.retryAnalysisSessionRequestSchema.optional()),
