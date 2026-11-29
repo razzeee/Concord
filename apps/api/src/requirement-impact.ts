@@ -1,5 +1,5 @@
-import { and, arrayContained, asc, desc, eq, inArray, isNull } from "drizzle-orm";
-import { applicationRepositoryPathSchema, type Capability, type RequirementImpact } from "@concord/contracts";
+import { and, arrayContained, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { applicationRepositoryPathSchema, type ArtifactRelationshipType, type Capability, type RequirementImpact } from "@concord/contracts";
 import { contextIndexRuns, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks,
   indexedContextRelationships, repositoryConnections, type createDatabase } from "@concord/database";
 
@@ -17,6 +17,40 @@ export function requirementVersions(db: Reader, workspaceId: string, stableId: s
     .orderBy(desc(contextIndexRuns.createdAt), desc(contextIndexRuns.revision));
 }
 
+async function traceImpact(db: Reader, runId: string, rootId: string, capabilities: Capability[]) {
+  const artifacts = await db.select({ id: indexedContextArtifacts.id, path: indexedContextArtifacts.path, type: indexedContextArtifacts.type,
+    title: indexedContextArtifacts.title }).from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, runId),
+    eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, capabilities),
+    or(eq(indexedContextArtifacts.id, rootId), inArray(indexedContextArtifacts.type, ["feature", "decision", "plan", "acceptance-evidence"]))));
+  const byId = new Map(artifacts.map(artifact => [artifact.id, artifact]));
+  const ids = [...byId.keys()];
+  const edges = await db.select({ source: indexedContextRelationships.sourceArtifactId, relationship: indexedContextRelationships.type,
+    target: indexedContextRelationships.resolvedTargetArtifactId }).from(indexedContextRelationships)
+    .where(and(eq(indexedContextRelationships.runId, runId), inArray(indexedContextRelationships.sourceArtifactId, ids),
+      inArray(indexedContextRelationships.resolvedTargetArtifactId, ids))).orderBy(asc(indexedContextRelationships.key));
+  const adjacency = new Map<string, typeof edges>();
+  for (const edge of edges) {
+    for (const id of [edge.source, edge.target!]) {
+      if (!adjacency.has(id)) adjacency.set(id, []);
+      adjacency.get(id)!.push(edge);
+    }
+  }
+  const reached: { artifact: typeof artifacts[number]; edge: { source: string; relationship: ArtifactRelationshipType; target: string } }[] = [];
+  const seen = new Set([rootId]);
+  const queue = [rootId];
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const from = queue[cursor]!;
+    for (const edge of adjacency.get(from) ?? []) {
+      const next = edge.source === from ? edge.target! : edge.source;
+      if (seen.has(next)) continue;
+      seen.add(next);
+      queue.push(next);
+      reached.push({ artifact: byId.get(next)!, edge: { source: byId.get(edge.source)!.path, relationship: edge.relationship, target: byId.get(edge.target!)!.path } });
+    }
+  }
+  return reached;
+}
+
 export async function compareRequirement(db: Reader, workspaceId: string, stableId: string, capabilities: Capability[],
   selection: { before: string; after: string }, code: { runId?: string | null; revision?: string | null; unavailableReason?: string | null }): Promise<RequirementImpact | null> {
   const versions = await requirementVersions(db, workspaceId, stableId, capabilities, [selection.before, selection.after]);
@@ -24,12 +58,13 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
   const after = versions.find(version => version.revision === selection.after);
   if (!before || !after) return null;
   const notes = new Set<string>();
-  const dependencies = await db.select({ id: indexedContextArtifacts.id, path: indexedContextArtifacts.path, title: indexedContextArtifacts.title,
-    relationship: indexedContextRelationships.type }).from(indexedContextRelationships)
-    .innerJoin(indexedContextArtifacts, eq(indexedContextArtifacts.id, indexedContextRelationships.sourceArtifactId))
-    .where(and(eq(indexedContextRelationships.runId, after.runId), eq(indexedContextRelationships.resolvedTargetArtifactId, after.id),
-      eq(indexedContextArtifacts.type, "feature"), eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, capabilities)))
-    .orderBy(asc(indexedContextArtifacts.path), asc(indexedContextRelationships.key));
+  const reached = await traceImpact(db, after.runId, after.id, capabilities);
+  const dependencies = reached.filter(item => item.artifact.type === "feature").map(({ artifact, edge }) => ({ ...artifact, edge }));
+  const relatedArtifacts = reached.flatMap(({ artifact, edge }) => {
+    const type = artifact.type;
+    if (type !== "decision" && type !== "plan" && type !== "acceptance-evidence") return [];
+    return [{ path: artifact.path, type, revision: after.revision, text: artifact.title ?? artifact.path, edge }];
+  });
   const links = dependencies.length ? await db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, after.runId),
     eq(indexedContextLinks.kind, "markdown"), inArray(indexedContextLinks.sourceArtifactId, dependencies.map(item => item.id)))).orderBy(asc(indexedContextLinks.start)) : [];
   const references = links.filter(link => link.target.startsWith("app:")).flatMap(link => {
@@ -48,7 +83,7 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
   const codeRevision = code.runId ? code.revision ?? null : null;
   if (!codeRevision) notes.add(code.unavailableReason ?? "Application index unavailable.");
   const features = dependencies.map(feature => ({
-    path: feature.path, revision: after.revision, text: feature.title ?? feature.path, relationship: feature.relationship,
+    path: feature.path, revision: after.revision, text: feature.title ?? feature.path, relationship: feature.edge.relationship, edge: feature.edge,
     references: references.filter(reference => reference.featureId === feature.id && codeRevision).flatMap(reference => {
       const file = files.find(item => item.path === reference.path);
       const matches = symbols.filter(symbol => symbol.fileId === file?.id && symbol.name === reference.symbol);
@@ -61,9 +96,9 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
         testFile: /(?:^|\/)(?:tests?|__tests__)\//.test(file.path) || /\.(?:test|spec)\.[^/]+$/.test(file.path) }];
     }),
   }));
-  if (!features.length) notes.add("No directly linked feature was found in the after revision.");
+  if (!features.length) notes.add("No connected feature was found in the after revision.");
   if (!features.some(feature => feature.references.some(reference => reference.testFile))) notes.add("No linked test was verified in the application index.");
   notes.add("A recorded relationship identifies work to review. It does not establish that the code implements the change or that a test passes.");
   return { before: { path: before.path, revision: before.revision, text: before.text! }, after: { path: after.path, revision: after.revision, text: after.text! },
-    codeRevision, features, notes: [...notes] };
+    codeRevision, features, relatedArtifacts, notes: [...notes] };
 }

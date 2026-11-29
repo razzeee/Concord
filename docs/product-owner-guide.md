@@ -109,8 +109,11 @@ the report flags it without using its contents as evidence.
 
 On a published requirement, **Requirement impact** compares two recorded
 context revisions. Choose **Before revision** and **After revision** to see
-the requirement text at each commit and features that link to it in the
-after revision. A feature can identify application evidence in its Markdown:
+the requirement text at each commit. The report follows relationships in
+both directions through accessible features, decisions, plans and acceptance
+evidence in the after revision. Each artifact appears once with its Git
+revision and the relationship that led to it. A feature can identify
+application evidence in its Markdown:
 `[remaining balance](app:src/refund.ts#remainingBalance)` refers to an indexed
 symbol, and `[refund tests](app:tests/refund.test.ts)` refers to a test file.
 Expand a citation to inspect its source excerpt. Missing files and ambiguous

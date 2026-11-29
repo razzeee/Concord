@@ -39,3 +39,12 @@ unrelated board in the same snapshot did not appear in the report. Selecting
 the same snapshot twice cleared the comparison and disabled the action.
 The canonical mapping was unchanged after inspection. The comparison covers
 indexed object metadata, not visual differences or implementation changes.
+
+The requirement-impact browser fixture also includes a decision, rollout
+plan and acceptance record. The decision and plan refer back to one another,
+as do the plan and acceptance record. On desktop and narrow screens the
+report cited each of the four connected artifacts once at context revision
+`3515518c`, preserving the direction of the recorded relationship while
+walking the graph in either direction. Code and test excerpts remained
+pinned to the separate application revision `8bdb565d`. This exercises the
+cycle case; retained report publication and the rest of the matrix remain open.

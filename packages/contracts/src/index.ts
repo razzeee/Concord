@@ -1126,12 +1126,15 @@ export const requirementImpactSelectionSchema = z.object({
   before: runnerCheckoutSchema.shape.revision, after: runnerCheckoutSchema.shape.revision,
 }).strict().refine(selection => selection.before !== selection.after, "Select two different revisions");
 const impactExcerptSchema = z.object({ path: z.string(), revision: runnerCheckoutSchema.shape.revision, text: z.string() }).strict();
+const impactEdgeSchema = z.object({ source: z.string(), relationship: artifactRelationshipTypeSchema, target: z.string() }).strict();
 export const requirementImpactSchema = z.object({
   before: impactExcerptSchema, after: impactExcerptSchema, codeRevision: runnerCheckoutSchema.shape.revision.nullable(),
   features: z.array(impactExcerptSchema.extend({
     relationship: artifactRelationshipTypeSchema,
+    edge: impactEdgeSchema,
     references: z.array(impactExcerptSchema.extend({ symbol: z.string().nullable(), line: z.number().int().positive(), testFile: z.boolean() })),
   })),
+  relatedArtifacts: z.array(impactExcerptSchema.extend({ type: z.enum(["decision", "plan", "acceptance-evidence"]), edge: impactEdgeSchema })),
   notes: z.array(z.string()),
 }).strict();
 export type RequirementImpact = z.infer<typeof requirementImpactSchema>;

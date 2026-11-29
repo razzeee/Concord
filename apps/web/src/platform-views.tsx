@@ -48,7 +48,7 @@ export function RequirementImpactCard({ workspaceId, stableId, api }: { workspac
   const [after, setAfter] = useState("");
   const report = useMutation({ mutationFn: () => api<RequirementImpact>(`${url}/impact`, { method: "POST", body: JSON.stringify({ before, after }) }) });
   return <Card><CardHeader><CardTitle>Requirement impact</CardTitle>
-    <CardDescription>Compare two recorded versions and inspect the evidence for directly linked features.</CardDescription></CardHeader>
+    <CardDescription>Compare two recorded versions and trace the relationships through features, decisions, plans and acceptance evidence.</CardDescription></CardHeader>
     <CardContent className="space-y-4">
       {revisions.isError ? <p role="alert">{revisions.error.message}</p> : revisions.isLoading ? <p>Loading revisions…</p>
         : (revisions.data?.length ?? 0) < 2 ? <p>Two indexed requirement revisions are needed for comparison.</p> : <>
@@ -68,9 +68,15 @@ export function RequirementImpactCard({ workspaceId, stableId, api }: { workspac
           <pre className="whitespace-pre-wrap">{report.data[key].text}</pre></div>)}
         <h3 className="font-semibold">Affected features and application references</h3>
         {report.data.features.map(feature => <div key={`${feature.path}:${feature.relationship}`} className="space-y-1">
-          <p>{feature.text} · {feature.relationship} · <code className="break-all">{feature.path} @ {feature.revision}</code></p>
+          <p>{feature.text} · <code className="break-all">{feature.path} @ {feature.revision}</code></p>
+          <p className="break-all">{feature.edge.source} {feature.edge.relationship} {feature.edge.target}</p>
           {feature.references.map((ref, index) => <details key={index}><summary className="cursor-pointer break-all">{ref.testFile ? "Test" : "Code"}: {ref.path}:{ref.line}{ref.symbol && ` · ${ref.symbol}`} @ {ref.revision}</summary>
             <pre className="whitespace-pre-wrap">{ref.text}</pre></details>)}
+        </div>)}
+        {report.data.relatedArtifacts.length > 0 && <h3 className="font-semibold">Decisions, plans and acceptance evidence</h3>}
+        {report.data.relatedArtifacts.map(item => <div key={item.path} className="space-y-1">
+          <p>{item.text} · <code className="break-all">{item.path} @ {item.revision}</code></p>
+          <p className="break-all">{item.edge.source} {item.edge.relationship} {item.edge.target}</p>
         </div>)}
         <h3 className="font-semibold">Coverage and uncertainty</h3>
         {report.data.notes.map(note => <p key={note}>{note}</p>)}
