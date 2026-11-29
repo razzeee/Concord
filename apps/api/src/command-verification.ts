@@ -5,7 +5,7 @@ import { commandVerificationRequestSchema, commandPreparationVerificationSchema,
 import { verifyExecutionAuthority, verifyCommandPreparationAuthority } from "@concord/commands/execution";
 
 export function registerCommandVerification(app: FastifyInstance, db: ReturnType<typeof createDatabase>["db"], token?: string) {
-  for (const action of ["verify", "verify-preparation"] as const) app.post(`/api/internal/command-policy-decisions/:decisionId/${action}`, async (request, reply) => {
+  for (const action of ["verify", "verify-preparation", "claim-workbench"] as const) app.post(`/api/internal/command-policy-decisions/:decisionId/${action}`, async (request, reply) => {
     const supplied = Buffer.from(request.headers.authorization?.replace(/^Bearer /, "") ?? "");
     const expected = Buffer.from(token ?? "");
     const deny = () => reply.code(403).send({ verified: false });
@@ -19,7 +19,7 @@ export function registerCommandVerification(app: FastifyInstance, db: ReturnType
     }
     const body = commandVerificationRequestSchema.safeParse(request.body);
     if (!body.success) return deny();
-    const result = await verifyExecutionAuthority(db, decision.data, body.data.operationId, body.data.signedBodyDigest);
+    const result = await verifyExecutionAuthority(db, decision.data, body.data.operationId, body.data.signedBodyDigest, action === "claim-workbench");
     return result ?? deny();
   });
 }

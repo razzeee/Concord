@@ -6,9 +6,10 @@ import { commandCancellationRequestSchema, commandExecutionRequestSchema, comman
 import { verifyCommandSignature } from "@concord/commands/protocol";
 import { commandSourcePreparationSchema, commandSourceFailureSchema, commandSourceFailureResultSchema, commandSourcePreparationResultSchema, commandSourceDeliveryFailureSchema, commandPreparationRequiredSchema, commandPreparationLimits, digestCommandSourceDescriptor, type CommandPreparationVerification, type CommandSourceFailure } from "@concord/contracts";
 import { createCommandSources, CommandSourceError, type CommandSources, type PreparedCommandSources } from "./command-sources.js";
-import { acquireCommandLock } from "./command-source-lock.js";
+import { acquireCommandLock, withCommandLock } from "./command-source-lock.js";
 import { CommandSourceDeadline } from "./command-source-deadline.js";
 import { createEngineGuard, type EngineGuard, type ExecutionIdentity } from "./command-engine-state.js";
+import { workbenchExecutionRequestSchema, type WorkbenchExecutionRequest } from "@concord/contracts";
 
 // Runtime implementations must reconcile by executionOperationId after a crash.
 // Resolving execute means artifacts and cleanup are complete, not just process exit.
@@ -31,7 +32,12 @@ export interface CommandRuntime {
   // unknown is retryable and must never be interpreted as absence of a sandbox.
   cancel(request: CommandCancellationRequest): Promise<{ state: "not_started" | "started" | "unknown" }>;
 }
-export type CommandRunnerOptions = { signingKeys: Record<string, string>; runtime?: CommandRuntime; engineGuard?: EngineGuard; verifyDecision?: (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>; verifyPreparation?: (decisionId: string, request: CommandPreparationVerification, signal: AbortSignal) => Promise<unknown>; sources?: Pick<CommandSources, "prepare" | "recoverExecution" | "fence" | "cleanup" | "lock">; trustedHttpOrigins?: string[]; preparationDeadline?: () => CommandSourceDeadline };
+export interface WorkbenchRuntime {
+  available(): Promise<boolean>;
+  execute(body: WorkbenchExecutionRequest, claim: () => Promise<string>): Promise<CommandResult>;
+  cancel(body: CommandCancellationRequest): ReturnType<CommandRuntime["cancel"]>;
+}
+export type CommandRunnerOptions = { signingKeys: Record<string, string>; runtime?: CommandRuntime; workbench?: WorkbenchRuntime; claimWorkbench?: (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>; engineGuard?: EngineGuard; verifyDecision?: (decisionId: string, operationId: string, signedBodyDigest: string) => Promise<unknown>; verifyPreparation?: (decisionId: string, request: CommandPreparationVerification, signal: AbortSignal) => Promise<unknown>; sources?: Pick<CommandSources, "prepare" | "recoverExecution" | "fence" | "cleanup" | "lock">; trustedHttpOrigins?: string[]; preparationDeadline?: () => CommandSourceDeadline };
 
 async function reconciliationWindow<T>(work: Promise<T>, pending: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -59,7 +65,7 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
     await sources.fence(input.executionOperationId);
     return { ...input, sourceCleanup: await sources.cleanup(input.executionOperationId, true) };
   }
-  function runtimeReceipt(body: CommandExecutionRequest, verificationDigest: string, input: unknown) {
+  function runtimeReceipt(body: CommandExecutionRequest | WorkbenchExecutionRequest, verificationDigest: string, input: unknown) {
     const receipt = commandResultSchema.parse(input);
     if (receipt.runtime.kind !== "rootless-podman") throw new Error("invalid_result");
     if (receipt.executionOperationId !== body.executionOperationId || receipt.commandDigest !== body.commandDigest || receipt.verificationDigest !== verificationDigest) throw new Error("invalid_result");
@@ -74,10 +80,53 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
     state.prepare("UPDATE operations SET result = ? WHERE id = ? AND result IS NULL").run(JSON.stringify(result), executionOperationId);
   }
   const available = async () => Boolean(options?.verifyDecision && options.runtime && Object.keys(options.signingKeys).length && await options.runtime.available().catch(() => false));
-  app.get("/capabilities", async () => { const execution = await available(); return { execution, reason: execution ? "ready" : options?.runtime ? "runtime_unavailable" : "runtime_not_provisioned" }; });
+  app.get("/capabilities", async () => { const execution = await available(); return { execution,
+    ...(options?.workbench && options.claimWorkbench ? { workbenchExecution: await options.workbench.available() } : {}),
+    reason: execution ? "ready" : options?.runtime ? "runtime_unavailable" : "runtime_not_provisioned" }; });
   await app.register(async (commands) => {
     commands.removeContentTypeParser("application/json");
     commands.addContentTypeParser("application/json", { parseAs: "string" }, (_request, body, done) => done(null, body));
+    commands.post("/commands/workbench-executions", async (request, reply) => {
+      const raw = request.body;
+      if (typeof raw !== "string") return reply.code(400).send();
+      let body: WorkbenchExecutionRequest;
+      try { body = workbenchExecutionRequestSchema.parse(JSON.parse(raw)); } catch { return reply.code(400).send(); }
+      const runtime = options?.workbench, claim = options?.claimWorkbench;
+      if (!runtime || !claim) return reply.code(503).send();
+      let auth: ReturnType<typeof verifyCommandSignature>;
+      try { auth = verifyCommandSignature({ ...body, body: raw, method: request.method, route: request.url }, request.headers, options.signingKeys); }
+      catch { return reply.code(401).send(); }
+      const identity = { ...body, executionBodyDigest: auth.bodyDigest };
+      try {
+        await admit(identity, auth.nonce, () => {
+          if (state.prepare("SELECT id FROM preparation_actions WHERE id=?").get(body.requestOperationId)) throw Error("command_operation_conflict");
+          state.prepare("INSERT OR IGNORE INTO operations(id,execution_id,action,digest,body) VALUES(?,?,'workbench',?,?)")
+            .run(body.requestOperationId, body.executionOperationId, auth.bodyDigest, raw);
+          const row = state.prepare("SELECT action,digest FROM operations WHERE id=?").get(body.requestOperationId);
+          if (row?.action !== "workbench" || row.digest !== auth.bodyDigest) throw Error("command_operation_conflict");
+        });
+      } catch { return reply.code(409).send(); }
+      return withCommandLock(root, `workbench:${body.executionOperationId}`, async () => {
+        const row = state.prepare("SELECT verification_digest,result FROM operations WHERE id=?").get(body.requestOperationId)!;
+        if (typeof row.result === "string") return commandResultSchema.parse(JSON.parse(row.result));
+        // A lost receipt after launch is not evidence that the process never ran.
+        if (row.verification_digest) return reply.code(409).send({ error: { code: "workbench_dispatch_unconfirmed" } });
+        let verified: string | undefined;
+        const result = await runtime.execute(body, async () => {
+          await engineGuard.assert(identity);
+          if (state.prepare("SELECT id FROM operations WHERE execution_id=? AND action IN ('cancel','revoke')").get(body.executionOperationId)) throw Error("command_verification_denied");
+          const decision = commandVerificationOutcomeSchema.parse(await claim(body.policyDecisionId, body.executionOperationId, auth.bodyDigest));
+          if (!decision.verified) throw Error("command_verification_denied");
+          state.prepare("UPDATE operations SET verification_digest=? WHERE id=?").run(decision.verificationDigest, body.requestOperationId);
+          verified = decision.verificationDigest;
+          return verified;
+        });
+        if (!verified) throw Error("command_verification_missing");
+        const receipt = runtimeReceipt(body, verified, result);
+        state.prepare("UPDATE operations SET result=? WHERE id=?").run(JSON.stringify(receipt), body.requestOperationId);
+        return receipt;
+      });
+    });
     for (const action of ["prepare", "fail"] as const) {
       const route = `/commands/executions/:executionOperationId/prepare${action === "fail" ? "/fail" : ""}`;
       commands.post(route, { bodyLimit: 65_536 }, async (request, reply) => {
@@ -197,6 +246,19 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
         }); } catch { return reply.code(409).send({ error: { code: "command_operation_conflict" } }); }
         const prior = state.prepare("SELECT * FROM operations WHERE id = ?").get(body.requestOperationId) as { digest: string; action: string; result: string | null; verification_digest: string | null };
         if (prior.digest !== auth.bodyDigest || prior.action !== action) return reply.code(409).send({ error: { code: "command_operation_conflict" } });
+        if (body.version === "command-cancellation-v1") {
+          const workbench = state.prepare("SELECT body,result FROM operations WHERE id=? AND action='workbench'").get(body.executionOperationId);
+          if (workbench && typeof workbench.body === "string") {
+            const original = workbenchExecutionRequestSchema.parse(JSON.parse(workbench.body));
+            if (original.commandDigest !== body.commandDigest || original.policyDecisionId !== body.policyDecisionId) return reply.code(409).send();
+            if (prior.result) return JSON.parse(prior.result) as unknown;
+            const outcome = workbench.result ? { state: "started" } : await options?.workbench?.cancel(body);
+            if (!outcome || outcome.state === "unknown") return reply.code(503).send();
+            const response = { accepted: true, started: outcome.state === "started" };
+            state.prepare("UPDATE operations SET result=? WHERE id=?").run(JSON.stringify(response), body.requestOperationId);
+            return response;
+          }
+        }
         if (body.version === "command-cancellation-v1") await sources.fence(body.executionOperationId);
         if (prior?.result) {
           let cached = JSON.parse(prior.result) as unknown;

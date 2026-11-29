@@ -20,8 +20,9 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
-import { CodingTools, createCodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
-import { obj, str } from "@earendil-works/pi-schema";
+import { CodingTools, createCodingTools, createReadTool, createWriteTool, createEditTool, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import { arr, obj, str } from "@earendil-works/pi-schema";
+import { commandSchema, type Command } from "@concord/contracts";
 import { createConfiguredModelsWithStore, registerConfiguredModel } from "./pi-durable.js";
 
 export interface RepoDiscoveredSkill {
@@ -152,6 +153,7 @@ export function createConcordSubagentExtension(): Extension {
 }
 
 export function createConcordSkillsExtension(input: {
+  reviewedCommands?: boolean;
   systemContext?: string;
   workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
 }) {
@@ -160,7 +162,9 @@ export function createConcordSkillsExtension(input: {
     sections: [
       section("concord-preamble", () => [
         "You are a Concord interactive coding agent working in a git worktree.",
-        "Use your coding tools (`read`, `write`, `edit`, `bash`), `codemode` for multi-step scripts, and `subagent` for delegated reviews/research.",
+        input.reviewedCommands
+          ? "Use read, write and edit for files. Use request_command with an exact executable, argument list and relative working directory for commands. Its receipt identifies the frozen inputs and policy decision."
+          : "Use your coding tools (`read`, `write`, `edit`, `bash`), `codemode` for multi-step scripts, and `subagent` for delegated reviews/research.",
         "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
         ...(input.systemContext ? ["", input.systemContext] : []),
       ].join("\n"), { tag: false }),
@@ -363,7 +367,7 @@ export async function openInteractivePiSession(config: {
   apiKey?: string | null;
   systemContext?: string;
   workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
-} & ({ env: ExecutionEnv; worktreeDir?: never } | { worktreeDir: string; env?: never })): Promise<InteractiveSessionHandle> {
+} & ({ env: ExecutionEnv; worktreeDir?: never; requestCommand?: (command: Command, taskId: string) => Promise<{ id: string; status: string }> } | { worktreeDir: string; env?: never; requestCommand?: never })): Promise<InteractiveSessionHandle> {
   const { models, credentials } = await createConfiguredModelsWithStore({
     provider: config.provider,
     model: config.model,
@@ -375,12 +379,30 @@ export async function openInteractivePiSession(config: {
   const images = await getImageProcessor();
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
   const registry = createRegistry();
-  registry.install(images ? createCodingTools({ images }) : CodingTools);
+  const requestCommand = config.requestCommand;
+  if (requestCommand) {
+    registry.install(defineExtension({
+      name: "coding-tools",
+      tools: [createReadTool(images ? { images } : {}), createWriteTool(), createEditTool(), defineTool({
+        name: "request_command",
+        description: "Request an isolated command on the current worktree. Return the command receipt; approval and execution proceed separately.",
+        parameters: obj({ executable: str(), arguments: arr(str()), workingDirectory: str() }),
+        replay: "unsafe",
+        execute: async (args, api) => {
+          const receipt = await requestCommand(commandSchema.parse(args), String(api.taskId));
+          return { output: [{ type: "text", text: JSON.stringify(receipt) }] };
+        },
+      })],
+    }));
+  } else {
+    registry.install(images ? createCodingTools({ images }) : CodingTools);
+  }
   if (images) registry.install(createFitImagesExtension(images));
   registry.install(createCodemodeExtension({ sandbox }));
   registry.install(createConcordGuardExtension());
   registry.install(createConcordSubagentExtension());
   registry.install(createConcordSkillsExtension({
+    reviewedCommands: Boolean(requestCommand),
     systemContext: config.systemContext,
     workspaceSkills: config.workspaceSkills,
   }));

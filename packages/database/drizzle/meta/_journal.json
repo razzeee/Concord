@@ -260,6 +260,13 @@
       "when": 1795921036622,
       "tag": "0036_pin_design_mapping_artifact_revision",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1795922085169,
+      "tag": "0037_retain_workbench_command_capture",
+      "breakpoints": true
     }
   ]
 }

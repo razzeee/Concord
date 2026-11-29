@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { commandLimits, commandLimitsSchema, commandPolicyDecisionSchema, commandRequestSchema } from "./commands.js";
+import { commandLimits, commandLimitsSchema, commandPolicyDecisionSchema, commandRequestSchema, workbenchCaptureSchema } from "./commands.js";
 import { commandPreparationRequiredSchema, commandPreparationFailureReasonSchema, commandSourceCleanupSchema, commandPreparationVisibilitySchema } from "./command-source-preparation.js";
 
 export const commandDigestSchema = z.string().regex(/^[0-9a-f]{64}(?![\s\S])/);
@@ -13,12 +13,21 @@ export function commandObjectPrefix(workspaceId: string, sessionId: string, comm
   return `workspaces/${workspaceId}/sessions/${sessionId}/commands/${commandId}/executions/${executionId}`;
 }
 
-export const commandExecutionRequestSchema = z.object({
+const executionFields = z.object({
   version: z.literal("command-execution-v1"), requestOperationId: z.string().uuid(), executionOperationId: z.string().uuid(), executionId: z.string().uuid(),
   command: commandRequestSchema, commandDigest: commandDigestSchema, policyDecisionId: z.string().uuid(), policy: commandPolicyDecisionSchema, reviewId: z.string().uuid().nullable(), objectPrefix: z.string(),
-}).strict().refine((body) => body.requestOperationId === body.executionOperationId
+}).strict();
+function hasExecutionAuthority(body: Omit<z.infer<typeof executionFields>, "version">) {
+  return body.requestOperationId === body.executionOperationId
   && body.objectPrefix === commandObjectPrefix(body.command.workspaceId, body.command.analysisSessionId, body.command.commandRequestId, body.executionId)
-  && (body.policy.outcome === "allow" ? body.reviewId === null : body.policy.outcome === "approval_required" && body.reviewId !== null), "Execution requires recorded authority and operation-scoped objects");
+  && (body.policy.outcome === "allow" ? body.reviewId === null : body.policy.outcome === "approval_required" && body.reviewId !== null);
+}
+export const commandExecutionRequestSchema = executionFields.refine(hasExecutionAuthority, "Execution requires recorded authority and operation-scoped objects");
+export const workbenchExecutionRequestSchema = executionFields.extend({
+  version: z.literal("workbench-execution-v1"),
+  capture: workbenchCaptureSchema.omit({ reviewDiff: true }),
+}).refine(hasExecutionAuthority);
+export type WorkbenchExecutionRequest = z.infer<typeof workbenchExecutionRequestSchema>;
 export type CommandExecutionRequest = z.infer<typeof commandExecutionRequestSchema>;
 export const commandCancellationRequestSchema = z.object({ version: z.literal("command-cancellation-v1"), requestOperationId: z.string().uuid(), executionOperationId: z.string().uuid(), policyDecisionId: z.string().uuid(), commandDigest: commandDigestSchema }).strict()
   .refine((body) => body.requestOperationId !== body.executionOperationId, "Cancellation has a separate operation identity");
@@ -66,7 +75,7 @@ export type CommandExecutionResponse = z.infer<typeof commandExecutionResponseSc
 export const commandVerificationRequestSchema = z.object({ operationId: z.string().uuid(), signedBodyDigest: commandDigestSchema }).strict();
 export const commandVerificationResponseSchema = z.object({ verified: z.literal(true), verificationDigest: commandDigestSchema }).strict();
 export const commandVerificationOutcomeSchema = z.union([commandVerificationResponseSchema, z.object({ verified: z.literal(false) }).strict()]);
-export const commandCapabilitiesSchema = z.object({ execution: z.boolean(), reason: z.enum(["ready", "runtime_not_provisioned", "runtime_unavailable"]) }).strict().refine((capabilities) => capabilities.execution === (capabilities.reason === "ready"), "Execution readiness and reason must agree");
+export const commandCapabilitiesSchema = z.object({ execution: z.boolean(), workbenchExecution: z.boolean().optional(), reason: z.enum(["ready", "runtime_not_provisioned", "runtime_unavailable"]) }).strict().refine((capabilities) => capabilities.execution === (capabilities.reason === "ready"), "Execution readiness and reason must agree");
 
 // Deliberately strips internal metadata. Never expose signatures, signed bodies,
 // arbitrary errors, output or future metadata fields through the audit API.
@@ -79,6 +88,7 @@ export const commandAuditMetadataSchema = z.object({
 });
 
 export const commandReceiptSchema = z.object({
+  capture: workbenchCaptureSchema.optional(),
   id: z.string().uuid(), requestedByUserId: z.string().uuid(), generation: z.number().int().positive(), request: commandRequestSchema, digest: commandDigestSchema, status: commandStatusSchema,
   createdAt: z.string().datetime(), completedAt: z.string().datetime().nullable(),
   decision: z.object({ id: z.string().uuid(), policy: commandPolicyDecisionSchema, expiresAt: z.string().datetime().nullable() }).strict(),

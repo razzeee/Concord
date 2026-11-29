@@ -1,12 +1,41 @@
 import { createHash } from "node:crypto";
 import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { commandArtifactSchema, commandLimits, type CommandArtifact } from "@concord/contracts";
+import { digestWorkbenchCommandRequest, workbenchCaptureSchema, type NormalizedCommandRequest, type WorkbenchExecutionRequest } from "@concord/contracts";
 
 export interface CommandArtifactStore {
   bucket: string;
   put(key: string, bytes: Uint8Array, checksum: string): Promise<void>;
   get(artifact: CommandArtifact): Promise<Buffer>;
   close(): void;
+}
+
+function capturePrefix(request: NormalizedCommandRequest, threadId: string, digest: string) {
+  return `workspaces/${request.workspaceId}/threads/${threadId}/commands/${request.commandRequestId}/${digest}`;
+}
+
+// The base archive contains the trusted Git metadata for the pinned revision.
+// The editable worktree archive excludes .git and restores into an empty tree.
+export async function retainWorkbenchCapture(store: CommandArtifactStore, request: NormalizedCommandRequest, threadId: string,
+  base: Buffer, worktree: Buffer, reviewDiff: string) {
+  const checksum = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
+  const binding = { threadId, baseChecksum: checksum(base), worktreeChecksum: checksum(worktree), reviewDiffChecksum: checksum(reviewDiff) };
+  const capture = workbenchCaptureSchema.parse({ ...binding, baseBytes: base.length, worktreeBytes: worktree.length, reviewDiff });
+  const digest = await digestWorkbenchCommandRequest({ version: "workbench-command-request-v1", request, ...binding });
+  const prefix = capturePrefix(request, threadId, digest);
+  await Promise.all([store.put(`${prefix}/base`, base, binding.baseChecksum), store.put(`${prefix}/worktree`, worktree, binding.worktreeChecksum)]);
+  return capture;
+}
+
+export async function readWorkbenchCapture(store: CommandArtifactStore, body: WorkbenchExecutionRequest) {
+  const { threadId, baseChecksum, worktreeChecksum, reviewDiffChecksum, baseBytes, worktreeBytes } = body.capture;
+  const digest = await digestWorkbenchCommandRequest({ version: "workbench-command-request-v1", request: body.command, threadId, baseChecksum, worktreeChecksum, reviewDiffChecksum });
+  if (digest !== body.commandDigest) throw new Error("command_digest_mismatch");
+  const prefix = capturePrefix(body.command, threadId, digest);
+  const get = (name: string, bytes: number, checksum: string) => store.get({ bucket: store.bucket, key: `${prefix}/${name}`,
+    bytes, checksum, mediaType: "application/octet-stream" });
+  const [base, worktree] = await Promise.all([get("base", baseBytes, baseChecksum), get("worktree", worktreeBytes, worktreeChecksum)]);
+  return { base, worktree };
 }
 
 export function createCommandArtifactStore(environment: NodeJS.ProcessEnv = process.env): CommandArtifactStore | undefined {

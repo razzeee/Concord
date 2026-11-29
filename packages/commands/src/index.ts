@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { commandLimitsSchema, commandRequestSchema, digestCommandRequest, type Capability, type NormalizedCommandRequest } from "@concord/contracts";
-import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, type createDatabase, jobOutbox, workspaceMemberships, workspaces } from "@concord/database";
+import { commandLimitsSchema, commandRequestSchema, workbenchCaptureSchema, type WorkbenchCapture, type Capability, type NormalizedCommandRequest } from "@concord/contracts";
+import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, interactiveThreads, type createDatabase, jobOutbox, workspaceMemberships, workspaces } from "@concord/database";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
 import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
+import { recordedRequestDigest } from "./workbench-capture.js";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -26,9 +27,11 @@ async function recordTransition(tx: Transaction, command: typeof commandRequests
   await tx.insert(auditEvents).values({ workspaceId: command.workspaceId, actorId, action: `command.${action}`, targetType: "command", targetId: command.id, requestId, outcome: "succeeded", metadata: { commandDigest: command.digest, generation: command.generation, analysisSessionId: command.analysisSessionId, attemptId: command.attemptId, ...metadata } });
 }
 
-export async function recordCommandRequest(db: Database, input: NormalizedCommandRequest, agentEventIdentity: string) {
+export async function recordCommandRequest(db: Database, input: NormalizedCommandRequest, agentEventIdentity: string, frozenInput?: WorkbenchCapture) {
   const request = commandRequestSchema.parse(input);
-  const digest = await digestCommandRequest(request);
+  const capture = frozenInput ? workbenchCaptureSchema.parse(frozenInput) : null;
+  const digest = await recordedRequestDigest(request, capture);
+  if (!digest) throw new CommandConflict("command_digest_mismatch");
   const policy = decideCommand(request);
   return db.transaction(async (tx) => {
     await assertPilotAdmission(tx);
@@ -40,6 +43,12 @@ export async function recordCommandRequest(db: Database, input: NormalizedComman
     }
     if (session.cancellationRequestedAt) throw new CommandConflict("command_cancelled");
     if (session.staleAt) throw new CommandConflict("command_stale");
+    if (capture) {
+      const [thread] = await tx.select().from(interactiveThreads).where(and(eq(interactiveThreads.id, capture.threadId),
+        eq(interactiveThreads.workspaceId, request.workspaceId), eq(interactiveThreads.status, "active"))).for("share");
+      const code = request.sources.find(source => source.kind === "code");
+      if (!thread || code?.availability !== "available" || code.revision !== thread.baseRevision) throw new CommandConflict("command_pins_mismatch");
+    }
     if (session.status !== "running" || attempt.status !== "running" || attempt.attemptNumber !== session.attemptCount) throw new CommandConflict("command_state_changed");
     const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, session.workspaceId)).for("share");
     const [membership] = await tx.select().from(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, session.workspaceId), eq(workspaceMemberships.userId, session.requestedByUserId))).for("share");
@@ -51,7 +60,7 @@ export async function recordCommandRequest(db: Database, input: NormalizedComman
     })) throw new CommandConflict("command_pins_mismatch");
     const clock = await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`);
     const now = new Date(clock.rows[0]!.now);
-    const [command] = await tx.insert(commandRequests).values({ id: request.commandRequestId, workspaceId: request.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, requestedByUserId: session.requestedByUserId, generation: request.generation, agentEventIdentity, request, digest, pinnedInputDigest: createHash("sha256").update(JSON.stringify(request.sources)).digest("hex"), status: policy.outcome === "approval_required" ? "waiting_for_approval" : policy.outcome === "deny" ? "policy_denied" : "execution_queued", completedAt: policy.outcome === "deny" ? now : null }).returning();
+    const [command] = await tx.insert(commandRequests).values({ id: request.commandRequestId, workspaceId: request.workspaceId, analysisSessionId: session.id, attemptId: attempt.id, requestedByUserId: session.requestedByUserId, generation: request.generation, agentEventIdentity, request, digest, workbenchCapture: capture, pinnedInputDigest: capture?.worktreeChecksum ?? createHash("sha256").update(JSON.stringify(request.sources)).digest("hex"), status: policy.outcome === "approval_required" ? "waiting_for_approval" : policy.outcome === "deny" ? "policy_denied" : "execution_queued", completedAt: policy.outcome === "deny" ? now : null }).returning();
     const expiresAt = policy.outcome === "approval_required" ? new Date(now.getTime() + 900_000) : null;
     const [decision] = await tx.insert(commandPolicyDecisions).values({ commandId: command!.id, commandDigest: digest, ...policy, createdAt: now, expiresAt }).returning();
     await recordTransition(tx, command!, "requested", session.requestedByUserId, agentEventIdentity);
@@ -104,7 +113,7 @@ export async function reviewCommand(db: Database, input: { workspaceId: string; 
     let code: string | undefined;
     if (session.requestedByUserId === input.reviewerUserId) code = "command_self_review";
     else if (priorReview) code = "command_already_reviewed";
-    else if (input.expectedDigest !== undefined && input.expectedDigest !== command.digest) code = "command_digest_mismatch";
+    else if ((command.workbenchCapture || input.expectedDigest !== undefined) && input.expectedDigest !== command.digest) code = "command_digest_mismatch";
     else if (session.cancellationRequestedAt) code = "command_cancelled";
     else if (session.staleAt) code = "command_stale";
     else if (!decision || decision.outcome !== "approval_required") code = "command_state_changed";
@@ -113,7 +122,7 @@ export async function reviewCommand(db: Database, input: { workspaceId: string; 
     else {
       const parsed = commandRequestSchema.safeParse(command.request);
       const policy = parsed.success ? decideCommand(parsed.data) : null;
-      if (!parsed.success || await digestCommandRequest(parsed.data) !== command.digest || decision.commandDigest !== command.digest || parsed.data.generation !== command.generation || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || policy?.outcome !== decision.outcome || policy.ruleId !== decision.ruleId || policy.policyVersion !== decision.policyVersion || policy.reason !== decision.reason || !commandLimitsSchema.safeParse(decision.limits).success) code = "command_digest_mismatch";
+      if (!parsed.success || await recordedRequestDigest(parsed.data, command.workbenchCapture) !== command.digest || decision.commandDigest !== command.digest || parsed.data.generation !== command.generation || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || policy?.outcome !== decision.outcome || policy.ruleId !== decision.ruleId || policy.policyVersion !== decision.policyVersion || policy.reason !== decision.reason || !commandLimitsSchema.safeParse(decision.limits).success) code = "command_digest_mismatch";
     }
     if (code) {
       await tx.insert(auditEvents).values({ workspaceId: input.workspaceId, actorId: input.reviewerUserId, action: "command.review_rejected", targetType: "command", targetId: command.id, requestId: input.requestId, outcome: "denied", metadata: { code, commandDigest: command.digest } });

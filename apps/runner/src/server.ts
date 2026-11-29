@@ -15,6 +15,17 @@ const hostRuntime = await createHostCommandRuntime({ root: checkoutRoot, sources
   console.warn("command_runtime_configuration_unavailable");
   return { ...unavailableCommandRuntime, close: async () => {} };
 });
+async function verifyCommand(action: "verify" | "claim-workbench", decisionId: string, operationId: string, signedBodyDigest: string) {
+  const response = await fetch(new URL(`/api/internal/command-policy-decisions/${decisionId}/${action}`, process.env.INTERNAL_API_URL!), { method: "POST", headers: { authorization: `Bearer ${process.env.RUNNER_VERIFICATION_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ operationId, signedBodyDigest }), signal: AbortSignal.timeout(10_000) });
+  if (response.status === 403) {
+    const denied = commandVerificationOutcomeSchema.parse(await response.json());
+    if (!denied.verified) return denied;
+    throw new Error("command_verification_invalid_response");
+  }
+  if (!response.ok) throw new Error("command_verification_unavailable");
+  return response.json();
+}
+
 const app = await createRunnerApp({
   token,
   checkoutRoot,
@@ -28,16 +39,8 @@ const app = await createRunnerApp({
         if (response.status !== 403 && !response.ok) throw new Error("command_verification_unavailable");
         return commandVerificationOutcomeSchema.parse(await response.json());
       },
-      verifyDecision: async (decisionId: string, operationId: string, signedBodyDigest: string) => {
-        const response = await fetch(new URL(`/api/internal/command-policy-decisions/${decisionId}/verify`, process.env.INTERNAL_API_URL!), { method: "POST", headers: { authorization: `Bearer ${process.env.RUNNER_VERIFICATION_TOKEN}`, "content-type": "application/json" }, body: JSON.stringify({ operationId, signedBodyDigest }), signal: AbortSignal.timeout(10_000) });
-        if (response.status === 403) {
-          const denied = commandVerificationOutcomeSchema.parse(await response.json());
-          if (!denied.verified) return denied;
-          throw new Error("command_verification_invalid_response");
-        }
-        if (!response.ok) throw new Error("command_verification_unavailable");
-        return response.json();
-      },
+      verifyDecision: (decisionId, operationId, digest) => verifyCommand("verify", decisionId, operationId, digest),
+      claimWorkbench: (decisionId, operationId, digest) => verifyCommand("claim-workbench", decisionId, operationId, digest),
     } : {}),
   },
 });

@@ -41,6 +41,11 @@ export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelle
     <CardContent className="flex min-w-0 flex-col gap-5">
       <div className="flex flex-wrap gap-2"><Badge variant="outline">{receipt.status.replaceAll("_", " ")}</Badge><Badge variant="secondary">{receipt.decision.policy.outcome.replaceAll("_", " ")}</Badge>{receipt.execution?.stale ? <Badge variant="destructive">Stale receipt</Badge> : null}</div>
       <pre className="max-w-full wrap-anywhere whitespace-pre-wrap font-mono text-sm">{JSON.stringify([receipt.request.command.executable, ...receipt.request.command.arguments], null, 2)}</pre>
+      {receipt.capture ? <section className="min-w-0 space-y-2">
+        <h3 className="font-medium">Frozen Workbench changes</h3>
+        <p className="wrap-anywhere text-sm">Thread {receipt.capture.threadId} · base {receipt.request.sources.find(source => source.kind === "code")?.revision}</p>
+        <pre aria-label="Frozen diff" className="max-h-96 overflow-auto whitespace-pre-wrap break-all font-mono text-xs">{receipt.capture.reviewDiff || "No changes from the pinned base."}</pre>
+      </section> : null}
       <dl className="grid min-w-0 grid-cols-1 gap-2 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]"><dt>Directory</dt><dd className="wrap-anywhere font-mono">{receipt.request.command.workingDirectory}</dd><dt>Digest</dt><dd className="wrap-anywhere font-mono">{receipt.digest}</dd><dt>Policy</dt><dd className="wrap-anywhere">{receipt.decision.policy.ruleId}: {receipt.decision.policy.reason}</dd><dt>Review deadline</dt><dd>{receipt.decision.expiresAt ? new Date(receipt.decision.expiresAt).toLocaleString() : "No review required"}</dd></dl>
       <details><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Pins and enforced limits</summary><pre className="mt-3 wrap-anywhere whitespace-pre-wrap font-mono text-xs">{JSON.stringify({ sources: receipt.request.sources, network: receipt.request.network, secrets: receipt.request.secrets, limits: receipt.request.limits }, null, 2)}</pre></details>
       {receipt.review ? <p className="wrap-anywhere text-sm">{receipt.review.outcome} by {receipt.review.reviewerUserId} at {new Date(receipt.review.decidedAt).toLocaleString()}{receipt.review.note ? `. ${receipt.review.note}` : ""}</p> : null}

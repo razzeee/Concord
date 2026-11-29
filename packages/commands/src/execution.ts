@@ -3,8 +3,9 @@ import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
 import { commandSourceTargets, commandSourceDeliveries } from "@concord/database";
 import { commandPreparationVerificationSchema, commandSourceDescriptorSchema, digestCommandSourceDescriptor, type CommandPreparationVerification } from "@concord/contracts";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, type createDatabase, jobOutbox, repositoryConnections, workspaceMemberships, workspaces } from "@concord/database";
-import { commandExecutionRequestSchema, commandJobSchema, commandNotStartedSchema, commandObjectPrefix, commandPolicyDecisionSchema, commandRequestSchema, commandResultSchema, digestCommandRequest, type Capability, type CommandJob, type CommandNotStarted, type CommandResult } from "@concord/contracts";
+import { commandExecutionRequestSchema, commandJobSchema, commandNotStartedSchema, commandObjectPrefix, commandPolicyDecisionSchema, commandRequestSchema, commandResultSchema, workbenchExecutionRequestSchema, type Capability, type CommandJob, type CommandNotStarted, type CommandResult } from "@concord/contracts";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
+import { recordedRequestDigest } from "./workbench-capture.js";
 import { commandBodyDigest } from "./protocol.js";
 import { freezeCommandSources, commandPreparationVerificationDigest } from "./source-preparation.js";
 
@@ -24,7 +25,7 @@ type Loaded = NonNullable<Awaited<ReturnType<typeof load>>>;
 async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockAccess = false, checkAttempt = true) {
   const { command, decision, execution, session, attempt } = row;
   const parsed = commandRequestSchema.safeParse(command.request);
-  if (!parsed.success || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || parsed.data.generation !== command.generation || command.requestedByUserId !== session.requestedByUserId || await digestCommandRequest(parsed.data) !== command.digest || execution.commandDigest !== command.digest || decision.commandDigest !== command.digest || (checkAttempt && attempt.attemptNumber !== session.attemptCount)) return null;
+  if (!parsed.success || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || parsed.data.generation !== command.generation || command.requestedByUserId !== session.requestedByUserId || await recordedRequestDigest(parsed.data, command.workbenchCapture) !== command.digest || execution.commandDigest !== command.digest || decision.commandDigest !== command.digest || (checkAttempt && attempt.attemptNumber !== session.attemptCount)) return null;
   const policy = commandPolicyDecisionSchema.safeParse({ outcome: decision.outcome, policyVersion: decision.policyVersion, ruleId: decision.ruleId, reason: decision.reason, limits: decision.limits });
   if (!policy.success || JSON.stringify(policy.data) !== JSON.stringify(decideCommand(parsed.data))) return null;
   const workspaceQuery = tx.select().from(workspaces).where(eq(workspaces.id, session.workspaceId));
@@ -36,7 +37,12 @@ async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockA
     const [review] = await tx.select().from(commandReviews).where(eq(commandReviews.id, execution.reviewId));
     if (!review || review.outcome !== "approved" || review.commandId !== command.id || review.policyDecisionId !== decision.id || review.commandDigest !== command.digest || review.consumingOperationId !== execution.operationId || !review.consumedAt || !decision.expiresAt || review.decidedAt >= decision.expiresAt || review.consumedAt.getTime() !== review.decidedAt.getTime() || review.reviewerUserId === session.requestedByUserId) return null;
   }
-  return commandExecutionRequestSchema.parse({ version: "command-execution-v1", requestOperationId: execution.operationId, executionOperationId: execution.operationId, executionId: execution.id, command: parsed.data, commandDigest: command.digest, policyDecisionId: decision.id, policy: policy.data, reviewId: execution.reviewId, objectPrefix: commandObjectPrefix(command.workspaceId, command.analysisSessionId, command.id, execution.id) });
+  const fields = { requestOperationId: execution.operationId, executionOperationId: execution.operationId, executionId: execution.id, command: parsed.data, commandDigest: command.digest, policyDecisionId: decision.id, policy: policy.data, reviewId: execution.reviewId, objectPrefix: commandObjectPrefix(command.workspaceId, command.analysisSessionId, command.id, execution.id) };
+  if (command.workbenchCapture) {
+    const { reviewDiff: _diff, ...capture } = command.workbenchCapture;
+    return workbenchExecutionRequestSchema.parse({ version: "workbench-execution-v1", ...fields, capture });
+  }
+  return commandExecutionRequestSchema.parse({ version: "command-execution-v1", ...fields });
 }
 
 async function transition(tx: Transaction, row: Loaded, action: string, metadata: Record<string, unknown> = {}) {
@@ -73,7 +79,7 @@ export async function prepareCommandExecution(db: Database, input: CommandJob) {
     if (row.session.status !== "queued" || row.attempt.status !== "queued" || row.command.status !== "execution_queued") return null;
     const clock = await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`);
     const now = new Date(clock.rows[0]!.now);
-    try { await freezeCommandSources(tx, body, now); }
+    try { if (body.version === "command-execution-v1") await freezeCommandSources(tx, body, now); }
     catch (error) {
       if (!(error instanceof Error) || (error.message !== "source_provenance_invalid" && error.name !== "ZodError")) throw error;
       await tx.update(commandExecutions).set({ state: "failed", completedAt: now }).where(eq(commandExecutions.id, row.execution.id));
@@ -93,16 +99,26 @@ export async function prepareCommandExecution(db: Database, input: CommandJob) {
   });
 }
 
-export async function verifyExecutionAuthority(db: Database, decisionId: string, operationId: string, signedBodyDigest: string) {
+export async function verifyExecutionAuthority(db: Database, decisionId: string, operationId: string, signedBodyDigest: string, claimWorkbench = false) {
   return db.transaction(async (tx) => {
-    await tx.execute(sql`set transaction read only`);
+    if (!claimWorkbench) await tx.execute(sql`set transaction read only`);
     await assertPilotAdmission(tx, operationId);
-    const row = await load(tx, operationId, false);
-    if (!row || row.decision.id !== decisionId || row.execution.state !== "running" || row.command.status !== "running" || row.session.status !== "running" || row.session.cancellationRequestedAt || row.execution.signedBodyDigest !== signedBodyDigest) return null;
-    const body = await authority(tx, row);
-    if (!body || commandBodyDigest(JSON.stringify(body)) !== signedBodyDigest) return null;
+    if (claimWorkbench) {
+      const [execution] = await tx.select({ sessionId: commandExecutions.analysisSessionId }).from(commandExecutions).where(eq(commandExecutions.operationId, operationId));
+      if (!execution) return null;
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${execution.sessionId}`}))`);
+    }
+    const row = await load(tx, operationId, claimWorkbench);
+    if (!row || row.decision.id !== decisionId || row.execution.state !== "running" || row.command.status !== "running" || row.session.status !== "running" || row.session.cancellationRequestedAt || (row.command.workbenchCapture && row.session.staleAt) || row.execution.signedBodyDigest !== signedBodyDigest) return null;
+    const body = await authority(tx, row, true, claimWorkbench);
+    if (!body || (body.version === "workbench-execution-v1") !== claimWorkbench || commandBodyDigest(JSON.stringify(body)) !== signedBodyDigest) return null;
     const [target] = await tx.select().from(commandSourceTargets).where(eq(commandSourceTargets.executionOperationId, operationId));
     if (target?.state === "failed") return null;
+    if (body.version === "workbench-execution-v1") {
+      if (row.execution.workbenchDispatchedAt) return null;
+      await tx.update(commandExecutions).set({ workbenchDispatchedAt: new Date() }).where(eq(commandExecutions.id, row.execution.id));
+      await transition(tx, row, "workbench_dispatched");
+    }
     return { verified: true as const, verificationDigest: commandBodyDigest(`command-verification-v1\n${decisionId}\n${operationId}\n${signedBodyDigest}`) };
   });
 }
@@ -112,7 +128,7 @@ export async function readCommandExecutionForRecovery(db: Database, job: Command
     const row = await load(tx, job.operationId, false);
     if (!row || row.execution.workspaceId !== job.workspaceId || row.execution.commandId !== job.commandId || row.execution.analysisSessionId !== job.analysisSessionId || row.execution.attemptId !== job.attemptId || row.execution.policyDecisionId !== job.policyDecisionId) return null;
     const body = await authority(tx, row, false, false, false);
-    return body && commandBodyDigest(JSON.stringify(body)) === row.execution.signedBodyDigest ? body : null;
+    return body?.version === "command-execution-v1" && commandBodyDigest(JSON.stringify(body)) === row.execution.signedBodyDigest ? body : null;
   });
 }
 
@@ -145,6 +161,7 @@ export async function finishCommandExecution(db: Database, job: CommandJob, inpu
     const row = await load(tx, job.operationId, true);
     if (!row || row.execution.state !== "running" || row.command.id !== job.commandId || row.command.workspaceId !== job.workspaceId || row.command.analysisSessionId !== job.analysisSessionId || row.command.attemptId !== job.attemptId || row.decision.id !== job.policyDecisionId) return false;
     const expectedVerification = commandBodyDigest(`command-verification-v1\n${row.decision.id}\n${job.operationId}\n${row.execution.signedBodyDigest}`);
+    if (row.command.workbenchCapture && !row.execution.workbenchDispatchedAt) throw new Error("command_not_dispatched");
     if (result.executionOperationId !== job.operationId || result.commandDigest !== row.command.digest || result.verificationDigest !== expectedVerification) throw new Error("command_result_identity_invalid");
     const prefix = commandObjectPrefix(job.workspaceId, job.analysisSessionId, job.commandId, row.execution.id);
     for (const artifact of [result.stdout.artifact, result.stderr.artifact, result.diff]) if (artifact && !artifact.key.startsWith(`${prefix}/`)) throw new Error("command_result_artifact_invalid");

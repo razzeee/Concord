@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { CommandPolicyDecision, CommandResult, CommandSourceDescriptor, CommandPreparationFailureReason, CommandSourcePreparationResult, DraftAiReviewResponse, NormalizedCommandRequest, PenpotObject } from "@concord/contracts";
+import type { CommandPolicyDecision, CommandResult, CommandSourceDescriptor, CommandPreparationFailureReason, CommandSourcePreparationResult, DraftAiReviewResponse, NormalizedCommandRequest, WorkbenchCapture, PenpotObject } from "@concord/contracts";
 import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AnalysisExecutionProvenance, AnalysisSessionEventPayload, AnalysisSessionEvidenceCoverage, AnalysisSessionEvidenceReference, AnalysisSessionFindingRelationship, AnalysisSessionOrigin, ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
@@ -733,6 +733,7 @@ export const commandRequests = pgTable("command_requests", {
   requestedByUserId: uuid("requested_by_user_id").notNull().references(() => users.id),
   generation: integer("generation").notNull(),
   agentEventIdentity: text("agent_event_identity").notNull(),
+  workbenchCapture: jsonb("workbench_capture").$type<WorkbenchCapture>(),
   request: jsonb("request").$type<NormalizedCommandRequest>().notNull(),
   digest: text("digest").notNull(),
   pinnedInputDigest: text("pinned_input_digest").notNull(),
@@ -791,6 +792,7 @@ export const commandReviews = pgTable("command_reviews", {
 ]);
 
 export const commandExecutions = pgTable("command_executions", {
+  workbenchDispatchedAt: timestamp("workbench_dispatched_at", { withTimezone: true }),
   id: uuid("id").primaryKey().defaultRandom(),
   workspaceId: uuid("workspace_id").notNull(),
   analysisSessionId: uuid("analysis_session_id").notNull(),

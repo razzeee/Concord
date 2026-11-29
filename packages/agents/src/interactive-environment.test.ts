@@ -8,6 +8,37 @@ import { expect, test, vi } from "vitest";
 import { openInteractivePiSession } from "./interactive.js";
 import * as pi from "./pi-durable.js";
 
+test("a reviewed Workbench session requests exact argv without executing a shell in the editing guest", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-reviewed-"));
+  const config = { storageDir, model: "fixture", provider: "fixture" };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({ provider: config.provider, models: [{ id: config.model }] });
+  const command = { executable: "git", arguments: ["diff", "--", "two words.txt"], workingDirectory: "." };
+  faux.setResponses([
+    fauxAssistantMessage(fauxToolCall("bash", { command: "pwd" }), { stopReason: "toolUse" }),
+    fauxAssistantMessage(fauxToolCall("request_command", command), { stopReason: "toolUse" }),
+    fauxAssistantMessage("Waiting for review"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi.spyOn(pi, "createConfiguredModelsWithStore").mockResolvedValue(models);
+  const env = new NodeExecutionEnv({ cwd: storageDir });
+  const exec = vi.spyOn(env, "exec");
+  const requestCommand = vi.fn().mockResolvedValue({ id: crypto.randomUUID(), status: "waiting_for_approval" });
+  let session;
+  try {
+    session = await openInteractivePiSession({ ...config, env, requestCommand });
+    await session.submit("Inspect the diff");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+    expect(exec).not.toHaveBeenCalled();
+    expect(requestCommand).toHaveBeenCalledExactlyOnceWith(command, expect.any(String));
+    expect((await session.snapshot()).items).toContainEqual(expect.objectContaining({ kind: "tool_result", text: expect.stringContaining("waiting_for_approval") }));
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
 test("reopening a saved Workbench thread runs tools in the supplied environment", async () => {
   const storageDir = await mkdtemp(join(tmpdir(), "concord-thread-"));
   const config = { storageDir, model: "fixture", provider: "fixture" };

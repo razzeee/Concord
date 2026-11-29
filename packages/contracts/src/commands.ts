@@ -81,6 +81,17 @@ export type NormalizedCommandRequest = z.infer<typeof commandRequestSchema>;
 // Kept distinct from command-request-v1: a revision-only runner must reject
 // this envelope rather than silently execute its command on the base checkout.
 const snapshotChecksum = z.string().regex(/^[0-9a-f]{64}(?![\s\S])/);
+export const workbenchCaptureSchema = z.object({
+  threadId: z.string().uuid(),
+  baseChecksum: snapshotChecksum,
+  worktreeChecksum: snapshotChecksum,
+  reviewDiffChecksum: snapshotChecksum,
+  baseBytes: z.number().int().positive().max(commandLimits.diffBytes),
+  worktreeBytes: z.number().int().positive().max(commandLimits.diffBytes),
+  // Reject rather than truncate a diff the reviewer cannot see in full.
+  reviewDiff: boundedString(256 * 1024),
+}).strict();
+export type WorkbenchCapture = z.infer<typeof workbenchCaptureSchema>;
 export const workbenchCommandRequestSchema = z.object({
   version: z.literal("workbench-command-request-v1"),
   threadId: z.string().uuid(),

@@ -1,8 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { commandLimits, commandRequestSchema } from "@concord/contracts";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, createDatabase, jobOutbox, migrateDatabase, users, workspaceMemberships, workspaces } from "@concord/database";
 import { cancelPendingCommands, expireCommandReview, recordCommandRequest, reviewCommand } from "./index.js";
+import { applicationIndexRuns, interactiveThreads, repositoryConnections, workspaceAgentProfiles } from "@concord/database";
+import { commandBodyDigest } from "./protocol.js";
+import { prepareCommandExecution, verifyExecutionAuthority } from "./execution.js";
+import { readCommandReceipts } from "./receipts.js";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const integration = databaseUrl ? describe : describe.skip;
@@ -30,12 +34,16 @@ integration("durable command approval", () => {
       { workspaceId, userId: requesterId, role: "owner" },
       { workspaceId, userId: reviewerId, role: "reviewer" },
     ]);
+    await startSession();
+  });
+
+  async function startSession() {
     const [session] = await database.db.insert(analysisSessions).values({ workspaceId, requestedByUserId: requesterId, operationId: crypto.randomUUID(), origin: { kind: "task", taskId: "issue-14" }, instruction: "Analyze", capabilities: ["core"], status: "running", attemptCount: 1, executionProvenance: { agent: "concord-analysis-agent", adapter: "deterministic-fake", model: "deterministic-v1", provider: "concord" } }).returning();
     sessionId = session!.id;
     const [attempt] = await database.db.insert(analysisSessionAttempts).values({ workspaceId, analysisSessionId: sessionId, attemptNumber: 1, operationId: crypto.randomUUID(), status: "running" }).returning();
     attemptId = attempt!.id;
     await database.db.insert(analysisSessionSources).values(["context", "code"].map((kind) => ({ workspaceId, analysisSessionId: sessionId, kind: kind as "context" | "code", availability: "unavailable" as const, unavailableReason: "not configured" })));
-  });
+  }
 
   function request(executable = "node", args = ["-e", "console.log('reviewed')"]) {
     return commandRequestSchema.parse({ version: "command-request-v1", workspaceId, analysisSessionId: sessionId, attemptId, commandRequestId: crypto.randomUUID(), generation: 1, command: { executable, arguments: args, workingDirectory: "." }, sources: ["context", "code"].map((kind) => ({ kind, availability: "unavailable", connectionId: null, sourceGeneration: null, snapshotId: null, revision: null })), network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1" });
@@ -67,6 +75,41 @@ integration("durable command approval", () => {
     expect(await database.db.select().from(commandExecutions)).toEqual([]);
     expect(await database.db.select().from(jobOutbox)).toMatchObject([{ queue: "command-review-expire" }]);
     expect(await reviewCommand(database.db, { ...input, expectedDigest: command.digest })).toMatchObject({ commandDigest: command.digest });
+  });
+
+  test("a frozen diff requires its displayed digest and grants one launch across database clients", async () => {
+    const revision = "b".repeat(40);
+    const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "primary_application", currentRevision: revision, status: "current" }).returning();
+    const [run] = await database.db.insert(applicationIndexRuns).values({ workspaceId, connectionId: repo!.id, revision, sourceUrl: "https://example.test/app", sourceRef: "main", jobId: "frozen" }).returning();
+    const pin = { kind: "code" as const, availability: "available" as const, connectionId: repo!.id, snapshotId: run!.id, sourceGeneration: 1, revision };
+    await startSession();
+    await database.db.update(analysisSessionSources).set({ availability: "available", connectionId: repo!.id, applicationIndexRunId: run!.id, revision, sourceGeneration: 1, unavailableReason: null })
+      .where(and(eq(analysisSessionSources.analysisSessionId, sessionId), eq(analysisSessionSources.kind, "code")));
+    const [profile] = await database.db.insert(workspaceAgentProfiles).values({ workspaceId, createdByUserId: requesterId, scope: "workspace_bot", name: "Test", provider: "fixture", model: "fixture" }).returning();
+    const [thread] = await database.db.insert(interactiveThreads).values({ workspaceId, createdByUserId: requesterId, agentProfileId: profile!.id, title: "Test", branch: "test", baseRevision: revision, worktreePath: "unused", storagePath: "unused" }).returning();
+    const reviewDiff = "-base\n+reviewed\n";
+    const capture = { threadId: thread!.id, baseBytes: 1, worktreeBytes: 1, baseChecksum: commandBodyDigest("a"), worktreeChecksum: commandBodyDigest("b"), reviewDiffChecksum: commandBodyDigest(reviewDiff), reviewDiff };
+    const input = request();
+    input.sources = [input.sources[0]!, pin];
+    await expect(recordCommandRequest(database.db, input, "capture", { ...capture, reviewDiff: "not shown" })).rejects.toMatchObject({ code: "command_digest_mismatch" });
+    const command = await recordCommandRequest(database.db, input, "capture", capture);
+    const [receipt] = await readCommandReceipts(database.db, workspaceId, sessionId);
+    expect(receipt?.capture?.reviewDiff).toBe(reviewDiff);
+    const review = { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: reviewerId, requestId: "review", outcome: "approved" as const };
+    await expect(reviewCommand(database.db, review)).rejects.toMatchObject({ code: "command_digest_mismatch" });
+    const approved = await reviewCommand(database.db, { ...review, expectedDigest: receipt!.digest });
+    const job = { workspaceId, analysisSessionId: sessionId, attemptId, commandId: command.id, policyDecisionId: approved.policyDecisionId, operationId: approved.consumingOperationId! };
+    const body = await prepareCommandExecution(database.db, job);
+    expect(body).toMatchObject({ version: "workbench-execution-v1", capture: { worktreeChecksum: capture.worktreeChecksum }, reviewId: approved.id });
+    const digest = commandBodyDigest(JSON.stringify(body));
+    expect(await verifyExecutionAuthority(database.db, job.policyDecisionId, job.operationId, digest)).toBeNull();
+    const other = createDatabase(databaseUrl!);
+    try {
+      const claims = await Promise.all([database.db, other.db].map(db => verifyExecutionAuthority(db, job.policyDecisionId, job.operationId, digest, true)));
+      expect(claims.filter(Boolean)).toHaveLength(1);
+      expect(await prepareCommandExecution(other.db, job)).toEqual(body);
+      expect(await verifyExecutionAuthority(other.db, job.policyDecisionId, job.operationId, digest, true)).toBeNull();
+    } finally { await other.pool.end(); }
   });
 
   test("concurrent approval and denial consume one decision and create only the winning outbox effect", async () => {

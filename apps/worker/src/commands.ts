@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { analysisSessions, commandExecutions, type createDatabase } from "@concord/database";
 import { commandCancellationRequestSchema, commandCancellationResponseSchema, commandCapabilitiesSchema, commandExecutionResponseSchema, commandJobSchema, type CommandCancellationRequest, type CommandExecutionRequest, type CommandExecutionResponse } from "@concord/contracts";
 import { prepareCommandExecution, finishCommandExecution, finishUnstartedCommandCancellation, finishUnstartedCommandExecution } from "@concord/commands/execution";
@@ -8,9 +8,13 @@ import { commandSourcePreparationResponseSchema, commandSourceFailureResultSchem
 import { readCommandSourceTarget, selectCommandSourceCredentials, recordCommandSourceDelivery, finishCommandSourceDelivery, retryCommandSourceDelivery, failCommandSources, recordCommandSourceReconciliation, queueCommandSourceRetry, commandSourceAttemptActive, CommandSourceCredentialError } from "@concord/commands/source-preparation";
 import { readCommandExecutionForRecovery } from "@concord/commands/execution";
 import { decryptRepositoryCredential } from "@concord/git";
+import { commandResultSchema, type WorkbenchExecutionRequest, type CommandResult } from "@concord/contracts";
+import { commandRequests } from "@concord/database";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 export interface CommandRunnerClient {
+  workbenchAvailable?(): Promise<boolean>;
+  executeWorkbench?(body: WorkbenchExecutionRequest): Promise<CommandResult>;
   available(): Promise<boolean>;
   execute(body: CommandExecutionRequest): Promise<CommandExecutionResponse>;
   cancel(body: CommandCancellationRequest): Promise<{ started: boolean }>;
@@ -19,7 +23,7 @@ export interface CommandRunnerClient {
 }
 
 export function createCommandRunnerClient(url: string, token: string, key?: CommandSigningKey): CommandRunnerClient {
-  async function send(route: string, input: CommandExecutionRequest | CommandCancellationRequest | CommandSourcePreparation | CommandSourceFailure) {
+  async function send(route: string, input: CommandExecutionRequest | WorkbenchExecutionRequest | CommandCancellationRequest | CommandSourcePreparation | CommandSourceFailure) {
     if (!key) throw new Error("command_signing_unavailable");
     const body = JSON.stringify(input);
     const preparation = input.version === "command-source-preparation-v1" || input.version === "command-source-failure-v1";
@@ -35,6 +39,12 @@ export function createCommandRunnerClient(url: string, token: string, key?: Comm
     return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
   }
   return {
+    workbenchAvailable: async () => {
+      if (!key) return false;
+      const response = await fetch(new URL("/capabilities", url), { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) });
+      return response.ok && commandCapabilitiesSchema.parse(await response.json()).workbenchExecution === true;
+    },
+    executeWorkbench: async body => commandResultSchema.parse(await send("/commands/workbench-executions", body)),
     available: async () => {
       if (!key) return false;
       try {
@@ -54,13 +64,19 @@ export function createCommandRunnerClient(url: string, token: string, key?: Comm
 
 export async function processCommandExecution(db: Database, input: unknown, runner: CommandRunnerClient, encryptionKey?: string) {
   const job = commandJobSchema.parse(input);
-  const [execution] = await db.select({ state: commandExecutions.state }).from(commandExecutions).where(and(eq(commandExecutions.operationId, job.operationId), eq(commandExecutions.workspaceId, job.workspaceId), eq(commandExecutions.analysisSessionId, job.analysisSessionId), eq(commandExecutions.attemptId, job.attemptId), eq(commandExecutions.commandId, job.commandId), eq(commandExecutions.policyDecisionId, job.policyDecisionId)));
+  const [execution] = await db.select({ state: commandExecutions.state, workbench: sql<boolean>`${commandRequests.workbenchCapture} is not null` }).from(commandExecutions)
+    .innerJoin(commandRequests, eq(commandRequests.id, commandExecutions.commandId)).where(and(eq(commandExecutions.operationId, job.operationId), eq(commandExecutions.workspaceId, job.workspaceId), eq(commandExecutions.analysisSessionId, job.analysisSessionId), eq(commandExecutions.attemptId, job.attemptId), eq(commandExecutions.commandId, job.commandId), eq(commandExecutions.policyDecisionId, job.policyDecisionId)));
   if (!execution || !["queued", "running"].includes(execution.state)) return;
   // Readiness gates new starts, not recovery of an already durable operation.
   // The runner can return a cached terminal receipt while its runtime is down.
-  if (execution.state === "queued" && !await runner.available()) throw new Error("command_runtime_unavailable");
+  if (execution.state === "queued" && !(execution.workbench ? await runner.workbenchAvailable?.() : await runner.available())) throw new Error("command_runtime_unavailable");
   const body = await prepareCommandExecution(db, job);
   if (!body) return;
+  if (body.version === "workbench-execution-v1") {
+    if (!runner.executeWorkbench) throw new Error("command_runtime_unavailable");
+    await finishCommandExecution(db, job, await runner.executeWorkbench(body));
+    return;
+  }
   const target = await readCommandSourceTarget(db, job);
   if (target?.target.state === "failed") { await processCommandSourceReconciliation(db, job, runner); return; }
   let result = commandExecutionResponseSchema.parse(await runner.execute(body));

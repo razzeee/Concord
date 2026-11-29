@@ -41,6 +41,7 @@ test.runIf(Boolean(process.env.TEST_DATABASE_URL))('finalized ledger with Postgr
       const row=(await db.select().from(commandExecutions)).find(row=>row.commandId===command.id)!;
       const job={workspaceId:workspace!.id,analysisSessionId:session!.id,attemptId:attempt!.id,commandId:command.id,policyDecisionId:row.policyDecisionId,operationId:row.operationId};
       const body=(await prepareCommandExecution(db,job))!;
+      if (body.version !== "command-execution-v1") throw Error("Expected revision-only command");
       return {body,job};
     }
     const old=await execution('old'),fresh=await execution('fresh');
