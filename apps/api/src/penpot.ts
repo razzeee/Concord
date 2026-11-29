@@ -100,10 +100,13 @@ export function registerPenpotRoutes(app: FastifyInstance, db: Database, options
     const access = await authorize(request, reply);
     if (!access) return;
     const sourceId = idSchema.parse((request.params as { sourceId: string }).sourceId);
-    const [source] = await db.select({ id: penpotSources.id }).from(penpotSources).innerJoin(penpotConnections, eq(penpotConnections.id, penpotSources.connectionId)).where(and(eq(penpotSources.id, sourceId), eq(penpotConnections.workspaceId, access.workspaceId)));
-    if (!source) throw new PenpotHttpError(404, "not_found", "Penpot source was not found");
+    const [row] = await db.select({ source: penpotSources, connectionStatus: penpotConnections.status }).from(penpotSources)
+      .innerJoin(penpotConnections, eq(penpotConnections.id, penpotSources.connectionId))
+      .where(and(eq(penpotSources.id, sourceId), eq(penpotConnections.workspaceId, access.workspaceId)));
+    if (!row) throw new PenpotHttpError(404, "not_found", "Penpot source was not found");
     const snapshots = await db.select().from(penpotSnapshots).where(eq(penpotSnapshots.sourceId, sourceId)).orderBy(desc(penpotSnapshots.createdAt));
-    return { snapshots: snapshots.map((snapshot) => penpotSnapshotSchema.parse({ ...snapshot, createdAt: snapshot.createdAt.toISOString() })) };
+    return { sourceStatus: row.connectionStatus === "current" ? publicSource(row.source).status : "unavailable",
+      snapshots: snapshots.map((snapshot) => penpotSnapshotSchema.parse({ ...snapshot, createdAt: snapshot.createdAt.toISOString() })) };
   });
   app.post(`${base}/webhook`, async (request, reply) => {
     const access = await authorize(request, reply, true);

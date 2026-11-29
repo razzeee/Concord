@@ -144,6 +144,52 @@ test("compare two recorded design snapshots and cite the linked feature", async 
   }
 });
 
+test("an unavailable design source retains snapshot citations and unknown current impact in the draft", async ({ page }) => {
+  const workspace = process.env.PENPOT_REVIEW_WORKSPACE;
+  const databaseUrl = process.env.PENPOT_REVIEW_DISPOSABLE_DATABASE;
+  test.skip(!workspace || !databaseUrl || !process.env.IMPACT_PUBLISHER_EMAIL, "Requires retained design history and a disposable workspace with Delivery access");
+  await login(page, process.env.IMPACT_PUBLISHER_EMAIL, process.env.IMPACT_PUBLISHER_PASSWORD);
+  const root = `/api/workspaces/${workspace}`;
+  const mappings = await (await page.request.get(`${root}/stories/partial-refunds/design-links`)).json();
+  const pin = mappings.reviewedMappings.find((item: { objectId: string }) => item.objectId === process.env.PENPOT_REVIEW_OBJECT);
+  expect(pin.unavailable).toBe(false);
+  const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+  const db = new Pool({ connectionString: databaseUrl });
+  try {
+    const offline = await db.query("update penpot_sources set status = 'unavailable' where id = $1 and status = 'current' returning id", [pin.sourceId]);
+    expect(offline.rowCount).toBe(1);
+    try {
+      const history = await (await page.request.get(`${root}/penpot/sources/${pin.sourceId}/snapshots`)).json();
+      const before = history.snapshots.find((snapshot: { sourceRevision: string }) => snapshot.sourceRevision === "previous-confirmation");
+      const after = history.snapshots.find((snapshot: { id: string }) => snapshot.id === pin.snapshotId);
+      await page.goto(`/workspaces/${workspace}/artifact?path=context/product/features/partial-refunds.md`);
+      const row = page.getByRole("group", { name: `Mapping: ${pin.name}`, exact: true });
+      await expect(row).toContainText("Design unavailable");
+      await row.getByRole("button", { name: "Snapshot history" }).click();
+      await row.getByLabel("Before snapshot").selectOption(before.id);
+      await row.getByLabel("After snapshot").selectOption(after.id);
+      await row.getByRole("button", { name: "Compare design snapshots" }).click();
+      const report = row.getByRole("region", { name: "Design impact report" });
+      const evidence = [
+        "Current design impact is unknown: the Penpot source is unavailable.",
+        `Before: board “Review full refund” · revision ${before.sourceRevision} · snapshot ${before.id}`,
+        `After: board “${pin.name}” · revision ${after.sourceRevision} · snapshot ${after.id}`,
+        `Source ${pin.sourceId} · object ${pin.objectId}`,
+      ];
+      for (const text of evidence) await expect(report).toContainText(text);
+      await report.getByRole("button", { name: "Save impact report as draft" }).click();
+      await expect(page).toHaveURL(/\/drafts\/[\da-f-]+$/);
+      await page.reload();
+      const saved = await page.getByLabel("Markdown body").inputValue();
+      for (const text of evidence) expect(saved).toContain(text);
+    } finally {
+      await db.query("update penpot_sources set status = 'current' where id = $1", [pin.sourceId]);
+    }
+  } finally {
+    await db.end();
+  }
+});
+
 // Separate opt-in: advances the design source in the disposable workspace
 // created for the publication case above.
 test("validation and impact review keep the published design pin after synchronization", async ({ page }) => {

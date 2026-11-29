@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { PenpotSnapshotMetadata } from "@concord/contracts";
+import type { PenpotSnapshotHistory } from "@concord/contracts";
 import { Button } from "@/components/ui/button";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
@@ -7,9 +7,10 @@ import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js
 
 export type MappedFeature = { id: string; path: string; revision: string | null; draftContext?: ImpactDraftContext };
 
-export function DesignImpact({ snapshots, sourceId, objectId, feature }: {
-  snapshots: PenpotSnapshotMetadata[]; sourceId: string; objectId: string; feature: MappedFeature;
+export function DesignImpact({ history, sourceId, objectId, feature }: {
+  history: PenpotSnapshotHistory; sourceId: string; objectId: string; feature: MappedFeature;
 }) {
+  const { snapshots, sourceStatus } = history;
   const [beforeId, setBeforeId] = useState("");
   const [afterId, setAfterId] = useState("");
   const [showReport, setShowReport] = useState(false);
@@ -33,6 +34,7 @@ export function DesignImpact({ snapshots, sourceId, objectId, feature }: {
     `Source ${sourceId} · object ${objectId}`,
     ...([["Before", before, previous], ["After", after, next]] as const).map(([label, snapshot, object]) =>
       `${label}: ${object ? `${object.kind} “${object.name}”` : "Object absent"} · revision ${snapshot.sourceRevision} · snapshot ${snapshot.id}`),
+    ...(sourceStatus === "current" ? [] : [`Current design impact is unknown: the Penpot source is ${sourceStatus}.`]),
     "This comparison covers recorded object metadata. It does not establish visual or behavior changes, or change the accepted mapping.",
   ] : [];
   return <div className="space-y-3">

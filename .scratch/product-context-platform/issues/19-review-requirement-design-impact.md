@@ -88,3 +88,11 @@ longer see the comparison or retrieve the known revisions or report (403
 from both routes, with neither commit disclosed). This verifies application
 coverage and Product access denial; it does not establish coverage reporting
 for every unavailable source.
+
+Unavailable design source: the Playwright case in `tests/e2e/penpot-review.spec.ts`
+marked the linked Penpot source unavailable without deleting its retained
+snapshots. The comparison still cited the board in snapshots `d6de941b`
+and `28b2abe2`, including the source revisions, source ID and object ID.
+Both the report and the saved, reloaded Delivery draft stated “Current
+design impact is unknown: the Penpot source is unavailable.” The retained
+rename was evidence about those snapshots only.

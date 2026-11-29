@@ -136,6 +136,8 @@ on that mapping. Select **Before snapshot** and **After snapshot**, then
 **Compare design snapshots**. The report cites both snapshots, compares the
 object's recorded name, kind, page and presence, and identifies the feature
 and Git revision where the mapping was accepted. Comparing does not re-pin it.
+If the Penpot source is unavailable, you can still compare retained snapshots.
+The report and any draft saved from it mark current design impact as unknown.
 With Delivery editing access, **Save impact report as draft** retains those
 citations and the comparison as shown. The draft uses the same preview and
 human publication workflow as a requirement impact report.

@@ -29,7 +29,8 @@ export const penpotSnapshotSchema = z.object({
   id: z.string().uuid(), sourceRevision: z.string(), checksum: z.string().regex(/^[a-f0-9]{64}$/), sourceUrl: z.string().url(),
   createdAt: z.string().datetime(), objects: z.array(penpotObjectSchema), externalSnapshotId: z.string().uuid().nullable(),
 });
-export const penpotSnapshotsResponseSchema = z.object({ snapshots: z.array(penpotSnapshotSchema) });
+export const penpotSnapshotsResponseSchema = z.object({ sourceStatus: penpotSourceSchema.shape.status, snapshots: z.array(penpotSnapshotSchema) });
+export type PenpotSnapshotHistory = z.infer<typeof penpotSnapshotsResponseSchema>;
 export const penpotWebhookResponseSchema = z.object({ url: z.string().url() });
 export const penpotSynchronizationJobSchema = z.object({ sourceId: z.string().uuid(), generation: z.number().int().positive(), connectionGeneration: z.number().int().positive(), operationId: z.string().uuid() });
 export const userPenpotAccountSchema = z.object({

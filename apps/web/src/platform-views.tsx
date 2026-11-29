@@ -24,7 +24,7 @@ import type {
   RequirementImpact,
   ImplementStoryResponse,
   McpToken,
-  PenpotSnapshotMetadata,
+  PenpotSnapshotHistory,
   RevEngineFinding,
   RevEngineReview,
   Workspace,
@@ -1194,7 +1194,7 @@ function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, api,
   const history = useQuery({
     queryKey: ["workspaces", workspaceId, "penpot", sourceId, "snapshots"],
     enabled: open,
-    queryFn: () => api<{ snapshots: PenpotSnapshotMetadata[] }>(`/api/workspaces/${workspaceId}/penpot/sources/${sourceId}/snapshots`),
+    queryFn: () => api<PenpotSnapshotHistory>(`/api/workspaces/${workspaceId}/penpot/sources/${sourceId}/snapshots`),
   });
   return <>
     <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>Snapshot history</Button>
@@ -1206,7 +1206,7 @@ function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, api,
           {object?.name ?? "Object absent"} · revision {snapshot.sourceRevision} · {new Date(snapshot.createdAt).toLocaleString()}
         </p>;
       })}
-      {feature && history.isSuccess && <DesignImpact feature={feature} sourceId={sourceId} objectId={objectId} snapshots={history.data.snapshots} />}
+      {feature && history.isSuccess && <DesignImpact feature={feature} sourceId={sourceId} objectId={objectId} history={history.data} />}
     </div>}
   </>;
 }
