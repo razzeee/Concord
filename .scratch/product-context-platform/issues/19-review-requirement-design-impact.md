@@ -69,3 +69,11 @@ returned 405. The eventual merge (`c343e4ed` in the disposable repository)
 contained the exact preview bytes, citing both snapshots (`435766a9` and
 `bb67f0e5`), the mapped board and feature revision `41597a77`, and the
 metadata-only coverage note.
+
+Deletion and stale index: the Playwright fixture linked `manual-refunds`
+to `refund-limit` at `cfc84b16`, deleted it at `9da01ea7`, and restored it
+with a new title at `59a16984`. Only the first two Git commits were indexed.
+Desktop and narrow reports cited the `implements` edge and the commits
+where the feature was present and absent. Both identified the context index
+as stale, named the indexed commit and source head, and excluded the restored
+title. The unindexed commit was not a selectable comparison revision.

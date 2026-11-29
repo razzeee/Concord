@@ -54,6 +54,9 @@ function requirementImpactMarkdown(report: RequirementImpact) {
       }
     }
   }
+  for (const item of report.deletedArtifacts) {
+    sections.push(`### Deleted: ${item.stableId} · ${item.path}\n\nPresent at ${item.before}; absent at ${item.after}.\n\nBefore: ${item.edge.source} ${item.edge.relationship} ${item.edge.target}`);
+  }
   sections.push(`## Coverage and uncertainty\n\nApplication revision: ${report.codeRevision ?? "unavailable"}\n\n${report.notes.join("\n\n")}`);
   return sections.join("\n\n");
 }
@@ -94,6 +97,12 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
         {report.data.relatedArtifacts.map(item => <div key={item.path} className="space-y-1">
           <p>{item.text} · <code className="break-all">{item.path} @ {item.revision}</code></p>
           <p className="break-all">{item.edge.source} {item.edge.relationship} {item.edge.target}</p>
+        </div>)}
+        {report.data.deletedArtifacts.length > 0 && <h3 className="font-semibold">Deleted artifacts</h3>}
+        {report.data.deletedArtifacts.map(item => <div key={item.path} className="space-y-1 break-all">
+          <p>Deleted: {item.stableId} · {item.path}</p>
+          <p>Present at {item.before}; absent at {item.after}.</p>
+          <p>Before: {item.edge.source} {item.edge.relationship} {item.edge.target}</p>
         </div>)}
         <h3 className="font-semibold">Coverage and uncertainty</h3>
         {report.data.notes.map(note => <p key={note}>{note}</p>)}

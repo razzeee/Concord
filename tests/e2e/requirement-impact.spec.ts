@@ -4,6 +4,36 @@ import { expect, test } from "@playwright/test";
 // and a feature explicitly linking its implementation and test in the application.
 // Include tests/fixtures/requirement-impact in the after commit and enable Delivery.
 test.use({ trace: "off", video: "off" });
+// Include requirement-impact-deletion/before in the before commit, remove
+// manual-refunds.md from the after commit, then restore it with the title
+// below in a third commit. Record that head on the source without indexing it.
+test("a deleted feature is cited at the selected revisions when the context index is stale", async ({ page }) => {
+  const workspace = process.env.REQUIREMENT_IMPACT_WORKSPACE;
+  const sourceRevision = process.env.IMPACT_UNINDEXED_HEAD;
+  test.skip(!workspace || !sourceRevision, "Requires the deleted-feature fixture with a synchronized, unindexed third commit");
+  const before = process.env.IMPACT_BEFORE!;
+  const after = process.env.IMPACT_AFTER!;
+  const removed = "context/product/features/manual-refunds.md";
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
+  await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+  await page.goto(`/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md`);
+  await page.getByLabel("Before revision").selectOption(before);
+  await page.getByLabel("After revision").selectOption(after);
+  const result = page.waitForResponse(response => response.url().endsWith("/impact"));
+  await page.getByRole("button", { name: "Compare requirement revisions" }).click();
+  const report = await (await result).json();
+  expect(report.deletedArtifacts).toEqual([{ path: removed, stableId: "manual-refunds", before, after,
+    edge: { source: removed, relationship: "implements", target: "context/product/requirements/refunds.md" } }]);
+  const panel = page.getByRole("region", { name: "Requirement impact report" });
+  await expect(panel).toContainText(`Deleted: manual-refunds · ${removed}`);
+  await expect(panel).toContainText(`Present at ${before}; absent at ${after}`);
+  await expect(panel).toContainText(`Stale context index: indexed ${after}; source ${sourceRevision}.`);
+  await expect(panel).not.toContainText("Restored only at the unindexed head");
+  await expect(page.getByLabel("After revision").locator(`option[value="${sourceRevision}"]`)).toHaveCount(0);
+});
 test("compare recorded refund limits and follow their pinned feature, symbol and test evidence", async ({ page }) => {
   const workspace = process.env.REQUIREMENT_IMPACT_WORKSPACE;
   test.skip(!workspace, "Requires the indexed requirement-impact fixture");

@@ -7,6 +7,7 @@ type Reader = Pick<ReturnType<typeof createDatabase>["db"], "select">;
 
 export function requirementVersions(db: Reader, workspaceId: string, stableId: string, capabilities: Capability[], revisions?: string[]) {
   return db.select({ id: indexedContextArtifacts.id, runId: contextIndexRuns.id, revision: contextIndexRuns.revision, path: indexedContextArtifacts.path,
+    connectionId: repositoryConnections.id, sourceRevision: repositoryConnections.currentRevision,
     ...(revisions ? { text: indexedContextArtifacts.markdown } : {}) }).from(indexedContextArtifacts)
     .innerJoin(contextIndexRuns, eq(contextIndexRuns.id, indexedContextArtifacts.runId))
     .innerJoin(repositoryConnections, and(eq(repositoryConnections.id, contextIndexRuns.connectionId), eq(repositoryConnections.workspaceId, workspaceId)))
@@ -19,7 +20,7 @@ export function requirementVersions(db: Reader, workspaceId: string, stableId: s
 
 async function traceImpact(db: Reader, runId: string, rootId: string, capabilities: Capability[]) {
   const artifacts = await db.select({ id: indexedContextArtifacts.id, path: indexedContextArtifacts.path, type: indexedContextArtifacts.type,
-    title: indexedContextArtifacts.title }).from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, runId),
+    title: indexedContextArtifacts.title, stableId: indexedContextArtifacts.stableId }).from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, runId),
     eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, capabilities),
     or(eq(indexedContextArtifacts.id, rootId), inArray(indexedContextArtifacts.type, ["feature", "decision", "plan", "acceptance-evidence"]))));
   const byId = new Map(artifacts.map(artifact => [artifact.id, artifact]));
@@ -56,8 +57,26 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
   const versions = await requirementVersions(db, workspaceId, stableId, capabilities, [selection.before, selection.after]);
   const before = versions.find(version => version.revision === selection.before);
   const after = versions.find(version => version.revision === selection.after);
-  if (!before || !after) return null;
+  if (!before || !after || before.connectionId !== after.connectionId) return null;
   const notes = new Set<string>();
+  const [currentIndex] = await db.select({ revision: contextIndexRuns.revision }).from(contextIndexRuns)
+    .where(and(eq(contextIndexRuns.connectionId, after.connectionId), eq(contextIndexRuns.current, true), eq(contextIndexRuns.status, "completed")));
+  if (!after.sourceRevision || !currentIndex) notes.add("Current context index coverage is unavailable. Only the selected recorded revisions were compared.");
+  else if (currentIndex.revision !== after.sourceRevision) {
+    notes.add(`Stale context index: indexed ${currentIndex.revision}; source ${after.sourceRevision}. The newer source was not used as evidence.`);
+  }
+  const previous = await traceImpact(db, before.runId, before.id, capabilities);
+  // A removed edge, a move, or an inaccessible or invalid replacement at
+  // the same path is not evidence that the artifact was deleted.
+  const previousIds = previous.flatMap(({ artifact }) => artifact.stableId ? [artifact.stableId] : []);
+  const retained = previous.length ? await db.select({ stableId: indexedContextArtifacts.stableId, path: indexedContextArtifacts.path })
+    .from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, after.runId),
+      or(inArray(indexedContextArtifacts.stableId, previousIds), inArray(indexedContextArtifacts.path, previous.map(item => item.artifact.path))))) : [];
+  const retainedIds = new Set(retained.map(item => item.stableId));
+  const retainedPaths = new Set(retained.map(item => item.path));
+  const deletedArtifacts = previous.flatMap(({ artifact, edge }) =>
+    artifact.stableId && !retainedIds.has(artifact.stableId) && !retainedPaths.has(artifact.path)
+      ? [{ stableId: artifact.stableId, path: artifact.path, before: before.revision, after: after.revision, edge }] : []);
   const reached = await traceImpact(db, after.runId, after.id, capabilities);
   const dependencies = reached.filter(item => item.artifact.type === "feature").map(({ artifact, edge }) => ({ ...artifact, edge }));
   const relatedArtifacts = reached.flatMap(({ artifact, edge }) => {
@@ -100,5 +119,5 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
   if (!features.some(feature => feature.references.some(reference => reference.testFile))) notes.add("No linked test was verified in the application index.");
   notes.add("A recorded relationship identifies work to review. It does not establish that the code implements the change or that a test passes.");
   return { before: { path: before.path, revision: before.revision, text: before.text! }, after: { path: after.path, revision: after.revision, text: after.text! },
-    codeRevision, features, relatedArtifacts, notes: [...notes] };
+    codeRevision, features, relatedArtifacts, deletedArtifacts, notes: [...notes] };
 }

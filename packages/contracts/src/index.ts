@@ -1135,6 +1135,8 @@ export const requirementImpactSchema = z.object({
     references: z.array(impactExcerptSchema.extend({ symbol: z.string().nullable(), line: z.number().int().positive(), testFile: z.boolean() })),
   })),
   relatedArtifacts: z.array(impactExcerptSchema.extend({ type: z.enum(["decision", "plan", "acceptance-evidence"]), edge: impactEdgeSchema })),
+  deletedArtifacts: z.array(z.object({ stableId: z.string(), path: z.string(), before: runnerCheckoutSchema.shape.revision,
+    after: runnerCheckoutSchema.shape.revision, edge: impactEdgeSchema }).strict()),
   notes: z.array(z.string()),
 }).strict();
 export type RequirementImpact = z.infer<typeof requirementImpactSchema>;
