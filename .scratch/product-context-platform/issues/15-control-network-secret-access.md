@@ -22,3 +22,13 @@ request changed the saved policy. Desktop and narrow Playwright passed
 in 7.8 seconds (`command-access-policy.spec.ts`). PostgreSQL recorded the
 four owner saves with destination lists and secret counts. This verifies
 policy configuration only. Execution still denies network and secrets.
+
+Destination approval: with the runner stopped, a requester submitted
+`https://packages.example.org` on a pending session command. A separate
+reviewer saw the exact argv, destination, session and requester IDs, expiry,
+and one-command scope before approving. Desktop and narrow Playwright
+verified that self-approval, approval omitting the destination, and replay
+were rejected. Reload retained the destination and reviewer; each receipt
+had one approval audit event with the destination and command digest.
+The deterministic analysis worker supplied the command. This run covers
+the destination review, not secret approval or runner enforcement.

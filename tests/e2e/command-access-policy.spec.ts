@@ -1,5 +1,60 @@
 import { expect, test } from "@playwright/test";
 
+test("a separate reviewer approves one destination for the displayed command only", async ({ page, browser, baseURL }) => {
+  const workspace = process.env.COMMAND_DESTINATION_WORKSPACE;
+  test.skip(!workspace, "Requires an owner, a separate reviewer and a command-analysis worker");
+  const root = `/api/workspaces/${workspace}`;
+  const headers = { origin: new URL(baseURL!).origin };
+  const destination = "https://packages.example.org";
+  const password = process.env.COMMAND_ACCESS_PASSWORD!;
+  expect((await page.request.post("/api/auth/login", { headers, data: { email: process.env.COMMAND_ACCESS_OWNER, password } })).ok()).toBe(true);
+  expect((await page.request.put(`${root}/command-access-policy`, { headers, data: { destinations: [destination], secretNames: [] } })).ok()).toBe(true);
+  const started = await page.request.post(`${root}/analysis-sessions`, { headers, data: {
+    origin: { kind: "task", taskId: "review-destination" }, instruction: "Prepare the command for review", capabilities: ["core"],
+  } });
+  expect(started.ok()).toBe(true);
+  const { session } = await started.json();
+  const path = `/workspaces/${workspace}/sessions/${session.id}`;
+  await page.goto(path);
+  await page.getByLabel("Requested HTTPS origin").fill(destination);
+  await page.getByRole("button", { name: "Request destination access" }).click();
+  await expect(page.getByRole("region", { name: "Destination approval scope" })).toContainText(destination);
+  const detail = `${root}/analysis-sessions/${session.id}`;
+  const [command] = (await (await page.request.get(detail)).json()).commands;
+  const approve = `${detail}/commands/${command.id}/approve`;
+  const approval = { expectedDigest: command.digest, expectedDestination: destination };
+  expect((await page.request.post(approve, { headers, data: approval })).status()).toBe(409);
+  const reviewer = await browser.newContext({ baseURL, viewport: page.viewportSize()! });
+  try {
+    expect((await reviewer.request.post("/api/auth/login", { headers, data: { email: process.env.COMMAND_ACCESS_REVIEWER, password } })).ok()).toBe(true);
+    const view = await reviewer.newPage();
+    await view.goto(path);
+    const scope = view.getByRole("region", { name: "Destination approval scope" });
+    for (const value of [destination, session.id, command.requestedByUserId, command.decision.expiresAt, "One use for this command only"])
+      await expect(scope).toContainText(value);
+    const argv = [command.request.command.executable, ...command.request.command.arguments];
+    await expect(view.locator('[aria-label="Command receipt"] pre').first()).toHaveText(JSON.stringify(argv, null, 2));
+    expect((await reviewer.request.post(approve, { headers, data: { expectedDigest: command.digest } })).status()).toBe(409);
+    const response = view.waitForResponse(r => r.url().endsWith(approve) && r.request().method() === "POST");
+    await view.getByRole("button", { name: "Approve command" }).click();
+    const recorded = await response;
+    expect(recorded.ok()).toBe(true);
+    expect(recorded.request().postDataJSON()).toMatchObject(approval);
+    const { review } = await recorded.json();
+    expect(review.reviewerUserId).not.toBe(command.requestedByUserId);
+    expect((await reviewer.request.post(approve, { headers, data: approval })).status()).toBe(409);
+    await view.reload();
+    await expect(view.getByRole("region", { name: "Destination approval scope" })).toContainText(destination);
+    await expect(view.getByText(`approved by ${review.reviewerUserId}`, { exact: false }).first()).toBeVisible();
+    const [retained] = (await (await reviewer.request.get(detail)).json()).commands;
+    expect(retained.audit.filter((event: { action: string }) => event.action === "command.review_approved")).toEqual([
+      expect.objectContaining({ actorId: review.reviewerUserId, metadata: expect.objectContaining({ destination, commandDigest: command.digest }) }),
+    ]);
+  } finally {
+    await reviewer.close();
+  }
+});
+
 test("an owner configures and clears a workspace command access policy", async ({ page, request }) => {
   const workspace = process.env.COMMAND_ACCESS_WORKSPACE;
   test.skip(!workspace, "Requires an owner, a viewer and a workspace with an empty command policy");

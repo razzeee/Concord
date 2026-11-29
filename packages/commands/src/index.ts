@@ -4,6 +4,7 @@ import { commandLimitsSchema, commandRequestSchema, workbenchCaptureSchema, type
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, interactiveThreads, type createDatabase, jobOutbox, workspaceMemberships, workspaces } from "@concord/database";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
 import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
+import { commandAccessPolicies } from "@concord/database";
 import { recordedRequestDigest } from "./workbench-capture.js";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
@@ -94,7 +95,7 @@ async function queueCommandOutcome(tx: Transaction, command: typeof commandReque
   await tx.insert(jobOutbox).values({ id: operationId, queue: execute ? "command-execute" : "analysis-command-resume", payload: { workspaceId: command.workspaceId, analysisSessionId: command.analysisSessionId, attemptId: command.attemptId, commandId: command.id, policyDecisionId: decision.id, operationId } });
 }
 
-export async function reviewCommand(db: Database, input: { workspaceId: string; analysisSessionId: string; commandId: string; reviewerUserId: string; outcome: "approved" | "denied"; expectedDigest?: string; note?: string; requestId: string }) {
+export async function reviewCommand(db: Database, input: { workspaceId: string; analysisSessionId: string; commandId: string; reviewerUserId: string; outcome: "approved" | "denied"; expectedDigest?: string; expectedDestination?: string; note?: string; requestId: string }) {
   if (!["approved", "denied"].includes(input.outcome) || (input.note?.length ?? 0) > 1000) throw new CommandConflict("command_review_invalid");
   const result = await db.transaction(async (tx) => {
     if (input.outcome === "approved") await assertPilotAdmission(tx); else await assertPilotRecovery(tx);
@@ -119,7 +120,8 @@ export async function reviewCommand(db: Database, input: { workspaceId: string; 
     let code: string | undefined;
     if (session.requestedByUserId === input.reviewerUserId) code = "command_self_review";
     else if (priorReview) code = "command_already_reviewed";
-    else if ((command.workbenchCapture || input.expectedDigest !== undefined) && input.expectedDigest !== command.digest) code = "command_digest_mismatch";
+    else if ((command.workbenchCapture || command.requestedDestination || input.expectedDigest !== undefined) && input.expectedDigest !== command.digest) code = "command_digest_mismatch";
+    else if ((input.expectedDestination ?? null) !== command.requestedDestination) code = "command_destination_changed";
     else if (session.cancellationRequestedAt) code = "command_cancelled";
     else if (session.staleAt) code = "command_stale";
     else if (!decision || decision.outcome !== "approval_required") code = "command_state_changed";
@@ -130,6 +132,10 @@ export async function reviewCommand(db: Database, input: { workspaceId: string; 
       const policy = parsed.success ? decideCommand(parsed.data) : null;
       if (!parsed.success || await recordedRequestDigest(parsed.data, command.workbenchCapture) !== command.digest || decision.commandDigest !== command.digest || parsed.data.generation !== command.generation || parsed.data.commandRequestId !== command.id || parsed.data.workspaceId !== command.workspaceId || parsed.data.analysisSessionId !== command.analysisSessionId || parsed.data.attemptId !== command.attemptId || policy?.outcome !== decision.outcome || policy.ruleId !== decision.ruleId || policy.policyVersion !== decision.policyVersion || policy.reason !== decision.reason || !commandLimitsSchema.safeParse(decision.limits).success) code = "command_digest_mismatch";
     }
+    if (!code && input.outcome === "approved" && command.requestedDestination) {
+      const [policy] = await tx.select().from(commandAccessPolicies).where(eq(commandAccessPolicies.workspaceId, input.workspaceId)).for("share");
+      if (!policy?.destinations.includes(command.requestedDestination)) code = "command_destination_denied";
+    }
     if (code) {
       await tx.insert(auditEvents).values({ workspaceId: input.workspaceId, actorId: input.reviewerUserId, action: "command.review_rejected", targetType: "command", targetId: command.id, requestId: input.requestId, outcome: "denied", metadata: { code, commandDigest: command.digest } });
       return { code };
@@ -137,7 +143,7 @@ export async function reviewCommand(db: Database, input: { workspaceId: string; 
     const operationId = input.outcome === "approved" ? crypto.randomUUID() : null;
     const [review] = await tx.insert(commandReviews).values({ commandId: command.id, policyDecisionId: decision!.id, commandDigest: command.digest, reviewerUserId: input.reviewerUserId, outcome: input.outcome, note: input.note, decidedAt: now, consumingOperationId: operationId, consumedAt: operationId ? now : null }).returning();
     await tx.update(commandRequests).set({ status: input.outcome === "approved" ? "execution_queued" : "review_denied", completedAt: input.outcome === "denied" ? now : null, updatedAt: now }).where(eq(commandRequests.id, command.id));
-    await recordTransition(tx, command, input.outcome === "approved" ? "review_approved" : "review_denied", input.reviewerUserId, input.requestId, { reviewId: review!.id, policyDecisionId: decision!.id, operationId });
+    await recordTransition(tx, command, input.outcome === "approved" ? "review_approved" : "review_denied", input.reviewerUserId, input.requestId, { reviewId: review!.id, policyDecisionId: decision!.id, operationId, ...(command.requestedDestination ? { destination: command.requestedDestination } : {}) });
     await queueCommandOutcome(tx, command, now, decision!, review!);
     return { review: review! };
   });

@@ -124,7 +124,13 @@ export const commandPolicyDecisionSchema = z.discriminatedUnion("ruleId", [
 
 export type CommandPolicyDecision = z.infer<typeof commandPolicyDecisionSchema>;
 
+export const commandDestinationSchema = z.string().max(255).url().refine(value => {
+  const url = URL.parse(value);
+  return url?.protocol === "https:" && url.origin === value && !url.hostname.includes("*");
+}, { message: "Use an exact HTTPS origin without credentials, a path or a wildcard." });
+export const requestCommandDestinationSchema = z.object({ destination: commandDestinationSchema, expectedDigest: snapshotChecksum }).strict();
 export const commandReviewRequestSchema = z.object({
+  expectedDestination: commandDestinationSchema.optional(),
   expectedDigest: snapshotChecksum.optional(),
   note: z.string().max(1000).optional(),
 }).strict();

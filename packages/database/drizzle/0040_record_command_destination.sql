@@ -1,0 +1,1 @@
+ALTER TABLE "command_requests" ADD COLUMN "requested_destination" text;

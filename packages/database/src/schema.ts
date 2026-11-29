@@ -760,6 +760,7 @@ export const commandRequests = pgTable("command_requests", {
   requestedByUserId: uuid("requested_by_user_id").notNull().references(() => users.id),
   generation: integer("generation").notNull(),
   agentEventIdentity: text("agent_event_identity").notNull(),
+  requestedDestination: text("requested_destination"),
   workbenchCapture: jsonb("workbench_capture").$type<WorkbenchCapture>(),
   request: jsonb("request").$type<NormalizedCommandRequest>().notNull(),
   digest: text("digest").notNull(),

@@ -281,6 +281,13 @@
       "when": 1795944882815,
       "tag": "0039_workspace_command_access_policy",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1795945196389,
+      "tag": "0040_record_command_destination",
+      "breakpoints": true
     }
   ]
 }

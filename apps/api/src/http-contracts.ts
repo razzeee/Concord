@@ -118,6 +118,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /analysis-sessions/:sessionId/cancel": response(200, session, c.cancelAnalysisSessionRequestSchema.optional()),
   "POST /analysis-sessions/:sessionId/retry": response(202, session, c.retryAnalysisSessionRequestSchema.optional()),
   "POST /analysis-sessions/:sessionId/commands/:commandId/approve": commandReview,
+  "POST /analysis-sessions/:sessionId/commands/:commandId/destination": response(200, object({ destination: c.commandDestinationSchema }), c.requestCommandDestinationSchema),
   "POST /analysis-sessions/:sessionId/commands/:commandId/deny": commandReview,
   "GET /analysis-sessions/:sessionId/commands/:commandId/artifacts/:name": response(200, binary),
   "GET /analysis-sessions/:sessionId/events": stream,

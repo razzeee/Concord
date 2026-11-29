@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { commandDestinationSchema } from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
 
 export * from "./commands.js";
@@ -48,10 +49,6 @@ export const loginSchema = z.object({
 
 export const capabilitySchema = z.enum(["core", "product", "design", "delivery"]);
 export const contextPublicationModeSchema = z.enum(["direct", "forgejo_review"]);
-const commandDestinationSchema = z.string().max(255).url().refine(value => {
-  const url = URL.parse(value);
-  return url?.protocol === "https:" && url.origin === value && !url.hostname.includes("*");
-}, { message: "Use an exact HTTPS origin without credentials, a path or a wildcard." });
 export const commandAccessPolicySchema = z.object({
   destinations: z.array(commandDestinationSchema).max(64),
   secretNames: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/)).max(64),
