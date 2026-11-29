@@ -5,6 +5,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { lazy } from "react";
 import { RelativeTime } from "@/components/relative-time";
+import { DesignImpact, type MappedFeature } from "./design-impact.js";
 import { penpotReviewTarget, type PenpotReviewObject } from "@concord/contracts";
 const InteractiveWorkbenchPanel = lazy(() => import("@/interactive-workbench-view").then(m => ({ default: m.InteractiveWorkbenchPanel })));
 import type {
@@ -1151,8 +1152,9 @@ function browserPenpotUrl(rawUrl: string): string {
   }
 }
 
-function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, api }: {
+function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, api, feature }: {
   workspaceId: string; sourceId: string; objectId: string; pinned: string | null; current: string | null; api: ApiFn;
+  feature?: MappedFeature;
 }) {
   const [open, setOpen] = useState(false);
   const history = useQuery({
@@ -1170,6 +1172,7 @@ function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, api 
           {object?.name ?? "Object absent"} · revision {snapshot.sourceRevision} · {new Date(snapshot.createdAt).toLocaleString()}
         </p>;
       })}
+      {feature && history.isSuccess && <DesignImpact feature={feature} sourceId={sourceId} objectId={objectId} snapshots={history.data.snapshots} />}
     </div>}
   </>;
 }
@@ -1178,12 +1181,14 @@ export function StoryDesignLinksCard({
   workspaceId,
   storyArtifactId,
   artifactRevision,
+  featurePath,
   canEdit,
   api,
 }: {
   workspaceId: string;
   storyArtifactId: string;
   artifactRevision: string;
+  featurePath?: string;
   canEdit: boolean;
   api: ApiFn;
 }) {
@@ -1244,7 +1249,8 @@ export function StoryDesignLinksCard({
           <p className="break-all">Object {pin.objectId} · revision {pin.revision} · snapshot {pin.snapshotId}</p>
           <p className="break-all">Artifact revision {pin.artifactRevision}</p>
           {pin.unavailable ? "Design unavailable" : pin.stale ? "Revision changed" : null}
-          <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId} api={api} />
+          <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId} api={api}
+            feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: pin.artifactRevision } : undefined} />
         </div>)}
         {links.length > 0 ? (
           <div className="space-y-2.5">
@@ -1261,7 +1267,8 @@ export function StoryDesignLinksCard({
                   <p className="mt-1 font-mono text-xs text-muted-foreground">
                     Confirmed mapping · artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} · design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}
                   </p>
-                  <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId} api={api} />
+                  <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId} api={api}
+                    feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: link.artifactRevision } : undefined} />
                 </div>
                 {canEdit ? (
                   <div className="flex items-center gap-2">

@@ -115,6 +115,12 @@ after revision. A feature can identify application evidence in its Markdown:
 symbol, and `[refund tests](app:tests/refund.test.ts)` refers to a test file.
 Expand a citation to inspect its source excerpt. Missing files and ambiguous
 symbols are reported as unresolved. A linked test is not a test execution.
+
+For a published feature with a linked Penpot object, open **Snapshot history**
+on that mapping. Select **Before snapshot** and **After snapshot**, then
+**Compare design snapshots**. The report cites both snapshots, compares the
+object's recorded name, kind, page and presence, and identifies the feature
+and Git revision where the mapping was accepted. Comparing does not re-pin it.
 Choose **Review with AI** on the saved draft. Expand **Review inputs** to
 inspect the pinned requirement excerpts, and **Inspect reviewed excerpt** to
 read the code behind a finding. **Add to proposal** inserts a recommendation in

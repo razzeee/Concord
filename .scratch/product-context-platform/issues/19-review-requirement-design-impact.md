@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-- [ ] A user can select recorded before and after revisions for a requirement or linked design source.
+- [x] A user can select recorded before and after revisions for a requirement or linked design source.
 - [ ] The review identifies changed meaning and traces affected features, decisions, plans, code, symbols, tests, and acceptance evidence.
 - [ ] Every impact claim links to evidence from pinned revisions and states uncertainty and evidence coverage.
 - [ ] Unavailable product, design, code, or test sources are visible and never represented as unchanged.
@@ -29,3 +29,13 @@ and worker indexers, PostgreSQL, and a non-administrator Product contributor.
 This verifies a read-only direct trace for requirement revisions. Design
 revision selection, broader graph tracing and retained draft publication
 remain open.
+
+Subsequent design acceptance: `tests/e2e/penpot-review.spec.ts` selected
+two recorded snapshots of the board mapped to `partial-refunds`. The report
+identified the board's change from “Review full refund” to “Partial refund
+confirmation” by object ID, cited both Penpot revisions and full snapshot IDs,
+and identified the published feature by path and mapped Git revision. An
+unrelated board in the same snapshot did not appear in the report. Selecting
+the same snapshot twice cleared the comparison and disabled the action.
+The canonical mapping was unchanged after inspection. The comparison covers
+indexed object metadata, not visual differences or implementation changes.

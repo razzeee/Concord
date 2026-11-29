@@ -90,6 +90,59 @@ test("a reviewed Penpot mapping becomes canonical only after the approved head m
   await expect(page.getByText(`Artifact revision ${revision}`, { exact: true })).toBeVisible();
 });
 
+test("compare two recorded design snapshots and cite the linked feature", async ({ page }) => {
+  const workspace = process.env.PENPOT_REVIEW_WORKSPACE;
+  const databaseUrl = process.env.PENPOT_REVIEW_DISPOSABLE_DATABASE;
+  test.skip(!workspace || !databaseUrl, "Requires the published feature mapping and disposable snapshot history");
+  const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+  const database = new Pool({ connectionString: databaseUrl });
+  const accepted = process.env.PENPOT_REVIEW_SNAPSHOT!;
+  const objectId = process.env.PENPOT_REVIEW_OBJECT!;
+  const path = "context/product/features/partial-refunds.md";
+  try {
+    const { rows: [original] } = await database.query("select * from penpot_snapshots where id = $1", [accepted]);
+    const name = original.objects.find((object: { id: string }) => object.id === objectId).name;
+    // An earlier design called this board something else. Include an unrelated
+    // board to ensure the comparison follows the object ID, not array position.
+    const earlier = { ...original, id: randomUUID(), source_revision: "previous-confirmation",
+      created_at: new Date(new Date(original.created_at).getTime() - 60_000),
+      objects: [{ ...original.objects[0], id: randomUUID(), name: "Unrelated screen" },
+        ...original.objects.map((object: { id: string }) => object.id === objectId ? { ...object, name: "Review full refund" } : object)] };
+    await database.query("insert into penpot_snapshots select * from json_populate_record(null::penpot_snapshots, $1)", [JSON.stringify(earlier)]);
+    await login(page);
+    const url = `/api/workspaces/${workspace}/stories/partial-refunds/design-links`;
+    const mappings = async () => (await (await page.request.get(url)).json()).reviewedMappings;
+    const initial = await mappings();
+    expect(initial).toContainEqual(expect.objectContaining({ objectId, snapshotId: accepted }));
+    const pin = initial.find((mapping: { objectId: string }) => mapping.objectId === objectId);
+    await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+    const row = page.getByRole("group", { name: `Mapping: ${name}`, exact: true });
+    await row.getByRole("button", { name: "Snapshot history" }).click();
+    await row.getByLabel("Before snapshot").selectOption(earlier.id);
+    await row.getByLabel("After snapshot").selectOption(accepted);
+    const compare = row.getByRole("button", { name: "Compare design snapshots" });
+    await compare.click();
+    const report = row.getByRole("region", { name: "Design impact report" });
+    await expect(report).toContainText(`Name changed from “Review full refund” to “${name}”`);
+    await expect(report).toContainText(`Before: board “Review full refund” · revision ${earlier.source_revision} · snapshot ${earlier.id}`);
+    await expect(report).toContainText(`After: board “${name}” · revision ${original.source_revision} · snapshot ${accepted}`);
+    await expect(report).toContainText(`Source ${original.source_id} · object ${objectId}`);
+    await expect(report).toContainText("Affected feature: partial-refunds has a represented-by mapping");
+    await expect(report).toContainText(`${path} · artifact revision ${pin.artifactRevision}`);
+    await expect(report).not.toContainText("Unrelated screen");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(report).toBeVisible();
+    expect(await report.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await row.getByLabel("After snapshot").selectOption(earlier.id);
+    await expect(compare).toBeDisabled();
+    await expect(report).toHaveCount(0);
+    expect(await mappings()).toEqual(initial);
+  } finally {
+    await database.end();
+  }
+});
+
 // Separate opt-in: advances the design source in the disposable workspace
 // created for the publication case above.
 test("validation and impact review keep the published design pin after synchronization", async ({ page }) => {

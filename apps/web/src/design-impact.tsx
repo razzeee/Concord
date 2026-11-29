@@ -1,0 +1,53 @@
+import { useState } from "react";
+import type { PenpotSnapshotMetadata } from "@concord/contracts";
+import { Button } from "@/components/ui/button";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+
+export type MappedFeature = { id: string; path: string; revision: string | null };
+
+export function DesignImpact({ snapshots, sourceId, objectId, feature }: {
+  snapshots: PenpotSnapshotMetadata[]; sourceId: string; objectId: string; feature: MappedFeature;
+}) {
+  const [beforeId, setBeforeId] = useState("");
+  const [afterId, setAfterId] = useState("");
+  const [showReport, setShowReport] = useState(false);
+  const before = snapshots.find(snapshot => snapshot.id === beforeId);
+  const after = snapshots.find(snapshot => snapshot.id === afterId);
+  if (snapshots.length < 2) return <p>Two recorded snapshots are needed to compare design impact.</p>;
+  const previous = before?.objects.find(object => object.id === objectId);
+  const next = after?.objects.find(object => object.id === objectId);
+  const changes: string[] = [];
+  if (previous && next) {
+    if (previous.name !== next.name) changes.push(`Name changed from “${previous.name}” to “${next.name}”.`);
+    if (previous.kind !== next.kind) changes.push(`Kind changed from ${previous.kind} to ${next.kind}.`);
+    if (previous.pageId !== next.pageId) changes.push("The object moved to a different page.");
+    if (!changes.length) changes.push("No change in the recorded name, kind or page.");
+  } else if (previous) changes.push("The mapped object is absent from the after snapshot.");
+  else if (next) changes.push("The mapped object appears in the after snapshot.");
+  else changes.push("The mapped object is absent from both snapshots.");
+  return <div className="space-y-3">
+    <h4 className="font-medium">Compare linked design snapshots</h4>
+    {(["Before", "After"] as const).map(label => <label className="block" key={label}>{label} snapshot
+      <NativeSelect className="w-full" value={label === "Before" ? beforeId : afterId} onChange={event => {
+        setShowReport(false);
+        (label === "Before" ? setBeforeId : setAfterId)(event.target.value);
+      }}><NativeSelectOption value="">Select snapshot</NativeSelectOption>
+        {snapshots.map(snapshot => <NativeSelectOption key={snapshot.id} value={snapshot.id}>
+          Revision {snapshot.sourceRevision} · {snapshot.id}
+        </NativeSelectOption>)}
+      </NativeSelect>
+    </label>)}
+    <Button type="button" variant="outline" size="sm" disabled={!before || !after || before.id === after.id}
+      onClick={() => setShowReport(true)}>Compare design snapshots</Button>
+    {showReport && before && after && <section aria-label="Design impact report" className="space-y-2 break-words border-t pt-3">
+      <h4 className="font-medium">Design impact report</h4>
+      {changes.map(change => <p key={change}>{change}</p>)}
+      <p>Affected feature: <code>{feature.id}</code> has a represented-by mapping to this object.</p>
+      <p className="break-all">{feature.path} · artifact revision {feature.revision ?? "unknown"}</p>
+      <p className="break-all">Source {sourceId} · object {objectId}</p>
+      {([["Before", before, previous], ["After", after, next]] as const).map(([label, snapshot, object]) =>
+        <p className="break-all" key={label}>{label}: {object ? `${object.kind} “${object.name}”` : "Object absent"} · revision {snapshot.sourceRevision} · snapshot {snapshot.id}</p>)}
+      <p>This comparison covers recorded object metadata. It does not establish visual or behavior changes, or change the accepted mapping.</p>
+    </section>}
+  </div>;
+}
