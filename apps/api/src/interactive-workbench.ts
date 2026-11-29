@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { accessSync, constants, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { openInteractivePiSession, type InteractiveSessionHandle, type InteractiveThreadView } from "@concord/agents/interactive";
@@ -45,10 +46,11 @@ export async function createSessionWorktree(input: {
   threadId: string;
   repoCloneUrl: string;
   baseBranch: string;
+  pinnedRevision?: string | null;
   branch: string;
   username: string;
   token: string;
-}): Promise<{ barePath: string; worktreePath: string; storagePath: string }> {
+}): Promise<{ barePath: string; worktreePath: string; storagePath: string; baseRevision: string }> {
   const root = resolveWorktreeRoot();
   const wsDir = join(root, input.workspaceId);
   const barePath = join(wsDir, "bare.git");
@@ -69,24 +71,18 @@ export async function createSessionWorktree(input: {
   await runGit(["fetch", "origin", "--prune"], { cwd: barePath, auth });
 
   if (existsSync(worktreePath)) {
-    await runGit(["worktree", "remove", "--force", worktreePath], { cwd: barePath }).catch(() => {});
-    rmSync(worktreePath, { recursive: true, force: true });
+    throw new Error("Thread worktree already exists");
   }
   await runGit(["worktree", "prune"], { cwd: barePath }).catch(() => {});
 
-  // Start from origin/<baseBranch> if it exists, otherwise HEAD
-  let startRef = `origin/${input.baseBranch}`;
-  try {
-    await runGit(["rev-parse", "--verify", startRef], { cwd: barePath });
-  } catch {
-    startRef = "HEAD";
-  }
-
-  await runGit(["worktree", "add", "-B", input.branch, worktreePath, startRef], { cwd: barePath });
+  if (input.pinnedRevision && !/^[a-f0-9]{40}$/.test(input.pinnedRevision)) throw new Error("Invalid pinned application revision");
+  const startRef = input.pinnedRevision ?? `refs/remotes/origin/${input.baseBranch}`;
+  const baseRevision = (await runGit(["rev-parse", "--verify", "--end-of-options", `${startRef}^{commit}`], { cwd: barePath })).trim();
+  await runGit(["worktree", "add", "-b", input.branch, worktreePath, baseRevision], { cwd: barePath });
   await runGit(["config", "user.name", "Concord Agent"], { cwd: worktreePath });
   await runGit(["config", "user.email", "agent@concord.local"], { cwd: worktreePath });
 
-  return { barePath, worktreePath, storagePath };
+  return { barePath, worktreePath, storagePath, baseRevision };
 }
 
 export async function forkSessionWorktree(input: {
@@ -105,14 +101,9 @@ export async function forkSessionWorktree(input: {
   mkdirSync(join(wsDir, "worktrees"), { recursive: true });
   mkdirSync(storagePath, { recursive: true });
 
-  let startRef = "HEAD";
-  if (existsSync(input.parentWorktreePath)) {
-    try {
-      startRef = (await runGit(["rev-parse", "HEAD"], { cwd: input.parentWorktreePath })).trim() || "HEAD";
-    } catch { /* fallback to HEAD */ }
-  }
+  const startRef = (await runGit(["rev-parse", "--verify", "HEAD^{commit}"], { cwd: input.parentWorktreePath })).trim();
 
-  await runGit(["worktree", "add", "-B", input.newBranch, worktreePath, startRef], { cwd: barePath });
+  await runGit(["worktree", "add", "-b", input.newBranch, worktreePath, startRef], { cwd: barePath });
   await runGit(["config", "user.name", "Concord Agent"], { cwd: worktreePath });
   await runGit(["config", "user.email", "agent@concord.local"], { cwd: worktreePath });
 
@@ -122,7 +113,7 @@ export async function forkSessionWorktree(input: {
   return { worktreePath, storagePath };
 }
 
-export async function readWorktreeDiff(worktreePath: string, baseBranch: string): Promise<{
+export async function readWorktreeDiff(worktreePath: string, baseBranch: string, baseRevision?: string | null): Promise<{
   changedFiles: Array<{ status: string; path: string }>;
   diff: string;
   headSha: string | null;
@@ -148,17 +139,26 @@ export async function readWorktreeDiff(worktreePath: string, baseBranch: string)
     }
   }
 
-  // Include committed-on-branch diff against origin/<baseBranch> plus uncommitted diff
+  const base = baseRevision ?? `origin/${baseBranch}`;
   let baseDiff = "";
   try {
-    baseDiff = await runGit(["diff", `origin/${baseBranch}...HEAD`], { cwd: worktreePath });
+    baseDiff = await runGit(["diff", "--no-ext-diff", "--no-textconv", `${base}...HEAD`], { cwd: worktreePath });
   } catch { /* ignore if base ref missing */ }
-  const workingDiff = await runGit(["diff"], { cwd: worktreePath }).catch(() => "");
+  const workingDiff = await runGit(["diff", "--no-ext-diff", "--no-textconv", "HEAD"], { cwd: worktreePath }).catch(() => "");
 
   const untrackedBlocks: string[] = [];
   for (const rel of untrackedPaths.slice(0, 12)) {
     try {
-      const content = readFileSync(join(worktreePath, rel), "utf8").slice(0, 6_000);
+      const file = await open(join(worktreePath, rel), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      let content: string;
+      try {
+        if (!(await file.stat()).isFile()) continue;
+        const bytes = Buffer.alloc(6000);
+        const { bytesRead } = await file.read(bytes);
+        content = bytes.toString("utf8", 0, bytesRead);
+      } finally {
+        await file.close();
+      }
       const lines = content.split(/\r?\n/).map((l) => `+${l}`).join("\n");
       untrackedBlocks.push(`diff --git a/${rel} b/${rel}\nnew file\n--- /dev/null\n+++ b/${rel}\n@@ -0,0 +1,${content.split(/\r?\n/).length} @@\n${lines}`);
     } catch { /* ignore binary/unreadable */ }
@@ -166,7 +166,7 @@ export async function readWorktreeDiff(worktreePath: string, baseBranch: string)
 
   // Also list files committed on branch vs origin/baseBranch
   if (changedFiles.length === 0) {
-    const committedNames = await runGit(["diff", "--name-status", `origin/${baseBranch}...HEAD`], { cwd: worktreePath }).catch(() => "");
+    const committedNames = await runGit(["diff", "--name-status", `${base}...HEAD`], { cwd: worktreePath }).catch(() => "");
     for (const line of committedNames.split(/\r?\n/)) {
       const parts = line.trim().split(/\s+/);
       if (parts.length >= 2) {

@@ -1,0 +1,1 @@
+ALTER TABLE "interactive_threads" ADD COLUMN "base_revision" text;

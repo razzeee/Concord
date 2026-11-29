@@ -2642,10 +2642,11 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
     const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
 
-    const { worktreePath, storagePath } = await createSessionWorktree({
+    const { worktreePath, storagePath, baseRevision } = await createSessionWorktree({
       workspaceId: ctx.workspaceId,
       threadId,
       repoCloneUrl: cloneUrl,
+      pinnedRevision: codeRepo.currentRevision,
       baseBranch,
       branch,
       username: forgejo.accountUsername || "concord-provider",
@@ -2663,6 +2664,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       storyPath: body.storyPath ?? null,
       branch,
       baseBranch,
+      baseRevision,
       worktreePath,
       storagePath,
       status: "active",
@@ -2706,7 +2708,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
     const [view, diff, [profileRow]] = await Promise.all([
       handle.snapshot(),
-      readWorktreeDiff(thread.worktreePath, thread.baseBranch),
+      readWorktreeDiff(thread.worktreePath, thread.baseBranch, thread.baseRevision),
       db.select({ provider: workspaceAgentProfiles.provider, model: workspaceAgentProfiles.model })
         .from(workspaceAgentProfiles)
         .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
@@ -2928,6 +2930,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       storyPath: parent.storyPath,
       branch: newBranch,
       baseBranch: parent.baseBranch,
+      baseRevision: parent.baseRevision,
       worktreePath,
       storagePath,
       status: "active",
@@ -3000,10 +3003,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const forgejoToken = decryptRepositoryCredential(forgejo.apiTokenEncrypted, options.encryptionKey).token;
     const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
 
-    const { worktreePath, storagePath } = await createSessionWorktree({
+    const [source] = await db.select().from(analysisSessionSources).where(and(eq(analysisSessionSources.workspaceId, ctx.workspaceId),
+      eq(analysisSessionSources.analysisSessionId, session.id), eq(analysisSessionSources.kind, "code")));
+    if (!source?.revision || source.connectionId !== codeRepo.id || source.sourceGeneration !== codeRepo.sourceGeneration) {
+      throw new ExtensionHttpError(409, "analysis_source_unavailable", "The application source used by this analysis is unavailable");
+    }
+    const { worktreePath, storagePath, baseRevision } = await createSessionWorktree({
       workspaceId: ctx.workspaceId,
       threadId,
       repoCloneUrl: cloneUrl,
+      pinnedRevision: source.revision,
       baseBranch,
       branch,
       username: forgejo.accountUsername || "concord-provider",
@@ -3020,6 +3029,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       storyPath: null,
       branch,
       baseBranch,
+      baseRevision,
       worktreePath,
       storagePath,
       status: "active",
