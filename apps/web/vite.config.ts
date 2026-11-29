@@ -1,10 +1,34 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { fileURLToPath, URL } from "node:url";
+import { basename } from "node:path";
+import { fileURLToPath, pathToFileURL, URL } from "node:url";
+
+// These modules export static data. Keep their lazy import boundaries without
+// asking the browser's JS parser to compile the embedded grammar or WASM text.
+function highlightingAssets(): Plugin {
+  return {
+    name: "highlighting-assets",
+    apply: "build",
+    async load(id) {
+      const grammar = /\/@shikijs\/langs\/dist\/(?:cpp|emacs-lisp)\.mjs$/.test(id);
+      const wasm = id.endsWith("/@pierre/highlights/dist/highlights.wasm.mjs");
+      if (!grammar && !wasm) return null;
+      const { default: data } = await import(pathToFileURL(id).href);
+      const asset = this.emitFile({
+        type: "asset",
+        name: `${basename(id, ".mjs")}.${grammar ? "json" : "txt"}`,
+        source: grammar ? JSON.stringify(data) : data,
+      });
+      return `const response = await fetch(import.meta.ROLLUP_FILE_URL_${asset});
+        if (!response.ok) throw new Error("Could not load syntax highlighting data: " + response.status);
+        export default await response.${grammar ? "json" : "text"}();`;
+    },
+  };
+}
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), highlightingAssets()],
   build: {
     rollupOptions: {
       output: {

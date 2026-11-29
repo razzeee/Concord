@@ -404,7 +404,11 @@ function WorkspaceDialog({ create }: { create: ReturnType<typeof useMutation<Wor
 
 function WorkspacePage() {
   const { workspaceId } = workspaceRoute.useParams();
-  const [events, setEvents] = useState<Event[]>([]);
+  return <WorkspaceOverview key={workspaceId} workspaceId={workspaceId} />;
+}
+
+function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
+  const [setupEvent, setSetupEvent] = useState<Event | null>(null);
   const { data: session } = useQuery(sessionQuery());
   const retryProvisioning = useMutation({ mutationFn: () => api(`/api/system/workspaces/${workspaceId}/provisioning/retry`, { method: "POST" }) });
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
@@ -450,12 +454,8 @@ function WorkspacePage() {
     const source = new EventSource(`/api/workspaces/${workspaceId}/events`, { withCredentials: true });
     const receive = (message: MessageEvent<string>) => {
       const event = JSON.parse(message.data) as Event;
-      setEvents((current) => current.some((item) => item.id === event.id) ? current : [...current, event].toSorted((a, b) => b.id - a.id));
+      setSetupEvent(current => !current || event.id > current.id ? event : current);
     };
-    source.addEventListener("workspace.created", receive as EventListener);
-    source.addEventListener("workspace.provisioning_started", receive as EventListener);
-    source.addEventListener("workspace.context_repository_ready", receive as EventListener);
-    source.addEventListener("workspace.application_repository_ready", receive as EventListener);
     source.addEventListener("workspace.provisioning_failed", receive as EventListener);
     source.addEventListener("workspace.provisioning_retry_requested", receive as EventListener);
     source.addEventListener("workspace.ready", receive as EventListener);
@@ -464,9 +464,8 @@ function WorkspacePage() {
     return () => source.close();
   }, [workspaceId]);
 
-  const latestFailure = events.findLast((event) => event.type === "workspace.provisioning_failed" || (event.type === "workspace.setup_denied" && event.payload.retryable === true));
-  const latestRecovery = events.findLast((event) => event.type === "workspace.ready" || event.type === "workspace.provisioning_retry_requested");
-  const canRetry = session?.user.isAdministrator && latestFailure && (!latestRecovery || latestFailure.id > latestRecovery.id);
+  const canRetry = session?.user.isAdministrator && (setupEvent?.type === "workspace.provisioning_failed"
+    || (setupEvent?.type === "workspace.setup_denied" && setupEvent.payload.retryable === true));
 
   const storyCount = storiesSummary.data?.artifacts.length ?? 0;
   const designCount = penpotSummary.data?.sources.length ?? 0;
@@ -490,7 +489,7 @@ function WorkspacePage() {
 
     {/* 4-stage delivery pipeline */}
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="group block no-underline">
+      {workspace?.actions.includes("product.use") && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="group block no-underline">
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><BookOpenIcon className="size-3.5" />Stories</CardDescription>
@@ -498,9 +497,9 @@ function WorkspacePage() {
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">Write requirements and link designs</CardContent>
         </Card>
-      </Link>
+      </Link>}
 
-      <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className="group block no-underline">
+      {workspace?.actions.includes("design.use") && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className="group block no-underline">
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><PenToolIcon className="size-3.5" />Design files</CardDescription>
@@ -508,7 +507,7 @@ function WorkspacePage() {
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">Synced Penpot boards and tokens</CardContent>
         </Card>
-      </Link>
+      </Link>}
 
       <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className="group block no-underline">
         <Card className="h-full transition-colors group-hover:border-primary/50">
@@ -516,11 +515,11 @@ function WorkspacePage() {
             <CardDescription className="flex items-center gap-1.5"><TerminalSquareIcon className="size-3.5" />Active threads</CardDescription>
             <CardTitle className="text-3xl font-semibold tabular-nums">{activeThreads.length}</CardTitle>
           </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">Isolated git worktree sessions</CardContent>
+          <CardContent className="text-xs text-muted-foreground">Coding sessions in Git worktrees</CardContent>
         </Card>
       </Link>
 
-      <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className="group block no-underline">
+      {workspace?.actions.includes("delivery.use") && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className="group block no-underline">
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><GitPullRequestIcon className="size-3.5" />Open PRs</CardDescription>
@@ -528,7 +527,7 @@ function WorkspacePage() {
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">Review and merge code with stories</CardContent>
         </Card>
-      </Link>
+      </Link>}
     </div>
 
     <div className="mt-8 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
@@ -738,6 +737,9 @@ function WorkspaceShell({ workspace, active, title, children }: { workspace: Wor
             <LayoutGridIcon className="size-4 shrink-0" />{!collapsed ? "Overview" : null}
           </Link>
           {collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Define</p>}
+          <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} title="Documents" className={navLink("artifacts")}>
+            <FileTextIcon className="size-4 shrink-0" />{!collapsed ? "Documents" : null}
+          </Link>
           {workspace?.actions.includes("product.use") ? (
             <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} title="Stories" className={navLink("product")}>
               <BookOpenIcon className="size-4 shrink-0" />{!collapsed ? "Stories" : null}
@@ -755,6 +757,11 @@ function WorkspaceShell({ workspace, active, title, children }: { workspace: Wor
           <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} title="Workbench" className={navLink("workbench")}>
             <TerminalSquareIcon className="size-4 shrink-0" />{!collapsed ? "Workbench" : null}
           </Link>
+          {workspace?.actions.some(action => action === "reviews.manage" || action === "engineering.use") && (
+            <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} title="Analysis sessions" className={navLink("sessions")}>
+              <PlayIcon className="size-4 shrink-0" />{!collapsed ? "Analysis sessions" : null}
+            </Link>
+          )}
           {workspace?.actions.includes("delivery.use") ? (
             <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} title="Delivery" className={navLink("delivery")}>
               <GitPullRequestIcon className="size-4 shrink-0" />{!collapsed ? "Delivery" : null}
@@ -1639,7 +1646,7 @@ function ArtifactsPage() {
     ...search.capability.map((value) => ["Capability", value] as [string, string]),
   ];
   return <WorkspaceShell workspace={workspace} active="artifacts"><section className={pagePad}>
-    <h1 className="sr-only">Artifacts</h1>
+    <h1 className="sr-only">Documents</h1>
     {workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use") ? <div className="mb-4 flex justify-end"><Button size="sm" render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>New draft</Button></div> : null}
     <form className="border-b py-6" aria-label="Search and filter artifacts" onSubmit={(event) => {
       event.preventDefault();

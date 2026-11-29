@@ -26,7 +26,7 @@ test("reviewer approval executes signed Forgejo sources and retains the complete
   if (!requester || !reviewer || !password || !forgejo || requester === reviewer) throw new Error("Real runtime acceptance requires Forgejo, a provisioned runtime and distinct requester/reviewer accounts");
   await page.goto("/login");
   await page.getByLabel("Email").fill(requester); await page.getByLabel("Password").fill(password); await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: /Choose the context/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Workspaces", exact: true })).toBeVisible();
   const workspace = { id: scope.workspaceId };
   expect(fixture.workspaces).toContain(workspace.id);
   const repositoriesUrl = `/api/workspaces/${workspace.id}/repositories`;

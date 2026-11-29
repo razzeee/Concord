@@ -1,6 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import {
   AssistantEntry,
@@ -32,40 +31,44 @@ export interface RepoDiscoveredSkill {
 }
 
 /** Discovers repo-local AGENTS.md / CLAUDE.md and SKILL.md files from a git worktree. */
-export function discoverRepoSkills(worktreeDir: string): RepoDiscoveredSkill[] {
+export async function discoverRepoSkills(env: ExecutionEnv, context: Context): Promise<RepoDiscoveredSkill[]> {
   const found: RepoDiscoveredSkill[] = [];
-  const seen = new Set<string>();
-
-  const addFile = (absPath: string, fallbackName: string) => {
-    if (seen.has(absPath) || !existsSync(absPath)) return;
+  const addFile = async (path: string, fallbackName: string) => {
+    const reader = await env.openBinaryReader(path, { noFollow: true }, context);
+    if (!reader.ok) return;
     try {
-      const st = statSync(absPath);
-      if (!st.isFile() || st.size === 0 || st.size > 64_000) return;
-      const content = readFileSync(absPath, "utf8").trim();
+      const info = await reader.value.info(context);
+      if (!info.ok || !info.value.size || info.value.size > 64_000) return;
+      const bytes = await reader.value.read(0, info.value.size, context);
+      if (!bytes.ok) return;
+      const content = new TextDecoder().decode(bytes.value).trim();
       if (!content) return;
-      seen.add(absPath);
-      const rel = relative(worktreeDir, absPath);
       const nameMatch = /^name:\s*(.+)$/m.exec(content);
       const name = nameMatch ? nameMatch[1]!.trim().replace(/^["']|["']$/g, "") : fallbackName;
-      found.push({ name, path: rel, content: content.slice(0, 8_000) });
-    } catch { /* ignore unreadable files */ }
+      found.push({ name, path, content: content.slice(0, 8_000) });
+    } finally {
+      await reader.value.close(BACKGROUND_CONTEXT);
+    }
   };
 
-  addFile(join(worktreeDir, "AGENTS.md"), "AGENTS.md");
-  addFile(join(worktreeDir, "CLAUDE.md"), "CLAUDE.md");
+  await addFile("AGENTS.md", "AGENTS.md");
+  await addFile("CLAUDE.md", "CLAUDE.md");
 
+  const worktree = await env.canonicalPath(".", context);
+  if (!worktree.ok) return found;
   for (const root of [".agents/skills", ".claude/skills", "skills"]) {
-    const dir = join(worktreeDir, root);
-    if (!existsSync(dir)) continue;
-    try {
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
-        if (entry.isDirectory()) {
-          addFile(join(dir, entry.name, "SKILL.md"), entry.name);
-        } else if (entry.isFile() && entry.name === "SKILL.md") {
-          addFile(join(dir, entry.name), root);
-        }
+    const canonical = await env.canonicalPath(root, context);
+    const expected = await env.joinPath([worktree.value, root], context);
+    if (!canonical.ok || !expected.ok || canonical.value !== expected.value) continue;
+    const entries = await env.listDir(root, context);
+    if (!entries.ok) continue;
+    for (const entry of entries.value) {
+      if (entry.kind === "directory") {
+        await addFile(`${root}/${entry.name}/SKILL.md`, entry.name);
+      } else if (entry.kind === "file" && entry.name === "SKILL.md") {
+        await addFile(`${root}/SKILL.md`, root);
       }
-    } catch { /* ignore */ }
+    }
   }
   return found;
 }
@@ -149,7 +152,6 @@ export function createConcordSubagentExtension(): Extension {
 }
 
 export function createConcordSkillsExtension(input: {
-  worktreeDir: string;
   systemContext?: string;
   workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
 }) {
@@ -157,17 +159,17 @@ export function createConcordSkillsExtension(input: {
     name: "concord-context",
     sections: [
       section("concord-preamble", () => [
-        "You are a Concord interactive coding agent running inside an isolated git worktree.",
+        "You are a Concord interactive coding agent working in a git worktree.",
         "Use your coding tools (`read`, `write`, `edit`, `bash`), `codemode` for multi-step scripts, and `subagent` for delegated reviews/research.",
         "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
         ...(input.systemContext ? ["", input.systemContext] : []),
       ].join("\n"), { tag: false }),
-      section("concord-skills", () => {
+      section("concord-skills", async ({ env }, context) => {
         const blocks: string[] = [];
         for (const sk of input.workspaceSkills ?? []) {
           blocks.push(`### Workspace Skill: ${sk.name}${sk.description ? ` — ${sk.description}` : ""}\n${sk.instructions}`);
         }
-        const repoSkills = discoverRepoSkills(input.worktreeDir);
+        const repoSkills = env ? await discoverRepoSkills(env, context) : [];
         for (const sk of repoSkills) {
           blocks.push(`### Repository Skill (${sk.path}): ${sk.name}\n${sk.content}`);
         }
@@ -355,14 +357,13 @@ export interface InteractiveSessionHandle {
 
 export async function openInteractivePiSession(config: {
   storageDir: string;
-  worktreeDir: string;
   provider: string;
   model: string;
   baseUrl?: string | null;
   apiKey?: string | null;
   systemContext?: string;
   workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
-}): Promise<InteractiveSessionHandle> {
+} & ({ env: ExecutionEnv; worktreeDir?: never } | { worktreeDir: string; env?: never })): Promise<InteractiveSessionHandle> {
   const { models, credentials } = await createConfiguredModelsWithStore({
     provider: config.provider,
     model: config.model,
@@ -380,12 +381,11 @@ export async function openInteractivePiSession(config: {
   registry.install(createConcordGuardExtension());
   registry.install(createConcordSubagentExtension());
   registry.install(createConcordSkillsExtension({
-    worktreeDir: config.worktreeDir,
     systemContext: config.systemContext,
     workspaceSkills: config.workspaceSkills,
   }));
 
-  const env = new NodeExecutionEnv({ cwd: config.worktreeDir });
+  const env = config.worktreeDir === undefined ? config.env : new NodeExecutionEnv({ cwd: config.worktreeDir });
   const storage = await openNodeJsonlStorage(config.storageDir, BACKGROUND_CONTEXT);
   const harness = await Harness.open(
     storage,
@@ -407,9 +407,12 @@ export async function openInteractivePiSession(config: {
   const conversation = await harness.root(BACKGROUND_CONTEXT, {
     agent: {
       model: { provider: config.provider, modelId: config.model },
-      cwd: config.worktreeDir,
+      cwd: env.cwd,
     },
   });
+  if ((await conversation.agent(BACKGROUND_CONTEXT)).cwd !== env.cwd) {
+    await conversation.configure({ cwd: env.cwd }, BACKGROUND_CONTEXT);
+  }
   harness.resume();
 
   return {

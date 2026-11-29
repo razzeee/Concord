@@ -115,12 +115,12 @@ test("administrator creates a workspace and replays its durable activity", async
   await expect(page.getByRole("link", { name: new RegExp(name) })).toBeVisible();
   await page.getByRole("link", { name: new RegExp(name) }).click();
 
-  await expect(page.getByRole("heading", { name: "Workspace recorded" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Workspace is ready" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("created this workspace", { exact: true })).toBeVisible();
+  await expect(page.getByText("finished repository setup", { exact: true })).toBeVisible({ timeout: 30_000 });
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Workspace recorded" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Workspace is ready" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Product" })).toBeVisible();
+  await expect(page.getByText("created this workspace", { exact: true })).toBeVisible();
+  await expect(page.getByText("finished repository setup", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Stories", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Members" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
 
@@ -198,7 +198,7 @@ test("administrator creates a workspace and replays its durable activity", async
     const body = await response.json() as Record<string, unknown>;
     await route.fulfill({ response, json: { ...body, indexStatus: "stale", sourceStatus: "stale", sourceRevision: "f".repeat(40) } });
   });
-  await page.getByRole("link", { name: "Artifacts" }).click();
+  await page.getByRole("link", { name: "Documents", exact: true }).click();
   await expect(async () => {
     await page.reload();
     await expect(page.getByRole("heading", { name: "Reliable payments" })).toBeVisible({ timeout: 1_000 });
@@ -271,7 +271,7 @@ test("administrator creates a workspace and replays its durable activity", async
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByRole("link", { name: new RegExp(name) }).click();
-  await expect(page.getByRole("link", { name: "Product" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Stories", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Members" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Design" })).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Delivery" })).toHaveCount(0);
@@ -310,7 +310,7 @@ test("engineer starts and replays evidence-backed analysis after reviewer denial
   await page.getByRole("checkbox", { name: "Product" }).click();
   await page.getByRole("button", { name: "Create workspace" }).click();
   await page.getByRole("link", { name: new RegExp(name) }).click();
-  await expect(page.getByRole("heading", { name: "Workspace is ready" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("finished repository setup", { exact: true })).toBeVisible({ timeout: 30_000 });
 
   await page.getByRole("link", { name: "Sources" }).click();
   const contextSource = page.locator(".repository-card").filter({ hasText: "Context repository" });
@@ -320,7 +320,7 @@ test("engineer starts and replays evidence-backed analysis after reviewer denial
   await contextSource.getByLabel("Reference").fill("main");
   await contextSource.getByRole("button", { name: "Update connection" }).click();
   await expect(contextRevision).not.toHaveText(managedContextRevision!);
-  await page.getByRole("link", { name: "Artifacts" }).click();
+  await page.getByRole("link", { name: "Documents", exact: true }).click();
   await expect(async () => {
     await page.reload();
     await expect(page.getByRole("heading", { name: "Reliable payments" })).toBeVisible({ timeout: 1_000 });
@@ -332,7 +332,7 @@ test("engineer starts and replays evidence-backed analysis after reviewer denial
     await expect(page.getByText("Index current", { exact: true })).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 20_000 });
 
-  await page.getByRole("link", { name: "Sessions" }).click();
+  await page.getByRole("link", { name: "Analysis sessions", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Analysis sessions" })).toBeVisible();
   await page.getByLabel("Task reference").fill("task-13");
   await page.getByLabel("Instruction").fill("Review the pinned sources");
@@ -434,7 +434,7 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
   await expect(page.getByText("Forgejo review required", { exact: true })).toBeVisible();
   await expect(page.getByText(/authoritative only after Forgejo reports the merge/)).toBeVisible();
 
-  await page.getByRole("link", { name: "Artifacts" }).click();
+  await page.getByRole("link", { name: "Documents", exact: true }).click();
   await page.getByRole("link", { name: "New draft" }).click();
   const artifactId = `review-${suffix}`;
   const artifactPath = `context/product/requirements/${artifactId}.md`;

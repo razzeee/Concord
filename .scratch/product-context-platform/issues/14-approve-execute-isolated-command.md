@@ -1,6 +1,6 @@
 # 14: Approve and execute an isolated command
 
-**What to build:** Let an agent session request a command, pause for human approval when required, execute it in a disposable rootless Docker workspace, and expose the complete result and audit trail.
+**What to build:** Run Workbench file and command tools through Pi's `RemoteExecutionEnv` in an isolated workspace. Bind commands to Concord's policy decision, obtain any required human approval, and expose the complete result and audit trail.
 
 **Blocked by:** 13: Run an evidence-backed fake agent session.
 
@@ -13,7 +13,31 @@
 - [ ] Output, exit status, changed files, cancellation, timeout, cleanup, and failure remain visible and audited.
 - [ ] Isolation tests prove no host Docker socket, host workspace mutation, production credentials, or cross-workspace files are accessible.
 
+## Cutover
+
+Use Pi for file and process transport and the sandbox backend for isolation and limits. Keep Concord's policy decisions, one-use execution authority, signed internal requests, cancellation, durable receipts and audit. The QEMU storage broker and dedicated XFS host recipe in the historical notes below are not acceptance requirements for the Pi backend.
+
+- [ ] Run a Workbench conversation against its pinned remote workspace. Skill discovery, direct tools, codemode and child conversations must use the same scoped environment. Verify diff, fork, reload and publication against those same files.
+- [ ] Route command requests from these entry points through Concord's policy and review. Submit the approved executable and argument vector unchanged to Pi. A free-form shell string is not an approved argument vector.
+- [ ] Freeze the thread's uncommitted workspace when the command is requested. Retain the capture outside the writable guest, show the reviewer its diff against the pinned base, and bind the one-use decision to the thread, exact command, base, captured bytes and diff. Restore those bytes in a fresh execution workspace. Later edits require a new request to execute against them; never recapture the live tree during approval, restart or dispatch.
+- [ ] Exercise approval, denial, cancellation and restart through the real conversation and reviewer controls. Verify a replay cannot run the command twice and that loss of the environment cannot trigger a local fallback.
+- [ ] Verify the limits and isolation above on the replacement backend, then retire the superseded executor and its deployment requirements.
+
+Read-only story validation can proceed separately using pinned evidence with no shell or write tools.
+
 ## Comments
+
+2026-11-29: A Workbench session opened with `RemoteExecutionEnv` completed a tool round in a fresh rootless Podman container. A scripted provider requested a shell command that wrote and read a marker; the Workbench transcript and an independent read inside the container agreed. This exercised the session and tool transport, not human approval or deployment. The production API still selects a host worktree.
+
+The existing command authority binds an analysis session and attempt to indexed source revisions. For interactive threads, the approved input includes uncommitted edits as specified above. A [rootless snapshot trial](https://github.com/razzeee/Concord/blob/7a78b09/packages/agents/prototype/pi-env/snapshot-trial.mjs) captured edits, untracked and ignored files, a deletion, executable mode and a symlink. A separate guest generated the review diff. Changing the live file or command changed the binding; Pi executed the original argv in a third guest restored from the frozen bytes. The trial used an in-memory capture and a fixture decision. It did not exercise durable storage, concurrent writes during capture, real reviewers or restart.
+
+2026-11-28: The [rootless Pi trial](https://github.com/razzeee/Concord/blob/9b4fa137c0c9d4815eb4241a32b395b09d404ebd/packages/agents/prototype/pi-env/trial.mjs) passed all 29 upstream Pi Durable 1.6.1 `ExecutionEnv` conformance cases, including optional file listing and symlink handling. Each case used a fresh rootless container. This verifies the tool interface on that backend, not Concord's command approval, resource enforcement, or dedicated-host qualification. The read-only prerequisite check still fails before physical acceptance.
+
+2026-11-28: Workbench repository instructions and skill discovery now read through the Pi environment supplied for the conversation, including bounded file reads. The Workbench still uses its existing local environment. The dedicated-host prerequisite check failed; neither that environment nor the earlier disposable-container trial qualifies the command runner.
+
+2026-11-28: A [Pi Durable 1.6.1 execution environment trial](https://github.com/razzeee/Concord/blob/0004f71/packages/agents/prototype/pi-env/trial.mjs) demonstrated two distinct paths. A review tool returned only a saved, revision-bound excerpt, without shell or filesystem tools. For implementation, the matching `pi-env` package ran the built-in read, write and shell tools against its daemon in a rootless container. A second environment could not see the first one's file; removing the second container returned an environment error without affecting the first. The trial invoked tool callbacks with fixtures, not the production conversation or approval pipeline.
+
+Use `RemoteExecutionEnv` as the candidate tool interface rather than building a new file and shell transport. Keep runner approval, audit and host qualification as separate requirements. Before wiring the Workbench to it, repository skill discovery must also use the scoped environment or pinned evidence instead of reading host paths. A read-only story review can be delivered separately if its scope excludes commands. This trial does not qualify a deployment or complete the isolated-command acceptance criteria.
 
 2026-09-14: Implemented the five P1 follow-ups: assessor healthchecks, production budget callbacks, infrastructure-before-database boot ordering, first pending-publication recovery, and durable emergency generations across replacement/start races. The [current checklist](../../../docs/runner-host.md#latest-five-p1-findings) records code and tests. Targeted checks passed 96 Node tests, 50 native tests and seven Vitest tests, plus typechecks and Clippy. Emergency clearing now requires an explicitly confirmed `resume --clear-stop N` and revalidation of that exact generation. Host qualification, parent review, full suite and commit remain deferred.
 
