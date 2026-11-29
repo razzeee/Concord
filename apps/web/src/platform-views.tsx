@@ -955,6 +955,14 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               </dl>
             </details>
             <p className="leading-relaxed">{result.summary}</p>
+            {result.storyCodeImpact && result.codeRevision && <section aria-label="Affected story symbols">
+              <h3 className={eyebrow}>Affected symbols</h3>
+              {result.storyCodeImpact.symbols.length ? <ul>{result.storyCodeImpact.symbols.map((symbol, index) =>
+                <li key={index}><a className="break-all underline" href={`/workspaces/${workspaceId}/code/file?${new URLSearchParams({
+                  connectionId: result.storyCodeImpact!.connectionId, sourceGeneration: String(result.storyCodeImpact!.sourceGeneration),
+                  revision: result.codeRevision!, path: symbol.path,
+                })}#L${symbol.line}`}>{symbol.name} · {symbol.path}:{symbol.line}</a><p>{symbol.reason}</p></li>)}</ul> : <p>No affected indexed symbols identified.</p>}
+            </section>}
             {result.storyDesignConflicts?.map(({ detail, draftQuote, object }, index) => <section key={index} aria-label="Design conflict">
               <h3 className={eyebrow}>Design conflict</h3><p>{detail}</p>
               <blockquote>{draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>

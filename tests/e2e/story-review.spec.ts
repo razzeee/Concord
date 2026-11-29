@@ -20,6 +20,40 @@ async function newStory(page: Page, workspace: string) {
   await page.locator("#start-story").click();
 }
 
+test("a reloaded story review opens the affected symbol at its pinned implementation line", async ({ page }) => {
+  const workspace = process.env.STORY_SYMBOL_WORKSPACE;
+  test.skip(!workspace, "Requires indexed remainingBalance code, a changed Git head and a real provider");
+  test.setTimeout(360_000);
+  const revision = process.env.STORY_REVIEW_CODE!;
+  expect(process.env.IMPACT_NEW_CODE_HEAD).toMatch(/^[0-9a-f]{40}$/);
+  expect(revision).not.toBe(process.env.IMPACT_NEW_CODE_HEAD);
+  await newStory(page, workspace!);
+  await page.getByLabel("Title", { exact: true }).fill("Prevent a negative remaining refund balance");
+  await page.getByLabel("Description", { exact: true }).fill("As a cashier I need the remaining refundable balance to stop at zero, even if the total refunded exceeds the payment.");
+  await page.getByLabel("Acceptance criteria", { exact: true }).fill("When paid is 50 and refunded is 55, remainingBalance must return zero instead of -5.");
+  const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+  await page.getByRole("button", { name: "Save draft", exact: true }).click();
+  const draft = await (await save).json();
+  const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
+  const queued = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(url));
+  await page.getByRole("button", { name: "Review with AI" }).click();
+  expect((await queued).status()).toBe(202);
+  await expect.poll(async () => (await (await page.request.get(url)).json()).session?.status,
+    { timeout: 300_000, intervals: [1000, 2000] }).toMatch(/^(completed|failed)$/);
+  await page.reload();
+  const { session, report } = await (await page.request.get(url)).json();
+  expect(session.status, session.error).toBe("completed");
+  expect(report).toMatchObject({ codeRevision: revision, model: process.env.STORY_REVIEW_MODEL, evidence: { adapter: "pi-durable-1.6.1" } });
+  const symbols = page.getByRole("region", { name: "Affected story symbols" });
+  await expect(symbols.getByRole("listitem").filter({ hasText: "remainingBalance" })).toContainText(/negative|zero|balance/i);
+  await symbols.getByRole("link", { name: "remainingBalance · src/refund.ts:2", exact: true }).click();
+  const target = new URL(page.url());
+  expect(target.searchParams.get("revision")).toBe(revision);
+  expect(target.searchParams.get("path")).toBe("src/refund.ts");
+  expect(target.hash).toBe("#L2");
+  await expect(page.locator(target.hash)).toContainText("export function remainingBalance(paid: number, refunded: number) { return paid - refunded; }");
+});
+
 test("a reloaded story design conflict opens the human-confirmed object at its accepted snapshot", async ({ page }) => {
   const workspace = process.env.STORY_DESIGN_WORKSPACE;
   test.skip(!workspace, "Requires a canonical refund story, two retained design revisions and a real provider");

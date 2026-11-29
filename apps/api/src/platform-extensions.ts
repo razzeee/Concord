@@ -1675,12 +1675,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       : { briefs: [], objects: [], confirmedObjects: [], promptBlock: "Design evidence is outside this review's scope.", gaps: [ctx.access.capabilities.includes("design") ? "The selected profile cannot read Design." : "Design is not enabled in this workspace."] };
     const confirmedDesigns = !feature && baseArtifact?.type === "story" ? designContext.confirmedObjects : [];
     const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
-    const symbols = feature && appRun && suppliedCode.length ? await db.select({
+    const symbols = appRun && suppliedCode.length ? await db.select({
       path: indexedApplicationFiles.path, name: indexedApplicationSymbols.name, line: indexedApplicationSymbols.startLine,
     }).from(indexedApplicationSymbols).innerJoin(indexedApplicationFiles, eq(indexedApplicationFiles.id, indexedApplicationSymbols.fileId))
       .where(and(eq(indexedApplicationSymbols.runId, appRun.id), inArray(indexedApplicationFiles.path, suppliedCode.map(file => file.path))))
       .orderBy(asc(indexedApplicationFiles.path), asc(indexedApplicationSymbols.startLine), asc(indexedApplicationSymbols.startColumn), asc(indexedApplicationSymbols.name))
       .limit(100) : [];
+    const storyCode = !feature && appRun && codePin.connectionId && codePin.sourceGeneration ? {
+      connectionId: codePin.connectionId, sourceGeneration: codePin.sourceGeneration,
+      symbols: symbols.filter(symbol => suppliedCode.find(file => file.path === symbol.path)?.content.split("\n")[symbol.line - 1]?.includes(symbol.name)),
+    } : undefined;
     const designNotes = designContext.gaps.length || designContext.briefs.length ? designContext.gaps : ["No Penpot snapshots available."];
     const contextNote = contextPin.unavailableReason ?? (contextArtifacts.length ? null : "No authorized context artifacts in the pinned index.");
     const codeNote = codePin.unavailableReason ?? (suppliedCode.length ? null : "No files in the pinned application index.");
@@ -1705,6 +1709,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         citationSources: [draft.path, ...suppliedCode.map(file => file.path), ...contextArtifacts.map(item => item.path), ...designContext.briefs.map(brief => brief.snapshotId)] } : {}),
       designBriefs: designContext.briefs,
       ...(confirmedDesigns.length ? { confirmedDesigns: confirmedDesigns.map((pin, index) => ({ index, name: pin.name, kind: pin.kind })) } : {}),
+      ...(storyCode?.symbols.length ? { indexedSymbols: storyCode.symbols.map((symbol, index) => ({ index, ...symbol })) } : {}),
       applicationCodeSnapshot: {
         revision: appRun?.revision ?? null,
         files: suppliedCode,
@@ -1725,6 +1730,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         recommendations: [{ area: "acceptance_criteria|scope|architecture|edge_case|clarity", title: "...", detail: "..." }], questions: ["..."],
         ...(!feature ? { storyAssessment: {
           acceptanceGaps: [{ detail: "Which promised outcome lacks a testable criterion?", draftQuote: "exact promised outcome from description" }],
+          ...(storyCode?.symbols.length ? { affectedSymbols: [{ symbolIndex: 0, reason: "..." }] } : {}),
           requirementConflicts: [{ detail: "Which proposed behavior contradicts which rule?", draftQuote: "exact story passage", requirementQuote: "exact requirement passage" }],
           ...(confirmedDesigns.length ? { designConflicts: [{ detail: "...", draftQuote: "...", designIndex: 0 }] } : {}),
         } } : {}),
@@ -1736,6 +1742,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ...(designTargets.length ? ['Include "suggestedDesignLinks": [{"target":"exact path from designTargets","reason":"how this design represents the feature"}] for relevant designs not already linked. Use [] if none match.'] : []),
       ...(feature && designContext.objects.length ? ['For relevant Penpot objects include "suggestedPenpotObjects": [{"snapshotId":"exact snapshotId from penpotObjects","objectId":"exact objectId from that same entry","reason":"how this object represents the proposal"}]. Use [] if none match.'] : []),
       ...(confirmedDesigns.length ? ["Compare the story with the human-confirmed objects in confirmedDesigns. In each storyAssessment.designConflicts detail describe both what this draft demands and what the accepted object indicates. Cite the object's index and copy a verbatim draftQuote. Rely only on retained evidence; do not infer visual behavior. Use [] if there is no supported contradiction."] : []),
+      ...(storyCode?.symbols.length ? ["For storyAssessment.affectedSymbols, select only indexedSymbols affected by the proposed behavior. Give each symbol's numeric index and explain why its implementation matters. Use [] when none are supported."] : []),
       promptData,
     ].join("\n\n");
 
@@ -1770,7 +1777,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         capabilities, draftContentHash: contentHash, draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
         ...(parentFeature ? { parentFeature } : {}),
-        coverageNotes,
+        coverageNotes, storyCode,
         contextExcerpts: contextArtifacts.flatMap(item => item.excerpt ? [{ path: item.path, content: item.excerpt }] : []),
         ...(feature ? { reviewKind: input.reviewKind ?? "validation", designTargets, penpotObjects: designContext.objects, featureAssessment: { draftPath: draft.path, symbols } } : { storyMarkdown: draft.artifact.markdown, confirmedDesigns }),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),

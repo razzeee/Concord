@@ -27,6 +27,16 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+Affected symbol: the desktop `story-review.spec.ts` case “a reloaded story
+review opens the affected symbol at its pinned implementation line” passed
+in 1.8 minutes. Session `7cb9fd88-8fc9-45bb-be9a-9e310a5b2dc3` used
+`local/gemma-4-e4b-it` via Pi Durable and cited `src/refund.ts:2` for the
+requested change to `remainingBalance`. After reload, clicking the link
+showed the original `return paid - refunded;` implementation at commit
+`953214855dcb62cf77cfb06db2afb50982182de3`, although the fixture's later
+Git commit replaced the function. The model selected the right function
+but described zero as a “ceiling”; the story actually specifies a floor.
+
 Design conflict: desktop Playwright (`story-review.spec.ts`, `--grep
 'human-confirmed object'`) passed in 1.6 minutes against local
 `gemma-4-e4b-it`. The contributor linked a board on the canonical story,
