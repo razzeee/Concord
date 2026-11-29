@@ -15,6 +15,18 @@
 
 ## Verification
 
+Runner diagnostic logs: command containers use the `none` log driver.
+The supervisor captures stderr; the runner journals collection progress
+in SQLite and persists the complete stderr object for the session receipt.
+Neither the execution journal nor the runner service's process logs are
+session download objects. Desktop and narrow Playwright listed two MinIO
+stderr objects as older than 30 days. Before the terminal receipt existed,
+cleanup kept the running execution's log and deleted only the orphan.
+After recording a partial terminal result, a second sweep retained the
+same log. The session's stderr endpoint returned its original 48 bytes and
+the receipt's SHA-256. Both cases passed in 11.6 seconds. This exercised
+the cleanup worker and artifact endpoint using a fixture command result.
+
 Event retention: session detail and SSE replay read `analysis_session_events`
 by session and sequence. The separate workspace feed reads `session_events`
 by workspace and cursor; workers also use its unique `operation_key` to

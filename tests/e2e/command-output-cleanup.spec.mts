@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, request as forward } from "node:http";
 
-test("expired stdout cleanup preserves the retained session download", async ({ page }) => {
+for (const stream of ["stdout", "stderr"] as const) test(`expired ${stream} cleanup preserves the retained session download`, async ({ page }) => {
   const workspaceId = process.env.OUTPUT_CLEANUP_WORKSPACE;
   const url = process.env.OUTPUT_CLEANUP_DATABASE;
   const backend = process.env.OUTPUT_CLEANUP_MINIO;
@@ -70,38 +70,52 @@ test("expired stdout cleanup preserves the retained session download", async ({ 
       network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1" }, randomUUID());
     const { rows: [dispatch] } = await database.pool.query("select payload from job_outbox where queue='command-execute' and payload->>'commandId'=$1", [command.id]);
     const body = await prepareCommandExecution(database.db, dispatch.payload);
-    const key = `${body.objectPrefix}/stdout`;
-    const orphan = `${commandObjectPrefix(workspaceId, session.id, command.id, randomUUID())}/stdout`;
-    const bytes = Buffer.from("src/refund.ts\0tests/refund.test.ts\n");
+    const key = `${body.objectPrefix}/${stream}`;
+    const orphan = `${commandObjectPrefix(workspaceId, session.id, command.id, randomUUID())}/${stream}`;
+    const bytes = Buffer.from(stream === "stdout" ? "src/refund.ts\0tests/refund.test.ts\n" : "Unable to collect the remaining command output.\n");
+    const cleanup = async () => {
+      const job = await boss.send("command-output-cleanup", {});
+      await expect.poll(async () => (await database.pool.query("select state from pgboss.job where name='command-output-cleanup' and id=$1", [job])).rows[0]?.state,
+        { timeout: 30_000 }).toBe("completed");
+      return job;
+    };
     for (const object of [key, orphan]) {
       await store.send(new PutObjectCommand({ Bucket: bucket, Key: object, Body: bytes }));
       aged.add(object);
     }
     const at = new Date().toISOString();
     const artifact = { bucket, key, bytes: bytes.length, checksum: hash(bytes), mediaType: "application/octet-stream" };
-    // A partial terminal receipt makes stdout readable even when collecting
-    // the rest of the output failed. No execution runner is needed here.
+    if (stream === "stderr") {
+      const { rows } = await database.pool.query("select state,result from command_executions where id=$1", [body.executionId]);
+      expect(rows).toEqual([{ state: "running", result: null }]);
+      await cleanup();
+      expect(listed).toEqual(aged);
+      expect(deletions).toEqual([`/${bucket}/${orphan}`]);
+      const pending = await store.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
+      expect(Buffer.from(await pending.Body.transformToByteArray())).toEqual(bytes);
+      listed.clear();
+    }
+    // A partial terminal receipt makes the collected stream downloadable.
     expect(await finishCommandExecution(database.db, dispatch.payload, { version: "command-result-v1", executionOperationId: body.executionOperationId,
       commandDigest: command.digest, verificationDigest: hash(`command-verification-v1\n${body.policyDecisionId}\n${body.executionOperationId}\n${hash(JSON.stringify(body))}`),
       state: "failed", reason: "collection_failed", exitCode: null, signal: null, limits: commandLimits, runtime: { kind: "rootless-podman", imageDigest: `sha256:${"a".repeat(64)}` },
-      stdout: { head: "", tail: "", omittedBytes: 0, artifact }, stderr: { head: "", tail: "", omittedBytes: 0, artifact: null }, diff: null,
+      stdout: { head: "", tail: "", omittedBytes: 0, artifact: stream === "stdout" ? artifact : null },
+      stderr: { head: "", tail: "", omittedBytes: 0, artifact: stream === "stderr" ? artifact : null }, diff: null,
       changedFiles: { complete: false, files: [] }, cleanup: "completed", sourceCleanup: "completed", startedAt: at, completedAt: at })).toBe(true);
-    const job = await boss.send("command-output-cleanup", {});
-    await expect.poll(async () => (await database.pool.query("select state from pgboss.job where name='command-output-cleanup' and id=$1", [job])).rows[0]?.state,
-      { timeout: 30_000 }).toBe("completed");
-    expect(listed).toEqual(aged);
+    const job = await cleanup();
+    expect(listed).toEqual(stream === "stderr" ? new Set([key]) : aged);
     expect(deletions).toEqual([`/${bucket}/${orphan}`]);
     await expect(store.send(new GetObjectCommand({ Bucket: bucket, Key: orphan }))).rejects.toMatchObject({ $metadata: { httpStatusCode: 404 } });
     await page.goto(`/workspaces/${workspaceId}/sessions/${session.id}`);
-    const link = page.getByRole("link", { name: "Download complete stdout" });
+    const link = page.getByRole("link", { name: `Download complete ${stream}` });
     await expect(link).toBeVisible();
-    const recorded = (await (await page.request.get(`/api/workspaces/${workspaceId}/analysis-sessions/${session.id}`)).json()).commands[0].execution.result.stdout.artifact;
+    const recorded = (await (await page.request.get(`/api/workspaces/${workspaceId}/analysis-sessions/${session.id}`)).json()).commands[0].execution.result[stream].artifact;
     const download = await page.request.get((await link.getAttribute("href"))!);
     expect(download.status()).toBe(200);
     const actual = await download.body();
     expect(actual).toEqual(bytes);
     expect(recorded).toMatchObject({ key, checksum: hash(actual), bytes: actual.length });
-    console.info("Retained stdout", { session: session.id, job, checksum: recorded.checksum, bytes: actual.length });
+    console.info(`Retained ${stream}`, { session: session.id, job, checksum: recorded.checksum, bytes: actual.length });
   } finally {
     proxy.closeAllConnections();
     await new Promise<void>(resolve => proxy.close(() => resolve()));
