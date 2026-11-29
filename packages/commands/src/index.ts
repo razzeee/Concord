@@ -79,7 +79,7 @@ async function queueCommandOutcome(tx: Transaction, command: typeof commandReque
   await tx.insert(jobOutbox).values({ id: operationId, queue: execute ? "command-execute" : "analysis-command-resume", payload: { workspaceId: command.workspaceId, analysisSessionId: command.analysisSessionId, attemptId: command.attemptId, commandId: command.id, policyDecisionId: decision.id, operationId } });
 }
 
-export async function reviewCommand(db: Database, input: { workspaceId: string; analysisSessionId: string; commandId: string; reviewerUserId: string; outcome: "approved" | "denied"; note?: string; requestId: string }) {
+export async function reviewCommand(db: Database, input: { workspaceId: string; analysisSessionId: string; commandId: string; reviewerUserId: string; outcome: "approved" | "denied"; expectedDigest?: string; note?: string; requestId: string }) {
   if (!["approved", "denied"].includes(input.outcome) || (input.note?.length ?? 0) > 1000) throw new CommandConflict("command_review_invalid");
   const result = await db.transaction(async (tx) => {
     if (input.outcome === "approved") await assertPilotAdmission(tx); else await assertPilotRecovery(tx);
@@ -104,6 +104,7 @@ export async function reviewCommand(db: Database, input: { workspaceId: string; 
     let code: string | undefined;
     if (session.requestedByUserId === input.reviewerUserId) code = "command_self_review";
     else if (priorReview) code = "command_already_reviewed";
+    else if (input.expectedDigest !== undefined && input.expectedDigest !== command.digest) code = "command_digest_mismatch";
     else if (session.cancellationRequestedAt) code = "command_cancelled";
     else if (session.staleAt) code = "command_stale";
     else if (!decision || decision.outcome !== "approval_required") code = "command_state_changed";

@@ -113,7 +113,10 @@ export const commandPolicyDecisionSchema = z.discriminatedUnion("ruleId", [
 
 export type CommandPolicyDecision = z.infer<typeof commandPolicyDecisionSchema>;
 
-export const commandReviewRequestSchema = z.object({ note: z.string().max(1000).optional() }).strict();
+export const commandReviewRequestSchema = z.object({
+  expectedDigest: snapshotChecksum.optional(),
+  note: z.string().max(1000).optional(),
+}).strict();
 
 export const commandReviewExpiryJobSchema = z.object({
   workspaceId: z.string().uuid(),

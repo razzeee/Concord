@@ -25,12 +25,16 @@ for (const action of ["approve", "deny"] as const) test(`command ${action} survi
   await expect(page.getByRole("button", { name: "Cancel analysis" })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByLabel("Review note (optional)").fill("Reviewed exact command and fixed limits");
+  const displayedDigest = await page.getByText("Digest", { exact: true }).locator("+ dd").innerText();
+  const submission = page.waitForRequest(request => request.url().endsWith(`/${action}`) && request.method() === "POST");
   await page.getByRole("button", { name: action === "approve" ? "Approve command" : "Deny command" }).click();
+  expect((await submission).postDataJSON()).toMatchObject({ expectedDigest: displayedDigest });
   await expect(page.getByRole("button", { name: "Approve command" })).toHaveCount(0);
   if (action === "deny") {
     await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Completed", { timeout: 15_000 });
     await page.reload();
     await expect(page.getByText("review denied", { exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: /^Activity/ }).click();
     await expect(page.getByText("Command outcome: review_denied.", { exact: true })).toBeVisible();
   } else {
     await expect(page.getByText("Execution is queued. It cannot start until the runner reports verified isolation capabilities.")).toBeVisible();

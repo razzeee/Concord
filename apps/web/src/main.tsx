@@ -889,7 +889,7 @@ function AnalysisSessionPage() {
   });
   const current = detail.data?.session;
   const review = useMutation({
-    mutationFn: ({ commandId, action, note }: { commandId: string; action: "approve" | "deny"; note: string }) => api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify({ note }) }),
+    mutationFn: ({ commandId, action, note, expectedDigest }: { commandId: string; action: "approve" | "deny"; note: string; expectedDigest: string }) => api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify({ note, expectedDigest }) }),
     onSettled: async () => { await client.invalidateQueries({ queryKey: detailKey }); },
   });
   const origin = current?.origin.kind === "task" ? current.origin.taskId : current?.origin.artifactId;
@@ -1008,7 +1008,7 @@ function AnalysisSessionPage() {
                 canReview={Boolean(account.data && workspace?.actions.includes("reviews.manage"))}
                 stale={current.stale}
                 cancelled={Boolean(current.cancellation)}
-                onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note })}
+                onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note, expectedDigest: receipt.digest })}
               />
             ))}
           </section>

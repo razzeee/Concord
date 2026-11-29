@@ -59,6 +59,16 @@ integration("durable command approval", () => {
     expect(await database.db.select().from(jobOutbox)).toHaveLength(1);
   });
 
+  test("a review of a different digest leaves the command waiting without execution authority", async () => {
+    const command = await recordCommandRequest(database.db, request(), "agent-event-1");
+    const input = { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: reviewerId, requestId: "review", outcome: "approved" as const };
+    await expect(reviewCommand(database.db, { ...input, expectedDigest: "0".repeat(64) })).rejects.toMatchObject({ code: "command_digest_mismatch" });
+    expect(await database.db.select().from(commandReviews)).toEqual([]);
+    expect(await database.db.select().from(commandExecutions)).toEqual([]);
+    expect(await database.db.select().from(jobOutbox)).toMatchObject([{ queue: "command-review-expire" }]);
+    expect(await reviewCommand(database.db, { ...input, expectedDigest: command.digest })).toMatchObject({ commandDigest: command.digest });
+  });
+
   test("concurrent approval and denial consume one decision and create only the winning outbox effect", async () => {
     const command = await recordCommandRequest(database.db, request(), "agent-event-1");
     const input = { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: reviewerId, requestId: "review-race" };
