@@ -7,7 +7,7 @@
 **Status:** ready-for-agent
 
 - [x] A user can select recorded before and after revisions for a requirement or linked design source.
-- [ ] The review identifies changed meaning and traces affected features, decisions, plans, code, symbols, tests, and acceptance evidence.
+- [x] The review identifies changed meaning and traces affected features, decisions, plans, code, symbols, tests, and acceptance evidence.
 - [ ] Every impact claim links to evidence from pinned revisions and states uncertainty and evidence coverage.
 - [ ] Unavailable product, design, code, or test sources are visible and never represented as unchanged.
 - [x] The report remains reviewable draft context until a human publishes it.
@@ -96,3 +96,13 @@ and `28b2abe2`, including the source revisions, source ID and object ID.
 Both the report and the saved, reloaded Delivery draft stated “Current
 design impact is unknown: the Penpot source is unavailable.” The retained
 rename was evidence about those snapshots only.
+
+Changed meaning: the desktop and narrow Playwright cases compared “The
+limit is $50 per refund.” (`37b7dce6`) with “The limit is $50 across all
+refunds on one payment.” (`428f5e61`). The report explained that the limit
+now applies to the cumulative total on one payment rather than separately
+to each refund. Each quote appeared next to the full selected commit and
+requirement path; reloading the saved Delivery draft preserved those same
+pairings and explanation. The deterministic interpretation covers simple
+limit statements; ambiguous replacements retain literal passages for
+human interpretation.

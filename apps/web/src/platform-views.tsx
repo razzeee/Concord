@@ -44,8 +44,11 @@ type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 function requirementImpactMarkdown(report: RequirementImpact) {
   const excerpt = (text: string) => text.split("\n").map(line => `    ${line}`).join("\n");
-  const sections = [report.before, report.after].map((version, index) =>
-    `## ${index === 0 ? "Before" : "After"}\n\n${version.path} @ ${version.revision}\n\n${excerpt(version.text)}`);
+  const sections = [`## Changed meaning\n\n${report.change.explanation}`];
+  for (const [label, version, passage] of [["Before", report.before, report.change.beforeExcerpt], ["After", report.after, report.change.afterExcerpt]] as const) {
+    sections.push(`${label} evidence: ${version.path} @ ${version.revision}\n\n${passage ? excerpt(passage) : "No changed passage."}`);
+    if (version.text.trim() !== passage) sections.push(`## Full ${label.toLowerCase()} revision\n\n${version.path} @ ${version.revision}\n\n${excerpt(version.text)}`);
+  }
   for (const artifact of [...report.features, ...report.relatedArtifacts]) {
     sections.push(`### ${artifact.text}\n\n${artifact.path} @ ${artifact.revision}\n\n${artifact.edge.source} ${artifact.edge.relationship} ${artifact.edge.target}`);
     if ("references" in artifact) {
@@ -82,10 +85,22 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
           <Button type="button" disabled={!before || !after || before === after || report.isPending} onClick={() => report.mutate()}>Compare requirement revisions</Button>
         </>}
       {report.isError ? <p role="alert">{report.error.message}</p> : report.data && <section aria-label="Requirement impact report" className="space-y-4">
-        <h3 className="font-semibold">Requirement change</h3>
+        <section aria-label="Changed meaning" className="space-y-2">
+          <h3 className="font-semibold">Changed meaning</h3>
+          <p>{report.data.change.explanation}</p>
+          {(["Before", "After"] as const).map(label => {
+            const version = label === "Before" ? report.data.before : report.data.after;
+            const quote = label === "Before" ? report.data.change.beforeExcerpt : report.data.change.afterExcerpt;
+            return <div role="group" aria-label={`${label} evidence`} key={label}>
+              <p>{label} evidence: <code className="break-all">{version.path} @ {version.revision}</code></p>
+              {quote ? <blockquote className="whitespace-pre-wrap">{quote}</blockquote> : <p>No changed passage.</p>}
+            </div>;
+          })}
+        </section>
+        <details><summary>Full requirement revisions</summary>
         {(["before", "after"] as const).map(key => <div key={key}><h4 className="capitalize">{key}</h4>
           <code className="break-all">{report.data[key].path} @ {report.data[key].revision}</code>
-          <pre className="whitespace-pre-wrap">{report.data[key].text}</pre></div>)}
+          <pre className="whitespace-pre-wrap">{report.data[key].text}</pre></div>)}</details>
         <h3 className="font-semibold">Affected features and application references</h3>
         {report.data.features.map(feature => <div key={`${feature.path}:${feature.relationship}`} className="space-y-1">
           <p>{feature.text} · <code className="break-all">{feature.path} @ {feature.revision}</code></p>

@@ -1128,6 +1128,7 @@ export const requirementImpactSelectionSchema = z.object({
 const impactExcerptSchema = z.object({ path: z.string(), revision: runnerCheckoutSchema.shape.revision, text: z.string() }).strict();
 const impactEdgeSchema = z.object({ source: z.string(), relationship: artifactRelationshipTypeSchema, target: z.string() }).strict();
 export const requirementImpactSchema = z.object({
+  change: z.object({ explanation: z.string(), beforeExcerpt: z.string(), afterExcerpt: z.string() }).strict(),
   before: impactExcerptSchema, after: impactExcerptSchema, codeRevision: runnerCheckoutSchema.shape.revision.nullable(),
   features: z.array(impactExcerptSchema.extend({
     relationship: artifactRelationshipTypeSchema,

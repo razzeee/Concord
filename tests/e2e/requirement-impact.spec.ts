@@ -6,6 +6,43 @@ import { createRequire } from "node:module";
 // Include tests/fixtures/requirement-impact in the after commit and enable Delivery.
 test.use({ trace: "off", video: "off" });
 
+test("explain the change in limit scope with both pinned passages and retain it in a draft", async ({ page }) => {
+  const workspace = process.env.REQUIREMENT_IMPACT_WORKSPACE;
+  test.skip(!workspace || !process.env.IMPACT_PUBLISHER_EMAIL, "Requires a Delivery editor and two indexed refund-limit revisions");
+  const before = process.env.IMPACT_BEFORE!;
+  const after = process.env.IMPACT_AFTER!;
+  const path = "context/product/requirements/refunds.md";
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(process.env.IMPACT_PUBLISHER_EMAIL!);
+  await page.getByLabel("Password").fill(process.env.IMPACT_PUBLISHER_PASSWORD!);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  await page.getByLabel("Before revision").selectOption(before);
+  await page.getByLabel("After revision").selectOption(after);
+  await page.getByRole("button", { name: "Compare requirement revisions" }).click();
+  const change = page.getByRole("region", { name: "Changed meaning" });
+  const explanation = "The $50 limit now applies to the cumulative total across all refunds on one payment. Previously it applied separately per refund.";
+  await expect(change).toContainText(explanation);
+  const passages = [
+    ["Before", before, "The limit is $50 per refund."],
+    ["After", after, "The limit is $50 across all refunds on one payment."],
+  ] as const;
+  for (const [label, revision, quote] of passages) {
+    const citation = change.getByRole("group", { name: `${label} evidence` });
+    await expect(citation).toContainText(`${path} @ ${revision}`);
+    await expect(citation).toContainText(quote);
+  }
+  await page.getByRole("button", { name: "Save impact report as draft" }).click();
+  await expect(page).toHaveURL(/\/drafts\/[\da-f-]+$/);
+  await page.reload();
+  const body = await page.getByLabel("Markdown body").inputValue();
+  expect(body).toContain(explanation);
+  for (const [label, revision, quote] of passages) {
+    expect(body).toContain(`${label} evidence: ${path} @ ${revision}\n\n    ${quote}`);
+  }
+});
+
 test("unavailable application evidence is unknown and code-only access cannot retrieve the comparison", async ({ page }) => {
   const workspace = process.env.REQUIREMENT_IMPACT_WORKSPACE;
   const databaseUrl = process.env.IMPACT_DISPOSABLE_DATABASE;

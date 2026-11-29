@@ -109,7 +109,10 @@ the report flags it without using its contents as evidence.
 
 On a published requirement, **Requirement impact** compares two recorded
 context revisions. Choose **Before revision** and **After revision** to see
-the requirement text at each commit. The report follows relationships in
+the requirement text at each commit. **Changed meaning** explains simple
+changes in limit scope and cites the before and after passages by file and
+commit. When the wording needs human interpretation, the report says so.
+Saving a draft retains the explanation and its citations. The report follows relationships in
 both directions through accessible features, decisions, plans and acceptance
 evidence in the after revision. Each artifact appears once with its Git
 revision and the relationship that led to it. A feature can identify

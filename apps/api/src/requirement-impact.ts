@@ -1,5 +1,6 @@
 import { and, arrayContained, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import { applicationRepositoryPathSchema, type ArtifactRelationshipType, type Capability, type RequirementImpact } from "@concord/contracts";
+import { explainRequirementChange } from "./requirement-change.js";
 import { contextIndexRuns, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks,
   indexedContextRelationships, repositoryConnections, type createDatabase } from "@concord/database";
 
@@ -119,5 +120,5 @@ export async function compareRequirement(db: Reader, workspaceId: string, stable
   if (codeRevision && !features.some(feature => feature.references.some(reference => reference.testFile))) notes.add("No linked test was verified in the application index.");
   notes.add("A recorded relationship identifies work to review. It does not establish that the code implements the change or that a test passes.");
   return { before: { path: before.path, revision: before.revision, text: before.text! }, after: { path: after.path, revision: after.revision, text: after.text! },
-    codeRevision, features, relatedArtifacts, deletedArtifacts, notes: [...notes] };
+    change: explainRequirementChange(before.text!, after.text!), codeRevision, features, relatedArtifacts, deletedArtifacts, notes: [...notes] };
 }
