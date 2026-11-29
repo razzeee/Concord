@@ -274,6 +274,13 @@
       "when": 1795927267768,
       "tag": "0038_retain_proposal_review_inputs",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1795944882815,
+      "tag": "0039_workspace_command_access_policy",
+      "breakpoints": true
     }
   ]
 }

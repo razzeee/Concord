@@ -6,7 +6,8 @@ import { createWorkspace, addWorkspaceMembership } from "./workspace-creation.js
 import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
 import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { proposalReviewInputs } from "@concord/database";
+import { commandAccessPolicies, proposalReviewInputs } from "@concord/database";
+import { commandAccessPolicySchema } from "@concord/contracts";
 import { reviewedDesignMappings } from "@concord/penpot/design-context";
 import { implementationPlanEvidence } from "./requirement-impact.js";
 import { analysisSessionJobSchema, createStoryDraftSchema, startImplementationPlanSchema, storyDraftCollectionSchema } from "@concord/contracts";
@@ -816,6 +817,31 @@ async function createOwnedApp(options: AppOptions) {
       return current;
     });
     return reply.code(202).send({ workspaceId, operationId: provisioning.operationId, status: "provisioning" });
+  });
+
+  app.get("/api/workspaces/:workspaceId/command-access-policy", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    await authorizeWorkspace(db, user.id, workspaceId, "workspace.setup");
+    const [policy] = await db.select({ destinations: commandAccessPolicies.destinations, secretNames: commandAccessPolicies.secretNames })
+      .from(commandAccessPolicies).where(eq(commandAccessPolicies.workspaceId, workspaceId));
+    return policy ?? { destinations: [], secretNames: [] };
+  });
+
+  app.put("/api/workspaces/:workspaceId/command-access-policy", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    return db.transaction(async tx => {
+      await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup");
+      const policy = commandAccessPolicySchema.parse(request.body);
+      await tx.insert(commandAccessPolicies).values({ workspaceId, ...policy })
+        .onConflictDoUpdate({ target: commandAccessPolicies.workspaceId, set: policy });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.command_access_policy_changed", targetType: "workspace",
+        targetId: workspaceId, requestId: request.id, outcome: "succeeded", metadata: { destinations: policy.destinations, secretCount: policy.secretNames.length } });
+      return policy;
+    });
   });
 
   app.patch("/api/workspaces/:workspaceId", async (request, reply) => {

@@ -88,6 +88,12 @@ export const workspaces = pgTable("workspaces", {
   `),
 ]);
 
+export const commandAccessPolicies = pgTable("command_access_policies", {
+  workspaceId: uuid("workspace_id").primaryKey().references(() => workspaces.id, { onDelete: "cascade" }),
+  destinations: text("destinations").array().notNull(),
+  secretNames: text("secret_names").array().notNull(),
+});
+
 export const workspaceMemberships = pgTable("workspace_memberships", {
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),

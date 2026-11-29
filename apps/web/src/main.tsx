@@ -29,7 +29,7 @@ const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ 
 const WorkspaceAgentsView = lazy(() => import("@/platform-views").then(m => ({ default: m.WorkspaceAgentsView })));
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
-import type { CommandReceipt, PenpotSnapshotHistory } from "@concord/contracts";
+import type { CommandAccessPolicy, CommandReceipt, PenpotSnapshotHistory } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -1255,6 +1255,7 @@ function RepositoriesPage() {
     {error ? <div className="mt-6"><RequestErrorAlert error={error} /></div> : null}
     <ForgejoCard connection={forgejo.data} loadError={!forgejoMissing ? forgejo.error : null} canManage={canManage} loading={forgejo.isPending} test={testForgejo} save={saveForgejo} repositories={accessibleRepositories} onLoadRepositories={async () => { await accessibleRepositories.refetch(); await client.invalidateQueries({ queryKey: forgejoKey }); }} />
     <PublicationPolicyCard workspace={workspace} forgejo={forgejo.data} contextRepository={repositories.data?.find((item) => item.kind === "context")} save={savePublicationMode} />
+    {workspace?.actions.includes("workspace.setup") && <CommandAccessPolicyCard key={workspaceId} workspaceId={workspaceId} />}
     <div className="mt-10 grid grid-cols-1 gap-5 xl:grid-cols-2">{repositoryKinds.map(({ kind, title, description }) => {
       const connection = repositories.data?.find((item) => item.kind === kind);
       return <article className="repository-card min-w-0" key={kind}><Card className="h-full bg-card">
@@ -1268,6 +1269,31 @@ function RepositoriesPage() {
     })}</div>
     {workspace?.capabilities.includes("design") ? <PenpotSettingsCard workspace={workspace} request={api} /> : null}
   </section></WorkspaceShell>;
+}
+
+function CommandAccessPolicyCard({ workspaceId }: { workspaceId: string }) {
+  const client = useQueryClient();
+  const key = ["workspaces", workspaceId, "command-access-policy"];
+  const path = `/api/workspaces/${workspaceId}/command-access-policy`;
+  const policy = useQuery({ queryKey: key, queryFn: () => api<CommandAccessPolicy>(path) });
+  const save = useMutation({ mutationFn: (data: CommandAccessPolicy) => api<CommandAccessPolicy>(path, { method: "PUT", body: JSON.stringify(data) }),
+    onSuccess: data => { client.setQueryData(key, data); toast.add({ title: "Command access policy saved" }); } });
+  return <Card className="mt-6"><CardHeader><CardTitle>Command access policy</CardTitle>
+    <CardDescription>List the destinations and secret names commands may request. Listing an entry does not grant access. Leave a list empty to allow no requests of that kind.</CardDescription></CardHeader>
+    <CardContent>{policy.data && <form onSubmit={event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const lines = (name: string) => String(form.get(name)).split("\n").map(line => line.trim()).filter(Boolean);
+      save.mutate({ destinations: lines("destinations"), secretNames: lines("secretNames") });
+    }}><FieldGroup>
+      <Field><FieldLabel htmlFor="command-destinations">HTTPS origins (one per line)</FieldLabel>
+        <Textarea id="command-destinations" name="destinations" defaultValue={policy.data.destinations.join("\n")} placeholder="https://packages.example.org" /></Field>
+      <Field><FieldLabel htmlFor="command-secrets">Secret names (one per line, never values)</FieldLabel>
+        <Textarea id="command-secrets" name="secretNames" defaultValue={policy.data.secretNames.join("\n")} placeholder="PACKAGE_READ_TOKEN" /></Field>
+      <Button type="submit" className="w-fit" disabled={save.isPending}>Save command access policy</Button>
+    </FieldGroup></form>}
+    {(policy.error || save.error) && <RequestErrorAlert error={(policy.error ?? save.error)!} />}
+    </CardContent></Card>;
 }
 
 function PublicationPolicyCard({ workspace, forgejo, contextRepository, save }: { workspace: Workspace | undefined; forgejo: ForgejoConnection | undefined; contextRepository: RepositoryConnection | undefined; save: ReturnType<typeof useMutation<Workspace, Error, Workspace["contextPublicationMode"]>> }) {

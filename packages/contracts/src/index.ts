@@ -48,6 +48,17 @@ export const loginSchema = z.object({
 
 export const capabilitySchema = z.enum(["core", "product", "design", "delivery"]);
 export const contextPublicationModeSchema = z.enum(["direct", "forgejo_review"]);
+const commandDestinationSchema = z.string().max(255).url().refine(value => {
+  const url = URL.parse(value);
+  return url?.protocol === "https:" && url.origin === value && !url.hostname.includes("*");
+}, { message: "Use an exact HTTPS origin without credentials, a path or a wildcard." });
+export const commandAccessPolicySchema = z.object({
+  destinations: z.array(commandDestinationSchema).max(64),
+  secretNames: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/)).max(64),
+}).strict().refine(policy => [policy.destinations, policy.secretNames].every(list => list.length === new Set(list).size), {
+  message: "Policy entries must be unique.",
+});
+export type CommandAccessPolicy = z.infer<typeof commandAccessPolicySchema>;
 export const workspaceRoleSchema = z.enum(["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
 export const workspaceActionSchema = z.enum(["workspace.view", "workspace.setup", "members.manage", "repositories.manage", "product.use", "design.use", "delivery.use", "engineering.use", "reviews.manage"]);
 export const workspaceModuleSchema = z.enum(["product", "design", "delivery"]);

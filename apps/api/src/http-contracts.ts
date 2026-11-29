@@ -79,6 +79,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /forgejo/test": response(200, c.forgejoAccountSchema, c.testForgejoConnectionSchema),
   "PUT /forgejo": response(200, c.forgejoConnectionSchema, c.saveForgejoConnectionSchema),
   "GET /forgejo": read(c.forgejoConnectionSchema),
+  "GET /command-access-policy": read(c.commandAccessPolicySchema),
+  "PUT /command-access-policy": response(200, c.commandAccessPolicySchema, c.commandAccessPolicySchema),
   "GET /forgejo/repositories": read(z.array(c.forgejoRepositorySummarySchema)),
   "POST /forgejo/repositories": response(202, c.repositoryConnectionSchema, c.forgejoRepositorySelectionSchema),
   "GET /repositories": read(z.array(c.repositoryConnectionSchema)),
