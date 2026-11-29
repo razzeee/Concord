@@ -22,10 +22,12 @@ async function newStory(page: Page, workspace: string) {
   await page.locator("#start-story").click();
 }
 
-test("cancelling an active story review persists after the provider finishes and the draft stays editable", async ({ page }) => {
+for (const race of [false, true]) test(race
+  ? "a provider response racing cancellation leaves exactly one cancelled outcome"
+  : "cancelling an active story review persists after the provider finishes and the draft stays editable", async ({ page }) => {
   const workspace = process.env.STORY_CANCEL_WORKSPACE;
   const databaseUrl = process.env.STORY_REVIEW_DISPOSABLE_DATABASE;
-  test.skip(!workspace || !databaseUrl, "Requires a disposable database and a real model behind a delayed-response listener");
+  test.skip(!workspace || !databaseUrl || databaseUrl !== process.env.DATABASE_URL, "Requires a disposable database and a real model behind a delayed-response listener");
   test.setTimeout(360_000);
   let streaming = false;
   let finished = false;
@@ -69,8 +71,35 @@ test("cancelling an active story review persists after the provider finishes and
     await expect.poll(() => streaming || failure, { timeout: 90_000 }).toBe(true);
     expect(failure).toBe(false);
     expect(await retained()).toMatchObject({ session: { id: sessionId, status: "running" }, report: null });
+    if (race) {
+      await expect.poll(() => finished || failure, { timeout: 240_000 }).toBe(true);
+      expect(failure).toBe(false);
+    }
     const cancel = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(`/analysis-sessions/${sessionId}/cancel`));
-    await page.getByRole("button", { name: "Cancel review" }).click();
+    if (race) {
+      const body = Buffer.concat(chunks);
+      expect(body.includes(Buffer.from("[DONE]"))).toBe(true);
+      const { Client } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+      const barrier = new Client({ connectionString: databaseUrl });
+      await barrier.connect();
+      try {
+        await barrier.query("begin");
+        await barrier.query("lock table analysis_session_events in share mode");
+        await page.getByRole("button", { name: "Cancel review" }).click();
+        // The API has written the cancellation timestamp but cannot commit
+        // until it inserts the replay event into this disposable database.
+        await expect.poll(async () => {
+          await barrier.query("select pg_stat_clear_snapshot()");
+          return (await barrier.query(`select exists(select 1 from pg_stat_activity
+            where pg_backend_pid() = any(pg_blocking_pids(pid)) and query ilike 'insert into "analysis_session_events"%') as waiting`)).rows[0].waiting;
+        }).toBe(true);
+        expect(downstream!.destroyed).toBe(false);
+        await new Promise<void>(resolve => downstream!.writeHead(200, { "content-type": "text/event-stream" }).end(body, resolve));
+        await barrier.query("commit");
+      } finally { await barrier.end(); }
+    } else {
+      await page.getByRole("button", { name: "Cancel review" }).click();
+    }
     expect((await cancel).ok()).toBe(true);
     const cancelled = page.getByRole("status").filter({ hasText: "Review cancelled" });
     await expect(cancelled).toBeVisible();
@@ -86,7 +115,7 @@ test("cancelling an active story review persists after the provider finishes and
     expect(body.includes(Buffer.from("[DONE]"))).toBe(true);
     // A cancelled HTTP client may already have disconnected. If it is still
     // listening, deliver the completed stream before checking durable state.
-    if (!downstream!.destroyed) downstream!.writeHead(200, { "content-type": "text/event-stream" }).end(body);
+    if (!race && !downstream!.destroyed) downstream!.writeHead(200, { "content-type": "text/event-stream" }).end(body);
     await page.reload();
     await expect(cancelled).toBeVisible();
     await expect(criteria).toHaveValue(edit);
@@ -100,6 +129,17 @@ test("cancelling an active story review persists after the provider finishes and
         exists(select 1 from draft_ai_reviews where id=a.analysis_session_id) as reported
         from analysis_session_attempts a join pi_durable_operations p on p.operation_id=a.operation_id
         where a.analysis_session_id=$1`, [sessionId])).rows).toEqual([{ status: "cancelled", phase: "cancelled", reported: false }]);
+      if (race) {
+        await expect.poll(async () => (await db.query(`select j.state from analysis_session_attempts a
+          join pgboss.job j on j.id::text=a.job_id where a.analysis_session_id=$1`, [sessionId])).rows).toEqual([{ state: "completed" }]);
+        await page.reload();
+        await expect(cancelled).toBeVisible();
+        const { rows } = await db.query(`select payload->>'status' as terminal from analysis_session_events
+          where analysis_session_id=$1 and (type='failure' or payload->>'status' in ('completed','failed','cancelled')) order by sequence`, [sessionId]);
+        expect(rows).toEqual([{ terminal: "cancelled" }]);
+        expect((await db.query("select id from analysis_session_findings where analysis_session_id=$1", [sessionId])).rows).toEqual([]);
+        console.info("Provider/cancel race", { sessionId, terminal: rows, findings: 0 });
+      }
     } finally { await db.end(); }
   } finally {
     gateway.closeAllConnections();

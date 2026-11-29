@@ -15,6 +15,16 @@
 
 ## Verification
 
+Cancellation race: the desktop browser submitted Cancel review against a
+running saved-story analysis. A database lock held the API transaction at
+its cancellation-event insert, after it wrote the cancellation timestamp.
+While the transaction was still open, the gateway delivered the complete
+`local/gemma-4-e4b-it` response to the connected worker. After commit,
+worker job completion and reload, session `3bdebf5e-9669-4eb7-b1b2-0bb5fadbb410`
+had exactly one terminal event (`cancelled`), zero findings and no review
+report. The attempt and durable checkpoint both recorded cancellation.
+The desktop Playwright case passed in 3.5 minutes.
+
 Exhausted cleanup retries: a PostgreSQL trigger refused every delete of the
 expired orphan. Its nontransactional counter recorded three attempts for
 one pg-boss job: the initial dispatch and both configured retries. The job
