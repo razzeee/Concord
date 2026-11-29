@@ -13,6 +13,7 @@ import { decideCommand } from "../../../policy/dist/index.js";
 const directory = mkdtempSync(join(tmpdir(), "concord-snapshot-"));
 const daemon = join(directory, "pi-env");
 const containers = [];
+const volumes = [];
 const connections = [];
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 
@@ -21,21 +22,30 @@ function podman(args, input) {
 }
 
 function workspace(image) {
+  const volume = podman(["volume", "create", "--opt", "type=tmpfs", "--opt", "device=tmpfs",
+    "--opt", "o=size=8m,mode=1777", `pi-trial-${randomUUID()}`]).toString().trim();
+  volumes.push(volume);
   const id = podman(["run", "-d", "--pull=never", "--network=none", "--read-only",
     "--user=65534:65534", "--cap-drop=ALL", "--security-opt=no-new-privileges",
-    "--memory=128m", "--cpus=1", "--pids-limit=32", "--tmpfs=/workspace:rw,size=8m,mode=1777",
+    "--memory=128m", "--cpus=1", "--pids-limit=32", "-v", `${volume}:/workspace:z`,
     "-v", `${daemon}:/opt/pi-env:ro,z`, "--workdir=/workspace", image, "sleep", "120"]).toString().trim();
   containers.push(id);
   podman(["exec", id, "mkdir", "/workspace/files"]);
   const connection = new Connection({ command: ["podman", "exec", "-i", id, "/opt/pi-env"] });
   connections.push(connection);
-  return { id, env: new RemoteExecutionEnv({ connection, id, cwd: "/workspace/files" }) };
+  return { id, image, volume, env: new RemoteExecutionEnv({ connection, id, cwd: "/workspace/files" }) };
 }
 
-function capture(id) {
-  // Keep archive bytes outside both the editable workspace and the execution guest.
-  // Git metadata is reconstructed from the separately pinned base, never imported.
-  return podman(["exec", id, "tar", "-C", "/workspace/files", "--one-file-system", "--exclude=.git", "-cf", "-", "."]);
+function capture({ id, image, volume }, whilePaused) {
+  podman(["pause", id]);
+  try {
+    whilePaused?.();
+    return podman(["run", "--rm", "--pull=never", "--network=none", "--read-only", "--user=65534:65534",
+      "--cap-drop=ALL", "--security-opt=no-new-privileges", "--memory=128m", "--pids-limit=16",
+      "-v", `${volume}:/workspace:ro,z`, image, "tar", "-C", "/workspace/files", "--one-file-system", "--exclude=.git", "-cf", "-", "."]);
+  } finally {
+    podman(["unpause", id]);
+  }
 }
 
 function restore(id, archive, path = "/workspace/files") {
@@ -61,14 +71,24 @@ try {
   await write("story.txt", "published\n");
   await write(".gitignore", "*.generated\n");
   await write("obsolete.txt", "delete me\n");
-  const base = capture(live.id);
+  const base = capture(live);
   await write("story.txt", "review these edits\n");
   await write("new.txt", "uncommitted\n");
   await write("input.generated", "also used by the command\n");
   await exec(live.env, ["rm", "obsolete.txt"]);
   await exec(live.env, ["chmod", "+x", "new.txt"]);
   await exec(live.env, ["ln", "-s", "story.txt", "link"]);
-  const frozen = capture(live.id);
+  // A separate process in the editing guest starts before capture. Its clock
+  // must not advance during the archive read, even with an active Pi session.
+  podman(["exec", "-d", live.id, "sh", "-c", "while :; do date +%s%N > /workspace/next && mv /workspace/next /workspace/tick; sleep .01; done"]);
+  podman(["exec", live.id, "sh", "-c", "until test -s /workspace/tick; do sleep .01; done"]);
+  const tick = () => podman(["run", "--rm", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL",
+    "-v", `${live.volume}:/workspace:ro,z`, live.image, "cat", "/workspace/tick"]).toString();
+  const frozen = capture(live, () => {
+    const before = tick();
+    assert.match(before, /^\d+\n$/);
+    assert.equal(tick(), before);
+  });
   const reviewer = workspace(image);
   const git = (...args) => exec(reviewer.env, ["git", "-C", "base", ...args]);
   await exec(reviewer.env, ["mkdir", "base", "frozen"]);
@@ -103,7 +123,7 @@ try {
   // Fixture for the reviewer's decision. Production must consume this binding in Concord's review transaction.
   const approved = await binding(request, frozen);
   await write("story.txt", "later edits\n");
-  const later = capture(live.id);
+  const later = capture(live);
   assert.notEqual(await binding(request, later), approved);
   assert.notEqual(await binding({ ...request, command: { ...request.command, arguments: ["status"] } }, frozen), approved);
 
@@ -120,5 +140,8 @@ try {
 } finally {
   for (const connection of connections) connection.close();
   try { if (containers.length) podman(["rm", "-f", "-t", "0", ...containers]); }
-  finally { rmSync(directory, { recursive: true, force: true }); }
+  finally {
+    if (volumes.length) podman(["volume", "rm", ...volumes]);
+    rmSync(directory, { recursive: true, force: true });
+  }
 }
