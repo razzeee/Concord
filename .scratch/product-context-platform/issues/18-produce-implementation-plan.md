@@ -8,12 +8,20 @@
 
 - [x] A user can start planning from approved canonical requirements and select the applicable design context.
 - [ ] The plan records affected files and symbols, dependencies, required tests, acceptance evidence, risks, gaps, and source revisions.
-- [ ] Missing or unavailable capabilities reduce stated evidence coverage instead of blocking code-only planning or implying completeness.
+- [x] Missing or unavailable capabilities reduce stated evidence coverage instead of blocking code-only planning or implying completeness.
 - [x] The generated plan remains a draft until a human reviews and publishes it to the context repository.
 - [x] Workspace policy may create one linked Forgejo issue or pull request without duplicate effects after retry.
 - [ ] End-to-end tests cover approval state, changed inputs, stale plans, unavailable design context, publication, and Forgejo failure recovery.
 
 ## Verification
+
+Design disabled: desktop and narrow Playwright created a plan from the
+approved requirement in a Core, Product and Delivery workspace. Before
+the fix the saved plan said only “No design selected.” After reload it
+explicitly reported that Design was disabled. Both runs followed the
+implementation and test citations to `src/refund.ts:2` and
+`tests/refund.test.ts:1` at `7cef72b6b3214f5134c7d9ef594f14c5b6183543`
+and checked the source lines. Both passed in 7.6 seconds.
 
 Desktop and narrow Playwright (`implementation-plan.spec.ts`): from the
 approved refund-limit requirement, the editor selected the canonical refund

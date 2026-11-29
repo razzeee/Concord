@@ -1488,12 +1488,15 @@ async function createOwnedApp(options: AppOptions) {
     const code = await pinnedAnalysisSource(workspaceId, "code", db);
     const work = await implementationPlanEvidence(db, workspaceId, requirement.id, source.revision, source.connection.id, design?.path, capabilities,
       { ...code, runId: code.applicationIndexRunId }, options.webOrigin);
+    const missingDesign = source.capabilities.includes("design")
+      ? "No design selected."
+      : "Design evidence is unavailable because Design is disabled in this workspace.";
     const artifact = draftArtifactInputSchema.parse({
       id, type: "plan", status: "proposed", title: `Implementation plan: ${requirement.title}`, owners: requirement.owners,
       capabilities,
       relationships: [{ type: "implements", target: requirement.id }, ...(design ? [{ type: "depends-on", target: design.id }] : [])],
       markdown: [`## Approved requirement`, `${requirement.path} @ ${source.revision}`, requirement.markdown.trim(),
-        "## Design context", ...(design ? [`${design.path} @ ${source.revision}`, design.markdown.trim()] : ["No design selected."]),
+        "## Design context", ...(design ? [`${design.path} @ ${source.revision}`, design.markdown.trim()] : [missingDesign]),
         work].join("\n\n"),
     });
     const draft = await db.transaction(async tx => {

@@ -51,6 +51,13 @@ test("start an editable plan from an approved requirement and a selected design"
   await expect(plan).toContainText(`context/delivery/acceptance-evidence/refund-receipt.md @ ${revision}`);
   await expect(plan).toContainText("Unresolved application reference: src/refund.ts#imaginarySymbol");
   await expect(plan).toContainText("Test execution and acceptance outcomes are unverified.");
+  await followRefundCitations(page, code);
+  await page.getByRole("button", { name: "Save and preview" }).click();
+  await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
+});
+
+async function followRefundCitations(page: Page, code: string) {
+  const plan = page.getByRole("region", { name: "Saved implementation plan" });
   for (const [label, file, line, expected] of [
     [`src/refund.ts:2 · remainingBalance @ ${code}`, "src/refund.ts", "2", "export function remainingBalance(paid: number, refunded: number) { return paid - refunded; }"],
     [`tests/refund.test.ts:1 @ ${code}`, "tests/refund.test.ts", "1", 'test("rejects cumulative over-refunds"'],
@@ -63,8 +70,30 @@ test("start an editable plan from an approved requirement and a selected design"
     await expect(page.locator(citation.hash)).toContainText(expected!);
     await page.goBack();
   }
-  await page.getByRole("button", { name: "Save and preview" }).click();
-  await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
+}
+
+test("a plan retains pinned implementation and tests when Design is disabled", async ({ page }) => {
+  const workspace = process.env.PLAN_NO_DESIGN_WORKSPACE;
+  test.skip(!workspace, "Requires an approved requirement with indexed application evidence in a workspace without Design");
+  await login(page, process.env.FEATURE_REVIEW_EMAIL!, process.env.FEATURE_REVIEW_PASSWORD!);
+  const access = await page.request.get("/api/workspaces");
+  expect(access.ok()).toBe(true);
+  const { capabilities } = (await access.json()).find((item: { id: string }) => item.id === workspace);
+  expect(capabilities).toEqual(expect.arrayContaining(["core", "delivery"]));
+  expect(capabilities).not.toContain("design");
+  const path = "context/product/requirements/refunds.md";
+  await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
+  const start = page.getByRole("button", { name: "Start implementation plan" });
+  await expect(start).toBeEnabled();
+  await expect(page.getByLabel("Design context", { exact: true })).toHaveCount(0);
+  await start.click();
+  await expect(page).toHaveURL(/\/drafts\/[^/]+$/);
+  await page.reload();
+  const plan = page.getByRole("region", { name: "Saved implementation plan" });
+  await expect(plan).toContainText(`${path} @ ${process.env.IMPACT_AFTER}`);
+  await expect(plan).toContainText("Design evidence is unavailable because Design is disabled in this workspace.");
+  await expect(plan).not.toContainText("Show the remaining balance before confirmation.");
+  await followRefundCitations(page, process.env.IMPACT_CODE!);
 });
 
 test("recover the existing plan pull request when its creation response is lost", async ({ page, request }) => {
