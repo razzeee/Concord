@@ -32,7 +32,7 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
       report = draftAiReviewResponseSchema.parse({ ...findings.data, draftId: input.draftId, sessionId: input.sessionId,
         draftContentHash, baseRevision, draftUpdatedAt, contextRevision, codeRevision, completedAt: new Date().toISOString(),
         provider: turn.output.providerID, model: turn.output.modelID, evidence: { adapter: executionProvenance.adapter, codeFilesSupplied: files.length,
-          contextArtifactsSupplied, designSnapshotIds, citedExcerpts: files.filter(file => findings.data.affectedFiles.some(cited => cited.path === file.path)) } });
+          contextArtifactsSupplied, contextExcerpts: input.evidence.contextExcerpts, designSnapshotIds, citedExcerpts: files.filter(file => findings.data.affectedFiles.some(cited => cited.path === file.path)) } });
       yield { sequence: 2, type: "progress", state: "completed", message: "Validated the report against the retained evidence." };
     },
     async persistReport(tx) {

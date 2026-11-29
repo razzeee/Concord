@@ -1970,11 +1970,9 @@ integration("workspace worker durability", () => {
 
     expect(publisher).toHaveBeenCalledOnce();
     expect(publisher.mock.calls[0]?.[0]).toMatchObject({ revision: baseRevision, authoredAt: "2026-09-03T09:00:00.000Z", content });
-    if (type === "story") {
-      expect(publisher.mock.calls[0]?.[0].advanceSource).toBe(true);
-      expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ currentRevision: publishedRevision, ref: "main" }]);
-      expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-reindex"))).toMatchObject([{ payload: expect.objectContaining({ revision: publishedRevision }) }]);
-    }
+    expect(publisher.mock.calls[0]?.[0].advanceSource).toBe(true);
+    expect(await database.db.select().from(repositoryConnections)).toMatchObject([{ currentRevision: publishedRevision, ref: "main" }]);
+    expect(await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "context-reindex"))).toMatchObject([{ payload: expect.objectContaining({ revision: publishedRevision }) }]);
     expect(await database.db.select().from(contextDrafts)).toMatchObject([{ status: "published", branch: `concord/drafts/${draft!.id}`, publishedRevision, publishedMarkdown: content }]);
     expect(await database.db.select().from(repositoryRevisions)).toMatchObject([{ operationId, revision: publishedRevision, ref: `concord/drafts/${draft!.id}` }]);
     expect(await database.db.select().from(sessionEvents).where(eq(sessionEvents.operationKey, `context-draft-publish:${operationId}`))).toHaveLength(1);

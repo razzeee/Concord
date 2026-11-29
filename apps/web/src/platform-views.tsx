@@ -706,7 +706,7 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
 
 // ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
-export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, addFinding, dirty }: { workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn; addFinding?: (area: string, text: string) => void; dirty: boolean }) {
+export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, addFinding, dirty, kind = "story" }: { kind?: "story" | "feature"; workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn; addFinding?: (area: string, text: string) => void; dirty: boolean }) {
   const queryClient = useQueryClient();
   const reviewKey = ["workspaces", workspaceId, "drafts", draftId, "ai-review"];
   const reviewUrl = `/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`;
@@ -740,7 +740,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
   return (
     <Card className="mt-6">
       <CardHeader className="pb-3">
-        <CardTitle className="text-base font-semibold tracking-tight">AI story review</CardTitle>
+        <CardTitle className="text-base font-semibold tracking-tight">AI {kind === "feature" ? "feature proposal" : "story"} review</CardTitle>
         <CardDescription>Review your saved draft against the workspace's codebase and existing product context for feasibility and recommendations.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
@@ -799,6 +799,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
                 {result.evidence ? <>
                   <dt>Adapter</dt><dd>{result.evidence.adapter}</dd>
                   <dt>Supplied evidence</dt><dd>{result.evidence.codeFilesSupplied} code excerpts, {result.evidence.contextArtifactsSupplied} context artifacts, {result.evidence.designSnapshotIds.length} design snapshots</dd>
+                  {result.evidence.contextExcerpts?.map(excerpt => <dd key={excerpt.path}><details><summary>{excerpt.path}</summary><pre className="whitespace-pre-wrap">{excerpt.content}</pre></details></dd>)}
                   {result.evidence.designSnapshotIds.map(id => <dd key={id}>{id}</dd>)}
                 </> : null}
                 <dt>Completed</dt><dd>{new Date(result.completedAt).toLocaleString()}</dd>
@@ -821,7 +822,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
                     </div>
                     <p className="mt-1.5 text-muted-foreground">{rec.detail}</p>
                     <Button type="button" variant="outline" size="sm" className="mt-2" disabled={!addFinding || isStale || retained.data?.sourcesChanged}
-                      onClick={() => addFinding?.(rec.area, `${rec.title}: ${rec.detail}`)}>Add to {rec.area === "acceptance_criteria" ? "acceptance criteria" : "description"}</Button>
+                      onClick={() => addFinding?.(rec.area, `${rec.title}: ${rec.detail}`)}>Add to {kind === "feature" ? "proposal" : rec.area === "acceptance_criteria" ? "acceptance criteria" : "description"}</Button>
                   </div>
                 ))}
               </div>

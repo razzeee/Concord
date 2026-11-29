@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
-import { and, arrayContained, asc, desc, eq, ilike, isNotNull, isNull, ne, notInArray, or } from "drizzle-orm";
+import { and, arrayContained, asc, desc, eq, ilike, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import {
@@ -1502,11 +1502,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const [draft] = await db.select().from(contextDrafts)
       .where(and(eq(contextDrafts.id, draftId), eq(contextDrafts.workspaceId, ctx.workspaceId)))
       .limit(1);
-    if (!draft || draft.artifact.type !== "story" || !draft.path.startsWith("context/product/stories/")) {
-      throw new ExtensionHttpError(404, "not_found", "Story draft was not found");
+    const story = draft?.artifact.type === "story" && draft.path.startsWith("context/product/stories/");
+    const feature = draft?.artifact.type === "feature" && draft.path.startsWith("context/product/features/");
+    if (!draft || (!story && !feature)) {
+      throw new ExtensionHttpError(404, "not_found", "Product proposal draft was not found");
     }
     if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot review this story");
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot review this draft");
     }
     return { ctx, draft };
   }
@@ -1514,12 +1516,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   app.get("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", async (request, reply) => {
     const loaded = await loadReviewDraft(request, reply);
     if (!loaded) return;
-    const [review] = await db.select().from(draftAiReviews).where(eq(draftAiReviews.draftId, loaded.draft.id))
+    const [review] = await db.select({ report: draftAiReviews.report, capabilities: sql<Capability[] | null>`${proposalReviewInputs.evidence}->'capabilities'` })
+      .from(draftAiReviews).leftJoin(proposalReviewInputs, eq(proposalReviewInputs.sessionId, draftAiReviews.id)).where(eq(draftAiReviews.draftId, loaded.draft.id))
       .orderBy(desc(draftAiReviews.requestedAt), desc(draftAiReviews.id)).limit(1);
     const [session] = await db.select({ id: analysisSessions.id, status: analysisSessions.status, error: analysisSessions.errorMessage, retryable: analysisSessions.errorRetryable })
       .from(proposalReviewInputs).innerJoin(analysisSessions, eq(analysisSessions.id, proposalReviewInputs.sessionId))
       .where(eq(proposalReviewInputs.draftId, loaded.draft.id)).orderBy(desc(analysisSessions.createdAt)).limit(1);
     if (!review) return { report: null, sourcesChanged: false, session: session ?? null };
+    if (review.capabilities?.some(capability => !loaded.ctx.access.capabilities.includes(capability))) {
+      throw new ExtensionHttpError(403, "review_evidence_forbidden", "The saved review includes evidence outside your current capabilities");
+    }
     const [code, context] = await Promise.all([latestApplicationRun(loaded.ctx.workspaceId), latestContextRun(loaded.ctx.workspaceId)]);
     const { report } = review;
     const sourcesChanged = (code?.revision ?? null) !== report.codeRevision || (context?.revision ?? null) !== report.contextRevision
@@ -1545,10 +1551,10 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ));
     const profile = input.agentProfileId ? profiles.find(p => p.id === input.agentProfileId) : profiles.find(p => p.allowedCapabilities.includes("product"));
     if (!profile) {
-      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP to run AI story review.");
+      throw new ExtensionHttpError(400, "agent_profile_required", "Configure and enable a workspace bot or personal agent in Agents & MCP to review this draft.");
     }
     if (!profile.allowedCapabilities.includes("product")) {
-      throw new ExtensionHttpError(403, "agent_capability_forbidden", "The selected agent profile cannot review Product stories");
+      throw new ExtensionHttpError(403, "agent_capability_forbidden", "The selected agent profile cannot review Product drafts");
     }
     const capabilities = ctx.access.capabilities.filter(capability => profile.allowedCapabilities.includes(capability));
 
@@ -1565,8 +1571,10 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         .orderBy(asc(indexedApplicationFiles.path))
         .limit(15)
       : [];
+    const feature = draft.artifact.type === "feature";
     const contextArtifacts = ctxRun
-      ? await db.select({ path: indexedContextArtifacts.path, stableId: indexedContextArtifacts.stableId, type: indexedContextArtifacts.type, title: indexedContextArtifacts.title, status: indexedContextArtifacts.status })
+      ? await db.select({ path: indexedContextArtifacts.path, stableId: indexedContextArtifacts.stableId, type: indexedContextArtifacts.type, title: indexedContextArtifacts.title, status: indexedContextArtifacts.status,
+          ...(feature ? { excerpt: sql<string>`left(${indexedContextArtifacts.markdown}, 1200)` } : {}) })
         .from(indexedContextArtifacts)
         .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, capabilities)))
         .orderBy(asc(indexedContextArtifacts.path))
@@ -1575,7 +1583,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
     const effectiveReviewModel = input.model?.trim() || profile.model;
     const designContext = capabilities.includes("design")
-      ? await loadWorkspaceDesignContext(db, ctx.workspaceId, { storyArtifactId: draft.artifact.id })
+      ? await loadWorkspaceDesignContext(db, ctx.workspaceId, feature ? undefined : { storyArtifactId: draft.artifact.id })
       : { briefs: [], promptBlock: "Design evidence is outside this review's scope." };
     const suppliedCode = codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 3500) }));
     const promptData = JSON.stringify({
@@ -1599,7 +1607,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
     const poSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "po", capabilities.includes("core") ? appRun ?? null : null));
     const instruction = [
-      "You are reviewing a saved Product Story draft against the workspace's canonical context, Penpot designs, and application source code.",
+      `You are reviewing a saved ${feature ? "feature proposal" : "Product Story draft"} against the workspace's canonical context, Penpot designs, and application source code.`,
+      ...(feature ? ["In the summary identify risks, requirement or design gaps, evidence coverage and remaining uncertainty. Name affected symbols only when visible in a supplied code excerpt. Draft relationships are human-authored. Treat suggested relationships as recommendations."] : []),
       ...(poSkills ? [poSkills] : []),
       ...(designContext.promptBlock ? [designContext.promptBlock] : []),
       "Evaluate technical feasibility, acceptance-criteria completeness, alignment with Penpot boards/copy/states, edge cases, conflicts with existing features/requirements, and affected codebase files.",
@@ -1616,18 +1625,19 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       }
       const workspaceId = ctx.workspaceId, requestedByUserId = ctx.user.id;
       await tx.insert(analysisSessions).values({ id: sessionId, workspaceId, requestedByUserId, operationId, attemptCount: 1,
-        origin: { kind: "artifact", artifactId: draft.artifact.id || draft.id }, instruction: `Validate saved story: ${draft.path}`, capabilities: Array.from(new Set<Capability>(["core", ...capabilities])),
-        executionProvenance: { agent: "story-reviewer", adapter: `pi-durable-${piDurableVersion}`, provider: profile.provider, model: effectiveReviewModel } });
+        origin: { kind: "artifact", artifactId: draft.artifact.id || draft.id }, instruction: `Validate saved ${draft.artifact.type}: ${draft.path}`, capabilities: Array.from(new Set<Capability>(["core", ...capabilities])),
+        executionProvenance: { agent: feature ? "feature-reviewer" : "story-reviewer", adapter: `pi-durable-${piDurableVersion}`, provider: profile.provider, model: effectiveReviewModel } });
       await tx.insert(analysisSessionSources).values(pins.map(pin => ({ ...pin, analysisSessionId: sessionId })));
       await tx.insert(proposalReviewInputs).values({ sessionId, draftId: draft.id, instruction, evidence: {
         capabilities, draftContentHash: createHash("sha256").update(draft.renderedMarkdown).digest("hex"), draftUpdatedAt: draft.updatedAt.toISOString(), baseRevision: draft.baseRevision,
         contextRevision: ctxRun?.revision ?? null, codeRevision: appRun?.revision ?? null, files: suppliedCode.map(({ path, content }) => ({ path, content })),
+        ...(feature ? { contextExcerpts: contextArtifacts.map(item => ({ path: item.path, content: item.excerpt ?? "" })) } : {}),
         contextArtifactsSupplied: contextArtifacts.length, designSnapshotIds: designContext.briefs.map(brief => brief.snapshotId),
       } });
       const attemptId = crypto.randomUUID();
       await tx.insert(analysisSessionAttempts).values({ id: attemptId, workspaceId, analysisSessionId: sessionId, attemptNumber: 1, operationId });
       await tx.insert(analysisSessionEvents).values({ workspaceId, analysisSessionId: sessionId, attemptId, sequence: 1, type: "lifecycle",
-        idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: "Saved story review queued" } });
+        idempotencyKey: `${operationId}:queued`, payload: { type: "lifecycle", status: "queued", message: `Saved ${draft.artifact.type} review queued` } });
       await tx.insert(jobOutbox).values({ id: operationId, queue: "analysis-session", payload: { workspaceId, analysisSessionId: sessionId,
         attemptId, attemptNumber: 1, operationId, requestedByUserId, action: "product.use", agentProfileId: profile.id } });
       await recordAudit(tx, { workspaceId, actorId: requestedByUserId, action: "analysis_session.created", targetType: "analysis_session", targetId: sessionId,

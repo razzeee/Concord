@@ -31,7 +31,7 @@ export async function resolvePiDurableAdapter(
     .where(and(eq(analysisSessions.id, job.analysisSessionId), eq(analysisSessions.workspaceId, job.workspaceId)))
     .limit(1);
   if (!sessionRow) return null;
-  if (sessionRow.executionProvenance.agent === "story-reviewer" && !sessionRow.proposal) return null;
+  if (["story-reviewer", "feature-reviewer"].includes(sessionRow.executionProvenance.agent) && !sessionRow.proposal) return null;
   const scope = sessionRow.proposal?.evidence.capabilities ?? sessionRow.capabilities;
   if (scope.some(cap => !profile.allowedCapabilities.includes(cap))) return null;
   if (sessionRow.proposal && sessionRow.executionProvenance.provider !== profile.provider) return null;

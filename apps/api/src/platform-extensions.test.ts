@@ -4,7 +4,7 @@ import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
-import { contextIndexRuns, indexedContextArtifacts, penpotConnections, penpotSources, penpotSnapshots } from "@concord/database";
+import { analysisSessions, contextIndexRuns, indexedContextArtifacts, penpotConnections, penpotSources, penpotSnapshots, proposalReviewInputs } from "@concord/database";
 import { contextDrafts, createDatabase, forgejoConnections, migrateDatabase, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
 import { bootstrapAdministrator, createSession, sessionCookieName } from "@concord/auth";
@@ -155,6 +155,37 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       expect((await app.inject({ method: "DELETE", url: `${url}/${added.json().id}`, headers })).statusCode).toBe(200);
       expect((await app.inject({ url, headers })).json().links).toEqual([]);
     } finally {
+      await database.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
+    }
+  });
+
+  test("feature reviews retain only scoped requirement excerpts and require Product access", async () => {
+    const [owner] = await database.db.select().from(users).where(eq(users.email, ownerEmail));
+    const [ws] = await database.db.insert(workspaces).values({ name: "Proposal", slug: `proposal-${randomUUID()}`, capabilities: ["core", "product", "design"] }).returning();
+    const workspaceId = ws!.id;
+    const revision = "c".repeat(40);
+    try {
+      await database.db.insert(workspaceMemberships).values({ workspaceId, userId: owner!.id, role: "product_contributor" });
+      const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", currentRevision: revision, status: "current" }).returning();
+      const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: repo!.id, revision, status: "completed", current: true, jobId: randomUUID() }).returning();
+      await database.db.insert(indexedContextArtifacts).values((["product", "design"] as const).map(capability => ({
+        runId: run!.id, path: `context/${capability}/requirements/refunds.md`, type: "requirement" as const,
+        capabilities: [capability], markdown: `Only for ${capability}`, authoritative: true, searchDocument: "refunds",
+      })));
+      const [draft] = await database.db.insert(contextDrafts).values({ workspaceId, connectionId: repo!.id, path: "context/product/features/refunds.md", baseRevision: revision,
+        artifact: { id: "refunds", type: "feature", title: "Refunds", status: "proposed", capabilities: ["product"], owners: ["Payments"], relationships: [], markdown: "Partial refunds" }, renderedMarkdown: "Partial refunds" }).returning();
+      const [profile] = await database.db.insert(workspaceAgentProfiles).values({ workspaceId, scope: "workspace_bot", name: "Product", provider: "local", model: "test",
+        allowedCapabilities: ["product"], createdByUserId: owner!.id }).returning();
+      const request = () => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review`, headers: { cookie: ownerCookie }, payload: { agentProfileId: profile!.id } });
+      const queued = await request();
+      expect(queued.statusCode, queued.body).toBe(202);
+      const [input] = await database.db.select().from(proposalReviewInputs).where(eq(proposalReviewInputs.sessionId, queued.json().sessionId));
+      expect(input?.evidence).toMatchObject({ contextRevision: revision, codeRevision: null, designSnapshotIds: [], contextExcerpts: [{ path: "context/product/requirements/refunds.md", content: "Only for product" }] });
+      expect(input?.instruction).not.toContain("Only for design");
+      await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, workspaceId));
+      expect((await request()).statusCode).toBe(403);
+    } finally {
+      await database.db.delete(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId));
       await database.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
     }
   });

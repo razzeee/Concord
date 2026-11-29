@@ -90,6 +90,14 @@ An artifact marked approved can still be an unpublished draft.
 
 ## AI availability
 
+For a feature proposal, create or open a **feature** draft under
+`context/product/features/`. Enter confirmed relationships in **Relationships**.
+Choose **Review with AI** on the saved draft. Expand **Review inputs** to
+inspect the pinned requirement excerpts, and **Inspect reviewed excerpt** to
+read the code behind a finding. **Add to proposal** inserts a recommendation in
+the Markdown body. Edit or remove it before **Save and preview**, then publish
+or send the previewed draft for review under the workspace's publication policy.
+
 With an enabled agent profile that allows Product, open the saved draft and choose **Review with AI**.
 Save first if the review should include your latest edits. You can close the
 draft while the review is queued or running. **Cancel review** stops that session;
