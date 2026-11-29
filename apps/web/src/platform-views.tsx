@@ -705,6 +705,13 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
 // ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
 export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }: { workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn }) {
+  const queryClient = useQueryClient();
+  const reviewKey = ["workspaces", workspaceId, "drafts", draftId, "ai-review"];
+  const reviewUrl = `/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`;
+  const retained = useQuery({
+    queryKey: reviewKey,
+    queryFn: () => api<{ report: DraftAiReviewResponse | null; sourcesChanged: boolean }>(reviewUrl),
+  });
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const agentsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "agents"],
@@ -712,12 +719,13 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
   });
   const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
   const reviewMutation = useMutation({
-    mutationFn: () => api<DraftAiReviewResponse>(`/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`, {
+    mutationFn: () => api<DraftAiReviewResponse>(reviewUrl, {
       method: "POST",
       body: JSON.stringify(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
     }),
+    onSuccess: (report) => queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "drafts", report.draftId, "ai-review"] }),
   });
-  const result = reviewMutation.data;
+  const result = retained.data?.report;
   const isStale = Boolean(result && result.draftUpdatedAt !== draftUpdatedAt);
 
   return (
@@ -747,6 +755,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
           </p>
         )}
 
+        {retained.isError ? <Alert variant="destructive"><AlertTitle>Could not load the saved review</AlertTitle><AlertDescription>{retained.error.message}</AlertDescription></Alert> : null}
         {reviewMutation.isError ? (
           <Alert variant="destructive"><AlertTitle>Review failed</AlertTitle><AlertDescription>{reviewMutation.error.message}</AlertDescription></Alert>
         ) : null}
@@ -765,6 +774,18 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api }:
             {isStale ? (
               <p className="text-xs text-muted-foreground">This draft was saved again after this review ran. Re-run to review the latest version.</p>
             ) : null}
+            {retained.data?.sourcesChanged ? <p className="text-xs text-muted-foreground">The indexed sources have changed or are no longer current. Run a new review before applying these findings.</p> : null}
+            <details className="text-xs text-muted-foreground">
+              <summary>Review inputs</summary>
+              <dl className="mt-2 grid gap-1 break-all">
+                <dt>Session</dt><dd>{result.sessionId}</dd>
+                <dt>Completed</dt><dd>{new Date(result.completedAt).toLocaleString()}</dd>
+                <dt>Saved draft SHA-256</dt><dd>{result.draftContentHash}</dd>
+                <dt>Draft base revision</dt><dd>{result.baseRevision}</dd>
+                <dt>Context revision</dt><dd>{result.contextRevision ?? "No context indexed"}</dd>
+                <dt>Code revision</dt><dd>{result.codeRevision ?? "No code indexed"}</dd>
+              </dl>
+            </details>
             <p className="leading-relaxed">{result.summary}</p>
 
             {result.recommendations.length > 0 ? (

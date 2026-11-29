@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import type { CommandPolicyDecision, CommandResult, CommandSourceDescriptor, CommandPreparationFailureReason, CommandSourcePreparationResult, NormalizedCommandRequest, PenpotObject } from "@concord/contracts";
+import type { CommandPolicyDecision, CommandResult, CommandSourceDescriptor, CommandPreparationFailureReason, CommandSourcePreparationResult, DraftAiReviewResponse, NormalizedCommandRequest, PenpotObject } from "@concord/contracts";
 import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AnalysisExecutionProvenance, AnalysisSessionEventPayload, AnalysisSessionEvidenceCoverage, AnalysisSessionEvidenceReference, AnalysisSessionFindingRelationship, AnalysisSessionOrigin, ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
@@ -501,6 +501,13 @@ export const contextDrafts = pgTable("context_drafts", {
 }, (table) => [
   index("context_drafts_workspace_updated_idx").on(table.workspaceId, table.updatedAt),
 ]);
+
+export const draftAiReviews = pgTable("draft_ai_reviews", {
+  id: uuid("id").primaryKey(),
+  draftId: uuid("draft_id").notNull().references(() => contextDrafts.id, { onDelete: "cascade" }),
+  requestedAt: timestamp("requested_at", { withTimezone: true }).notNull(),
+  report: jsonb("report").$type<DraftAiReviewResponse>().notNull(),
+}, (table) => [index("draft_ai_reviews_latest_idx").on(table.draftId, table.requestedAt, table.id)]);
 
 export const contextReviews = pgTable("context_reviews", {
   id: uuid("id").primaryKey().defaultRandom(),

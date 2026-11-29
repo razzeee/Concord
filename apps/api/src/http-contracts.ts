@@ -101,6 +101,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /drafts/:draftId/resolve": response(200, c.contextDraftSchema, c.resolveContextDraftSchema),
   "POST /drafts/:draftId/abandon": read(c.contextDraftSchema),
   "POST /drafts/:draftId/ai-review": response(200, c.draftAiReviewResponseSchema, c.draftAiReviewRequestSchema.optional()),
+  "GET /drafts/:draftId/ai-review": response(200, object({ report: c.draftAiReviewResponseSchema.nullable(), sourcesChanged: boolean })),
   "GET /analysis-sessions": read(object({ sessions: z.array(c.analysisSessionSchema) })),
   "POST /analysis-sessions": response(202, session, c.createAnalysisSessionRequestSchema),
   "GET /analysis-sessions/:sessionId": read(session.extend({ findings: z.array(c.analysisSessionFindingSchema), events: z.array(c.analysisSessionEventSchema), commands: z.array(c.commandReceiptSchema) })),

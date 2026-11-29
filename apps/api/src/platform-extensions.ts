@@ -18,6 +18,7 @@ import {
   discoverAgentModelsSchema,
   discoveredAgentModelsSchema,
   draftAiReviewRequestSchema,
+  draftAiReviewFindingsSchema,
   draftAiReviewResponseSchema,
   idSchema,
   implementStoryRequestSchema,
@@ -43,6 +44,7 @@ import {
   commandRequests,
   commandReviews,
   contextDrafts,
+  draftAiReviews,
   contextIndexRuns,
   createDatabase,
   forgejoConnections,
@@ -1492,7 +1494,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
   // ==================== 2B. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
-  app.post("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", async (request, reply) => {
+  async function loadReviewDraft(request: FastifyRequest, reply: FastifyReply) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     const canReview = decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow"
@@ -1500,12 +1502,34 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     if (!canReview) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot request AI draft review");
 
     const draftId = idSchema.parse((request.params as { draftId: string }).draftId);
-    const input = draftAiReviewRequestSchema.parse(request.body ?? {});
 
     const [draft] = await db.select().from(contextDrafts)
       .where(and(eq(contextDrafts.id, draftId), eq(contextDrafts.workspaceId, ctx.workspaceId)))
       .limit(1);
     if (!draft) throw new ExtensionHttpError(404, "not_found", "Draft was not found");
+    return { ctx, draft };
+  }
+
+  app.get("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", async (request, reply) => {
+    const loaded = await loadReviewDraft(request, reply);
+    if (!loaded) return;
+    const [review] = await db.select().from(draftAiReviews).where(eq(draftAiReviews.draftId, loaded.draft.id))
+      .orderBy(desc(draftAiReviews.requestedAt), desc(draftAiReviews.id)).limit(1);
+    if (!review) return { report: null, sourcesChanged: false };
+    const [code, context] = await Promise.all([latestApplicationRun(loaded.ctx.workspaceId), latestContextRun(loaded.ctx.workspaceId)]);
+    const { report } = review;
+    const sourcesChanged = (code?.revision ?? null) !== report.codeRevision || (context?.revision ?? null) !== report.contextRevision
+      || Boolean(code && !code.current) || Boolean(context && !context.current);
+    return { report, sourcesChanged };
+  });
+
+  app.post("/api/workspaces/:workspaceId/drafts/:draftId/ai-review", async (request, reply) => {
+    const loaded = await loadReviewDraft(request, reply);
+    if (!loaded) return;
+    const { ctx, draft } = loaded;
+    const input = draftAiReviewRequestSchema.parse(request.body ?? {});
+    const requestedAt = new Date();
+    const sessionId = crypto.randomUUID();
 
     const profiles = await db.select().from(workspaceAgentProfiles)
       .where(and(
@@ -1529,12 +1553,14 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       ? await db.select({ path: indexedApplicationFiles.path, language: indexedApplicationFiles.language, content: indexedApplicationFiles.content })
         .from(indexedApplicationFiles)
         .where(eq(indexedApplicationFiles.runId, appRun.id))
+        .orderBy(asc(indexedApplicationFiles.path))
         .limit(15)
       : [];
     const contextArtifacts = ctxRun
       ? await db.select({ path: indexedContextArtifacts.path, stableId: indexedContextArtifacts.stableId, type: indexedContextArtifacts.type, title: indexedContextArtifacts.title, status: indexedContextArtifacts.status })
         .from(indexedContextArtifacts)
         .where(and(eq(indexedContextArtifacts.runId, ctxRun.id), eq(indexedContextArtifacts.authoritative, true)))
+        .orderBy(asc(indexedContextArtifacts.path))
         .limit(25)
       : [];
 
@@ -1567,6 +1593,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         status: draft.artifact.status,
         markdown: draft.artifact.markdown,
       },
+      contextRevision: ctxRun?.revision ?? null,
       existingContextArtifacts: contextArtifacts,
       designBriefs: designContext.briefs,
       applicationCodeSnapshot: {
@@ -1588,7 +1615,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
     await driver.prepare({
       workspaceId: ctx.workspaceId,
-      sessionId: crypto.randomUUID(),
+      sessionId,
       operationId: crypto.randomUUID(),
       runtimeId: crypto.randomUUID(),
       directory: "/workspace",
@@ -1612,21 +1639,26 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       throw new ExtensionHttpError(502, "ai_review_invalid_json", "The model did not return valid JSON for the story review");
     }
 
+    const findings = draftAiReviewFindingsSchema.safeParse(parsedBody);
+    if (!findings.success || findings.data.affectedFiles.some(file => !codeFiles.some(source => source.path === file.path))) {
+      throw new ExtensionHttpError(502, "ai_review_invalid_findings", "The story review was incomplete or cited a file outside the supplied evidence");
+    }
     const response = draftAiReviewResponseSchema.parse({
+      ...findings.data,
       draftId: draft.id,
+      sessionId,
+      draftContentHash: createHash("sha256").update(draft.renderedMarkdown).digest("hex"),
+      baseRevision: draft.baseRevision,
+      completedAt: new Date().toISOString(),
       draftUpdatedAt: draft.updatedAt.toISOString(),
       provider: profile.provider,
       model: effectiveReviewModel,
       contextRevision: ctxRun?.revision ?? null,
       codeRevision: appRun?.revision ?? null,
-      feasibility: parsedBody.feasibility ?? "needs_clarification",
-      summary: typeof parsedBody.summary === "string" ? parsedBody.summary : "Review completed.",
-      affectedFiles: Array.isArray(parsedBody.affectedFiles) ? parsedBody.affectedFiles : [],
-      recommendations: Array.isArray(parsedBody.recommendations) ? parsedBody.recommendations : [],
-      questions: Array.isArray(parsedBody.questions) ? parsedBody.questions : [],
     });
 
     await db.transaction(async (tx) => {
+      await tx.insert(draftAiReviews).values({ id: sessionId, draftId: draft.id, requestedAt, report: response });
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
         actorId: ctx.user.id,
@@ -1635,7 +1667,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         targetId: draft.id,
         requestId: request.id,
         outcome: "succeeded",
-        metadata: { profileId: profile.id, provider: profile.provider, model: profile.model, feasibility: response.feasibility },
+        metadata: { sessionId, profileId: profile.id, provider: profile.provider, model: effectiveReviewModel, feasibility: response.feasibility, draftContentHash: response.draftContentHash },
       });
     });
 

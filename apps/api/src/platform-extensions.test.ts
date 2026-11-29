@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
-import { createDatabase, forgejoConnections, migrateDatabase, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
+import { contextDrafts, createDatabase, forgejoConnections, migrateDatabase, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
 import { bootstrapAdministrator, createSession, sessionCookieName } from "@concord/auth";
 import { createApp } from "./app.js";
@@ -110,6 +110,40 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     // Owner cannot edit or delete engineer's personal agent
     const ownerDeletePersonal = await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/agents/${personal.id}`, headers: { cookie: ownerCookie } });
     expect(ownerDeletePersonal.statusCode).toBe(404);
+  });
+
+  test("reloads a saved draft review and refuses to replace it with unsupported findings", async () => {
+    const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context" }).returning();
+    const [draft] = await database.db.insert(contextDrafts).values({
+      workspaceId, connectionId: repo!.id, path: "stories/refund.md", baseRevision: "a".repeat(40),
+      artifact: { id: "refund", title: "Refund", type: "story", status: "proposed", capabilities: ["product"], relationships: [], owners: [], markdown: "Require a payment reference." },
+      renderedMarkdown: "Require a payment reference.",
+    }).returning();
+    const findings = { feasibility: "needs_clarification", summary: "Define the missing-reference case.", affectedFiles: [] as { path: string; reason: string }[], recommendations: [], questions: [] };
+    const provider = createServer((_req, res) => {
+      const choice = { index: 0, delta: { role: "assistant", content: JSON.stringify(findings) }, finish_reason: "stop" };
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ id: "review", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [choice] })}\n\ndata: [DONE]\n\n`);
+    });
+    await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
+    try {
+      const headers = { cookie: ownerCookie };
+      const baseUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
+      const bot = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/agents`, headers,
+        payload: { scope: "workspace_bot", name: "Story review", provider: "openai", model: "test-model", baseUrl, credential: "fixture" } });
+      const url = `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review`;
+      const review = () => app.inject({ method: "POST", url, headers, payload: { agentProfileId: bot.json().id } });
+      expect((await app.inject({ url, headers })).json()).toEqual({ report: null, sourcesChanged: false });
+      const saved = await review();
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json()).toMatchObject({ ...findings, sessionId: expect.any(String), baseRevision: draft!.baseRevision });
+      findings.affectedFiles.push({ path: "src/not-in-evidence.ts", reason: "Invented reference" });
+      expect((await review()).statusCode).toBe(502);
+      expect((await app.inject({ url, headers })).json()).toEqual({ report: saved.json(), sourcesChanged: false });
+      expect((await app.inject({ url: url.replace(workspaceId, otherWorkspaceId), headers })).statusCode).toBe(404);
+    } finally {
+      provider.close();
+    }
   });
 
   test("records RevEngine reviews, decides findings, and reflects them in AgentsView analytics & MCP", async () => {

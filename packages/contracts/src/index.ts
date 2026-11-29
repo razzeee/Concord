@@ -1112,6 +1112,10 @@ export const draftAiReviewRequestSchema = z.object({
 }).strict();
 export const draftAiReviewResponseSchema = z.object({
   draftId: idSchema,
+  sessionId: idSchema,
+  completedAt: z.string().datetime(),
+  draftContentHash: z.string().regex(/^[0-9a-f]{64}$/),
+  baseRevision: z.string(),
   draftUpdatedAt: z.string().datetime(),
   provider: z.string(),
   model: z.string(),
@@ -1132,6 +1136,10 @@ export const draftAiReviewResponseSchema = z.object({
 }).strict();
 export type DraftAiReviewRequest = z.infer<typeof draftAiReviewRequestSchema>;
 export type DraftAiReviewResponse = z.infer<typeof draftAiReviewResponseSchema>;
+
+export const draftAiReviewFindingsSchema = draftAiReviewResponseSchema.pick({
+  feasibility: true, summary: true, affectedFiles: true, recommendations: true, questions: true,
+});
 
 // In-App Story Implementation (Branch + Commits + Forgejo PR)
 export const implementStoryRequestSchema = z.object({
