@@ -15,6 +15,19 @@
 
 ## Verification
 
+Container retention: the SQLite slot lease identifies the owning operation;
+the execution journal binds its container ID, command digest, phase and
+collection snapshot. A maintenance helper has only the slot verification
+lock. After that lock is released, the next verifier checks the exact helper
+name, pool and slot labels, and slot mount before removal by full ID.
+An opt-in native test created two stopped containers on local rootless Podman
+6.2.0, advanced the test clock 31 days, and reopened the SQLite pool.
+Verification removed the abandoned helper; the command container still
+existed under its original ID and its recovery lease remained intact.
+Lookalike names and operation-labelled helpers prevented deletion. The
+runner suite passed 107 tests with four skipped. This is local container
+and lease evidence, not qualification of the reference execution host.
+
 Runner diagnostic logs: command containers use the `none` log driver.
 The supervisor captures stderr; the runner journals collection progress
 in SQLite and persists the complete stderr object for the session receipt.

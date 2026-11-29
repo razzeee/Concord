@@ -19,6 +19,27 @@ import { createRuntimeSocketCheck } from "./command-socket.js";
 import { acquireMaintenanceOwnership, pilotMaintenanceOptions, withMaintenanceAdmission } from "@concord/commands/runtime-maintenance";
 export { createRuntimeSocketCheck } from "./command-socket.js";
 
+// Called with the slot locked and claimed for verification. Maintenance
+// helpers have no durable lease of their own once that lock is released.
+export async function removeAbandonedSlotHelpers(podman: Pick<ReturnType<typeof createCommandPodman>, "list" | "inspect" | "remove">, poolId: string, slot: CommandSlot) {
+  const helpers: string[] = [];
+  for (const { name, id } of await podman.list(poolId)) {
+    const existing = await podman.inspect(id);
+    if (!existing || existing.Name !== name) throw new Error("command_container_identity_conflict");
+    if (!existing.Mounts.some(mount => mount.Source === slot.path)) continue;
+    const labels = existing.Config.Labels;
+    if ((name !== `concord-maintenance-${poolId}-${slot.id}` && name !== `concord-probe-${poolId}-${slot.id}`)
+      || labels["concord.pool"] !== poolId || labels["concord.slot"] !== slot.id || "concord.operation" in labels)
+      throw new Error("command_slot_container_conflict");
+    helpers.push(id);
+  }
+  for (const id of helpers) {
+    await podman.remove(id);
+    if (await podman.inspect(id)) throw new Error("command_container_removal_pending");
+  }
+  return helpers.length > 0;
+}
+
 export const unavailableCommandRuntime: CommandRuntime = {
   available: async () => false, reconcile: async () => ({ state: "unknown" }), recover: async () => null,
   fenceStart: async () => ({ state: "unknown" }), cancel: async () => ({ state: "unknown" }), execute: async () => { throw new Error("command_runtime_unavailable"); },
@@ -93,19 +114,7 @@ async function createOwnedHostCommandRuntime(options: { root: string; sources: P
     if (await realpath(slot.path) !== slot.path) return false;
     const stat = await lstat(slot.path);
     if (!stat.isDirectory() || stat.uid !== slot.uid || stat.gid !== slot.gid) return false;
-    const names = await podman.list(inventory.poolId);
-    let priorMaintenance = false;
-    for (const { name, id } of names) {
-      const existing = await podman.inspect(id);
-      if (!existing || existing.Name !== name) return false;
-      if (existing?.Mounts?.some((mount: { Source: string }) => mount.Source === slot.path)) {
-        if (!name.startsWith(`concord-maintenance-${inventory.poolId}-${slot.id}`) && !name.startsWith(`concord-probe-${inventory.poolId}-${slot.id}`)) return false;
-        if (existing.Config?.Labels?.["concord.pool"] !== inventory.poolId || existing.Config?.Labels?.["concord.slot"] !== slot.id) return false;
-        priorMaintenance = true;
-        await podman.remove(id);
-        if (await podman.inspect(id)) return false;
-      }
-    }
+    const priorMaintenance = await removeAbandonedSlotHelpers(podman, inventory.poolId, slot);
     if (!owned && !priorMaintenance && (await readdir(slot.path)).length !== 0) return false;
     const inputs = await readOnlyProbeSources(inventory.sourceRoot);
     for (const mode of ["clean", "probe"] as const) {
