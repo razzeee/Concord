@@ -15,6 +15,15 @@
 
 ## Verification
 
+Operator cancellation: an administrator cancelled another workspace member's
+queued and running sessions from their analysis pages. After reload, Activity
+showed a cancelled attempt and the administrator's reason in the audit trail.
+The queued job was delivered after the worker started, but made no provider
+submission and created no checkpoint. The running job had already submitted
+once; its Pi Durable checkpoint ended cancelled. The fixture listener held
+that request pending without generating output. Desktop and narrow Playwright
+both passed (22.3 seconds). Redrive with a reason remains unverified.
+
 Desktop and narrow Playwright started analysis with the configured model
 service offline. An administrator reopened each failed session from the
 ledger. Activity retained the progress message emitted before the provider

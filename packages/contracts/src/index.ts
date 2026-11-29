@@ -570,7 +570,7 @@ export const sessionDiagnosticsSchema = z.object({
     errorCode: z.string().nullable(), errorMessage: z.string().nullable(),
     checkpoint: z.object({ version: z.number().int().nonnegative(), phase: z.string(), requestHash: z.string() }).nullable(),
   })),
-  audit: z.array(z.object({ action: z.string(), outcome: z.string(), actorId: idSchema.nullable(), at: z.string().datetime(), requestId: z.string() })),
+  audit: z.array(z.object({ action: z.string(), outcome: z.string(), actorId: idSchema.nullable(), at: z.string().datetime(), requestId: z.string(), reason: z.string().nullable() })),
 });
 export type SessionDiagnostics = z.infer<typeof sessionDiagnosticsSchema>;
 export const analysisSessionSourceKindSchema = z.enum(["context", "code"]);

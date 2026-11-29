@@ -875,7 +875,7 @@ function SessionJobInspection({ workspaceId, sessionId }: { workspaceId: string;
           {attempt.errorCode && <ReceiptRow term="Error" value={[attempt.errorCode, attempt.errorMessage].filter(Boolean).join(": ")} />}
         </dl></div>)}
       <div><h3>Session audit events</h3><ol>{inspection.data.audit.map((event, index) =>
-        <li key={index} className="text-sm">{event.at} · {event.action}: {event.outcome} · {event.actorId ?? "System"} · {event.requestId}</li>)}</ol></div>
+        <li key={index} className="text-sm">{event.at} · {event.action}: {event.outcome} · {event.actorId ?? "System"} · {event.requestId}{event.reason && <p>Reason: {event.reason}</p>}</li>)}</ol></div>
     </section>}
   </details>;
 }
@@ -886,6 +886,8 @@ function AnalysisSessionPage() {
   const client = useQueryClient();
   const account = useQuery(sessionQuery());
   const detailKey = ["workspaces", workspaceId, "analysis-sessions", sessionId] as const;
+  const [cancellationNote, setCancellationNote] = useState("");
+  useEffect(() => setCancellationNote(""), [sessionId]);
   const detail = useQuery({
     queryKey: detailKey,
     queryFn: () => api<AnalysisSessionDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`),
@@ -914,8 +916,8 @@ function AnalysisSessionPage() {
     return () => source.close();
   }, [client, detail.isSuccess, sessionId, workspaceId]);
   const transition = useMutation({
-    mutationFn: (action: "cancel" | "retry") => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/${action}`, { method: "POST", body: "{}" }),
-    onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: detailKey }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true })]); },
+    mutationFn: (action: "cancel" | "retry") => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/${action}`, { method: "POST", body: JSON.stringify(action === "cancel" ? { reason: cancellationNote.trim() || undefined } : {}) }),
+    onSuccess: async () => { await Promise.all([client.invalidateQueries({ queryKey: detailKey }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true }), client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "session-diagnostics", sessionId] })]); },
   });
   const current = detail.data?.session;
   const review = useMutation({
@@ -994,9 +996,11 @@ function AnalysisSessionPage() {
                 </Button>
               ) : null}
               {workspace?.actions.includes("engineering.use") && isActive && !current.cancellation ? (
+                <div className="flex flex-wrap items-end gap-2"><Field className="w-auto"><FieldLabel htmlFor="analysis-cancellation-note">Cancellation reason (optional)</FieldLabel>
+                  <Input id="analysis-cancellation-note" value={cancellationNote} maxLength={1000} onChange={event => setCancellationNote(event.target.value)} /></Field>
                 <Button size="sm" variant="outline" disabled={transition.isPending} onClick={() => transition.mutate("cancel")}>
                   Cancel analysis
-                </Button>
+                </Button></div>
               ) : null}
               {workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.retryable ? (
                 <Button size="sm" disabled={transition.isPending} onClick={() => transition.mutate("retry")}>

@@ -2050,7 +2050,7 @@ async function createOwnedApp(options: AppOptions) {
         .where(and(eq(analysisSessionAttempts.workspaceId, workspaceId), eq(analysisSessionAttempts.analysisSessionId, sessionId)))
         .orderBy(asc(analysisSessionAttempts.attemptNumber));
       const audit = await tx.select({ action: auditEvents.action, outcome: auditEvents.outcome, actorId: auditEvents.actorId,
-        at: auditEvents.createdAt, requestId: auditEvents.requestId }).from(auditEvents)
+        at: auditEvents.createdAt, requestId: auditEvents.requestId, reason: sql<string | null>`${auditEvents.metadata}->>'reason'` }).from(auditEvents)
         .where(and(eq(auditEvents.workspaceId, workspaceId), eq(auditEvents.targetType, "analysis_session"), eq(auditEvents.targetId, sessionId)))
         .orderBy(asc(auditEvents.id));
       return { attempts: rows.map(({ version, phase, requestHash, ...attempt }) => ({ ...attempt,
