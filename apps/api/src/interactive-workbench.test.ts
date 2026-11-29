@@ -1,9 +1,33 @@
 import { execFileSync } from "node:child_process";
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { createSessionWorktree, forkSessionWorktree, readWorktreeDiff } from "./interactive-workbench.js";
+import { createSessionWorktree, forkSessionWorktree, readWorktreeDiff, removeExpiredWorktrees } from "./interactive-workbench.js";
+
+test("expiry preserves clean owned trees and edits hidden from git status", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-expiry-"));
+  vi.stubEnv("CONCORD_WORKTREE_ROOT", join(root, "workspaces"));
+  const workspaceId = crypto.randomUUID(), threadId = crypto.randomUUID();
+  const repo = join(root, "upstream");
+  try {
+    execFileSync("git", ["init", "-q", "-b", "main", repo]);
+    await writeFile(join(repo, "file"), "base");
+    execFileSync("git", ["add", "file"], { cwd: repo });
+    execFileSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "base"], { cwd: repo });
+    const tree = await createSessionWorktree({ workspaceId, threadId, repoCloneUrl: repo, baseBranch: "main", branch: "thread", username: "fixture", token: "unused" });
+    const old = new Date(Date.now() - 31 * 86400_000);
+    await utimes(join(tree.worktreePath, ".git"), old, old);
+    expect(await removeExpiredWorktrees(workspaceId, async id => id === threadId)).toEqual([]);
+    execFileSync("git", ["update-index", "--assume-unchanged", "file"], { cwd: tree.worktreePath });
+    await writeFile(join(tree.worktreePath, "file"), "uncommitted");
+    expect(await removeExpiredWorktrees(workspaceId, async () => false)).toEqual([]);
+    expect(await readFile(join(tree.worktreePath, "file"), "utf8")).toBe("uncommitted");
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("opens the pinned application commit, preserves existing threads and includes staged edits", async () => {
   const directory = await mkdtemp(join(tmpdir(), "concord-worktree-"));

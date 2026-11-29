@@ -6,7 +6,8 @@ import { createWorkspace, addWorkspaceMembership } from "./workspace-creation.js
 import { acquireMaintenanceOwnership, pilotMaintenanceOptions } from "@concord/commands/runtime-maintenance";
 import cors from "@fastify/cors";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { commandAccessPolicies, commandPolicyDecisions, commandRequests, proposalReviewInputs } from "@concord/database";
+import { commandAccessPolicies, commandPolicyDecisions, commandRequests, interactiveThreads, proposalReviewInputs } from "@concord/database";
+import { removeExpiredWorktrees } from "./interactive-workbench.js";
 import { commandAccessPolicySchema, requestCommandDestinationSchema, requestCommandSecretSchema } from "@concord/contracts";
 import { reviewedDesignMappings } from "@concord/penpot/design-context";
 import { implementationPlanEvidence } from "./requirement-impact.js";
@@ -797,6 +798,29 @@ async function createOwnedApp(options: AppOptions) {
     const input = createWorkspaceSchema.parse(request.body);
     const workspace = await db.transaction(tx => createWorkspace(tx, input, user.id, request.id, Boolean(options.provisioningEnabled)));
     return reply.code(201).send({ ...workspace, role: "owner", actions: getWorkspaceActions("owner", workspace.capabilities as Capability[]), createdAt: workspace.createdAt.toISOString() });
+  });
+
+  app.post("/api/system/workspaces/:workspaceId/worktrees/cleanup", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const decision = decideSystemAction(user.isAdministrator, "system.operate");
+    if (decision.outcome !== "allow") throw new HttpError(403, decision.reason, "Administrator access is required for worktree cleanup");
+    const workspaceId = idSchema.parse((request.params as { workspaceId: string }).workspaceId);
+    return db.transaction(async tx => {
+      await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup");
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`worktree-cleanup:${workspaceId}`},0))`);
+      const removed = await removeExpiredWorktrees(workspaceId, async (id, path) => {
+        const [thread] = await tx.select({ id: interactiveThreads.id }).from(interactiveThreads)
+          .where(or(eq(interactiveThreads.id, id), eq(interactiveThreads.worktreePath, path))).limit(1);
+        if (thread) return true;
+        const [capture] = await tx.select({ id: commandRequests.id }).from(commandRequests)
+          .where(and(eq(commandRequests.workspaceId, workspaceId), sql`${commandRequests.workbenchCapture}->>'threadId' = ${id}`)).limit(1);
+        return Boolean(capture);
+      });
+      await recordAudit(tx, { workspaceId, actorId: user.id, action: "workbench.worktrees_cleaned", targetType: "workspace", targetId: workspaceId,
+        requestId: request.id, outcome: "succeeded", metadata: { removed } });
+      return { removed };
+    });
   });
 
   app.post("/api/system/workspaces/:workspaceId/provisioning/retry", async (request, reply) => {

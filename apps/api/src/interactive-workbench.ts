@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { open } from "node:fs/promises";
-import { join } from "node:path";
+import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
+import { basename, dirname, join, resolve } from "node:path";
+import { idSchema } from "@concord/contracts";
 import { promisify } from "node:util";
 import { openInteractivePiSession, type InteractiveSessionHandle, type InteractiveThreadView } from "@concord/agents/interactive";
 
@@ -199,6 +200,48 @@ export async function commitAndPushWorktree(input: {
   });
   const headSha = (await runGit(["rev-parse", "HEAD"], { cwd: input.worktreePath })).trim();
   return { committed, headSha };
+}
+
+export async function removeExpiredWorktrees(workspaceId: string, isRetained: (id: string, path: string) => Promise<boolean>) {
+  const root = resolve(resolveWorktreeRoot());
+  const workspace = join(root, idSchema.parse(workspaceId));
+  const bare = join(workspace, "bare.git");
+  const trees = join(workspace, "worktrees");
+  if (!existsSync(bare) || !existsSync(trees)) return [];
+  for (const dir of [root, workspace, bare, trees]) {
+    const stat = await lstat(dir);
+    if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o022) || await realpath(dir) !== dir)
+      throw new Error("Untrusted worktree directory");
+  }
+  const removed: string[] = [];
+  const cutoff = Date.now() - 30 * 86400_000;
+  const registrations = await runGit(["worktree", "list", "--porcelain", "-z"], { cwd: bare });
+  for (const entry of registrations.split("\0\0")) {
+    const fields = entry.split("\0");
+    if (!fields[0]?.startsWith("worktree ") || fields.some(field => /^(locked|prunable)(?: |$)/.test(field))) continue;
+    const path = fields[0].slice("worktree ".length);
+    const id = basename(path);
+    if (dirname(path) !== trees || !idSchema.safeParse(id).success || activeHandles.has(id)) continue;
+    if (await isRetained(id, path)) continue;
+    const marker = join(path, ".git");
+    const stat = await lstat(marker);
+    if (!stat.isFile() || stat.mtimeMs >= cutoff || await realpath(path) !== path) continue;
+    const admin = join(bare, "worktrees", id);
+    if ((await readFile(marker, "utf8")).trimEnd() !== `gitdir: ${admin}` || await realpath(admin) !== admin ||
+      (await readFile(join(admin, "gitdir"), "utf8")).trimEnd() !== marker) continue;
+    // A session store may still contain recoverable Pi history after the
+    // owning row disappears. Leave both it and its working directory intact.
+    const storage = join(workspace, "sessions", id);
+    if (existsSync(storage) && (await readdir(storage)).length) continue;
+    // Status intentionally ignores changes to assume-unchanged and
+    // skip-worktree entries. Don't rely on a clean status in that case.
+    const index = await runGit(["ls-files", "-v", "-z"], { cwd: path });
+    if (index.split("\0").some(entry => /^[a-zS] /.test(entry))) continue;
+    if (await runGit(["status", "--porcelain", "--untracked-files=all", "--ignored"], { cwd: path })) continue;
+    await runGit(["worktree", "remove", "--", path], { cwd: bare });
+    removed.push(id);
+  }
+  return removed;
 }
 
 export async function removeSessionWorktree(workspaceId: string, worktreePath: string): Promise<void> {

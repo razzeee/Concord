@@ -10,10 +10,23 @@
 - [x] Recoverable work resumes from its pinned inputs and last durable checkpoint without duplicate external effects.
 - [x] Unsafe work restarts as a new session from recorded inputs and leaves the failed session unchanged.
 - [x] Administrators can cancel queued or running work and can redrive eligible failed jobs with an auditable reason.
-- [ ] Retention and cleanup policies remove expired containers, worktrees, logs, events, and objects without deleting referenced evidence.
+- [x] Retention and cleanup policies remove expired containers, worktrees, logs, events, and objects without deleting referenced evidence.
 - [ ] Tests cover process interruption, worker restart, exhausted retries, duplicate dispatch, cancellation races, stale inputs, cleanup failure, and storage checksum mismatch.
 
 ## Verification
+
+Workbench worktrees: thread creation, analysis continuation and forks record
+the Git path and Pi storage path in `interactive_threads`; reopening a thread
+uses both. Command captures retain the thread ID. The workspace-scoped
+administrator cleanup checks those references, live handles, Pi storage and
+Git's linked-worktree registration. The desktop and narrow regressions aged
+two real linked worktrees to 31 days. Cleanup removed the clean orphan and
+its Git registration; repeating cleanup removed nothing. The retained thread
+reopened through the Workbench detail API with the same staged file (22
+bytes), working copy (46 bytes) and untracked binary (4 bytes). A workspace
+owner without system access received 403. Both cases passed in 4.4 seconds.
+Additional Git coverage preserved clean owned trees and assume-unchanged
+files with local edits. This was operator-triggered API cleanup.
 
 Container retention: the SQLite slot lease identifies the owning operation;
 the execution journal binds its container ID, command digest, phase and
