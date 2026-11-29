@@ -11,7 +11,7 @@ import { reviewedDesignMappings } from "@concord/penpot/design-context";
 import { analysisSessionJobSchema, createStoryDraftSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, arrayContained, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
 import { addWorkspaceMemberSchema, analysisSessionEvidenceDetailSchema, analysisSessionEvidenceQuerySchema, analysisSessionEventSchema, analysisSessionFindingSchema, analysisSessionResponseSchema, applicationFileDetailSchema, applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, cancelAnalysisSessionRequestSchema, capabilitySchema, changeWorkspaceMemberRoleSchema, codeSearchCollectionSchema, codeSearchScopeSchema, contextDraftPreviewSchema, contextDraftSchema, createAnalysisSessionRequestSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, retryAnalysisSessionRequestSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateAvatarSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type AnalysisSessionEvent, type AnalysisSessionFinding, type AnalysisSessionPinnedSource, type AnalysisSessionSourceKind, type ApplicationSymbolKind, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type CodeSearchFilters, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
@@ -359,6 +359,7 @@ async function createOwnedApp(options: AppOptions) {
     return {
       run,
       access,
+      visibleArtifacts: and(eq(indexedContextArtifacts.runId, run.id), arrayContained(indexedContextArtifacts.capabilities, access.capabilities)),
       metadata: {
         revision: run.revision,
         indexedRevision: run.revision,
@@ -1213,7 +1214,7 @@ async function createOwnedApp(options: AppOptions) {
     const { workspaceId } = request.params as { workspaceId: string };
     const context = await indexedContext(user.id, workspaceId);
     const filters = artifactFilters(request.query as Record<string, unknown>, context.access.capabilities as Capability[]);
-    const conditions = [eq(indexedContextArtifacts.runId, context.run.id)];
+    const conditions = [context.visibleArtifacts];
     if (filters.feature) {
       conditions.push(eq(indexedContextArtifacts.type, "story"));
       if (filters.feature === "@unlinked") conditions.push(sql`not exists (
@@ -1254,14 +1255,15 @@ async function createOwnedApp(options: AppOptions) {
     const context = await indexedContext(user.id, workspaceId);
     const revision = (request.query as { revision?: unknown }).revision;
     if (revision !== undefined && revision !== context.run.revision) throw new HttpError(409, "indexed_revision_changed", "The indexed revision changed. Open the current artifact explicitly to continue.");
-    const [artifact] = await db.select().from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, context.run.id), eq(indexedContextArtifacts.path, path))).limit(1);
+    const [artifact] = await db.select().from(indexedContextArtifacts).where(and(context.visibleArtifacts, eq(indexedContextArtifacts.path, path))).limit(1);
     if (!artifact) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the indexed revision");
+    const visibleIds = db.select({ id: indexedContextArtifacts.id }).from(indexedContextArtifacts).where(context.visibleArtifacts);
     const [ownLinks, backlinksRows, relationships] = await Promise.all([
       db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, context.run.id), eq(indexedContextLinks.sourceArtifactId, artifact.id))).orderBy(asc(indexedContextLinks.key)),
-      db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, context.run.id), eq(indexedContextLinks.resolvedTargetArtifactId, artifact.id))).orderBy(asc(indexedContextLinks.key)),
+      db.select().from(indexedContextLinks).where(and(eq(indexedContextLinks.runId, context.run.id), eq(indexedContextLinks.resolvedTargetArtifactId, artifact.id), inArray(indexedContextLinks.sourceArtifactId, visibleIds))).orderBy(asc(indexedContextLinks.key)),
       db.select().from(indexedContextRelationships).where(and(
         eq(indexedContextRelationships.runId, context.run.id),
-        or(eq(indexedContextRelationships.sourceArtifactId, artifact.id), eq(indexedContextRelationships.resolvedTargetArtifactId, artifact.id)),
+        or(eq(indexedContextRelationships.sourceArtifactId, artifact.id), and(eq(indexedContextRelationships.resolvedTargetArtifactId, artifact.id), inArray(indexedContextRelationships.sourceArtifactId, visibleIds))),
       )).orderBy(asc(indexedContextRelationships.key)),
     ]);
     const sourceArtifactIds = [...new Set([...backlinksRows.map(({ sourceArtifactId }) => sourceArtifactId), ...relationships.map(({ sourceArtifactId }) => sourceArtifactId)])];
@@ -1299,14 +1301,17 @@ async function createOwnedApp(options: AppOptions) {
     const depth = Number(rawDepth);
     const types = relationshipTypes(query);
     const context = await indexedContext(user.id, workspaceId);
-    const [root] = await db.select().from(indexedContextArtifacts).where(and(eq(indexedContextArtifacts.runId, context.run.id), eq(indexedContextArtifacts.id, artifactId))).limit(1);
+    const [root] = await db.select().from(indexedContextArtifacts).where(and(context.visibleArtifacts, eq(indexedContextArtifacts.id, artifactId))).limit(1);
     if (!root) throw new HttpError(404, "artifact_not_found", "Artifact was not found in the indexed revision");
     const distances = new Map([[root.id, 0]]);
+    const visibleIds = db.select({ id: indexedContextArtifacts.id }).from(indexedContextArtifacts).where(context.visibleArtifacts);
     let frontier = [root.id];
     for (let distance = 1; distance <= depth; distance += 1) {
       const adjacentConditions = [
         eq(indexedContextRelationships.runId, context.run.id),
         isNotNull(indexedContextRelationships.resolvedTargetArtifactId),
+        inArray(indexedContextRelationships.sourceArtifactId, visibleIds),
+        inArray(indexedContextRelationships.resolvedTargetArtifactId, visibleIds),
         or(
           inArray(indexedContextRelationships.sourceArtifactId, frontier),
           inArray(indexedContextRelationships.resolvedTargetArtifactId, frontier),

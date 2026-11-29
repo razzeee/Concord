@@ -2215,6 +2215,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const reviewed = currentArtifact ? await reviewedDesignMappings(db, { ...currentArtifact, workspaceId: ctx.workspaceId, stableId: storyArtifactId }, indexedLinks.map(link => link.target)) : [];
     return {
       reviewedMappings: reviewed.map(pin => ({ ...pin,
+        currentSnapshotId: currentSnapshotBySource.get(pin.sourceId) ?? null,
         unavailable: !availableObjects.some(object => object.penpotSourceId === pin.sourceId && object.penpotObjectId === pin.objectId),
         stale: currentSnapshotBySource.get(pin.sourceId) !== pin.snapshotId || currentArtifact?.revision !== pin.artifactRevision })),
       links: links.map((link) => {
@@ -3681,7 +3682,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       if (!run) return respond({ revision: null, artifacts: [] });
       const q = typeof args.query === "string" ? args.query.trim() : "";
       const typeFilter = typeof args.type === "string" ? args.type : undefined;
-      const conditions = [eq(indexedContextArtifacts.runId, run.id), eq(indexedContextArtifacts.authoritative, true)];
+      const conditions = [eq(indexedContextArtifacts.runId, run.id), eq(indexedContextArtifacts.authoritative, true), arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities)];
       if (q) conditions.push(or(ilike(indexedContextArtifacts.title, `%${q}%`), ilike(indexedContextArtifacts.path, `%${q}%`))!);
       const rows = await db.select().from(indexedContextArtifacts).where(and(...conditions)).limit(50);
       const filtered = typeFilter ? rows.filter(r => r.type === typeFilter) : rows;
@@ -3700,6 +3701,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         .where(and(
           eq(indexedContextArtifacts.runId, run.id),
           eq(indexedContextArtifacts.authoritative, true),
+          arrayContained(indexedContextArtifacts.capabilities, ctx.access.capabilities),
           or(eq(indexedContextArtifacts.stableId, idOrPath), eq(indexedContextArtifacts.path, idOrPath)),
         ))
         .limit(1);

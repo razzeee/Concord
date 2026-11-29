@@ -4,14 +4,14 @@
 
 **Blocked by:** 17: Validate a feature proposal; 19: Review requirement and design impact; 20: Connect and synchronize Penpot.
 
-**Status:** ready-for-agent
+**Status:** completed
 
-- [ ] A permitted user can map a Penpot file, board, flow, screen, or component to a canonical artifact with a `represented-by` relationship.
+- [x] A permitted user can map a Penpot file, board, flow, screen, or component to a canonical artifact with a `represented-by` relationship.
 - [x] Mappings retain both canonical artifact revision and Penpot snapshot revision and identify whether a human or agent proposed them.
 - [x] Users can inspect current and prior design snapshots and see when a mapping has become stale or unavailable.
 - [x] Feature validation and impact review include only the pinned mapped snapshot and report design evidence coverage.
 - [x] Accepted agent-discovered mappings follow the normal human review and context-draft publication path.
-- [ ] End-to-end tests cover mapping, remapping, deleted design objects, changed snapshots, unavailable Penpot, stale relationships, and code-only behavior.
+- [x] End-to-end tests cover mapping, remapping, deleted design objects, changed snapshots, unavailable Penpot, stale relationships, and code-only behavior.
 
 ## Acceptance
 
@@ -42,3 +42,18 @@ reported metadata-only coverage and disclosed the newer revision. Neither
 retained model instruction contained the new snapshot ID or the new board
 name. The impact instruction also included the previous canonical feature.
 The disposable test used the real proposal worker and a scripted provider.
+
+Mapping matrix: on a published feature, the contributor attached a file,
+flow and component alongside its reviewed board (Penpot represents screens
+as frames, indexed as boards). **Re-pin latest** updated the component's
+existing mapping after a rename; its mapping ID, count and artifact revision
+were unchanged. While the source was unavailable, the accepted revision was
+still inspectable. A subsequent snapshot omitted both the component and the
+reviewed board. Both displayed **Design unavailable**; opening their histories
+showed their respective pinned names and **Current · Object absent**.
+
+With only Core enabled, the same authenticated contributor could no longer
+read either the mappings or the retained Penpot history (403), or retrieve
+the indexed Product feature and its neighborhood using their known IDs (404).
+`tests/e2e/penpot-review.spec.ts` exercises these transitions using seeded
+Penpot snapshots, real PostgreSQL and Forgejo, and the application UI and API.

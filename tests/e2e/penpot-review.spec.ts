@@ -1,6 +1,15 @@
 import { expect, test } from "@playwright/test";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
+import type { Page } from "@playwright/test";
+
+async function login(page: Page) {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
+  await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
+  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+}
 
 // Disposable Design-enabled workspace whose context repository requires a
 // separate approval on main. The review profile suggests the fixture object.
@@ -16,11 +25,7 @@ test("a reviewed Penpot mapping becomes canonical only after the approved head m
   const reviewer = { authorization: `token ${process.env.PENPOT_REVIEW_REVIEWER_TOKEN}` };
   const head = async () => (await (await request.get(`${remote}/branches/main`, { headers: author })).json()).commit.id;
   const base = await head();
-  await page.goto("/login");
-  await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
-  await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+  await login(page);
   const id = "partial-refunds";
   const mappings = async () => {
     const response = await page.request.get(`/api/workspaces/${workspace}/stories/${id}/design-links`);
@@ -103,11 +108,7 @@ test("validation and impact review keep the published design pin after synchroni
     await database.query("insert into penpot_snapshots select * from json_populate_record(null::penpot_snapshots, $1)", [JSON.stringify(newer)]);
     const advanced = await database.query("update penpot_sources set current_snapshot_id = $1 where id = $2 and current_snapshot_id = $3", [newer.id, original.source_id, accepted]);
     expect(advanced.rowCount).toBe(1);
-    await page.goto("/login");
-    await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
-    await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
-    await page.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Account menu" })).toBeVisible();
+    await login(page);
     await page.goto(`/workspaces/${workspace}/artifact?path=context/product/features/partial-refunds.md`);
     await page.getByRole("button", { name: "Edit draft" }).click();
     await page.getByLabel("Markdown body", { exact: true }).fill("Show the remaining refundable amount before confirming.");
@@ -132,6 +133,109 @@ test("validation and impact review keep the published design pin after synchroni
       expect(input.instruction).not.toContain(newer.id);
       expect(input.instruction).not.toContain(nextName);
       if (kind === "impact") expect(input.instruction).toContain("previousFeature");
+    }
+  } finally {
+    await database.end();
+  }
+});
+
+test("a published feature keeps inspectable pins after remapping and object deletion", async ({ page }) => {
+  const workspace = process.env.PENPOT_REVIEW_WORKSPACE;
+  const databaseUrl = process.env.PENPOT_REVIEW_DISPOSABLE_DATABASE;
+  test.skip(!workspace || !databaseUrl, "Requires the published mapping and a disposable database");
+  test.setTimeout(90_000);
+  const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+  const database = new Pool({ connectionString: databaseUrl });
+  const accepted = process.env.PENPOT_REVIEW_SNAPSHOT!;
+  const root = `/api/workspaces/${workspace}`;
+  const mappings = `${root}/stories/partial-refunds/design-links`;
+  try {
+    const { rows: [original] } = await database.query("select * from penpot_snapshots where id = $1", [accepted]);
+    const { rows: [source] } = await database.query("select * from penpot_sources where id = $1", [original.source_id]);
+    const board = original.objects.find((item: { id: string }) => item.id === process.env.PENPOT_REVIEW_OBJECT);
+    const fixtures = ["file", "flow", "component"].map(kind => ({ ...board, id: kind === "file" ? source.file_id : randomUUID(), kind, name: `Refund ${kind}` }));
+    const component = fixtures[2]!;
+    const advance = async (revision: string, objects: typeof fixtures) => {
+      const snapshot = { ...original, id: randomUUID(), objects, source_revision: revision, created_at: new Date(), source_modified_at: new Date() };
+      await database.query("insert into penpot_snapshots select * from json_populate_record(null::penpot_snapshots, $1)", [JSON.stringify(snapshot)]);
+      await database.query("update penpot_sources set current_snapshot_id = $1 where id = $2", [snapshot.id, source.id]);
+      return snapshot.id;
+    };
+    const first = await advance("with-components", [board, ...fixtures]);
+    await login(page);
+    await page.goto(`/workspaces/${workspace}/artifact?path=context/product/features/partial-refunds.md`);
+    const read = async () => {
+      const response = await page.request.get(mappings);
+      expect(response.status()).toBe(200);
+      return response.json();
+    };
+    for (const object of fixtures) {
+      await page.getByLabel("Attach Penpot board or component").selectOption(`${source.id}:${object.id}:${first}`);
+      const saved = page.waitForResponse(r => r.url().endsWith(mappings) && r.request().method() === "POST");
+      await page.getByRole("button", { name: "Link design", exact: true }).click();
+      expect((await saved).status()).toBe(201);
+    }
+    const initial = await read();
+    expect(initial.links).toHaveLength(fixtures.length);
+    const old = initial.links.find((link: { penpotObjectId: string }) => link.penpotObjectId === component.id);
+    expect(old).toMatchObject({ pinnedSnapshotId: first, stale: false, unavailable: false });
+    const renamed = { ...component, name: "Accepted refund control" };
+    const remapped = await advance("redesigned", [board, ...fixtures.slice(0, 2), renamed]);
+    await page.reload();
+    const componentRow = page.getByRole("group", { name: "Mapping: Refund component", exact: true });
+    await expect(componentRow).toContainText("Revision changed");
+    await componentRow.getByRole("button", { name: "Re-pin latest" }).click();
+    const confirmed = page.getByRole("group", { name: `Mapping: ${renamed.name}`, exact: true });
+    await expect(confirmed).toBeVisible();
+    const changed = await read();
+    expect(changed.links).toHaveLength(initial.links.length);
+    expect(changed.links).toContainEqual(expect.objectContaining({ id: old.id, objectName: renamed.name, pinnedSnapshotId: remapped,
+      artifactRevision: old.artifactRevision, stale: false, unavailable: false }));
+
+    await database.query("update penpot_sources set status = 'unavailable' where id = $1", [source.id]);
+    await page.reload();
+    await expect(confirmed).toContainText("Design unavailable");
+    await confirmed.getByRole("button", { name: "Snapshot history" }).click();
+    await expect(confirmed).toContainText(`Pinned · Current · ${renamed.name}`);
+    const deleted = await advance("objects-removed", fixtures.slice(0, 2));
+    await database.query("update penpot_sources set status = 'current' where id = $1", [source.id]);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.reload();
+    for (const [row, name] of [[confirmed, renamed.name], [page.getByRole("group", { name: `Mapping: ${board.name}`, exact: true }), board.name]] as const) {
+      await expect(row).toContainText("Design unavailable");
+      await row.getByRole("button", { name: "Snapshot history" }).click();
+      await expect(row).toContainText(`Pinned · ${name}`);
+      await expect(row).toContainText("Current · Object absent · revision objects-removed");
+      await row.getByRole("button", { name: "Snapshot history" }).click();
+      await expect(row.getByText(/Current · Object absent/)).toHaveCount(0);
+    }
+    const retained = await read();
+    expect(retained.links).toContainEqual(expect.objectContaining({ id: old.id, pinnedSnapshotId: remapped, currentSnapshotId: deleted, unavailable: true }));
+    expect(retained.reviewedMappings).toContainEqual(expect.objectContaining({ snapshotId: accepted, currentSnapshotId: deleted, unavailable: true }));
+
+    // Revoke capabilities in the same workspace so the guessed IDs remain real.
+    const detailUrl = `${root}/artifact?path=context/product/features/partial-refunds.md`;
+    const { artifact } = await (await page.request.get(detailUrl)).json();
+    const { rows: [before] } = await database.query("select capabilities from workspaces where id = $1", [workspace]);
+    await database.query("update workspaces set capabilities = ARRAY['core'] where id = $1", [workspace]);
+    try {
+      await page.reload();
+      for (const url of [mappings, `${root}/penpot/sources/${source.id}/snapshots`]) {
+        const denied = await page.request.get(url);
+        expect(denied.status()).toBe(403);
+        expect(await denied.text()).not.toContain(remapped);
+      }
+      for (const url of [detailUrl, `${root}/artifacts/${artifact.artifactId}/neighborhood`]) {
+        expect((await page.request.get(url)).status()).toBe(404);
+      }
+      const listed = await page.request.get(`${root}/artifacts`);
+      expect(listed.ok()).toBe(true);
+      expect(await listed.text()).not.toContain(accepted);
+      await expect(page.getByRole("button", { name: "Snapshot history" })).toHaveCount(0);
+      await expect(page.getByText(renamed.name, { exact: true })).toHaveCount(0);
+    } finally {
+      await database.query("update workspaces set capabilities = $1 where id = $2", [before.capabilities, workspace]);
     }
   } finally {
     await database.end();

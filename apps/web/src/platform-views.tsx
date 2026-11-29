@@ -1113,6 +1113,29 @@ function browserPenpotUrl(rawUrl: string): string {
   }
 }
 
+function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, api }: {
+  workspaceId: string; sourceId: string; objectId: string; pinned: string | null; current: string | null; api: ApiFn;
+}) {
+  const [open, setOpen] = useState(false);
+  const history = useQuery({
+    queryKey: ["workspaces", workspaceId, "penpot", sourceId, "snapshots"],
+    enabled: open,
+    queryFn: () => api<{ snapshots: PenpotSnapshotMetadata[] }>(`/api/workspaces/${workspaceId}/penpot/sources/${sourceId}/snapshots`),
+  });
+  return <>
+    <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>Snapshot history</Button>
+    {open && <div className="space-y-2 text-xs">
+      {history.isPending ? <p>Loading snapshots...</p> : history.isError ? <p role="alert">{history.error.message}</p> : history.data.snapshots.map(snapshot => {
+        const object = snapshot.objects.find(item => item.id === objectId);
+        return <p key={snapshot.id} className="break-all">
+          {snapshot.id === pinned ? "Pinned · " : ""}{snapshot.id === current ? "Current · " : ""}
+          {object?.name ?? "Object absent"} · revision {snapshot.sourceRevision} · {new Date(snapshot.createdAt).toLocaleString()}
+        </p>;
+      })}
+    </div>}
+  </>;
+}
+
 export function StoryDesignLinksCard({
   workspaceId,
   storyArtifactId,
@@ -1128,11 +1151,10 @@ export function StoryDesignLinksCard({
 }) {
   const client = useQueryClient();
   const [selectedKey, setSelectedKey] = useState("");
-  const [inspectedLink, setInspectedLink] = useState<StoryDesignLinkItem | null>(null);
   const queryKey = ["workspaces", workspaceId, "stories", storyArtifactId, "design-links"] as const;
   const linksQuery = useQuery({
     queryKey,
-    queryFn: () => api<{ reviewedMappings: (PenpotReviewObject & { target: string; artifactRevision: string; unavailable: boolean; stale: boolean })[]; links: StoryDesignLinkItem[]; availableObjects: AvailablePenpotObject[] }>(
+    queryFn: () => api<{ reviewedMappings: (PenpotReviewObject & { target: string; artifactRevision: string; currentSnapshotId: string | null; unavailable: boolean; stale: boolean })[]; links: StoryDesignLinkItem[]; availableObjects: AvailablePenpotObject[] }>(
       `/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links`,
     ),
   });
@@ -1161,11 +1183,6 @@ export function StoryDesignLinksCard({
 
   const links = linksQuery.data?.links ?? [];
   const reviewed = linksQuery.data?.reviewedMappings ?? [];
-  const history = useQuery({
-    queryKey: ["workspaces", workspaceId, "penpot", inspectedLink?.penpotSourceId, "snapshots"],
-    enabled: inspectedLink !== null,
-    queryFn: () => api<{ snapshots: PenpotSnapshotMetadata[] }>(`/api/workspaces/${workspaceId}/penpot/sources/${inspectedLink!.penpotSourceId}/snapshots`),
-  });
   const available = linksQuery.data?.availableObjects ?? [];
   const linkedIds = new Set(links.map((l) => `${l.penpotSourceId}:${l.penpotObjectId}`));
   for (const pin of reviewed) linkedIds.add(`${pin.sourceId}:${pin.objectId}`);
@@ -1184,16 +1201,17 @@ export function StoryDesignLinksCard({
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4 pt-5">
-        {reviewed.map(pin => <div className="space-y-1 rounded-sm border p-3 text-sm" key={pin.target}>
+        {reviewed.map(pin => <div role="group" aria-label={`Mapping: ${pin.name}`} className="space-y-1 rounded-sm border p-3 text-sm" key={pin.target}>
           <strong>{pin.name}</strong> · {pin.kind} · proposed by agent, published through draft
           <p className="break-all">Object {pin.objectId} · revision {pin.revision} · snapshot {pin.snapshotId}</p>
           <p className="break-all">Artifact revision {pin.artifactRevision}</p>
           {pin.unavailable ? "Design unavailable" : pin.stale ? "Revision changed" : null}
+          <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId} api={api} />
         </div>)}
         {links.length > 0 ? (
           <div className="space-y-2.5">
             {links.map((link) => (
-              <div key={link.id} className="flex flex-wrap items-center justify-between gap-3 rounded-sm border p-3 text-sm">
+              <div key={link.id} role="group" aria-label={`Mapping: ${link.objectName}`} className="flex flex-wrap items-center justify-between gap-3 rounded-sm border p-3 text-sm">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="capitalize">{link.objectKind}</Badge>
@@ -1205,19 +1223,7 @@ export function StoryDesignLinksCard({
                   <p className="mt-1 font-mono text-xs text-muted-foreground">
                     Confirmed mapping · artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} · design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}
                   </p>
-                  <Button size="sm" variant="ghost" aria-expanded={inspectedLink?.id === link.id}
-                    onClick={() => setInspectedLink(inspectedLink?.id === link.id ? null : link)}>Snapshot history</Button>
-                  {inspectedLink?.id === link.id ? (
-                    <div className="space-y-2 text-xs">
-                      {history.isPending ? <p>Loading snapshots...</p> : history.isError ? <p role="alert">{history.error.message}</p> : history.data.snapshots.map(snapshot => {
-                        const object = snapshot.objects.find(item => item.id === link.penpotObjectId);
-                        return <p key={snapshot.id} className="break-all">
-                          {snapshot.id === link.pinnedSnapshotId ? "Pinned · " : ""}{snapshot.id === link.currentSnapshotId ? "Current · " : ""}
-                          {object?.name ?? "Object absent"} · revision {snapshot.sourceRevision} · {new Date(snapshot.createdAt).toLocaleString()}
-                        </p>;
-                      })}
-                    </div>
-                  ) : null}
+                  <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId} api={api} />
                 </div>
                 {canEdit ? (
                   <div className="flex items-center gap-2">
@@ -1247,7 +1253,7 @@ export function StoryDesignLinksCard({
               </div>
             ))}
           </div>
-        ) : (
+        ) : !reviewed.length && (
           <p className="text-sm text-muted-foreground">No design objects mapped to this artifact.</p>
         )}
 
