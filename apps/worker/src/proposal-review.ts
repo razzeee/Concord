@@ -23,7 +23,10 @@ export function proposalReviewAdapter(driver: PiDurableDriver, job: AnalysisSess
       await driver.prepare({ workspaceId: job.workspaceId, sessionId: input.sessionId, operationId: job.operationId, runtimeId: job.operationId,
         directory: "/workspace", providerID: executionProvenance.provider, modelID: executionProvenance.model, agent: executionProvenance.agent,
         instruction: input.instruction, inputHash: createHash("sha256").update(input.instruction).digest("hex"), permissions: [{ permission: "*", pattern: "*", action: "deny" }] });
-      const turn = await driver.advance(signal);
+      if (signal.aborted) { await driver.cancel(); return; }
+      const turn = await driver.advance(signal).finally(async () => {
+        if (signal.aborted) await driver.cancel();
+      });
       if (turn.phase !== "completed" || !turn.output) {
         yield { sequence: 2, type: "failure", code: turn.errorCode ?? "ai_review_failed", message: "Review did not complete.",
           retryable: turn.errorCode === "pi_durable_model_failed" };

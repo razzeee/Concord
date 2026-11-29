@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { createServer, request as forward } from "node:http";
+import { createServer, request as forward, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { expect, test, type Page } from "@playwright/test";
 
@@ -21,6 +21,91 @@ async function newStory(page: Page, workspace: string) {
   await page.getByRole("link", { name: "New story", exact: true }).click();
   await page.locator("#start-story").click();
 }
+
+test("cancelling an active story review persists after the provider finishes and the draft stays editable", async ({ page }) => {
+  const workspace = process.env.STORY_CANCEL_WORKSPACE;
+  const databaseUrl = process.env.STORY_REVIEW_DISPOSABLE_DATABASE;
+  test.skip(!workspace || !databaseUrl, "Requires a disposable database and a real model behind a delayed-response listener");
+  test.setTimeout(360_000);
+  let streaming = false;
+  let finished = false;
+  let failure = false;
+  let downstream: ServerResponse | undefined;
+  const chunks: Buffer[] = [];
+  // Buffer a real model response so cancellation cannot race a fast completion.
+  const gateway = createServer((req, res) => {
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions" || downstream) { res.writeHead(400).end(); return; }
+    downstream = res;
+    const upstream = forward({ hostname: "127.0.0.1", port: Number(process.env.STORY_CANCEL_MODEL_PORT),
+      path: req.url, method: req.method, headers: { "content-type": "application/json", authorization: req.headers.authorization! } }, response => {
+      if (response.statusCode !== 200) failure = true;
+      response.on("data", chunk => { streaming = true; chunks.push(Buffer.from(chunk)); });
+      response.on("end", () => { finished = true; });
+      response.on("error", () => { failure = true; });
+    });
+    upstream.on("error", () => { failure = true; res.destroy(); });
+    req.pipe(upstream);
+  });
+  await new Promise<void>((resolve, reject) => gateway.once("error", reject).listen(Number(process.env.STORY_CANCEL_PORT), "127.0.0.1", resolve));
+  try {
+    await newStory(page, workspace!);
+    await page.getByLabel("Title", { exact: true }).fill("View refund receipt details");
+    await page.getByLabel("Description", { exact: true }).fill("As a shopper I can view the receipt for my refund.");
+    const criteria = page.getByLabel("Acceptance criteria", { exact: true });
+    await criteria.fill("Display the refund amount.");
+    const save = async () => {
+      const saved = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
+      await page.getByRole("button", { name: "Save draft", exact: true }).click();
+      const response = await saved;
+      expect(response.ok()).toBe(true);
+      return response.json();
+    };
+    const draft = await save();
+    const url = `/api/workspaces/${workspace}/drafts/${draft.id}/ai-review`;
+    const retained = async () => (await (await page.request.get(url)).json());
+    const queued = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(url));
+    await page.getByRole("button", { name: "Review with AI" }).click();
+    const { sessionId } = await (await queued).json();
+    await expect.poll(() => streaming || failure, { timeout: 90_000 }).toBe(true);
+    expect(failure).toBe(false);
+    expect(await retained()).toMatchObject({ session: { id: sessionId, status: "running" }, report: null });
+    const cancel = page.waitForResponse(r => r.request().method() === "POST" && r.url().endsWith(`/analysis-sessions/${sessionId}/cancel`));
+    await page.getByRole("button", { name: "Cancel review" }).click();
+    expect((await cancel).ok()).toBe(true);
+    const cancelled = page.getByRole("status").filter({ hasText: "Review cancelled" });
+    await expect(cancelled).toBeVisible();
+    await page.reload();
+    await expect(cancelled).toBeVisible();
+    const edit = "Display the refund amount and the original payment reference.";
+    await criteria.fill(edit);
+    await save();
+
+    await expect.poll(() => finished || failure, { timeout: 240_000, intervals: [1000, 2000] }).toBe(true);
+    expect(failure).toBe(false);
+    const body = Buffer.concat(chunks);
+    expect(body.includes(Buffer.from("[DONE]"))).toBe(true);
+    // A cancelled HTTP client may already have disconnected. If it is still
+    // listening, deliver the completed stream before checking durable state.
+    if (!downstream!.destroyed) downstream!.writeHead(200, { "content-type": "text/event-stream" }).end(body);
+    await page.reload();
+    await expect(cancelled).toBeVisible();
+    await expect(criteria).toHaveValue(edit);
+    expect(await retained()).toMatchObject({ session: { id: sessionId, status: "cancelled" }, report: null });
+    await expect(page.getByRole("button", { name: "Cancel review" })).toHaveCount(0);
+    await expect(page.getByText("Review inputs", { exact: true })).toHaveCount(0);
+    const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
+    const db = new Pool({ connectionString: databaseUrl });
+    try {
+      await expect.poll(async () => (await db.query(`select a.status, p.checkpoint->>'phase' as phase,
+        exists(select 1 from draft_ai_reviews where id=a.analysis_session_id) as reported
+        from analysis_session_attempts a join pi_durable_operations p on p.operation_id=a.operation_id
+        where a.analysis_session_id=$1`, [sessionId])).rows).toEqual([{ status: "cancelled", phase: "cancelled", reported: false }]);
+    } finally { await db.end(); }
+  } finally {
+    gateway.closeAllConnections();
+    await new Promise<void>(resolve => gateway.close(() => resolve()));
+  }
+});
 
 test("a real saved-story provider request uses the scoped endpoint and exposes no tools", async ({ page }) => {
   const workspace = process.env.STORY_WIRE_WORKSPACE;

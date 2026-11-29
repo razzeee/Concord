@@ -187,6 +187,8 @@ sources cannot answer and identifies the missing evidence for each one.
 If the model provider fails, you can still edit and save the story. When
 the provider is available again, **Retry review** uses the original saved
 inputs. Choose **Review with AI** instead to review your latest edits.
+Use **Cancel review** to stop waiting for an active review. The cancelled
+session stays visible after reload, and you can keep editing the draft.
 Save first if the review should include your latest edits. You can close the
 draft while the review is queued or running. **Cancel review** stops that session;
 **Retry review**, when available, uses the same saved inputs. Reopen the draft to

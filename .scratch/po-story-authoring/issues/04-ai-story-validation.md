@@ -27,6 +27,16 @@ Follow the [spec](../spec.md). Add story targeting to the existing future propos
 
 ## Comments
 
+Active cancellation: desktop Playwright (`story-review.spec.ts`, `--grep
+'cancelling an active story review'`) passed in 54.4 seconds. A loopback
+listener buffered the real `local/gemma-4-e4b-it` response. After generation
+started, a Product contributor cancelled the running review, reloaded the
+draft and saved a manual edit. The test waited for the upstream stream to
+finish before checking again. Session `92b0ff34-462a-470e-9fdf-4bde3648fc88`,
+its attempt, and its Pi Durable checkpoint all remained cancelled, with
+zero stored reports and the edited criteria intact. Before the fix the
+session and attempt were cancelled but the checkpoint remained running.
+
 Provider permissions: desktop Playwright (`story-review.spec.ts`, `--grep
 'uses the scoped endpoint'`) passed in 1.7 minutes. Session
 `815f1d85-cf76-4355-9d38-1466286ae2c6` ran `local/gemma-4-e4b-it` via Pi
