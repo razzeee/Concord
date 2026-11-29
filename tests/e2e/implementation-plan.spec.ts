@@ -54,6 +54,22 @@ test("start an editable plan from an approved requirement and a selected design"
   await expect(plan).toContainText(`context/delivery/acceptance-evidence/refund-receipt.md @ ${revision}`);
   await expect(plan).toContainText("Unresolved application reference: src/refund.ts#imaginarySymbol");
   await expect(plan).toContainText("Test execution and acceptance outcomes are unverified.");
+  const risk = plan.locator("p").filter({ hasText: "Changing remainingBalance could affect both features" });
+  await expect(risk).toContainText("Check each workflow before rollout.");
+  for (const feature of ["partial-refunds", "refund-estimate"]) {
+    const path = `context/product/features/${feature}.md`;
+    const link = risk.getByRole("link", { name: `${path} @ ${revision}`, exact: true });
+    await link.click();
+    expect(new URL(page.url()).searchParams.get("revision")).toBe(revision);
+    expect(new URL(page.url()).searchParams.get("path")).toBe(path);
+    await expect(page.getByText(/app:src\/refund\.ts#remainingBalance/).first()).toBeVisible();
+    await page.goBack();
+  }
+  const riskCode = risk.getByRole("link", { name: `src/refund.ts:2 · remainingBalance @ ${code}`, exact: true });
+  await riskCode.click();
+  expect(new URL(page.url()).searchParams.get("revision")).toBe(code);
+  await expect(page.locator("#L2")).toContainText("return paid - refunded;");
+  await page.goBack();
   await followRefundCitations(page, code);
   await page.getByRole("button", { name: "Save and preview" }).click();
   await expect(page.getByText("Snapshot valid", { exact: true })).toBeVisible();
@@ -65,7 +81,7 @@ async function followRefundCitations(page: Page, code: string) {
     [`src/refund.ts:2 · remainingBalance @ ${code}`, "src/refund.ts", "2", "export function remainingBalance(paid: number, refunded: number) { return paid - refunded; }"],
     [`tests/refund.test.ts:1 @ ${code}`, "tests/refund.test.ts", "1", 'test("rejects cumulative over-refunds"'],
   ]) {
-    await plan.getByRole("link", { name: label, exact: true }).click();
+    await plan.getByRole("link", { name: label, exact: true }).first().click();
     const citation = new URL(page.url());
     expect(citation.searchParams.get("revision")).toBe(code);
     expect(citation.searchParams.get("path")).toBe(file);

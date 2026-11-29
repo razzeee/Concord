@@ -156,20 +156,33 @@ export async function implementationPlanEvidence(db: Reader, workspaceId: string
   const base = `${webOrigin.replace(/\/$/, "")}/workspaces/${workspaceId}`;
   const contextCitation = (path: string) => `[${path} @ ${revision}](${base}/context-evidence?${new URLSearchParams({ connectionId, revision, path })})`;
   const implementation: string[] = [], tests: string[] = [];
+  const featurePaths = new Set(reached.filter(({ artifact }) => artifact.type === "feature").map(({ artifact }) => artifact.path));
+  const symbolUsage = new Map<string, { symbol: string; features: Set<string> }>();
   for (const source of sources) {
     for (const ref of referencesByArtifact.get(source.id) ?? []) {
       if (!code.connectionId || !code.sourceGeneration) continue;
       const query = new URLSearchParams({ connectionId: code.connectionId, sourceGeneration: String(code.sourceGeneration), path: ref.path, revision: ref.revision });
       const citation = `[${ref.path}:${ref.line}${ref.symbol ? ` · ${ref.symbol}` : ""} @ ${ref.revision}](${base}/code/file?${query}#L${ref.line})`;
+      if (!ref.testFile && ref.symbol && featurePaths.has(source.path)) {
+        const usage = symbolUsage.get(citation) ?? { symbol: ref.symbol, features: new Set<string>() };
+        usage.features.add(source.path);
+        symbolUsage.set(citation, usage);
+      }
       (ref.testFile ? tests : implementation).push(`${ref.testFile ? "Run" : "Review"} ${citation} (referenced by ${contextCitation(source.path)}).\n\n    ${ref.text.split("\n")[0]}`);
     }
   }
   const dependencies = reached.map(({ edge }) => `${contextCitation(edge.source)} ${edge.relationship} ${contextCitation(edge.target)}.`);
   const acceptance = reached.filter(({ artifact }) => artifact.type === "acceptance-evidence")
     .map(({ artifact }) => `Check ${artifact.title ?? artifact.path}: ${contextCitation(artifact.path)}.`);
+  const risks = [];
+  for (const [citation, { symbol, features }] of symbolUsage) {
+    if (features.size < 2) continue;
+    const scope = features.size === 2 ? "both features" : `all ${features.size} features`;
+    risks.push(`Changing ${symbol} could affect ${scope}: ${[...features].sort().map(contextCitation).join(", ")}. Each references ${citation}. Check each workflow before rollout.`);
+  }
   return ["## Implementation work", ...(implementation.length ? implementation : ["No linked implementation was verified."]),
     "## Tests to run", ...(tests.length ? tests : ["No linked test was verified."]),
     "## Dependencies", ...(dependencies.length ? dependencies : ["No connected dependency was found."]),
     "## Acceptance evidence", ...(acceptance.length ? acceptance : ["No connected acceptance record was found."]),
-    "## Risks and evidence gaps", ...notes, "Linked code and tests identify work to review. Test execution and acceptance outcomes are unverified."].join("\n\n");
+    "## Risks and evidence gaps", ...risks, ...notes, "Linked code and tests identify work to review. Test execution and acceptance outcomes are unverified."].join("\n\n");
 }

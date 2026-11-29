@@ -4,16 +4,26 @@
 
 **Blocked by:** 17: Validate a feature proposal.
 
-**Status:** ready-for-agent
+**Status:** completed
 
 - [x] A user can start planning from approved canonical requirements and select the applicable design context.
-- [ ] The plan records affected files and symbols, dependencies, required tests, acceptance evidence, risks, gaps, and source revisions.
+- [x] The plan records affected files and symbols, dependencies, required tests, acceptance evidence, risks, gaps, and source revisions.
 - [x] Missing or unavailable capabilities reduce stated evidence coverage instead of blocking code-only planning or implying completeness.
 - [x] The generated plan remains a draft until a human reviews and publishes it to the context repository.
 - [x] Workspace policy may create one linked Forgejo issue or pull request without duplicate effects after retry.
 - [x] End-to-end tests cover approval state, changed inputs, stale plans, unavailable design context, publication, and Forgejo failure recovery.
 
 ## Verification
+
+Shared implementation risk: desktop and narrow Playwright reloaded the
+plan and followed its risk citations to the partial-refunds and
+refund-estimate feature records at `4d6d7d9f47927107e2b6e46426e7c09f6d029cc2`.
+Both records reference `remainingBalance`; the implementation link opened
+`src/refund.ts:2` at `b486b99eac88537de869bd195f3ea2fd36c1ccf7`.
+The plan called for checking both workflows before rollout. The same
+plan retained the linked test, decision, acceptance evidence and unresolved
+symbol. Before the change there was no risk finding for the shared symbol;
+afterwards both browser cases passed in 19.2 seconds.
 
 Stale plans: desktop and narrow Playwright independently previewed a plan,
 changed the approved refund limit from $50 to $35 in Git, synchronized the
