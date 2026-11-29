@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { Connection, localDaemon, RemoteExecutionEnv } from "@earendil-works/pi-env";
-import { commandLimits, commandRequestSchema, digestCommandRequest } from "../../../contracts/dist/index.js";
+import { commandLimits, commandRequestSchema, digestWorkbenchCommandRequest } from "../../../contracts/dist/index.js";
 import { decideCommand } from "../../../policy/dist/index.js";
 
 const directory = mkdtempSync(join(tmpdir(), "concord-snapshot-"));
@@ -95,9 +95,11 @@ try {
     network: "none", secrets: [], limits: commandLimits, resultContractVersion: "command-result-v1",
   });
   assert.equal(decideCommand(request).outcome, "approval_required");
-  const binding = async (command, archive) => sha256(JSON.stringify([
-    await digestCommandRequest(command), sha256(base), sha256(archive), sha256(reviewDiff),
-  ]));
+  const threadId = randomUUID();
+  const binding = (request, archive) => digestWorkbenchCommandRequest({
+    version: "workbench-command-request-v1", threadId, request,
+    baseChecksum: sha256(base), worktreeChecksum: sha256(archive), reviewDiffChecksum: sha256(reviewDiff),
+  });
   // Fixture for the reviewer's decision. Production must consume this binding in Concord's review transaction.
   const approved = await binding(request, frozen);
   await write("story.txt", "later edits\n");
