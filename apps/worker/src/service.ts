@@ -1734,6 +1734,21 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
     `);
   });
   await boss.schedule("analysis-dispatch-cleanup", "0 * * * *");
+  await boss.work("workspace-event-cleanup", async () => {
+    // The workspace feed is separate from analysis_session_events (session
+    // replay). Keyed feed entries are durable worker idempotency receipts.
+    await db.execute(sql`
+      delete from session_events where id in (
+        select id from session_events
+        where operation_key is null and created_at < now() - interval '30 days'
+          and type in ('workspace.created', 'workspace.provisioning_retry_requested',
+            'repository.synchronization_requested', 'context_draft.publication_requested',
+            'context_draft.conflicted', 'context_draft.rebased', 'context_draft.resolved', 'context_draft.abandoned')
+        order by created_at, id limit 500 for update skip locked
+      )
+    `);
+  });
+  await boss.schedule("workspace-event-cleanup", "45 * * * *");
   await boss.work("command-source-reconcile", async (jobs) => {
     if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
     for (const job of jobs) await processCommandSourceReconciliation(db, job.data, repositoryOptions.commandRunner);

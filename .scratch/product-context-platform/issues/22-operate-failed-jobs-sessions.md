@@ -15,6 +15,18 @@
 
 ## Verification
 
+Event retention: session detail and SSE replay read `analysis_session_events`
+by session and sequence. The separate workspace feed reads `session_events`
+by workspace and cursor; workers also use its unique `operation_key` to
+suppress duplicate effects. Hourly cleanup removes up to 500 known feed
+notifications older than 30 days with no operation key. Desktop and narrow
+Playwright aged a `workspace.created` notification, its `workspace.ready`
+receipt and five analysis replay events to 31 days. Cleanup removed only the
+old notification; a fresh one survived. Redelivering the original workspace
+job produced no extra ready event or audit entry. All five session events
+were unchanged and Activity showed the original progress message after
+reload. Both cases passed in 49.1 seconds.
+
 Command stdout: desktop and narrow Playwright each exercised the worker's
 cleanup queue against two MinIO stdout objects listed as older than 30 days.
 Both keys belonged to the same session and command; only one execution ID
