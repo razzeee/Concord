@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Cold backup and restore for the named volumes in compose.yaml.
+set -euo pipefail
+umask 077
+
+die() { echo "$*" >&2; exit 1; }
+[[ $# == 6 ]] || die "usage: $0 backup PROJECT BACKUP-DIR ENV-FILE RECIPIENT-FINGERPRINT SIGNER-FINGERPRINT | restore PROJECT BACKUP-DIR NEW-ENV-FILE SIGNER-KEYRING SIGNER-FINGERPRINT"
+mode=$1 project=$2 bundle=$(realpath -m "$3") envfile=$(realpath -m "$4") key=$5 signer=$6
+engine=${CONTAINER_ENGINE:-docker}
+helper=${RECOVERY_IMAGE:-postgres:17-alpine}
+[[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "Invalid Compose project"
+[[ $signer =~ ^[0-9A-Fa-f]{40}$ ]] || die "Expected a full signing fingerprint"
+core=(postgres-data minio-data forgejo-data runner-cache worktree-data agentsview-data)
+design=(penpot-db penpot-assets)
+volumes=("${core[@]}")
+started=$(date +%s)
+stage=
+created=()
+finished=false
+cleanup() {
+  if [[ $finished != true ]]; then
+    for volume in "${created[@]}"; do "$engine" volume rm "$volume" >/dev/null || true; done
+  fi
+  if [[ -n $stage ]]; then rm -rf -- "$stage"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
+volume_exists() { "$engine" volume inspect "${project}_$1" >/dev/null 2>&1; }
+require_stopped() {
+  local users
+  users=$("$engine" ps -q --filter "volume=${project}_$1")
+  [[ -z $users ]] || die "Stop all writers first: ${project}_$1 is mounted in a running container"
+}
+encrypt() { gpg --batch --trust-model always --recipient "$key" --output "$1" --encrypt; }
+decrypt() { gpg --batch --quiet --decrypt "$1"; }
+
+# Both commands rely on the service owner keeping the stopped project offline.
+if [[ $mode == backup ]]; then
+  [[ ! -e $bundle && -r $envfile && -f $envfile ]] || die "Choose a new backup directory and a readable deployment env file"
+  [[ $key =~ ^[0-9A-Fa-f]{40}$ ]] || die "Expected a full recipient fingerprint"
+  stage=$(mktemp -d "${bundle}.partial.XXXXXXXX")
+  if volume_exists penpot-db || volume_exists penpot-assets; then volumes+=("${design[@]}"); fi
+  for volume in "${volumes[@]}"; do
+    volume_exists "$volume" || die "Missing ${project}_$volume"
+    require_stopped "$volume"
+  done
+  for volume in "${volumes[@]}"; do
+    "$engine" run --rm --network none --read-only --user 0 --security-opt no-new-privileges \
+      -v "${project}_$volume:/volume:ro" --entrypoint tar "$helper" -C /volume -cpf - . | encrypt "$stage/$volume.tar.gpg"
+  done
+  encrypt "$stage/deployment.env.gpg" < "$envfile"
+  for volume in "${volumes[@]}"; do require_stopped "$volume"; done
+  (cd "$stage" && sha256sum -- *.gpg > SHA256SUMS)
+  gpg --batch --local-user "$signer" --output "$stage/SHA256SUMS.sig" --detach-sign "$stage/SHA256SUMS"
+  mv -Tn -- "$stage" "$bundle"
+  [[ ! -d $stage ]] || die "Backup destination was claimed concurrently"
+  stage=
+elif [[ $mode == restore ]]; then
+  [[ -d $bundle && -f $key && ! -e $envfile && ! -L $envfile ]] || die "Expected a backup, a trusted signing keyring and a new env file"
+  status=$(gpgv --keyring "$(realpath "$key")" --status-fd 1 "$bundle/SHA256SUMS.sig" "$bundle/SHA256SUMS")
+  awk -v signer="${signer^^}" '$2=="VALIDSIG" && ($3==signer || $NF==signer) { valid=1 } END { exit !valid }' <<< "$status" || die "Unexpected backup signer"
+  if [[ -e $bundle/penpot-db.tar.gpg || -e $bundle/penpot-assets.tar.gpg ]]; then volumes+=("${design[@]}"); fi
+  files=(deployment.env.gpg)
+  for volume in "${volumes[@]}"; do files+=("$volume.tar.gpg"); done
+  # Calculate only known filenames, never paths taken from the manifest.
+  (cd "$bundle" && LC_ALL=C sha256sum -- "${files[@]}" | LC_ALL=C sort -k2) |
+    diff - <(LC_ALL=C sort -k2 "$bundle/SHA256SUMS") || die "Backup integrity check failed"
+  for volume in "${core[@]}" "${design[@]}"; do
+    if volume_exists "$volume"; then die "Refusing to overwrite ${project}_$volume"; fi
+  done
+  stage=$(mktemp -d "$(dirname "$envfile")/.concord-restore.XXXXXXXX")
+  decrypt "$bundle/deployment.env.gpg" > "$stage/deployment.env"
+  for volume in "${volumes[@]}"; do
+    name="${project}_$volume"
+    # Docker volume create can return an existing volume. Check a unique label
+    # before writing, and only clean up volumes created by this restore.
+    owner=$(cat /proc/sys/kernel/random/uuid)
+    "$engine" volume create --label "concord.restore=$owner" --label "com.docker.compose.project=$project" \
+      --label "com.docker.compose.volume=$volume" "$name" >/dev/null
+    [[ $("$engine" volume inspect -f '{{index .Labels "concord.restore"}}' "$name") == "$owner" ]] || die "Destination volume claimed concurrently"
+    created+=("$name")
+    decrypt "$bundle/$volume.tar.gpg" | "$engine" run --rm -i --network none --read-only --user 0 \
+      --security-opt no-new-privileges -v "$name:/volume:rw" --entrypoint tar "$helper" -C /volume -xpf -
+  done
+  ln "$stage/deployment.env" "$envfile"
+else
+  die "Expected backup or restore"
+fi
+finished=true
+echo "$mode complete: ${#volumes[@]} volumes and deployment environment; $(( $(date +%s) - started )) seconds"

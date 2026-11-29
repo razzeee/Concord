@@ -1,0 +1,84 @@
+# Back up and restore the reference Compose deployment
+
+Use `scripts/reference-recovery.sh` on Linux for the named volumes declared in
+`compose.yaml`. Run it as the deployment owner against the same container
+engine and user namespace. The default is Docker; set `CONTAINER_ENGINE=podman`
+for local Podman volumes. The helper image must provide `tar`; pin
+`RECOVERY_IMAGE` to a locally available, trusted image digest in production.
+Use the same service image versions and architecture for the first restored
+boot, particularly the PostgreSQL major versions. Record the Concord release
+commit, Compose project name, image digests, enabled profiles, and volume
+driver with each backup. This procedure covers local named volumes, not
+external database clusters, object stores, Git hosts, or dedicated command
+hosts. Back those up with their owners before claiming installation recovery.
+
+| State | Owner | Restore verification |
+| --- | --- | --- |
+| `postgres-data`: identities, encrypted credentials, drafts, mappings, audit, sessions, outbox, evidence references | Concord database operator | Sign in; inspect a retained draft, mapping, session, audit event and pinned evidence. |
+| `minio-data`: snapshot documents and retained objects | Object storage operator | Read a referenced object and compare its SHA-256 with the database. |
+| `forgejo-data`: Forgejo database, context and application repositories, reviews | Forgejo administrator | Inspect a restored review and run `git fsck --full` on its repository; verify pinned commit IDs. |
+| `penpot-db` and `penpot-assets`: design data and corresponding files | Penpot administrator | Open a known design and read a referenced asset. Both volumes must be present when Penpot is enabled. |
+| `worktree-data`, `agentsview-data`: uncommitted work, conversations and views | Workspace operator | Reopen a retained thread and compare its edits and conversation. |
+| `runner-cache`: checkout and execution receipts | Runner operator | Reconcile outstanding commands against recorded receipts before allowing dispatch. |
+| Deployment environment: connector encryption key, signing keys, service configuration | Installation administrator | Verify a restored connector authenticates without printing its credential. Escrow secrets supplied outside this file separately. |
+
+Keep every category above from the **same stopped interval**. A suggested
+retention is seven daily and four weekly complete bundles, plus the last
+verified pre-upgrade bundle. Apply retention to whole bundles, never a
+single volume. Keep two independent copies and offline recovery keys; verify
+restorability before expiring the previous good copy.
+
+## Backup
+
+Drain jobs, resolve in-flight commands, stop incoming traffic, and disable
+automatic restarts and external writers. Stop all services, including the
+optional Penpot profile, without removing volumes (`docker compose --profile
+penpot stop`). Keep the project stopped until backup exits. The script checks
+for running containers before and after copying; it cannot fence other
+operators or direct host writes. Supply the actual deployment environment file.
+Confirm custom Compose overrides do not add unlisted volumes or bind mounts.
+
+```sh
+bash scripts/reference-recovery.sh backup concord /backups/concord-2026-11-29 \
+  /secure/concord.env "$RECIPIENT_FINGERPRINT" "$SIGNER_FINGERPRINT"
+```
+
+Each tar stream and the environment file are encrypted to the recovery
+recipient. A detached signature binds the names and SHA-256 checksums of all
+ciphertexts. The final directory appears only after signing. Export the
+signer's public key to a separately trusted keyring (`gpg --export
+"$SIGNER_FINGERPRINT" > backup-signers.gpg`). Keep the corresponding recipient
+private key off the installation. Resume the source only when appropriate.
+
+## Restore drill
+
+Use a separate host or unused Compose project with **no existing volumes**.
+Keep it isolated from external connectors, users, and command infrastructure.
+The script verifies the signature and complete inventory before creating any
+volume. It refuses existing destinations, removes volumes it created on a
+handled failure, and never launches the restored services. After an unclean
+host shutdown discard the incomplete drill project or use a fresh name.
+
+```sh
+bash scripts/reference-recovery.sh restore concord_drill /backups/concord-2026-11-29 \
+  /secure/drill.env /secure/backup-signers.gpg "$SIGNER_FINGERPRINT"
+```
+
+Inspect the recovered environment before starting Compose: choose unused ports
+and the drill project's name, preserve encryption keys, and ensure absolute
+paths still resolve. Start PostgreSQL, Forgejo, MinIO, and Penpot first. Check
+the table above before enabling workers. Inspect queued jobs and command
+receipts, reconcile with external systems, then enable synchronization.
+Confirm a changed upstream revision marks the old evidence stale and an
+unavailable source retains the last snapshot. Record the script's elapsed
+time, service readiness time, checksums and pinned revisions compared,
+unresolved work, operator actions, and time to restore traffic.
+
+For a reproducible drill with disposable services, run `pnpm build`, then
+`bash scripts/reference-recovery-test.sh`. It creates separate source and
+restore volumes, ephemeral signing and encryption keys, PostgreSQL 17 and 15,
+Forgejo 11, MinIO and Penpot 2.17.2. It checks service-level reads, the
+restored connector credential, and stale evidence through the Concord API
+after the real Git ref changes and then becomes unavailable. It removes its
+own containers, networks, keys and volumes on exit. This drill does not grant
+permission to run restored jobs or switch live traffic.
