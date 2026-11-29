@@ -1,4 +1,5 @@
 import { and, eq } from "drizzle-orm";
+import { loadWorkspaceAccess } from "@concord/auth";
 import type { AnalysisSessionJob } from "@concord/contracts";
 import type { AnalysisSessionAdapter } from "./service.js";
 import { proposalReviewAdapter } from "./proposal-review.js";
@@ -67,6 +68,8 @@ export async function resolvePiDurableAdapter(
     models,
     journal,
     authorize: async () => {
+      if (sessionRow.proposal && !(await loadWorkspaceAccess(db, job.requestedByUserId, job.workspaceId))?.aiValidationEnabled)
+        throw new Error("ai_validation_disabled");
       const [current] = await db.select({ enabled: workspaceAgentProfiles.enabled, scope: workspaceAgentProfiles.scope, ownerUserId: workspaceAgentProfiles.ownerUserId, allowedCapabilities: workspaceAgentProfiles.allowedCapabilities })
         .from(workspaceAgentProfiles)
         .where(and(eq(workspaceAgentProfiles.id, profile.id), eq(workspaceAgentProfiles.workspaceId, job.workspaceId)))

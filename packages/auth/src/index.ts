@@ -42,12 +42,12 @@ export async function loadWorkspaceAccess(executor: SqlExecutor, userId: string,
     where ${workspaces.id} = ${workspaceId} limit 1${lock}
   `);
   if (!workspace.rows[0]) return null;
-  const membership = await executor.execute<{ role: WorkspaceRole }>(sql`
-    select ${workspaceMemberships.role} as role from ${workspaceMemberships}
+  const membership = await executor.execute<{ role: WorkspaceRole; aiValidationEnabled: boolean }>(sql`
+    select ${workspaceMemberships.role} as role, ${workspaceMemberships.aiValidationEnabled} as "aiValidationEnabled" from ${workspaceMemberships}
     where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.userId} = ${userId}
     limit 1${lock}
   `);
-  return membership.rows[0] ? { role: membership.rows[0].role, capabilities: workspace.rows[0].capabilities } : null;
+  return membership.rows[0] ? { ...membership.rows[0], capabilities: workspace.rows[0].capabilities } : null;
 }
 
 export async function revokeSession(db: Database, token: string | undefined) {

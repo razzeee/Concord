@@ -282,11 +282,26 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       await runWorker(secondId);
       expect((await app.inject({ url, headers })).json()).toMatchObject({ report: saved.report, sourcesChanged: false, session: { status: "failed", retryable: true } });
       const act = (id: string, action: string) => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${id}/${action}`, headers: productHeaders, payload: {} });
+      const setPermission = async (aiValidationEnabled: boolean) => {
+        const response = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/members/${contributor!.id}`,
+          headers, payload: { aiValidationEnabled } });
+        expect(response.statusCode, response.body).toBe(200);
+      };
+      const queuedBeforeRevocation = (await review()).json().sessionId;
+      await setPermission(false);
+      expect((await act(secondId, "retry")).statusCode).toBe(403);
+      await runWorker(queuedBeforeRevocation);
+      const [denied] = await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, queuedBeforeRevocation));
+      expect(denied).toMatchObject({ status: "failed", errorCode: "analysis_access_denied" });
+      expect(providerCalls).toBe(2);
+      await setPermission(true);
       findings.affectedFiles.length = 0;
       const retried = await act(secondId, "retry");
       expect(retried.statusCode, retried.body).toBe(202);
       await runWorker(secondId);
-      expect((await app.inject({ url, headers })).json()).toMatchObject({ session: { status: "completed" }, report: { sessionId: secondId } });
+      expect((await app.inject({ url, headers })).json()).toMatchObject({ report: { sessionId: secondId } });
+      const [afterRetry] = await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, secondId));
+      expect(afterRetry?.status).toBe("completed");
       const thirdId = (await review()).json().sessionId;
       expect((await act(thirdId, "cancel")).statusCode).toBe(200);
       await runWorker(thirdId);

@@ -229,7 +229,7 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
       return null;
     }
     const access = await loadWorkspaceAccess(tx, data.requestedByUserId, data.workspaceId, { forUpdate: true });
-    const decision = (data.action === "engineering.use" || data.action === "product.use") && session.capabilities.every(cap => access?.capabilities.includes(cap))
+    const decision = (data.action === "engineering.use" || (data.action === "product.use" && access?.aiValidationEnabled)) && session.capabilities.every(cap => access?.capabilities.includes(cap))
       ? decideWorkspaceAction(access?.role ?? null, access?.capabilities ?? [], data.action)
       : { outcome: "deny", reason: "role_forbidden" } as const;
     if (decision.outcome !== "allow") {

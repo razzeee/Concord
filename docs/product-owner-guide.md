@@ -163,6 +163,10 @@ reviewed draft to publish the relationship. To enforce independent approval,
 configure the target branch in Forgejo to require a reviewer.
 
 With an enabled agent profile that allows Product, open the saved draft and choose **Review with AI**.
+
+Workspace owners can turn **AI validation** off or on for an individual
+contributor under **Members**. When it is off, the contributor can still
+edit and save Product drafts. New validations and retries are denied.
 For a linked story, **Review inputs** shows the parent feature selected in
 the saved draft, the context commit, and the parent excerpt supplied to the
 model. If the parent cannot be resolved in the authorized index, the review

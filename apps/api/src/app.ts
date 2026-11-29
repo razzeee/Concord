@@ -18,7 +18,7 @@ import { and, arrayContained, asc, desc, eq, gt, inArray, isNotNull, isNull, or,
 import { recordAudit } from "@concord/audit";
 import { auditEvents, piDurableOperations } from "@concord/database";
 import { authenticatePassword, createSession, getSessionUser, loadWorkspaceAccess, revokeSession, sessionCookieName } from "@concord/auth";
-import { addWorkspaceMemberSchema, analysisSessionEvidenceDetailSchema, analysisSessionEvidenceQuerySchema, analysisSessionEventSchema, analysisSessionFindingSchema, analysisSessionResponseSchema, applicationFileDetailSchema, applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, cancelAnalysisSessionRequestSchema, capabilitySchema, changeWorkspaceMemberRoleSchema, codeSearchCollectionSchema, codeSearchScopeSchema, contextDraftPreviewSchema, contextDraftSchema, createAnalysisSessionRequestSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, retryAnalysisSessionRequestSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateAvatarSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type AnalysisSessionEvent, type AnalysisSessionFinding, type AnalysisSessionPinnedSource, type AnalysisSessionSourceKind, type ApplicationSymbolKind, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type CodeSearchFilters, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
+import { addWorkspaceMemberSchema, analysisSessionEvidenceDetailSchema, analysisSessionEvidenceQuerySchema, analysisSessionEventSchema, analysisSessionFindingSchema, analysisSessionResponseSchema, applicationFileDetailSchema, applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactCollectionSchema, artifactDetailSchema, artifactNeighborhoodSchema, artifactRelationshipTypeSchema, artifactSearchFiltersSchema, artifactStatusSchema, artifactTypeSchema, cancelAnalysisSessionRequestSchema, capabilitySchema, updateWorkspaceMemberSchema, codeSearchCollectionSchema, codeSearchScopeSchema, contextDraftPreviewSchema, contextDraftSchema, createAnalysisSessionRequestSchema, createContextDraftSchema, createWorkspaceSchema, draftArtifactInputSchema, forgejoAccountSchema, forgejoConnectionSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, idSchema, loginSchema, publishContextDraftSchema, repositoryConnectionSchema, repositoryKindSchema, resolveContextDraftSchema, retryAnalysisSessionRequestSchema, saveForgejoConnectionSchema, saveRepositoryConnectionSchema, testForgejoConnectionSchema, updateAvatarSchema, updateContextDraftSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceModuleSchema, type AnalysisSessionEvent, type AnalysisSessionFinding, type AnalysisSessionPinnedSource, type AnalysisSessionSourceKind, type ApplicationSymbolKind, type ArtifactRelationshipType, type ArtifactSearchFilters, type Capability, type CodeSearchFilters, type DraftArtifactInput, type IndexedContextArtifact, type WorkspaceAction, type WorkspaceRole } from "@concord/contracts";
 import { mergeContextDraft, parseContextSnapshot, renderContextArtifact, validateContextDraft } from "@concord/context";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, loginAttempts, penpotConnections, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceAgentProfiles, workspaceMemberships, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
@@ -905,7 +905,7 @@ async function createOwnedApp(options: AppOptions) {
     if (!user) return;
     const { workspaceId } = request.params as { workspaceId: string };
     await authorizeWorkspace(db, user.id, workspaceId, "members.manage");
-    return db.select({ id: users.id, email: users.email, name: users.name, role: workspaceMemberships.role })
+    return db.select({ id: users.id, email: users.email, name: users.name, role: workspaceMemberships.role, aiValidationEnabled: workspaceMemberships.aiValidationEnabled })
       .from(workspaceMemberships).innerJoin(users, eq(users.id, workspaceMemberships.userId))
       .where(eq(workspaceMemberships.workspaceId, workspaceId)).orderBy(asc(users.name), asc(users.email));
   });
@@ -922,7 +922,7 @@ async function createOwnedApp(options: AppOptions) {
         .where(eq(sql`lower(${users.email})`, input.email)).limit(1);
       if (!target) throw new HttpError(404, "user_not_found", "No local account has that email address");
       await addWorkspaceMembership(tx, { workspaceId, userId: target.id, role: input.role, actorId: user.id, requestId: request.id });
-      return { ...target, role: input.role };
+      return { ...target, role: input.role, aiValidationEnabled: true };
     });
     if (options.penpotProviderFactory) {
       try {
@@ -946,14 +946,20 @@ async function createOwnedApp(options: AppOptions) {
     if (!user) return;
     const { workspaceId, memberId } = request.params as { workspaceId: string; memberId: string };
     if (!idSchema.safeParse(memberId).success) throw new HttpError(400, "invalid_user_id", "User ID is invalid");
-    const input = changeWorkspaceMemberRoleSchema.parse(request.body);
+    const input = updateWorkspaceMemberSchema.parse(request.body);
     const member = await db.transaction(async (tx) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${workspaceId}))`);
       await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
-      const [current] = await tx.select({ id: users.id, email: users.email, name: users.name, role: workspaceMemberships.role })
+      const [current] = await tx.select({ id: users.id, email: users.email, name: users.name, role: workspaceMemberships.role, aiValidationEnabled: workspaceMemberships.aiValidationEnabled })
         .from(workspaceMemberships).innerJoin(users, eq(users.id, workspaceMemberships.userId))
         .where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId))).limit(1);
       if (!current) throw new HttpError(404, "member_not_found", "Workspace member was not found");
+      if ("aiValidationEnabled" in input) {
+        if (current.aiValidationEnabled === input.aiValidationEnabled) return current;
+        await tx.update(workspaceMemberships).set(input).where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId)));
+        await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.member_ai_validation_changed", targetType: "user", targetId: memberId, requestId: request.id, outcome: "succeeded", metadata: input });
+        return { ...current, ...input };
+      }
       if (current.role === input.role) return current;
       if (current.role === "owner" && input.role !== "owner") {
         const owners = await tx.execute<{ count: string }>(sql`select count(*)::text as count from ${workspaceMemberships} where ${workspaceMemberships.workspaceId} = ${workspaceId} and ${workspaceMemberships.role} = 'owner'`);
@@ -961,7 +967,7 @@ async function createOwnedApp(options: AppOptions) {
       }
       await tx.update(workspaceMemberships).set({ role: input.role }).where(and(eq(workspaceMemberships.workspaceId, workspaceId), eq(workspaceMemberships.userId, memberId)));
       await recordAudit(tx, { workspaceId, actorId: user.id, action: "workspace.member_role_changed", targetType: "user", targetId: memberId, requestId: request.id, outcome: "succeeded", metadata: { oldRole: current.role, newRole: input.role } });
-      return { id: current.id, email: current.email, name: current.name, role: input.role };
+      return { ...current, role: input.role };
     });
     return member;
   });
@@ -2250,7 +2256,9 @@ async function createOwnedApp(options: AppOptions) {
       if (!originalJob.success || originalJob.data.workspaceId !== workspaceId || originalJob.data.analysisSessionId !== sessionId) {
         throw new HttpError(409, "analysis_session_not_retryable", "The original dispatch settings are unavailable");
       }
-      await authorizeWorkspace(tx, user.id, workspaceId, originalJob.data.action);
+      const access = await authorizeWorkspace(tx, user.id, workspaceId, originalJob.data.action);
+      if (originalJob.data.action === "product.use" && !access.aiValidationEnabled)
+        throw new HttpError(403, "ai_validation_disabled", "AI validation is disabled for your workspace membership.");
       const operationId = crypto.randomUUID();
       const attemptNumber = current.attemptCount + 1;
       const now = new Date();

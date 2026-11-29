@@ -2415,13 +2415,24 @@ function MembersPage() {
   const add = useMutation({ mutationFn: (input: AddWorkspaceMember) => api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members`, { method: "POST", body: JSON.stringify(input) }), onSuccess: refreshMembers });
   const changeRole = useMutation({ mutationFn: ({ userId, role }: { userId: string; role: WorkspaceRole }) => api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "PATCH", body: JSON.stringify({ role }) }), onSuccess: async (_member, input) => { await refreshAccess(); if (input.userId === session.data?.user.id && input.role !== "owner") await router.navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } }); } });
   const remove = useMutation({ mutationFn: (userId: string) => api<void>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "DELETE" }), onSuccess: async (_result, userId) => { await refreshAccess(); if (userId === session.data?.user.id) await router.navigate({ to: "/" }); } });
-  const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
+  const changeValidation = useMutation({
+    mutationFn: ({ id, aiValidationEnabled }: Pick<WorkspaceMember, "id" | "aiValidationEnabled">) =>
+      api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members/${id}`, { method: "PATCH", body: JSON.stringify({ aiValidationEnabled }) }),
+    onSuccess: refreshMembers,
+  });
+  const error = members.error ?? add.error ?? changeRole.error ?? changeValidation.error ?? remove.error;
   return <WorkspaceShell workspace={workspace} active="members"><section className={`${pagePad} mx-auto max-w-5xl`}>
     <h1 className="sr-only">Members</h1>
     {workspaces.isSuccess && !canManageMembers ? <div className="mt-6"><ErrorAlert message="You do not have permission to manage this workspace." /></div> : null}
     {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
     {canManageMembers ? <><form className="py-8" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); add.mutate({ email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole }, { onSuccess: () => form.reset() }); }}><FieldGroup className="grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_220px_auto]"><Field><FieldLabel htmlFor="member-email">Email</FieldLabel><Input id="member-email" name="email" type="email" required /></Field><Field><FieldLabel htmlFor="member-role">Role</FieldLabel><NativeSelect id="member-role" name="role" defaultValue="viewer" className="w-full"><RoleOptions /></NativeSelect></Field><Button type="submit" disabled={add.isPending}>Add member</Button></FieldGroup></form><Separator />
-      <div className="member-list">{members.data?.map((member) => <article key={member.id} className="grid grid-cols-1 items-center gap-4 border-b py-4 md:grid-cols-[1fr_220px_auto]"><div><h2 className="text-sm font-semibold font-medium">{member.name}</h2><p className="text-xs text-muted-foreground">{member.email}</p></div><Field><FieldLabel htmlFor={`role-${member.id}`}>Role</FieldLabel><NativeSelect id={`role-${member.id}`} aria-label={`Role for ${member.email}`} value={member.role} disabled={changeRole.isPending} onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })} className="w-full"><RoleOptions /></NativeSelect></Field><Button variant="outline" disabled={remove.isPending} onClick={() => remove.mutate(member.id)}>Remove</Button></article>)}</div>
+      <div className="member-list">{members.data?.map((member) => <article key={member.id} className="grid grid-cols-1 items-center gap-4 border-b py-4 md:grid-cols-[1fr_180px_auto_auto]"><div><h2 className="text-sm font-semibold font-medium">{member.name}</h2><p className="text-xs text-muted-foreground">{member.email}</p></div><Field><FieldLabel htmlFor={`role-${member.id}`}>Role</FieldLabel><NativeSelect id={`role-${member.id}`} aria-label={`Role for ${member.email}`} value={member.role} disabled={changeRole.isPending} onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })} className="w-full"><RoleOptions /></NativeSelect></Field>
+        <Field orientation="horizontal">
+          <Checkbox id={`validation-${member.id}`} checked={member.aiValidationEnabled}
+            disabled={changeValidation.isPending} onCheckedChange={checked => changeValidation.mutate({ id: member.id, aiValidationEnabled: checked === true })} />
+          <FieldLabel htmlFor={`validation-${member.id}`}>AI validation<span className="sr-only"> for {member.email}</span></FieldLabel>
+        </Field>
+        <Button variant="outline" disabled={remove.isPending} onClick={() => remove.mutate(member.id)}>Remove</Button></article>)}</div>
     </> : null}
   </section></WorkspaceShell>;
 }

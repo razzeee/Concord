@@ -1,0 +1,1 @@
+ALTER TABLE "workspace_memberships" ADD COLUMN "ai_validation_enabled" boolean DEFAULT true NOT NULL;

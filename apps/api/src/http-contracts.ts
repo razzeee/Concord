@@ -73,7 +73,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "PATCH /": response(200, c.workspaceSchema, c.updateWorkspaceSchema),
   "GET /members": read(z.array(c.workspaceMemberSchema)),
   "POST /members": response(201, c.workspaceMemberSchema, c.addWorkspaceMemberSchema),
-  "PATCH /members/:memberId": response(200, c.workspaceMemberSchema, c.changeWorkspaceMemberRoleSchema),
+  "PATCH /members/:memberId": response(200, c.workspaceMemberSchema, c.updateWorkspaceMemberSchema),
   "DELETE /members/:memberId": noContent,
   "GET /modules/:module": read(c.workspaceModuleResponseSchema),
   "GET /events": stream,

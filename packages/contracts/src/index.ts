@@ -87,12 +87,13 @@ export const createWorkspaceSchema = workspaceSchema.pick({
 });
 export const updateWorkspaceSchema = z.object({ contextPublicationMode: contextPublicationModeSchema }).strict();
 
-export const workspaceMemberSchema = userSchema.pick({ id: true, email: true, name: true }).extend({ role: workspaceRoleSchema });
+export const workspaceMemberSchema = userSchema.pick({ id: true, email: true, name: true }).extend({ role: workspaceRoleSchema, aiValidationEnabled: z.boolean() });
 export const addWorkspaceMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email(),
   role: workspaceRoleSchema,
 });
 export const changeWorkspaceMemberRoleSchema = z.object({ role: workspaceRoleSchema });
+export const updateWorkspaceMemberSchema = z.union([changeWorkspaceMemberRoleSchema.strict(), z.object({ aiValidationEnabled: z.boolean() }).strict()]);
 export const workspaceModuleResponseSchema = z.object({ module: workspaceModuleSchema, status: z.literal("available") });
 export const workspaceJobSchema = z.object({
   workspaceId: idSchema,

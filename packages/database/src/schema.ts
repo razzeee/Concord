@@ -98,6 +98,7 @@ export const workspaceMemberships = pgTable("workspace_memberships", {
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   role: workspaceRole("role").notNull(),
+  aiValidationEnabled: boolean("ai_validation_enabled").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [uniqueIndex("workspace_membership_unique").on(table.workspaceId, table.userId)]);
 

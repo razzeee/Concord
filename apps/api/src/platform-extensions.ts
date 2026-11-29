@@ -1591,6 +1591,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const loaded = await loadReviewDraft(request, reply);
     if (!loaded) return;
     const { ctx, draft } = loaded;
+    if (!ctx.access.aiValidationEnabled) throw new ExtensionHttpError(403, "ai_validation_disabled", "AI validation is disabled for your workspace membership.");
     const input = draftAiReviewRequestSchema.parse(request.body ?? {});
     if (previewOnly && draft.artifact.type !== "feature") throw new ExtensionHttpError(400, "feature_required", "Select a saved feature proposal");
 
@@ -1768,6 +1769,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }
     const sessionId = crypto.randomUUID(), operationId = crypto.randomUUID();
     await db.transaction(async tx => {
+      const access = await loadWorkspaceAccess(tx, ctx.user.id, ctx.workspaceId, { forUpdate: true });
+      if (!access?.aiValidationEnabled || decideWorkspaceAction(access.role, access.capabilities, "product.use").outcome !== "allow")
+        throw new ExtensionHttpError(403, "ai_validation_disabled", "AI validation is disabled for your workspace membership.");
       const pins = await Promise.all((["context", "code"] as const).map(kind => reviewPin(kind, tx)));
       if ((pins[0]?.contextIndexRunId ?? null) !== (ctxRun?.id ?? null) || (pins[1]?.applicationIndexRunId ?? null) !== (appRun?.id ?? null)) {
         throw new ExtensionHttpError(409, "review_sources_changed", "The source indexes changed. Reload the draft before reviewing it.");
