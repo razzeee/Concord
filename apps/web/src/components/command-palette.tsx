@@ -8,11 +8,20 @@ import { Button } from "@/components/ui/button";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
 
-const destinations: Array<[string, string, WorkspaceAction?]> = [
-  ["Overview", ""], ["Stories", "/modules/product", "product.use"], ["Design", "/modules/design", "design.use"],
-  ["Code", "/code"], ["Workbench", "/workbench"], ["Delivery", "/modules/delivery", "delivery.use"],
-  ["AgentsView", "/agentsview"], ["Sources", "/repositories"], ["Agents & skills", "/agents"],
-  ["Members", "/members", "members.manage"], ["New story", "/modules/product#start-story", "product.use"],
+const destinations: Array<[string, string, WorkspaceAction[]?]> = [
+  ["Overview", ""],
+  ["Stories", "/modules/product", ["product.use"]],
+  ["Design", "/modules/design", ["design.use"]],
+  ["Documents", "/artifacts"],
+  ["Code", "/code"],
+  ["Workbench", "/workbench", ["engineering.use", "reviews.manage"]],
+  ["Delivery", "/modules/delivery", ["delivery.use"]],
+  ["Analysis sessions", "/sessions", ["engineering.use", "reviews.manage"]],
+  ["AgentsView", "/agentsview", ["engineering.use", "reviews.manage"]],
+  ["Sources", "/repositories", ["workspace.setup"]],
+  ["Agents & skills", "/agents", ["engineering.use", "product.use", "workspace.setup"]],
+  ["Members", "/members", ["members.manage"]],
+  ["New story", "/modules/product#start-story", ["product.use"]],
 ];
 
 export function CommandPalette({ api, openSettings }: { api: <T>(path: string) => Promise<T>; openSettings: () => void }) {
@@ -54,7 +63,7 @@ export function CommandPalette({ api, openSettings }: { api: <T>(path: string) =
           {item("Switch workspace", "/")}
           <CommandItem onSelect={() => { setOpen(false); openSettings(); }}>Account settings</CommandItem>
         </CommandGroup>
-        {workspace && <CommandGroup heading={workspace.name}>{destinations.filter(([, , action]) => !action || workspace.actions.includes(action)).map(([label, path]) => item(label, base + path))}</CommandGroup>}
+        {workspace && <CommandGroup heading={workspace.name}>{destinations.filter(([, , actions]) => !actions || actions.some(a => workspace.actions.includes(a))).map(([label, path]) => item(label, base + path))}</CommandGroup>}
         {!!stories.data?.artifacts.length && <CommandGroup heading="Published stories">{stories.data.artifacts.map(story => item(story.title ?? story.path, `${base}/artifact?path=${encodeURIComponent(story.path)}`))}</CommandGroup>}
         {!!threads.data?.length && <CommandGroup heading="Workbench threads">{threads.data.filter(thread => thread.status === "active").map(thread => item(thread.title, `${base}/workbench?thread=${thread.id}`))}</CommandGroup>}
       </CommandList></Command>

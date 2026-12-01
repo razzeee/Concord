@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
 import UnifiedDiffViewer from "@/components/unified-diff-viewer";
 import { RelativeTime } from "@/components/relative-time";
-import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection, CommandReceipt } from "@concord/contracts";
+import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection, CommandReceipt, RevEngineReview } from "@concord/contracts";
 import {
   AlertCircleIcon,
   ArrowUpIcon,
@@ -63,6 +63,7 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Trace,
   TraceCollapsible,
@@ -335,6 +336,43 @@ export function InteractiveWorkbenchPanel({
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const [split, setSplit] = useState(false);
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
+  const [sheetTab, setSheetTab] = useState<"diff" | "review">("diff");
+
+  const reviewsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", "all"],
+    queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews`),
+    enabled: Boolean(thread?.pullRequestNumber),
+  });
+  const prReviews = (reviewsQuery.data ?? []).filter((r) => thread?.pullRequestNumber && r.pullRequestNumber === thread.pullRequestNumber);
+  const latestPrReview = prReviews[0] ?? null;
+  const openReviewFindings = latestPrReview ? latestPrReview.findings.filter((f) => f.decision === "open").length : 0;
+
+  const reviewPr = useMutation({
+    mutationFn: () => api<RevEngineReview>(`/api/workspaces/${workspaceId}/rev-engine/run`, {
+      method: "POST",
+      body: JSON.stringify({
+        mode: "human",
+        pullRequestNumber: thread!.pullRequestNumber!,
+        ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
+      }),
+    }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+      setSheetTab("review");
+      setDiffOpen(true);
+    },
+  });
+
+  const decideReviewFinding = useMutation({
+    mutationFn: ({ findingId, decision }: { findingId: string; decision: "fixed" | "dismissed" }) =>
+      api(`/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`, {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+    },
+  });
   const [diffSheetWidth, setDiffSheetWidth] = useState<number>(() => {
     try {
       const saved = Number(window.localStorage.getItem("concord.diffSheetWidth"));
@@ -706,15 +744,38 @@ export function InteractiveWorkbenchPanel({
                   </a>
                 ) : null}
                 {canEdit && thread.status === "active" && thread.pullRequestNumber ? (
-                  <Button
-                    size="sm"
-                    className="h-7 px-2.5 text-xs"
-                    disabled={mergePr.isPending}
-                    onClick={() => mergePr.mutate(thread.pullRequestNumber!)}
-                  >
-                    {mergePr.isPending ? <Spinner data-icon="inline-start" /> : <GitMergeIcon data-icon="inline-start" />}
-                    {mergePr.isPending ? "Merging..." : "Merge PR and update story"}
-                  </Button>
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={reviewPr.isPending}
+                      onClick={() => {
+                        if (latestPrReview) {
+                          setSheetTab("review");
+                          setDiffOpen(true);
+                        } else {
+                          reviewPr.mutate();
+                        }
+                      }}
+                    >
+                      {reviewPr.isPending ? <Spinner data-icon="inline-start" /> : null}
+                      {reviewPr.isPending
+                        ? "Reviewing..."
+                        : latestPrReview
+                          ? openReviewFindings > 0 ? `Review (${openReviewFindings} open)` : "Review passed"
+                          : "Review PR"}
+                    </Button>
+                    <Button
+                      size="sm"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={mergePr.isPending}
+                      onClick={() => mergePr.mutate(thread.pullRequestNumber!)}
+                    >
+                      {mergePr.isPending ? <Spinner data-icon="inline-start" /> : <GitMergeIcon data-icon="inline-start" />}
+                      {mergePr.isPending ? "Merging..." : "Merge PR and update story"}
+                    </Button>
+                  </>
                 ) : null}
               </div>
             </header>
@@ -1162,40 +1223,130 @@ export function InteractiveWorkbenchPanel({
                 </SheetDescription>
               </div>
               <div className="mr-8 flex shrink-0 items-center gap-2">
-                <Button size="sm" variant="outline" aria-label="Side-by-side diff" aria-pressed={split} onClick={() => setSplit(!split)}>{split ? "Split" : "Unified"}</Button>
-                {selectedDiffFile ? (
-                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setSelectedDiffFile(null)}>
-                    All files
-                  </Button>
+                {thread.pullRequestNumber ? (
+                  <Tabs value={sheetTab} onValueChange={(v) => setSheetTab(v as "diff" | "review")}>
+                    <TabsList className="h-7">
+                      <TabsTrigger value="diff" className="h-6 px-2.5 text-xs">Diff</TabsTrigger>
+                      <TabsTrigger value="review" className="h-6 px-2.5 text-xs">
+                        Code review{latestPrReview ? ` (${openReviewFindings})` : ""}
+                      </TabsTrigger>
+                    </TabsList>
+                  </Tabs>
                 ) : null}
-                {activeId ? (
-                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => void detailQuery.refetch()}>
-                    <RefreshCwIcon data-icon="inline-start" />
-                    Refresh
+                {sheetTab === "diff" ? (
+                  <>
+                    <Button size="sm" variant="outline" aria-label="Side-by-side diff" aria-pressed={split} onClick={() => setSplit(!split)}>{split ? "Split" : "Unified"}</Button>
+                    {selectedDiffFile ? (
+                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setSelectedDiffFile(null)}>
+                        All files
+                      </Button>
+                    ) : null}
+                    {activeId ? (
+                      <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => void detailQuery.refetch()}>
+                        <RefreshCwIcon data-icon="inline-start" />
+                        Refresh
+                      </Button>
+                    ) : null}
+                  </>
+                ) : canEdit && thread.pullRequestNumber ? (
+                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={reviewPr.isPending} onClick={() => reviewPr.mutate()}>
+                    {reviewPr.isPending ? <Spinner data-icon="inline-start" /> : null}
+                    {reviewPr.isPending ? "Reviewing..." : latestPrReview ? "Re-run review" : "Run review"}
                   </Button>
                 ) : null}
               </div>
             </SheetHeader>
-            <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[210px_minmax(0,1fr)]">
-              <div className="overflow-y-auto border-b p-3 md:border-r md:border-b-0">
-                {diff?.changedFiles.length ? (
-                  <ChangedFilesTree
-                    files={diff.changedFiles}
-                    selectedPath={selectedDiffFile}
-                    onSelect={setSelectedDiffFile}
-                  />
+            {sheetTab === "review" && thread.pullRequestNumber ? (
+              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
+                {reviewPr.isError ? (
+                  <Alert variant="destructive">
+                    <AlertTitle>Code review failed</AlertTitle>
+                    <AlertDescription>{reviewPr.error.message}</AlertDescription>
+                  </Alert>
+                ) : null}
+                {latestPrReview ? (
+                  <div className="flex flex-col gap-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
+                      <div className="flex flex-col gap-1">
+                        <p className="text-sm font-semibold">{latestPrReview.mergeAdvice}</p>
+                        <p className="text-xs leading-relaxed text-muted-foreground">{latestPrReview.summary}</p>
+                      </div>
+                      <Badge variant={openReviewFindings > 0 ? "destructive" : "secondary"}>
+                        {openReviewFindings > 0 ? `${openReviewFindings} open` : "No open findings"}
+                      </Badge>
+                    </div>
+                    {latestPrReview.findings.length > 0 ? (
+                      <div className="flex flex-col gap-2.5">
+                        {latestPrReview.findings.map((finding) => (
+                          <div key={finding.id} className="flex flex-col gap-2 rounded-lg border bg-card p-3.5 text-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <Badge variant={finding.severity === "critical" || finding.severity === "high" ? "destructive" : "outline"} className="capitalize">
+                                  {finding.severity}
+                                </Badge>
+                                <span className="font-semibold text-foreground">{finding.title}</span>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                <Badge variant="outline" className="capitalize">{finding.decision}</Badge>
+                                {canEdit && finding.decision === "open" ? (
+                                  <>
+                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={decideReviewFinding.isPending} onClick={() => decideReviewFinding.mutate({ findingId: finding.id, decision: "fixed" })}>
+                                      Mark fixed
+                                    </Button>
+                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={decideReviewFinding.isPending} onClick={() => decideReviewFinding.mutate({ findingId: finding.id, decision: "dismissed" })}>
+                                      Dismiss
+                                    </Button>
+                                  </>
+                                ) : null}
+                              </div>
+                            </div>
+                            <code className="font-mono text-[.7rem] text-muted-foreground">
+                              {finding.filePath}:{finding.startLine}{finding.endLine !== finding.startLine ? `-${finding.endLine}` : ""}
+                            </code>
+                            <p className="leading-relaxed text-muted-foreground">{finding.body}</p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">No findings reported in this review.</p>
+                    )}
+                  </div>
                 ) : (
-                  <p className="px-2 py-4 text-xs text-muted-foreground">No file edits yet.</p>
+                  <Empty className="border py-12">
+                    <EmptyHeader>
+                      <EmptyTitle>No code review on PR #{thread.pullRequestNumber} yet</EmptyTitle>
+                      <EmptyDescription>Run an AI code review to check this pull request before merging.</EmptyDescription>
+                    </EmptyHeader>
+                    {canEdit ? (
+                      <Button size="sm" disabled={reviewPr.isPending} onClick={() => reviewPr.mutate()}>
+                        {reviewPr.isPending ? "Reviewing..." : "Run code review"}
+                      </Button>
+                    ) : null}
+                  </Empty>
                 )}
               </div>
-              <div className="min-w-0 overflow-y-auto p-4">
-                {diff?.diff ? (
-                  <UnifiedDiffViewer split={split} diff={diff.diff} selectedFile={selectedDiffFile} />
-                ) : (
-                  <p className="py-12 text-center text-xs text-muted-foreground">No diff recorded yet.</p>
-                )}
+            ) : (
+              <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[210px_minmax(0,1fr)]">
+                <div className="overflow-y-auto border-b p-3 md:border-r md:border-b-0">
+                  {diff?.changedFiles.length ? (
+                    <ChangedFilesTree
+                      files={diff.changedFiles}
+                      selectedPath={selectedDiffFile}
+                      onSelect={setSelectedDiffFile}
+                    />
+                  ) : (
+                    <p className="px-2 py-4 text-xs text-muted-foreground">No file edits yet.</p>
+                  )}
+                </div>
+                <div className="min-w-0 overflow-y-auto p-4">
+                  {diff?.diff ? (
+                    <UnifiedDiffViewer split={split} diff={diff.diff} selectedFile={selectedDiffFile} />
+                  ) : (
+                    <p className="py-12 text-center text-xs text-muted-foreground">No diff recorded yet.</p>
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </SheetContent>
         </Sheet>
       ) : null}
