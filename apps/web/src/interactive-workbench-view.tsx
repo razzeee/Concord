@@ -5,7 +5,7 @@ import { Link } from "@tanstack/react-router";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
 import UnifiedDiffViewer from "@/components/unified-diff-viewer";
 import { RelativeTime } from "@/components/relative-time";
-import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection } from "@concord/contracts";
+import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection, CommandReceipt } from "@concord/contracts";
 import {
   AlertCircleIcon,
   ArrowUpIcon,
@@ -126,6 +126,7 @@ type ThreadDetailResponse = {
     diff: string;
     headSha: string | null;
   };
+  commands?: CommandReceipt[];
 };
 
 type PairedToolStep = {
@@ -727,6 +728,31 @@ export function InteractiveWorkbenchPanel({
                       {view.runFailure.detail ? <AlertDescription>{view.runFailure.detail}</AlertDescription> : null}
                     </Alert>
                   ) : null}
+                </div>
+              ) : null}
+
+              {detailQuery.data?.commands && detailQuery.data.commands.length > 0 ? (
+                <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/20 px-4 py-2.5">
+                  {detailQuery.data.commands.map((cmd) => (
+                    <div key={cmd.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-xs">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                        <code className="truncate font-mono text-foreground">
+                          {[cmd.request.command.executable, ...cmd.request.command.arguments].join(" ")}
+                        </code>
+                        <Badge variant={cmd.status === "waiting_for_approval" ? "default" : cmd.status === "failed" || cmd.status === "policy_denied" || cmd.status === "review_denied" ? "destructive" : "secondary"} className="capitalize">
+                          {cmd.status.replaceAll("_", " ")}
+                        </Badge>
+                      </div>
+                      <Link
+                        to="/workspaces/$workspaceId/sessions/$sessionId"
+                        params={{ workspaceId, sessionId: cmd.request.analysisSessionId }}
+                        className={buttonVariants({ size: "sm", variant: cmd.status === "waiting_for_approval" ? "default" : "outline" })}
+                      >
+                        {cmd.status === "waiting_for_approval" ? "Review & approve" : "View receipt"}
+                      </Link>
+                    </div>
+                  ))}
                 </div>
               ) : null}
 

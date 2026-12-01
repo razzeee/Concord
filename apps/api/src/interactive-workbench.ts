@@ -245,6 +245,38 @@ export async function removeExpiredWorktrees(workspaceId: string, isRetained: (i
   return removed;
 }
 
+export async function captureWorktreeArchive(worktreePath: string, baseBranch: string): Promise<{
+  base: Buffer;
+  worktree: Buffer;
+  reviewDiff: string;
+}> {
+  let baseRef = `origin/${baseBranch}`;
+  try {
+    await runGit(["rev-parse", "--verify", baseRef], { cwd: worktreePath });
+  } catch {
+    baseRef = "HEAD";
+  }
+  const [baseRes, worktreeRes, diffRes] = await Promise.all([
+    execFileAsync("git", ["archive", "--format=tar.gz", baseRef], {
+      cwd: worktreePath,
+      encoding: "buffer",
+      maxBuffer: 32 * 1024 * 1024,
+      timeout: 60_000,
+    }),
+    execFileAsync("tar", ["--exclude=.git", "-czf", "-", "-C", worktreePath, "."], {
+      encoding: "buffer",
+      maxBuffer: 32 * 1024 * 1024,
+      timeout: 60_000,
+    }),
+    readWorktreeDiff(worktreePath, baseBranch),
+  ]);
+  return {
+    base: Buffer.from(baseRes.stdout),
+    worktree: Buffer.from(worktreeRes.stdout),
+    reviewDiff: diffRes.diff || "(no diff)",
+  };
+}
+
 export async function removeSessionWorktree(workspaceId: string, worktreePath: string): Promise<void> {
   const root = resolveWorktreeRoot();
   const barePath = join(root, workspaceId, "bare.git");

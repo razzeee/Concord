@@ -359,6 +359,10 @@ export interface InteractiveSessionHandle {
   close(): Promise<void>;
 }
 
+export function createWorktreeExecutionEnv(cwd: string): ExecutionEnv {
+  return new NodeExecutionEnv({ cwd });
+}
+
 export async function openInteractivePiSession(config: {
   storageDir: string;
   closeEnvironment?: () => void;

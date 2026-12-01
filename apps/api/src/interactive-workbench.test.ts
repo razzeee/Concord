@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { createSessionWorktree, forkSessionWorktree, readWorktreeDiff, removeExpiredWorktrees } from "./interactive-workbench.js";
+import { captureWorktreeArchive, createSessionWorktree, forkSessionWorktree, readWorktreeDiff, removeExpiredWorktrees } from "./interactive-workbench.js";
 
 test("a failed authenticated worktree clone keeps its credential out of Git errors", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-clone-error-"));
@@ -75,6 +75,10 @@ test("opens the pinned application commit, preserves existing threads and includ
     const diff = await readWorktreeDiff(thread.worktreePath, "main", pinnedRevision);
     expect(diff.diff).toContain("+proposal");
     expect(diff.diff).not.toContain("private fixture");
+    const captured = await captureWorktreeArchive(thread.worktreePath, "main");
+    expect(captured.base.length).toBeGreaterThan(0);
+    expect(captured.worktree.length).toBeGreaterThan(0);
+    expect(captured.reviewDiff).toContain("+proposal");
     await expect(forkSessionWorktree({ workspaceId: "project", parentWorktreePath: join(directory, "missing"), parentStoragePath: thread.storagePath, newThreadId: "two", newBranch: "fork" })).rejects.toThrow();
   } finally {
     vi.unstubAllEnvs();

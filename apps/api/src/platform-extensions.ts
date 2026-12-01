@@ -69,6 +69,7 @@ import {
 import type { PenpotObject } from "@concord/penpot";
 import { loadWorkspaceDesignContext, reviewedDesignMappings } from "@concord/penpot/design-context";
 import {
+  captureWorktreeArchive,
   closeInteractiveSession,
   commitAndPushWorktree,
   createSessionWorktree,
@@ -79,6 +80,11 @@ import {
   syncAnalysisSessionToAgentsView,
   syncThreadToAgentsView,
 } from "./interactive-workbench.js";
+import { recordCommandRequest } from "@concord/commands";
+import { retainWorkbenchCapture, type CommandArtifactStore } from "@concord/commands/artifact-store";
+import { readCommandReceipts } from "@concord/commands/receipts";
+import { commandLimits, commandRequestSchema, type CommandReceipt } from "@concord/contracts";
+import { createWorktreeExecutionEnv } from "@concord/agents/interactive";
 import { createConfiguredModels, createPiDurableDriver, piDurableVersion, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
@@ -91,6 +97,7 @@ type Database = ReturnType<typeof createDatabase>["db"];
 export type PlatformExtensionOptions = {
   encryptionKey: string;
   pinnedAnalysisSource: (workspaceId: string, kind: "code" | "context", tx: Parameters<Parameters<Database["transaction"]>[0]>[0]) => Promise<typeof analysisSessionSources.$inferInsert>;
+  commandArtifacts?: CommandArtifactStore;
 };
 
 class ExtensionHttpError extends Error {
@@ -2633,15 +2640,117 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       designContext.promptBlock,
     ].filter(Boolean).join("\n\n");
 
-    return {
+    const commandArtifacts = options.commandArtifacts;
+    const requestCommand = commandArtifacts && thread.baseRevision
+      ? async (cmd: { executable: string; arguments: string[]; workingDirectory: string }, taskId: string, actorId?: string) => {
+          const requesterId = actorId && idSchema.safeParse(actorId).success ? actorId : thread.createdByUserId;
+          const { base, worktree, reviewDiff } = await captureWorktreeArchive(thread.worktreePath, thread.baseBranch);
+          const sessionInfo = await db.transaction(async (tx) => {
+            const contextPin = await options.pinnedAnalysisSource(workspaceId, "context", tx);
+            const codePin = await options.pinnedAnalysisSource(workspaceId, "code", tx);
+            if (codePin.availability !== "available" || codePin.revision !== thread.baseRevision) {
+              throw new Error("Workbench base revision no longer matches the current indexed application revision.");
+            }
+            const now = new Date();
+            const operationId = crypto.randomUUID();
+            const [session] = await tx.insert(analysisSessions).values({
+              workspaceId,
+              requestedByUserId: requesterId,
+              operationId,
+              origin: { kind: "task", taskId: `workbench:${thread.id}` },
+              instruction: `Workbench command: ${[cmd.executable, ...cmd.arguments].join(" ")}`,
+              capabilities: ["core"],
+              status: "running",
+              attemptCount: 1,
+              executionProvenance: {
+                agent: "pi-durable",
+                adapter: piDurableVersion,
+                provider: profile.provider,
+                model: thread.modelOverride || profile.model,
+              },
+              startedAt: now,
+              updatedAt: now,
+            }).returning();
+            const [attempt] = await tx.insert(analysisSessionAttempts).values({
+              workspaceId,
+              analysisSessionId: session!.id,
+              attemptNumber: 1,
+              operationId,
+              status: "running",
+              startedAt: now,
+            }).returning();
+            await tx.insert(analysisSessionSources).values([
+              { ...contextPin, workspaceId, analysisSessionId: session!.id },
+              { ...codePin, workspaceId, analysisSessionId: session!.id },
+            ]);
+            const sources = [contextPin, codePin].map((pin) => (
+              pin.availability === "available"
+                ? {
+                    kind: pin.kind as "context" | "code",
+                    availability: "available" as const,
+                    connectionId: pin.connectionId!,
+                    sourceGeneration: pin.sourceGeneration!,
+                    snapshotId: (pin.contextIndexRunId ?? pin.applicationIndexRunId)!,
+                    revision: pin.revision!,
+                  }
+                : {
+                    kind: pin.kind as "context" | "code",
+                    availability: "unavailable" as const,
+                    connectionId: pin.connectionId ?? null,
+                    sourceGeneration: pin.sourceGeneration ?? null,
+                    snapshotId: null,
+                    revision: pin.revision ?? null,
+                  }
+            ));
+            return { session: session!, attempt: attempt!, sources };
+          });
+
+          const normalizedRequest = commandRequestSchema.parse({
+            version: "command-request-v1",
+            workspaceId,
+            analysisSessionId: sessionInfo.session.id,
+            attemptId: sessionInfo.attempt.id,
+            commandRequestId: crypto.randomUUID(),
+            generation: 1,
+            command: cmd,
+            sources: sessionInfo.sources,
+            network: "none",
+            secrets: [],
+            limits: commandLimits,
+            resultContractVersion: "command-result-v1",
+          });
+          const capture = await retainWorkbenchCapture(commandArtifacts, normalizedRequest, thread.id, base, worktree, reviewDiff);
+          const recorded = await recordCommandRequest(db, normalizedRequest, `workbench:${thread.id}:${taskId}`, capture);
+          return {
+            id: recorded.id,
+            status: recorded.status,
+            sessionId: sessionInfo.session.id,
+            digest: recorded.digest,
+            reviewPath: `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
+          };
+        }
+      : undefined;
+
+    const baseConfig = {
       storageDir: thread.storagePath,
-      worktreeDir: thread.worktreePath,
       provider: profile.provider,
       model: thread.modelOverride || profile.model,
       baseUrl: profile.baseUrl,
       apiKey,
       systemContext,
       workspaceSkills: skills.map((s) => ({ name: s.name, description: s.description, instructions: s.instructions })),
+    };
+
+    if (requestCommand) {
+      return {
+        ...baseConfig,
+        env: createWorktreeExecutionEnv(thread.worktreePath),
+        requestCommand,
+      };
+    }
+    return {
+      ...baseConfig,
+      worktreeDir: thread.worktreePath,
     };
   }
 
@@ -2824,7 +2933,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }).returning();
 
     const handle = await getOrOpenInteractiveSession(created!.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!));
-    await handle.submit(prompt, "follow-up");
+    await handle.submit(prompt, "follow-up", ctx.user.id);
     await db.transaction(async (tx) => {
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
@@ -2859,14 +2968,27 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
 
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-    const [view, diff, [profileRow]] = await Promise.all([
+    const [view, diff, [profileRow], linkedCommandSessions] = await Promise.all([
       handle.snapshot(),
       readWorktreeDiff(thread.worktreePath, thread.baseBranch, thread.baseRevision),
       db.select({ provider: workspaceAgentProfiles.provider, model: workspaceAgentProfiles.model })
         .from(workspaceAgentProfiles)
         .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
         .limit(1),
+      db.select({ id: analysisSessions.id })
+        .from(analysisSessions)
+        .where(and(
+          eq(analysisSessions.workspaceId, ctx.workspaceId),
+          sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${thread.id}`}`,
+        ))
+        .orderBy(desc(analysisSessions.createdAt))
+        .limit(10),
     ]);
+    const commands: CommandReceipt[] = [];
+    for (const s of linkedCommandSessions) {
+      const receipts = await readCommandReceipts(db, ctx.workspaceId, s.id);
+      commands.push(...receipts);
+    }
     syncThreadToAgentsView({
       workspaceId: ctx.workspaceId,
       threadId: thread.id,
@@ -2899,6 +3021,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       },
       view,
       diff,
+      commands,
     };
   });
 
@@ -3014,7 +3137,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       }
     }
 
-    const result = await handle.submit(content, mode);
+    const result = await handle.submit(content, mode, ctx.user.id);
     await db.update(interactiveThreads).set({ updatedAt: new Date() }).where(eq(interactiveThreads.id, thread.id));
     return reply.code(202).send({ submissionId: result.submissionId, mode, provider: activeProvider, model: activeModel });
   });
