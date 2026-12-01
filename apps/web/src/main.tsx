@@ -457,7 +457,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   });
   const sessionsSummary = useQuery({
     queryKey: ["workspaces", workspaceId, "overview", "sessions"],
-    queryFn: () => api<AnalysisSession[]>(`/api/workspaces/${workspaceId}/analysis-sessions`),
+    queryFn: () => api<{ sessions: AnalysisSession[] }>(`/api/workspaces/${workspaceId}/analysis-sessions`),
     enabled: canReview || canEngineer,
     retry: false,
   });
@@ -498,7 +498,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const designCount = penpotSummary.data?.sources.length ?? 0;
   const staleDesigns = (penpotSummary.data?.sources ?? []).filter((s) => s.status === "stale" || s.status === "failed");
   const activeDrafts = (storyDraftsSummary.data?.drafts ?? []).filter((d) => !["published", "abandoned"].includes(d.status));
-  const pendingApprovalSessions = (sessionsSummary.data ?? []).filter((s) => s.status === "waiting_for_approval");
+  const pendingApprovalSessions = (sessionsSummary.data?.sessions ?? []).filter((s) => s.status === "waiting_for_approval");
   const activeThreads = (threadsSummary.data ?? []).filter((t) => t.status === "active");
   const openPrs = (prsSummary.data?.pullRequests ?? []).filter((pr) => pr.state === "open");
 
@@ -1915,7 +1915,7 @@ function ArtifactPage() {
   const [activeValidationId, setActiveValidationId] = useState<string | null>(null);
   const storySessionsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "analysis-sessions"],
-    queryFn: () => api<AnalysisSession[]>(`/api/workspaces/${workspaceId}/analysis-sessions`),
+    queryFn: () => api<{ sessions: AnalysisSession[] }>(`/api/workspaces/${workspaceId}/analysis-sessions`),
     enabled: isStoryOrFeature && Boolean(workspace?.actions.some((a) => a === "product.use" || a === "engineering.use" || a === "reviews.manage")),
     retry: false,
   });
@@ -1931,7 +1931,7 @@ function ArtifactPage() {
     enabled: isStoryOrFeature,
     retry: false,
   });
-  const storyValidationSessions = (storySessionsQuery.data ?? []).filter(
+  const storyValidationSessions = (storySessionsQuery.data?.sessions ?? []).filter(
     (s) => s.origin.kind === "artifact" && artifact?.id && s.origin.artifactId === artifact.id,
   );
   const latestValidationId = activeValidationId ?? storyValidationSessions[0]?.id ?? null;
