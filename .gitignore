@@ -7,5 +7,3 @@ playwright-report/
 test-results/
 *.tsbuildinfo
 .DS_Store
-apps/runner/supervisor/target/
-tools/concord-setup-host/target/
