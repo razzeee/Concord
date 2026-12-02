@@ -1,12 +1,15 @@
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
+import { SearchIcon, ShieldIcon, Trash2Icon, UserPlusIcon, UsersIcon } from "lucide-react";
 import type { AddWorkspaceMember, Workspace, WorkspaceRole } from "@concord/contracts";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
 import {
   deleteApiWorkspacesWorkspaceIdMembersMemberId,
   getApiWorkspaces,
@@ -14,21 +17,34 @@ import {
   patchApiWorkspacesWorkspaceIdMembersMemberId,
   postApiWorkspacesWorkspaceIdMembers,
 } from "@/api/generated/concord";
-import { ErrorAlert, pagePad, sessionQuery, WorkspaceShell } from "@/lib/page-primitives";
+import { ErrorAlert, pagePad, pageTitle, sessionQuery, WorkspaceShell } from "@/lib/page-primitives";
 
-const roleOptions: { value: WorkspaceRole; label: string }[] = [
-  { value: "owner", label: "Owner" },
-  { value: "product_contributor", label: "Product contributor" },
-  { value: "designer", label: "Designer" },
-  { value: "engineer", label: "Engineer" },
-  { value: "reviewer", label: "Reviewer" },
-  { value: "viewer", label: "Viewer" },
+const roleOptions: { value: WorkspaceRole; label: string; summary: string }[] = [
+  { value: "owner", label: "Owner", summary: "Full workspace control including sources, policies, agents, and members." },
+  { value: "product_contributor", label: "Product contributor", summary: "Author and publish product stories, requirements, and decisions." },
+  { value: "designer", label: "Designer", summary: "Manage Penpot design mappings and review design impact." },
+  { value: "engineer", label: "Engineer", summary: "Run code analysis, workbench sessions, and implementation workflows." },
+  { value: "reviewer", label: "Reviewer", summary: "Approve command requests, draft reviews, and delivery checks." },
+  { value: "viewer", label: "Viewer", summary: "Read-only access to workspace documents, code index, and activity." },
 ];
+
+const roleSummaryByValue: Record<WorkspaceRole, string> = Object.fromEntries(
+  roleOptions.map((r) => [r.value, r.summary]),
+) as Record<WorkspaceRole, string>;
 
 function RoleOptions() {
   return roleOptions.map((role) => (
-    <NativeSelectOption key={role.value} value={role.value}>{role.label}</NativeSelectOption>
+    <NativeSelectOption key={role.value} value={role.value}>
+      {role.label}
+    </NativeSelectOption>
   ));
+}
+
+function initialsFor(name: string, email: string): string {
+  const source = name.trim() || email;
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
+  return source.slice(0, 2).toUpperCase();
 }
 
 export function MembersPage({ workspaceId }: { workspaceId: string }) {
@@ -46,93 +62,291 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     queryFn: ({ signal }) => getApiWorkspacesWorkspaceIdMembers(workspaceId, { signal }),
     enabled: canManageMembers,
   });
+
+  const [inviteRole, setInviteRole] = useState<WorkspaceRole>("viewer");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<WorkspaceRole | "all">("all");
+
   const refreshMembers = () => client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "members"] });
   const refreshAccess = () => Promise.all([refreshMembers(), client.invalidateQueries({ queryKey: ["workspaces"] })]);
+
   const add = useMutation({
     mutationFn: (input: AddWorkspaceMember) => postApiWorkspacesWorkspaceIdMembers(workspaceId, input),
-    onSuccess: refreshMembers,
+    onSuccess: async (_result, input) => {
+      toast.add({ title: `Added ${input.email}` });
+      await refreshMembers();
+    },
   });
+
   const changeRole = useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: WorkspaceRole }) =>
       patchApiWorkspacesWorkspaceIdMembersMemberId(workspaceId, userId, { role }),
     onSuccess: async (_member, input) => {
+      toast.add({ title: "Member role updated" });
       await refreshAccess();
       if (input.userId === session.data?.user.id && input.role !== "owner") {
         await navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } });
       }
     },
   });
+
   const remove = useMutation({
     mutationFn: (userId: string) => deleteApiWorkspacesWorkspaceIdMembersMemberId(workspaceId, userId),
     onSuccess: async (_result, userId) => {
+      toast.add({ title: "Member removed" });
       await refreshAccess();
       if (userId === session.data?.user.id) await navigate({ to: "/" });
     },
   });
+
+  const memberList = members.data ?? [];
+  const ownerCount = memberList.filter((m) => m.role === "owner").length;
+  const currentUserId = session.data?.user.id;
+
+  const filteredMembers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return memberList.filter((member) => {
+      if (roleFilter !== "all" && member.role !== roleFilter) return false;
+      if (!q) return true;
+      return member.name.toLowerCase().includes(q) || member.email.toLowerCase().includes(q);
+    });
+  }, [memberList, searchQuery, roleFilter]);
+
   const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
+
   return (
     <WorkspaceShell workspace={workspace} active="members">
       <section className={`${pagePad} max-w-5xl`}>
-        <h1 className="sr-only">Members</h1>
-        {workspaces.isSuccess && !canManageMembers ? <div className="mt-6"><ErrorAlert message="You do not have permission to manage this workspace." /></div> : null}
-        {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
+        {/* Page Header */}
+        <header className="flex flex-col gap-4 pb-7 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0">
+            <h1 className={pageTitle}>Members</h1>
+            <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
+              Manage workspace access and assign roles across your team.
+            </p>
+          </div>
+          {canManageMembers && members.isSuccess ? (
+            <div className="flex shrink-0 flex-wrap items-center gap-2 text-xs sm:pt-1">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 font-medium text-foreground tabular-nums">
+                <UsersIcon className="size-3.5 text-muted-foreground" />
+                {memberList.length} {memberList.length === 1 ? "member" : "members"}
+              </span>
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-muted-foreground tabular-nums">
+                <ShieldIcon className="size-3.5" />
+                {ownerCount} {ownerCount === 1 ? "owner" : "owners"}
+              </span>
+            </div>
+          ) : null}
+        </header>
+
+        {workspaces.isSuccess && !canManageMembers ? (
+          <ErrorAlert message="You do not have permission to manage this workspace." />
+        ) : null}
+
+        {error ? (
+          <div className="mb-6">
+            <ErrorAlert message={error.message} />
+          </div>
+        ) : null}
+
         {canManageMembers ? (
-          <>
-            <form
-              className="py-8"
-              onSubmit={(event) => {
-                event.preventDefault();
-                const form = event.currentTarget;
-                const data = new FormData(form);
-                add.mutate(
-                  { email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole },
-                  { onSuccess: () => form.reset() },
-                );
-              }}
-            >
-              <FieldGroup className="grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_220px_auto]">
-                <Field>
-                  <FieldLabel htmlFor="member-email">Email</FieldLabel>
-                  <Input id="member-email" name="email" type="email" required />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="member-role">Role</FieldLabel>
-                  <NativeSelect id="member-role" name="role" defaultValue="viewer" className="w-full"><RoleOptions /></NativeSelect>
-                </Field>
-                <Button type="submit" disabled={add.isPending}>Add member</Button>
-              </FieldGroup>
-            </form>
-            <Separator />
-            <div className="member-list">
-              {members.isPending ? (
-                <div className="flex flex-col gap-3 py-4">
-                  <Skeleton className="h-14 w-full rounded-md" />
-                  <Skeleton className="h-14 w-full rounded-md" />
-                </div>
-              ) : members.data?.map((member) => (
-                <article key={member.id} className="grid grid-cols-1 items-center gap-4 border-b py-4 md:grid-cols-[1fr_180px_auto]">
-                  <div>
-                    <h2 className="text-sm font-semibold font-medium">{member.name}</h2>
-                    <p className="text-xs text-muted-foreground">{member.email}</p>
-                  </div>
+          <div className="space-y-8">
+            {/* Add Member Panel */}
+            <section aria-labelledby="add-member-heading" className="rounded-lg border border-border bg-card p-5">
+              <div className="mb-4 flex items-center gap-2">
+                <UserPlusIcon className="size-4 text-muted-foreground" />
+                <h2 id="add-member-heading" className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+                  Add member
+                </h2>
+              </div>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = event.currentTarget;
+                  const data = new FormData(form);
+                  add.mutate(
+                    { email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole },
+                    {
+                      onSuccess: () => {
+                        form.reset();
+                        setInviteRole("viewer");
+                      },
+                    },
+                  );
+                }}
+              >
+                <div className="grid grid-cols-1 items-end gap-3.5 md:grid-cols-[minmax(0,1fr)_220px_auto]">
                   <Field>
-                    <FieldLabel htmlFor={`role-${member.id}`}>Role</FieldLabel>
+                    <FieldLabel htmlFor="member-email" className="text-xs text-muted-foreground">
+                      Email
+                    </FieldLabel>
+                    <Input
+                      id="member-email"
+                      name="email"
+                      type="email"
+                      placeholder="teammate@company.com"
+                      required
+                    />
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="member-role" className="text-xs text-muted-foreground">
+                      Role
+                    </FieldLabel>
                     <NativeSelect
-                      id={`role-${member.id}`}
-                      aria-label={`Role for ${member.email}`}
-                      value={member.role}
-                      disabled={changeRole.isPending}
-                      onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })}
+                      id="member-role"
+                      name="role"
+                      value={inviteRole}
+                      onChange={(e) => setInviteRole(e.target.value as WorkspaceRole)}
                       className="w-full"
                     >
                       <RoleOptions />
                     </NativeSelect>
                   </Field>
-                  <Button variant="outline" disabled={remove.isPending} onClick={() => remove.mutate(member.id)}>Remove</Button>
-                </article>
-              ))}
-            </div>
-          </>
+                  <Button type="submit" disabled={add.isPending}>
+                    {add.isPending ? "Adding..." : "Add member"}
+                  </Button>
+                </div>
+                <p className="mt-2.5 text-xs text-muted-foreground">
+                  {roleSummaryByValue[inviteRole]}
+                </p>
+              </form>
+            </section>
+
+            {/* Roster Section */}
+            <section aria-labelledby="roster-heading" className="space-y-3.5">
+              <h2 id="roster-heading" className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
+                Workspace roster
+              </h2>
+              {memberList.length > 1 ? (
+                <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="relative w-full sm:max-w-xs">
+                    <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                    <Input
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      placeholder="Filter by name or email..."
+                      aria-label="Filter members"
+                      className="h-8 pl-8 text-xs"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setRoleFilter("all")}
+                      className={`inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
+                        roleFilter === "all"
+                          ? "bg-foreground text-background"
+                          : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      }`}
+                    >
+                      All ({memberList.length})
+                    </button>
+                    {roleOptions.map((role) => {
+                      const count = memberList.filter((m) => m.role === role.value).length;
+                      if (count === 0) return null;
+                      const active = roleFilter === role.value;
+                      return (
+                        <button
+                          key={role.value}
+                          type="button"
+                          onClick={() => setRoleFilter(active ? "all" : role.value)}
+                          className={`inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
+                            active
+                              ? "bg-foreground text-background"
+                              : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                          }`}
+                        >
+                          {role.label} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="member-list overflow-hidden rounded-lg border border-border bg-card">
+                {/* Column Header */}
+                <div className="hidden grid-cols-[minmax(0,1fr)_200px_88px] items-center gap-4 border-b border-border/80 bg-muted/25 px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid">
+                  <span>Member</span>
+                  <span>Role</span>
+                  <span className="text-right">Action</span>
+                </div>
+
+                {members.isPending ? (
+                  <div className="flex flex-col gap-3 p-5">
+                    <Skeleton className="h-12 w-full rounded-md" />
+                    <Skeleton className="h-12 w-full rounded-md" />
+                  </div>
+                ) : filteredMembers.length === 0 ? (
+                  <div className="px-5 py-10 text-center text-sm text-muted-foreground">
+                    {memberList.length === 0 ? "No members in this workspace yet." : "No members match your filter."}
+                  </div>
+                ) : (
+                  <div className="divide-y divide-border/80">
+                    {filteredMembers.map((member) => {
+                      const isSelf = member.id === currentUserId;
+                      return (
+                        <article
+                          key={member.id}
+                          className="grid grid-cols-1 items-center gap-3.5 px-5 py-3.5 md:grid-cols-[minmax(0,1fr)_200px_88px] md:gap-4"
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <Avatar className="size-8 shrink-0">
+                              <AvatarFallback className="bg-muted text-xs font-medium text-foreground">
+                                {initialsFor(member.name, member.email)}
+                              </AvatarFallback>
+                            </Avatar>
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <h3 className="truncate text-sm font-medium text-foreground">{member.name}</h3>
+                                {isSelf ? (
+                                  <span className="rounded-full border border-border bg-muted/60 px-2 py-0.25 text-[0.68rem] font-medium text-muted-foreground">
+                                    You
+                                  </span>
+                                ) : null}
+                              </div>
+                              <p className="truncate text-xs text-muted-foreground">{member.email}</p>
+                            </div>
+                          </div>
+
+                          <div className="min-w-0">
+                            <label htmlFor={`role-${member.id}`} className="sr-only">
+                              Role for {member.email}
+                            </label>
+                            <NativeSelect
+                              id={`role-${member.id}`}
+                              aria-label={`Role for ${member.email}`}
+                              value={member.role}
+                              disabled={changeRole.isPending}
+                              onChange={(event) =>
+                                changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })
+                              }
+                              className="w-full"
+                            >
+                              <RoleOptions />
+                            </NativeSelect>
+                          </div>
+
+                          <div className="flex md:justify-end">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                              disabled={remove.isPending}
+                              onClick={() => remove.mutate(member.id)}
+                            >
+                              <Trash2Icon className="size-3.5" />
+                              Remove
+                            </Button>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+          </div>
         ) : null}
       </section>
     </WorkspaceShell>
