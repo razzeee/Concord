@@ -820,6 +820,12 @@ export * from './postApiWorkspacesWorkspaceIdStoriesImplement201ChangedFilesItem
 export * from './postApiWorkspacesWorkspaceIdStoriesImplementBody';
 export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks201';
 export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksBody';
+export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201';
+export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201Board';
+export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201Generator';
+export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201GeneratorMode';
+export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody';
+export * from './postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBodyBoard';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreads201';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort200';

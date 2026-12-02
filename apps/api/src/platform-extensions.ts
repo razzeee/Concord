@@ -66,8 +66,9 @@ import {
   workspaceAgentSkills,
   workspaces,
 } from "@concord/database";
-import type { PenpotObject } from "@concord/penpot";
+import type { DesignBoard, PenpotObject } from "@concord/penpot";
 import { loadWorkspaceDesignContext, reviewedDesignMappings } from "@concord/penpot/design-context";
+import { createOrIterateStoryPenpotMockup } from "./penpot-mockup.js";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
@@ -2432,6 +2433,45 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return { deleted: true };
   });
 
+  app.post("/api/workspaces/:workspaceId/stories/:storyArtifactId/penpot-mockup", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    authorizeDesignMapping(ctx.access, true);
+    const { storyArtifactId } = request.params as { storyArtifactId: string };
+    const body = (request.body && typeof request.body === "object" ? request.body : {}) as {
+      instruction?: string;
+      replaceBoardId?: string;
+      sourceId?: string;
+      agentProfileId?: string;
+      board?: DesignBoard;
+    };
+    try {
+      const result = await createOrIterateStoryPenpotMockup(db, {
+        workspaceId: ctx.workspaceId,
+        user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
+        requestId: request.id,
+        storyArtifactId,
+        instruction: typeof body.instruction === "string" ? body.instruction : undefined,
+        replaceBoardId: typeof body.replaceBoardId === "string" && body.replaceBoardId ? body.replaceBoardId : undefined,
+        sourceId: typeof body.sourceId === "string" && body.sourceId ? body.sourceId : undefined,
+        agentProfileId: typeof body.agentProfileId === "string" && body.agentProfileId ? body.agentProfileId : undefined,
+        board: body.board,
+        encryptionKey: options.encryptionKey,
+        penpotBaseUrl: process.env.PENPOT_BASE_URL,
+      });
+      return reply.code(201).send(result);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Could not generate Penpot mockup";
+      if (message === "penpot_not_connected") {
+        throw new ExtensionHttpError(400, "penpot_not_connected", "Connect Penpot on the Sources page before generating mockups.");
+      }
+      if (message === "penpot_source_not_found") {
+        throw new ExtensionHttpError(404, "penpot_source_not_found", "No Penpot design file is connected to this workspace.");
+      }
+      throw new ExtensionHttpError(502, "penpot_mockup_failed", message);
+    }
+  });
+
   // ==================== 2G. IN-APP TANDEM PR MERGE (CODE + CONTEXT REPO) ====================
 
   app.post("/api/workspaces/:workspaceId/pull-requests/:number/merge", async (request, reply) => {
@@ -3811,6 +3851,36 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         additionalProperties: false,
       },
     },
+    {
+      name: "list_penpot_designs",
+      description: "List synced Penpot design files, boards, elements, and optional story design links in this workspace.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          storyArtifactId: { type: "string", description: "Optional story stableId to include linked Penpot boards for that story." },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "create_penpot_mockup",
+      description: "Create or iterate on an editable Penpot mockup board for a story, sync the snapshot, and link the board to the story. Provide either an explicit `board` spec or an `instruction` to generate one from the story.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          storyArtifactId: { type: "string", description: "Story stableId or path (e.g. story-... or context/product/stories/story.md)." },
+          instruction: { type: "string", description: "Design or iteration instructions (e.g. 'Add a timer and scramble button at the top')." },
+          replaceBoardId: { type: "string", description: "Optional existing Penpot board UUID to replace in-place while iterating." },
+          sourceId: { type: "string", description: "Optional Concord Penpot source UUID (defaults to the workspace's primary Penpot file)." },
+          board: {
+            type: "object",
+            description: "Optional explicit DesignBoard spec ({ name, width, height, fill, elements: [{ kind: 'rectangle'|'text', name, x, y, width, height, fill, text?, fontSize?, fontWeight?, borderRadius?, stroke?, strokeWidth? }] }).",
+          },
+        },
+        required: ["storyArtifactId"],
+        additionalProperties: false,
+      },
+    },
   ];
 
   async function latestContextRun(workspaceId: string) {
@@ -4105,6 +4175,65 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
         decidedAt: input.decision === "open" ? null : new Date(),
       }).where(eq(revEngineFindings.id, existing.id)).returning();
       return respond(publicRevEngineFinding(updated!));
+    }
+
+    if (toolName === "list_penpot_designs") {
+      if (!ctx.access.capabilities.includes("design")) {
+        return { jsonrpc: "2.0", id, error: { code: -32001, message: "Workspace design capability is required" } };
+      }
+      const storyArtifactId = typeof args.storyArtifactId === "string" && args.storyArtifactId.trim() ? args.storyArtifactId.trim() : undefined;
+      const [designContext, links] = await Promise.all([
+        loadWorkspaceDesignContext(db, ctx.workspaceId),
+        storyArtifactId
+          ? db.select().from(storyDesignLinks).where(and(
+              eq(storyDesignLinks.workspaceId, ctx.workspaceId),
+              eq(storyDesignLinks.storyArtifactId, storyArtifactId),
+            ))
+          : Promise.resolve([]),
+      ]);
+      return respond({
+        briefs: designContext.briefs,
+        gaps: designContext.gaps,
+        storyLinks: links.map((l) => ({
+          id: l.id,
+          storyArtifactId: l.storyArtifactId,
+          penpotSourceId: l.penpotSourceId,
+          penpotObjectId: l.penpotObjectId,
+          objectKind: l.objectKind,
+          objectName: l.objectName,
+          sourceUrl: l.sourceUrl,
+          pinnedSnapshotId: l.pinnedSnapshotId,
+        })),
+      });
+    }
+
+    if (toolName === "create_penpot_mockup") {
+      try {
+        authorizeDesignMapping(ctx.access, true);
+      } catch {
+        return { jsonrpc: "2.0", id, error: { code: -32001, message: "Insufficient role or design capability to create Penpot mockups" } };
+      }
+      const storyArtifactId = typeof args.storyArtifactId === "string" ? args.storyArtifactId.trim() : "";
+      if (!storyArtifactId) {
+        return { jsonrpc: "2.0", id, error: { code: -32602, message: "storyArtifactId is required" } };
+      }
+      try {
+        const result = await createOrIterateStoryPenpotMockup(db, {
+          workspaceId: ctx.workspaceId,
+          user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
+          requestId: request.id,
+          storyArtifactId,
+          instruction: typeof args.instruction === "string" ? args.instruction : undefined,
+          replaceBoardId: typeof args.replaceBoardId === "string" && args.replaceBoardId ? args.replaceBoardId : undefined,
+          sourceId: typeof args.sourceId === "string" && args.sourceId ? args.sourceId : undefined,
+          board: args.board && typeof args.board === "object" ? args.board as DesignBoard : undefined,
+          encryptionKey: options.encryptionKey,
+          penpotBaseUrl: process.env.PENPOT_BASE_URL,
+        });
+        return respond(result);
+      } catch (error) {
+        return { jsonrpc: "2.0", id, error: { code: -32000, message: error instanceof Error ? error.message : "Could not create Penpot mockup" } };
+      }
     }
 
     return { jsonrpc: "2.0", id, error: { code: -32602, message: `Unknown tool: ${toolName}` } };

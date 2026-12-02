@@ -299,3 +299,43 @@ export function createPiDurableDriver<Tool extends ToolRegistration = ToolRegist
     },
   };
 }
+
+/** Runs a single-turn text completion through a configured Concord agent profile. */
+export async function generateModelText(input: {
+  provider: string;
+  model: string;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  prompt: string;
+  signal?: AbortSignal;
+}): Promise<string> {
+  const models = await createConfiguredModels({
+    provider: input.provider,
+    model: input.model,
+    baseUrl: input.baseUrl,
+    apiKey: input.apiKey,
+  });
+  const ctx = input.signal ? withAbortSignal(input.signal, BACKGROUND_CONTEXT) : BACKGROUND_CONTEXT;
+  const harness = await Harness.open(new MemoryStorage(), { models, registry: createRegistry() }, ctx);
+  try {
+    const conversation = await harness.root(ctx, {
+      agent: { model: { provider: input.provider, modelId: input.model } },
+    });
+    const submission = await conversation.submit(
+      { type: "input", content: input.prompt, requestId: `msg_${randomBytes(12).toString("hex")}` },
+      ctx,
+    );
+    const settled = await submission.wait(ctx);
+    if (settled.status !== "done") throw new Error("model_generation_failed");
+    const view = await conversation.context(ctx);
+    const assistant = [...view.messages].reverse().find(message => message.role === "assistant");
+    if (!assistant || assistant.role !== "assistant" || assistant.stopReason === "error" || assistant.stopReason === "aborted") {
+      throw new Error("model_generation_failed");
+    }
+    const text = contentText(assistant.content).trim();
+    if (!text) throw new Error("model_generation_empty");
+    return text;
+  } finally {
+    await harness.close(BACKGROUND_CONTEXT).catch(() => {});
+  }
+}

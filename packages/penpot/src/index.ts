@@ -598,3 +598,16 @@ export async function provisionWorkspacePenpotProject(input: {
   const fileId = uuid(file.id);
   return { teamId, projectId, fileId, fileName };
 }
+
+export {
+  applyPenpotBoardRpc,
+  connectPenpotAuthoring,
+  designBoardCode,
+  PenpotAuthoringError,
+  sanitizeDesignBoard,
+  type AppliedDesign,
+  type AppliedPenpotRpcBoard,
+  type DesignBoard,
+  type DesignBoardElement,
+  type DesignTarget,
+} from "./authoring.js";

@@ -199,6 +199,8 @@ import type {
   PostApiWorkspacesWorkspaceIdStoriesImplementBody,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks201,
   PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksBody,
+  PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201,
+  PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreads201,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsBody,
   PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort200,
@@ -4433,6 +4435,115 @@ export function useDeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLin
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getDeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkIdQueryOptions(workspaceId,storyArtifactId,linkId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupUrl = (workspaceId: string,
+    storyArtifactId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/stories/${storyArtifactId}/penpot-mockup`
+}
+
+export const postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup = async (workspaceId: string,
+    storyArtifactId: string,
+    postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup201>(getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupUrl(workspaceId,storyArtifactId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupQueryKey = (workspaceId: string,
+    storyArtifactId: string,
+    postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody?: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody,) => {
+    return [
+    'POST', `/api/workspaces/${workspaceId}/stories/${storyArtifactId}/penpot-mockup`, postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody
+    ] as const;
+    }
+
+
+export const getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupQueryOptions = <TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError = ApiError>(workspaceId: string,
+    storyArtifactId: string,
+    postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupQueryKey(workspaceId,storyArtifactId,postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>> = ({ signal }) => postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup(workspaceId,storyArtifactId,postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined && storyArtifactId !== null && storyArtifactId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupQueryResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>>
+export type PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupQueryError = ApiError
+
+
+export function usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError = ApiError>(
+ workspaceId: string,
+    storyArtifactId: string,
+    postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>,
+          TError,
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError = ApiError>(
+ workspaceId: string,
+    storyArtifactId: string,
+    postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>,
+          TError,
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError = ApiError>(
+ workspaceId: string,
+    storyArtifactId: string,
+    postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError = ApiError>(
+ workspaceId: string,
+    storyArtifactId: string,
+    postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody: PostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupQueryOptions(workspaceId,storyArtifactId,postApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockupBody,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

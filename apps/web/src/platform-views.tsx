@@ -1313,12 +1313,44 @@ export function StoryDesignLinksCard({
 }) {
   const client = useQueryClient();
   const [selectedKey, setSelectedKey] = useState("");
+  const [mockupPrompt, setMockupPrompt] = useState("");
+  const [replaceBoardId, setReplaceBoardId] = useState("");
+  const [lastMockup, setLastMockup] = useState<{
+    boardId: string;
+    boardName: string;
+    sourceUrl: string;
+    shapeCount: number;
+    generator: { mode: "explicit" | "ai" | "wireframe"; provider?: string; model?: string };
+  } | null>(null);
   const queryKey = ["workspaces", workspaceId, "stories", storyArtifactId, "design-links"] as const;
   const linksQuery = useQuery({
     queryKey,
     queryFn: () => api<{ reviewedMappings: (PenpotReviewObject & { target: string; artifactRevision: string; currentSnapshotId: string | null; unavailable: boolean; stale: boolean })[]; links: StoryDesignLinkItem[]; availableObjects: AvailablePenpotObject[] }>(
       `/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links`,
     ),
+  });
+
+  const generateMockupMutation = useMutation({
+    mutationFn: () =>
+      api<{
+        boardId: string;
+        boardName: string;
+        sourceUrl: string;
+        shapeCount: number;
+        generator: { mode: "explicit" | "ai" | "wireframe"; provider?: string; model?: string };
+      }>(`/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/penpot-mockup`, {
+        method: "POST",
+        body: JSON.stringify({
+          instruction: mockupPrompt.trim() || undefined,
+          replaceBoardId: replaceBoardId || undefined,
+        }),
+      }),
+    onSuccess: async (result) => {
+      setLastMockup(result);
+      setMockupPrompt("");
+      setReplaceBoardId(result.boardId);
+      await client.invalidateQueries({ queryKey });
+    },
   });
 
   const linkMutation = useMutation({
@@ -1351,8 +1383,10 @@ export function StoryDesignLinksCard({
   const unlinked = available.filter((obj) => !linkedIds.has(`${obj.penpotSourceId}:${obj.penpotObjectId}`));
   const selectedObject = unlinked.find(obj => `${obj.penpotSourceId}:${obj.penpotObjectId}:${obj.currentSnapshotId}` === selectedKey);
 
+  const linkedBoards = links.filter((l) => l.objectKind === "board" && !l.unavailable);
+
   if (linksQuery.isError) return <Alert variant="destructive"><AlertTitle>Could not load design mappings</AlertTitle><AlertDescription>{linksQuery.error.message}</AlertDescription></Alert>;
-  if (available.length === 0 && links.length === 0 && !reviewed.length) return null;
+  if (!canEdit && available.length === 0 && links.length === 0 && !reviewed.length) return null;
 
   return (
     <Card className="bg-card">
@@ -1420,6 +1454,86 @@ export function StoryDesignLinksCard({
         ) : !reviewed.length && (
           <p className="text-sm text-muted-foreground">No design objects mapped to this artifact.</p>
         )}
+
+        {canEdit ? (
+          <div className="space-y-3 border-t pt-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-sm font-medium">Generate or iterate mockup in Penpot</p>
+                <p className="text-xs text-muted-foreground">
+                  Creates an editable Penpot board from this story, syncs the snapshot, and links it here. Also available via Concord MCP (<code className="font-mono">create_penpot_mockup</code>).
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-end gap-2.5">
+              <Field className="min-w-64 flex-1">
+                <FieldLabel htmlFor="story-penpot-mockup-prompt">Design or iteration prompt (optional)</FieldLabel>
+                <Input
+                  id="story-penpot-mockup-prompt"
+                  value={mockupPrompt}
+                  onChange={(e) => setMockupPrompt(e.target.value)}
+                  placeholder={linkedBoards.length > 0 ? "e.g. Add a move counter, timer, and scramble button at the top" : "e.g. Clean desktop layout with interactive canvas and controls sidebar"}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !generateMockupMutation.isPending) {
+                      e.preventDefault();
+                      generateMockupMutation.mutate();
+                    }
+                  }}
+                />
+              </Field>
+              {linkedBoards.length > 0 ? (
+                <Field className="min-w-48">
+                  <FieldLabel htmlFor="story-penpot-mockup-target">Target board</FieldLabel>
+                  <NativeSelect
+                    id="story-penpot-mockup-target"
+                    value={replaceBoardId}
+                    onChange={(e) => setReplaceBoardId(e.target.value)}
+                  >
+                    <NativeSelectOption value="">New board (side-by-side)</NativeSelectOption>
+                    {linkedBoards.map((board) => (
+                      <NativeSelectOption key={board.id} value={board.penpotObjectId}>
+                        Replace: {board.objectName}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              ) : null}
+              <Button
+                size="sm"
+                disabled={generateMockupMutation.isPending}
+                onClick={() => generateMockupMutation.mutate()}
+              >
+                {generateMockupMutation.isPending
+                  ? "Generating..."
+                  : replaceBoardId
+                    ? "Iterate in Penpot"
+                    : "Generate mockup"}
+              </Button>
+            </div>
+            {lastMockup ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border bg-muted/40 px-3 py-2 text-xs">
+                <span>
+                  Created <strong>{lastMockup.boardName}</strong> ({lastMockup.shapeCount} editable elements
+                  {lastMockup.generator.mode === "ai" && lastMockup.generator.model ? ` · ${lastMockup.generator.model}` : lastMockup.generator.mode === "wireframe" ? " · starter wireframe" : ""}).
+                </span>
+                <a
+                  href={browserPenpotUrl(lastMockup.sourceUrl)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-medium text-primary underline"
+                >
+                  Open in Penpot
+                </a>
+              </div>
+            ) : null}
+            {generateMockupMutation.isError ? (
+              <Alert variant="destructive">
+                <AlertTitle>Could not generate Penpot mockup</AlertTitle>
+                <AlertDescription>{generateMockupMutation.error.message}</AlertDescription>
+              </Alert>
+            ) : null}
+          </div>
+        ) : null}
 
         {canEdit && unlinked.length > 0 ? (
           <div className="flex flex-wrap items-end gap-3 border-t pt-4">

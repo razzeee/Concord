@@ -3,12 +3,28 @@ import type { Penpot } from "@penpot/plugin-types";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
+export interface DesignBoardElement {
+  kind: "rectangle" | "text";
+  name: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  fill: string;
+  text?: string;
+  fontSize?: number;
+  fontWeight?: string;
+  borderRadius?: number;
+  stroke?: string;
+  strokeWidth?: number;
+}
+
 export interface DesignBoard {
   name: string;
   width: number;
   height: number;
   fill: string;
-  elements: Array<{ kind: "rectangle" | "text"; name: string; x: number; y: number; width: number; height: number; fill: string; text?: string; fontSize?: number }>;
+  elements: DesignBoardElement[];
 }
 export interface DesignTarget { fileId: string; pageId: string; operationId: string }
 export interface AppliedDesign extends DesignTarget { boardId: string; shapeIds: string[]; requestChecksum: string }
@@ -161,5 +177,291 @@ export async function connectPenpotAuthoring(options: { url: string; expectedMcp
       } catch { throw new PenpotAuthoringError("penpot_preview_unavailable"); }
     },
     close: () => client.close(),
+  };
+}
+
+function normalizeHexColor(value: unknown, fallback: string): string {
+  if (typeof value !== "string") return fallback;
+  const trimmed = value.trim();
+  if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.toLowerCase();
+  if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+    const [, r, g, b] = trimmed;
+    return `#${r}${r}${g}${g}${b}${b}`.toLowerCase();
+  }
+  return fallback;
+}
+
+export function sanitizeDesignBoard(raw: unknown, fallbackName = "Story Mockup"): DesignBoard {
+  const input = (raw && typeof raw === "object" && !Array.isArray(raw)) ? raw as Record<string, unknown> : {};
+  const name = typeof input.name === "string" && input.name.trim().length > 0
+    ? input.name.trim().slice(0, 180)
+    : fallbackName.trim().slice(0, 180) || "Story Mockup";
+  const width = Math.max(240, Math.min(2400, Math.round(Number(input.width) || 1200)));
+  const height = Math.max(180, Math.min(3200, Math.round(Number(input.height) || 800)));
+  const fill = normalizeHexColor(input.fill, "#ffffff");
+  const rawElements = Array.isArray(input.elements) ? input.elements : [];
+  const elements: DesignBoardElement[] = [];
+
+  for (const item of rawElements.slice(0, 200)) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const entry = item as Record<string, unknown>;
+    const kind = entry.kind === "text" ? "text" : entry.kind === "rectangle" || entry.kind === "rect" ? "rectangle" : null;
+    if (!kind) continue;
+    const elX = Math.max(0, Math.min(width - 4, Math.round(Number(entry.x) || 0)));
+    const elY = Math.max(0, Math.min(height - 4, Math.round(Number(entry.y) || 0)));
+    const maxW = Math.max(4, width - elX);
+    const maxH = Math.max(4, height - elY);
+    const elW = Math.max(4, Math.min(maxW, Math.round(Number(entry.width) || (kind === "text" ? 200 : 120))));
+    const elH = Math.max(4, Math.min(maxH, Math.round(Number(entry.height) || (kind === "text" ? 28 : 48))));
+    const elName = typeof entry.name === "string" && entry.name.trim().length > 0
+      ? entry.name.trim().slice(0, 180)
+      : kind === "text" ? "Text" : "Rectangle";
+    const elFill = normalizeHexColor(entry.fill, kind === "text" ? "#0f172a" : "#e2e8f0");
+
+    if (kind === "text") {
+      const text = typeof entry.text === "string" && entry.text.trim().length > 0
+        ? entry.text.trim().slice(0, 10_000)
+        : elName;
+      const fontSize = Math.max(10, Math.min(96, Math.round(Number(entry.fontSize) || 16)));
+      const fontWeight = typeof entry.fontWeight === "string" && /^(300|400|500|600|700|800|normal|bold)$/i.test(entry.fontWeight.trim())
+        ? entry.fontWeight.trim()
+        : undefined;
+      elements.push({ kind: "text", name: elName, x: elX, y: elY, width: elW, height: elH, fill: elFill, text, fontSize, fontWeight });
+    } else {
+      const borderRadius = Number.isFinite(Number(entry.borderRadius)) ? Math.max(0, Math.min(200, Math.round(Number(entry.borderRadius)))) : undefined;
+      const stroke = typeof entry.stroke === "string" && /^#[0-9a-f]{3,6}$/i.test(entry.stroke.trim()) ? normalizeHexColor(entry.stroke, "#cbd5e1") : undefined;
+      const strokeWidth = stroke && Number.isFinite(Number(entry.strokeWidth)) ? Math.max(1, Math.min(16, Math.round(Number(entry.strokeWidth)))) : stroke ? 1 : undefined;
+      elements.push({ kind: "rectangle", name: elName, x: elX, y: elY, width: elW, height: elH, fill: elFill, borderRadius, stroke, strokeWidth });
+    }
+  }
+
+  if (elements.length === 0) {
+    elements.push(
+      { kind: "rectangle", name: "Header", x: 0, y: 0, width, height: 64, fill: "#0f172a" },
+      { kind: "text", name: "Title", x: 24, y: 20, width: Math.min(600, width - 48), height: 28, fill: "#ffffff", text: name, fontSize: 20, fontWeight: "700" },
+    );
+  }
+  return { name, width, height, fill, elements };
+}
+
+export interface AppliedPenpotRpcBoard {
+  fileId: string;
+  projectId: string | null;
+  pageId: string;
+  boardId: string;
+  boardName: string;
+  shapeIds: string[];
+  revn: number;
+  sourceUrl: string;
+}
+
+const PENPOT_ROOT_FRAME_ID = "00000000-0000-0000-0000-000000000000";
+
+function penpotBoxGeometry(x: number, y: number, width: number, height: number) {
+  return {
+    x,
+    y,
+    width,
+    height,
+    rotation: 0,
+    selrect: { x, y, width, height, x1: x, y1: y, x2: x + width, y2: y + height },
+    points: [
+      { x, y },
+      { x: x + width, y },
+      { x: x + width, y: y + height },
+      { x, y: y + height },
+    ],
+    transform: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+    transformInverse: { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 },
+  };
+}
+
+/** Creates (or replaces) an editable board with shapes and text directly via Penpot's
+ * `/api/rpc/command/update-file` endpoint. Works headlessly with the workspace's
+ * existing Penpot token without requiring an open browser plugin tab. */
+export async function applyPenpotBoardRpc(input: {
+  baseUrl: string;
+  token: string;
+  fileId: string;
+  pageId?: string;
+  board: DesignBoard;
+  replaceBoardId?: string;
+}, fetchImplementation: typeof fetch = fetch): Promise<AppliedPenpotRpcBoard> {
+  const base = input.baseUrl.replace(/\/+$/, "");
+  const headers = {
+    Authorization: `Token ${input.token}`,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+  const rpc = async (command: string, body: Record<string, unknown>) => {
+    const response = await fetchImplementation(`${base}/api/rpc/command/${command}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "");
+      throw new PenpotAuthoringError(`penpot_rpc_${command}_failed_${response.status}:${detail.slice(0, 200)}`);
+    }
+    return response.json() as Promise<Record<string, unknown>>;
+  };
+
+  const file = await rpc("get-file", { id: input.fileId });
+  const data = (file.data && typeof file.data === "object" ? file.data : {}) as Record<string, unknown>;
+  const pages = Array.isArray(data.pages) ? data.pages.filter((p): p is string => typeof p === "string") : [];
+  const pageId = input.pageId && pages.includes(input.pageId) ? input.pageId : pages[0];
+  if (!pageId) throw new PenpotAuthoringError("penpot_page_missing");
+
+  const pagesIndex = (data.pagesIndex && typeof data.pagesIndex === "object" ? data.pagesIndex : {}) as Record<string, Record<string, unknown>>;
+  const page = pagesIndex[pageId] ?? {};
+  const objects = (page.objects && typeof page.objects === "object" ? page.objects : {}) as Record<string, Record<string, unknown>>;
+
+  let originX = 100;
+  let originY = 100;
+  let replacingExisting = false;
+
+  if (input.replaceBoardId && objects[input.replaceBoardId]) {
+    const existing = objects[input.replaceBoardId]!;
+    if (typeof existing.x === "number" && Number.isFinite(existing.x)) originX = Math.round(existing.x);
+    if (typeof existing.y === "number" && Number.isFinite(existing.y)) originY = Math.round(existing.y);
+    replacingExisting = true;
+  } else {
+    let maxRight = -Infinity;
+    let firstTop = 100;
+    for (const obj of Object.values(objects)) {
+      if (obj.id === PENPOT_ROOT_FRAME_ID || obj.type !== "frame" || obj.parentId !== PENPOT_ROOT_FRAME_ID) continue;
+      const x = typeof obj.x === "number" ? obj.x : 0;
+      const y = typeof obj.y === "number" ? obj.y : 100;
+      const w = typeof obj.width === "number" ? obj.width : 0;
+      if (maxRight === -Infinity) firstTop = Math.round(y);
+      maxRight = Math.max(maxRight, x + w);
+    }
+    if (maxRight !== -Infinity) {
+      originX = Math.round(maxRight + 120);
+      originY = firstTop;
+    }
+  }
+
+  const board = sanitizeDesignBoard(input.board, input.board.name);
+  const boardId = crypto.randomUUID();
+  const shapeIds: string[] = [];
+  const changes: Array<Record<string, unknown>> = [];
+
+  if (replacingExisting && input.replaceBoardId) {
+    changes.push({ type: "del-obj", id: input.replaceBoardId, pageId });
+  }
+
+  changes.push({
+    type: "add-obj",
+    id: boardId,
+    pageId,
+    frameId: PENPOT_ROOT_FRAME_ID,
+    parentId: PENPOT_ROOT_FRAME_ID,
+    obj: {
+      id: boardId,
+      name: board.name,
+      type: "frame",
+      ...penpotBoxGeometry(originX, originY, board.width, board.height),
+      parentId: PENPOT_ROOT_FRAME_ID,
+      frameId: PENPOT_ROOT_FRAME_ID,
+      fills: [{ fillColor: board.fill, fillOpacity: 1 }],
+      strokes: [],
+      shapes: [],
+    },
+  });
+
+  for (const element of board.elements) {
+    const shapeId = crypto.randomUUID();
+    shapeIds.push(shapeId);
+    const absX = originX + element.x;
+    const absY = originY + element.y;
+
+    if (element.kind === "text") {
+      changes.push({
+        type: "add-obj",
+        id: shapeId,
+        pageId,
+        frameId: boardId,
+        parentId: boardId,
+        obj: {
+          id: shapeId,
+          name: element.name,
+          type: "text",
+          ...penpotBoxGeometry(absX, absY, element.width, element.height),
+          parentId: boardId,
+          frameId: boardId,
+          content: {
+            type: "root",
+            children: [{
+              type: "paragraph-set",
+              children: [{
+                type: "paragraph",
+                children: [{
+                  text: element.text ?? element.name,
+                  fillColor: element.fill,
+                  fillOpacity: 1,
+                  fontSize: String(element.fontSize ?? 16),
+                  fontFamily: "sourcesanspro",
+                  fontWeight: element.fontWeight ?? "400",
+                }],
+              }],
+            }],
+          },
+        },
+      });
+    } else {
+      const r = element.borderRadius ?? 0;
+      const strokes = element.stroke
+        ? [{ strokeColor: element.stroke, strokeOpacity: 1, strokeWidth: element.strokeWidth ?? 1, strokeStyle: "solid", strokeAlignment: "inner" }]
+        : [];
+      changes.push({
+        type: "add-obj",
+        id: shapeId,
+        pageId,
+        frameId: boardId,
+        parentId: boardId,
+        obj: {
+          id: shapeId,
+          name: element.name,
+          type: "rect",
+          ...penpotBoxGeometry(absX, absY, element.width, element.height),
+          parentId: boardId,
+          frameId: boardId,
+          fills: [{ fillColor: element.fill, fillOpacity: 1 }],
+          strokes,
+          r1: r,
+          r2: r,
+          r3: r,
+          r4: r,
+        },
+      });
+    }
+  }
+
+  const revn = typeof file.revn === "number" ? file.revn : 0;
+  const vern = typeof file.vern === "number" ? file.vern : 0;
+  await rpc("update-file", {
+    id: input.fileId,
+    sessionId: crypto.randomUUID(),
+    revn,
+    vern,
+    changes,
+  });
+
+  const projectId = typeof file.projectId === "string" ? file.projectId : null;
+  const sourceUrl = projectId
+    ? `${base}/#/workspace?project-id=${encodeURIComponent(projectId)}&file-id=${encodeURIComponent(input.fileId)}&page-id=${encodeURIComponent(pageId)}`
+    : `${base}/#/workspace?file-id=${encodeURIComponent(input.fileId)}&page-id=${encodeURIComponent(pageId)}`;
+
+  return {
+    fileId: input.fileId,
+    projectId,
+    pageId,
+    boardId,
+    boardName: board.name,
+    shapeIds,
+    revn: revn + 1,
+    sourceUrl,
   };
 }
