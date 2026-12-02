@@ -1,7 +1,7 @@
 import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider } from "@tanstack/react-router";
+import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useRouterState } from "@tanstack/react-router";
 import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, artifactTypeSchema, codeSearchScopeSchema, idSchema, type IndexedContextArtifact } from "@concord/contracts";
 import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { RelativeTime } from "@/components/relative-time";
@@ -145,12 +145,13 @@ const appRoute = createRoute({
   component: AppLayout,
 });
 const workspacesRoute = createRoute({ getParentRoute: () => appRoute, path: "/", component: WorkspacesPage });
-const workspaceRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId", component: WorkspacePage });
-const membersRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/members", component: MembersPage });
-const repositoriesRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/repositories", component: RepositoriesPage });
+const workspaceLayoutRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId", component: WorkspaceLayout });
+const workspaceRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/", component: WorkspacePage });
+const membersRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/members", component: MembersPage });
+const repositoriesRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/repositories", component: RepositoriesPage });
 const artifactsRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/workspaces/$workspaceId/artifacts",
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/artifacts",
   validateSearch: (search: Record<string, unknown>) => ({
     q: normalizedSearchValues(search.q)[0] ?? "",
     type: normalizedEnumValues(search.type, artifactTypes),
@@ -161,8 +162,8 @@ const artifactsRoute = createRoute({
   component: ArtifactsPage,
 });
 const codeRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/workspaces/$workspaceId/code",
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/code",
   validateSearch: (search: Record<string, unknown>) => ({
     q: typeof search.q === "string" && search.q.length <= 200 ? search.q.trim() : "",
     scope: codeSearchScopeSchema.safeParse(search.scope).data ?? "all",
@@ -171,8 +172,8 @@ const codeRoute = createRoute({
   component: CodePage,
 });
 const codeFileRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/workspaces/$workspaceId/code/file",
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/code/file",
   validateSearch: (search: Record<string, unknown>) => ({
     connectionId: idSchema.safeParse(search.connectionId).data ?? "",
     sourceGeneration: positiveIntegerSearch(search.sourceGeneration),
@@ -182,24 +183,24 @@ const codeFileRoute = createRoute({
   component: CodeFilePage,
 });
 const artifactRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/workspaces/$workspaceId/artifact",
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/artifact",
   validateSearch: (search: Record<string, unknown>) => ({ ...productNavigation(search), path: typeof search.path === "string" ? search.path : "", ...(typeof search.revision === "string" ? { revision: search.revision } : {}) }),
   component: ArtifactPage,
 });
-const contextEvidenceRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/context-evidence",
+const contextEvidenceRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/context-evidence",
   validateSearch: (search: Record<string, unknown>) => ({ connectionId: String(search.connectionId ?? ""), path: String(search.path ?? ""), revision: String(search.revision ?? "") }),
   component: ContextEvidencePage });
-const designEvidenceRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/design-evidence",
+const designEvidenceRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/design-evidence",
   validateSearch: (search: Record<string, unknown>) => ({ source: String(search.source ?? ""), snapshot: String(search.snapshot ?? ""), object: String(search.object ?? "") }),
   component: DesignEvidencePage });
-const newDraftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/new", component: NewDraftPage });
-const draftRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/drafts/$draftId", validateSearch: productNavigation, component: DraftRoutePage });
-const sessionsRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/sessions", component: SessionsPage });
-const analysisSessionRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/sessions/$sessionId", component: AnalysisSessionPage });
+const newDraftRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/drafts/new", component: NewDraftPage });
+const draftRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/drafts/$draftId", validateSearch: productNavigation, component: DraftRoutePage });
+const sessionsRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/sessions", component: SessionsPage });
+const analysisSessionRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/sessions/$sessionId", component: AnalysisSessionPage });
 const analysisEvidenceRoute = createRoute({
-  getParentRoute: () => appRoute,
-  path: "/workspaces/$workspaceId/sessions/$sessionId/evidence",
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/sessions/$sessionId/evidence",
   validateSearch: (search: Record<string, unknown>) => ({
     source: search.source === "context" || search.source === "code" ? search.source : "context",
     reference: typeof search.reference === "string" ? search.reference : "",
@@ -216,11 +217,36 @@ function productSearch(search: Record<string, unknown>) {
 function productNavigation(search: Record<string, unknown>) {
   return { ...productSearch(search), ...(search.product === true ? { product: true as const } : {}) };
 }
-const moduleRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/modules/$module", validateSearch: productSearch, component: ModulePage });
-const workbenchRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/workbench", component: WorkbenchPage });
-const agentsRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/agents", component: WorkspaceAgentsPage });
-const agentsViewRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId/agentsview", component: AgentsViewPage });
-const routeTree = rootRoute.addChildren([loginRoute, appRoute.addChildren([workspacesRoute, workspaceRoute, membersRoute, repositoriesRoute, artifactsRoute, codeRoute, codeFileRoute, artifactRoute, contextEvidenceRoute, designEvidenceRoute, newDraftRoute, draftRoute, sessionsRoute, analysisSessionRoute, analysisEvidenceRoute, moduleRoute, workbenchRoute, agentsRoute, agentsViewRoute])]);
+const moduleRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/modules/$module", validateSearch: productSearch, component: ModulePage });
+const workbenchRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/workbench", component: WorkbenchPage });
+const agentsRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/agents", component: WorkspaceAgentsPage });
+const agentsViewRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/agentsview", component: AgentsViewPage });
+const routeTree = rootRoute.addChildren([
+  loginRoute,
+  appRoute.addChildren([
+    workspacesRoute,
+    workspaceLayoutRoute.addChildren([
+      workspaceRoute,
+      membersRoute,
+      repositoriesRoute,
+      artifactsRoute,
+      codeRoute,
+      codeFileRoute,
+      artifactRoute,
+      contextEvidenceRoute,
+      designEvidenceRoute,
+      newDraftRoute,
+      draftRoute,
+      sessionsRoute,
+      analysisSessionRoute,
+      analysisEvidenceRoute,
+      moduleRoute,
+      workbenchRoute,
+      agentsRoute,
+      agentsViewRoute,
+    ]),
+  ]),
+]);
 const router = createRouter({ routeTree });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
@@ -679,7 +705,18 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               <Badge variant={src.status === "failed" ? "destructive" : "outline"} className="capitalize">{src.status}</Badge>
             </Link>
           ))}
-          {!hasAttentionItems ? (
+          {!hasAttentionItems && (
+            (canReview && sessionsSummary.isPending)
+            || (canProduct && storyDraftsSummary.isPending)
+            || (canEngineer && threadsSummary.isPending)
+            || ((canDeliver || canReview) && prsSummary.isPending)
+            || (canDesign && penpotSummary.isPending)
+          ) ? (
+            <div className="flex flex-col gap-3">
+              <Skeleton className="h-14 w-full rounded-md" />
+              <Skeleton className="h-14 w-full rounded-md" />
+            </div>
+          ) : !hasAttentionItems ? (
             <p className="py-4 text-sm text-muted-foreground">You&apos;re all caught up. Nothing needs your attention right now.</p>
           ) : null}
         </CardContent>
@@ -691,7 +728,13 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           <CardDescription>Recent actions across stories, designs, coding threads, and pull requests.</CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3 pt-4">
-          {(activityFeed.data ?? []).slice(0, 12).map((item) => {
+          {activityFeed.isPending ? (
+            <div className="flex flex-col gap-3">
+              <Skeleton className="h-11 w-full rounded-md" />
+              <Skeleton className="h-11 w-full rounded-md" />
+              <Skeleton className="h-11 w-full rounded-md" />
+            </div>
+          ) : (activityFeed.data ?? []).slice(0, 12).map((item) => {
             const initials = item.actor.name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase() || "C";
             const verbMap: Record<string, string> = {
               "workspace.created": "created this workspace",
@@ -798,23 +841,33 @@ function PageSkeleton() {
   );
 }
 
-function WorkspaceShell({ workspace, active, title, children }: { workspace: Workspace | undefined; active: string; title?: string; children: React.ReactNode }) {
-  const workspaceId = workspace?.id ?? "";
-  const defaultTitles: Record<string, string> = {
-    activity: "Overview",
-    product: "Stories",
-    design: "Design",
-    code: "Code",
-    workbench: "Workbench",
-    delivery: "Delivery",
-    agentsview: "AgentsView",
-    repositories: "Sources",
-    agents: "Agents & skills",
-    members: "Members",
-    sessions: "Analysis sessions",
-    artifacts: "Documents",
-  };
-  useDocumentTitle(title ?? defaultTitles[active], workspace?.name);
+function activeWorkspaceTab(pathname: string, search: Record<string, unknown>): string {
+  const segments = pathname.split("/").filter(Boolean);
+  // /workspaces/:workspaceId/...
+  const section = segments[2] ?? "";
+  if (!section) return "activity";
+  if (section === "modules") return segments[3] ?? "product";
+  if (section === "artifacts" || section === "context-evidence") return "artifacts";
+  if (section === "artifact") return search.product === true ? "product" : "artifacts";
+  if (section === "drafts") return "product";
+  if (section === "design-evidence") return "design";
+  if (section === "code") return "code";
+  if (section === "workbench") return "workbench";
+  if (section === "sessions") return "sessions";
+  if (section === "agentsview") return "agentsview";
+  if (section === "repositories") return "repositories";
+  if (section === "agents") return "agents";
+  if (section === "members") return "members";
+  return "activity";
+}
+
+function WorkspaceLayout() {
+  const { workspaceId } = workspaceLayoutRoute.useParams();
+  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const { pathname, search } = useRouterState({
+    select: (state) => ({ pathname: state.location.pathname, search: state.location.search as Record<string, unknown> }),
+  });
+  const active = activeWorkspaceTab(pathname, search);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
     try { return window.localStorage.getItem("concord.sidebar.collapsed") === "true"; } catch { return false; }
   });
@@ -884,7 +937,7 @@ function WorkspaceShell({ workspace, active, title, children }: { workspace: Wor
               <>
                 {collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Define</p>}
                 {hasProduct ? (
-                  <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} title="Stories" className={navLink("product")}>
+                  <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(search) : {}} title="Stories" className={navLink("product")}>
                     <BookOpenIcon className="size-4 shrink-0" />{!collapsed ? "Stories" : null}
                   </Link>
                 ) : null}
@@ -943,9 +996,28 @@ function WorkspaceShell({ workspace, active, title, children }: { workspace: Wor
       </div>
     </aside>
     <div className="min-w-0">
-      <Suspense fallback={<PageSkeleton />}>{children}</Suspense>
+      <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
     </div>
   </main>;
+}
+
+function WorkspaceShell({ workspace, active, title, children }: { workspace: Workspace | undefined; active: string; title?: string; children: React.ReactNode }) {
+  const defaultTitles: Record<string, string> = {
+    activity: "Overview",
+    product: "Stories",
+    design: "Design",
+    code: "Code",
+    workbench: "Workbench",
+    delivery: "Delivery",
+    agentsview: "AgentsView",
+    repositories: "Sources",
+    agents: "Agents & skills",
+    members: "Members",
+    sessions: "Analysis sessions",
+    artifacts: "Documents",
+  };
+  useDocumentTitle(title ?? defaultTitles[active], workspace?.name);
+  return <>{children}</>;
 }
 
 type AnalysisSessionDetail = { session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[]; commands: CommandReceipt[] };
@@ -2781,7 +2853,7 @@ function MembersPage() {
     {workspaces.isSuccess && !canManageMembers ? <div className="mt-6"><ErrorAlert message="You do not have permission to manage this workspace." /></div> : null}
     {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
     {canManageMembers ? <><form className="py-8" onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const data = new FormData(form); add.mutate({ email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole }, { onSuccess: () => form.reset() }); }}><FieldGroup className="grid grid-cols-1 items-end gap-4 md:grid-cols-[1fr_220px_auto]"><Field><FieldLabel htmlFor="member-email">Email</FieldLabel><Input id="member-email" name="email" type="email" required /></Field><Field><FieldLabel htmlFor="member-role">Role</FieldLabel><NativeSelect id="member-role" name="role" defaultValue="viewer" className="w-full"><RoleOptions /></NativeSelect></Field><Button type="submit" disabled={add.isPending}>Add member</Button></FieldGroup></form><Separator />
-      <div className="member-list">{members.data?.map((member) => <article key={member.id} className="grid grid-cols-1 items-center gap-4 border-b py-4 md:grid-cols-[1fr_180px_auto]"><div><h2 className="text-sm font-semibold font-medium">{member.name}</h2><p className="text-xs text-muted-foreground">{member.email}</p></div><Field><FieldLabel htmlFor={`role-${member.id}`}>Role</FieldLabel><NativeSelect id={`role-${member.id}`} aria-label={`Role for ${member.email}`} value={member.role} disabled={changeRole.isPending} onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })} className="w-full"><RoleOptions /></NativeSelect></Field>
+      <div className="member-list">{members.isPending ? <div className="flex flex-col gap-3 py-4"><Skeleton className="h-14 w-full rounded-md" /><Skeleton className="h-14 w-full rounded-md" /></div> : members.data?.map((member) => <article key={member.id} className="grid grid-cols-1 items-center gap-4 border-b py-4 md:grid-cols-[1fr_180px_auto]"><div><h2 className="text-sm font-semibold font-medium">{member.name}</h2><p className="text-xs text-muted-foreground">{member.email}</p></div><Field><FieldLabel htmlFor={`role-${member.id}`}>Role</FieldLabel><NativeSelect id={`role-${member.id}`} aria-label={`Role for ${member.email}`} value={member.role} disabled={changeRole.isPending} onChange={(event) => changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })} className="w-full"><RoleOptions /></NativeSelect></Field>
         <Button variant="outline" disabled={remove.isPending} onClick={() => remove.mutate(member.id)}>Remove</Button></article>)}</div>
     </> : null}
   </section></WorkspaceShell>;
