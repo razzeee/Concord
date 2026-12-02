@@ -30,9 +30,23 @@ test.each([["owner", "admin"], ["viewer", "viewer"], ["designer", "editor"]])("a
   });
   const input = { baseUrl: "https://penpot.test", ownerToken: "owner", memberToken: "member", email, role,
     sources: [{ sourceUrl: role === "owner" ? null : `https://penpot.test/#/workspace?team-id=${teamId}`, fileId: crypto.randomUUID() }] };
-  await inviteUserToPenpotTeam(input, rpc);
-  await inviteUserToPenpotTeam(input, rpc);
+  await expect(inviteUserToPenpotTeam(input, rpc)).resolves.toBe(true);
+  await expect(inviteUserToPenpotTeam(input, rpc)).resolves.toBe(true);
   expect(calls.filter(method => method === "create-team-invitations")).toHaveLength(1);
   expect(calls.includes("get-team")).toBe(role === "owner");
   expect(calls.includes("verify-token")).toBe(role === "viewer");
+});
+
+test.each([0, 2])("defers team access with no design sources and %i visible teams", async (teamCount) => {
+  const rpc = vi.fn<typeof fetch>(async (url) => {
+    const method = String(url).split("/").pop();
+    if (method === "get-profile") return Response.json({ email });
+    if (method === "get-teams") return Response.json(Array.from({ length: teamCount }, () => ({ id: crypto.randomUUID() })));
+    throw new Error(`Unexpected RPC: ${method}`);
+  });
+
+  await expect(inviteUserToPenpotTeam({
+    baseUrl: "https://penpot.test", ownerToken: "owner", memberToken: "member", email, role: "designer", sources: [],
+  }, rpc)).resolves.toBe(false);
+  expect(rpc).toHaveBeenCalledTimes(2);
 });

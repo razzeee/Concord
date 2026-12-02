@@ -554,7 +554,8 @@ export async function inviteUserToPenpotTeam(input: {
   }
   if (!teamIds.size) {
     const teams = await owner("get-teams", {});
-    if (!Array.isArray(teams) || teams.length !== 1) throw new Error("Add a workspace design file so Concord can identify its Penpot team.");
+    if (!Array.isArray(teams)) invalid();
+    if (teams.length !== 1) return false;
     teamIds.add(uuid(record(teams[0]).id));
   }
   const role = input.role === "owner" ? "admin" : input.role === "viewer" ? "viewer" : "editor";
@@ -571,4 +572,5 @@ export async function inviteUserToPenpotTeam(input: {
     await member("verify-token", { token: text(invitation.token) });
     if (!await belongs(teamId)) throw new Error("Team access is still pending. Check the workspace Penpot connection and retry.");
   }
+  return true;
 }

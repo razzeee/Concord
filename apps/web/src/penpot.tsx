@@ -230,6 +230,7 @@ function UserPenpotCounterpartCard({
   });
 
   const account = accountQuery.data?.account ?? null;
+  const teamAccessPending = Boolean(workspacePenpotUrl) && provision.data?.teamAccess === false;
   const copy = async (field: "email" | "password", value: string) => {
     try { await navigator.clipboard.writeText(value); toast.add({ title: `Copied ${field}` }); }
     catch { toast.add({ title: "Copy failed", description: "Select and copy the value manually." }); }
@@ -285,12 +286,18 @@ function UserPenpotCounterpartCard({
           </Button>
         </CardAction>
       </CardHeader>
-      {(provision.isError || revealCredentials.isError || connectToken.isError || account?.errorMessage || (showCredentials && credentials) || showManual) ? (
+      {(provision.isError || teamAccessPending || revealCredentials.isError || connectToken.isError || account?.errorMessage || (showCredentials && credentials) || showManual) ? (
         <CardContent className="flex flex-col gap-3 border-t pt-4">
           {provision.isError ? (
             <Alert variant="destructive">
               <AlertTitle>Could not connect Penpot account</AlertTitle>
               <AlertDescription>{provision.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          {teamAccessPending ? (
+            <Alert>
+              <AlertTitle>Workspace team access pending</AlertTitle>
+              <AlertDescription>Your Penpot account is linked. Once a workspace owner adds a Penpot design file in Sources, select Ensure workspace team access again.</AlertDescription>
             </Alert>
           ) : null}
           {revealCredentials.isError ? (

@@ -70,6 +70,62 @@ describe.skipIf(!url)("Penpot API", () => {
     expect((await app.inject({ method: "GET", url: path, headers: { cookie } })).json().connection).not.toHaveProperty("sourceGeneration");
   });
 
+  test("returns the linked account when the workspace Penpot team is ambiguous, and joins on retry after a file is added", async () => {
+    const path = `/api/workspaces/${workspaceId}/penpot`;
+    const baseUrl = "https://penpot.test";
+    const email = "penpot@test.example";
+    const teamId = crypto.randomUUID();
+    let joined = false;
+    const rpc = vi.fn<typeof fetch>(async (url, options) => {
+      const method = String(url).split("/").pop();
+      const authorization = new Headers(options?.headers).get("authorization");
+      if (method === "prepare-register-profile") return Response.json({ token: "registration" });
+      if (method === "register-profile") return Response.json({});
+      if (method === "login-with-password") return Response.json({ id: crypto.randomUUID(), email, fullname: "Designer" });
+      if (method === "create-access-token") return Response.json({ token: "member-pat" });
+      if (method === "get-profile") return Response.json({ email });
+      if (method === "get-teams") {
+        return Response.json(authorization === "Token owner-pat"
+          ? [{ id: teamId }, { id: crypto.randomUUID() }]
+          : joined ? [{ id: teamId }] : []);
+      }
+      if (method === "get-team") return Response.json({ id: teamId });
+      if (method === "create-team-invitations") {
+        expect(authorization).toBe("Token owner-pat");
+        expect(JSON.parse(String(options?.body))).toEqual({ teamId, emails: [email], role: "admin" });
+        joined = true;
+        return Response.json({});
+      }
+      throw new Error(`Unexpected RPC: ${method}`);
+    });
+    const provision = () => app.inject({ method: "POST", url: `/api/account/penpot/provision?workspaceId=${workspaceId}`, headers: { cookie }, payload: { baseUrl } });
+
+    expect((await app.inject({ method: "PUT", url: path, headers: { cookie }, payload: { baseUrl, token: "owner-pat" } })).statusCode).toBe(200);
+    vi.stubGlobal("fetch", rpc);
+    try {
+      const deferred = await provision();
+      expect(deferred.statusCode, deferred.body).toBe(200);
+      expect(deferred.json()).toMatchObject({
+        account: { status: "active", penpotEmail: email },
+        teamAccess: false,
+        credentials: { email, password: expect.any(String), baseUrl },
+      });
+      expect(joined).toBe(false);
+
+      const read = await app.inject({ method: "GET", url: `/api/account/penpot?workspaceId=${workspaceId}`, headers: { cookie } });
+      expect(read.json().account).toMatchObject({ status: "active", penpotEmail: email });
+
+      expect((await app.inject({ method: "POST", url: `${path}/sources`, headers: { cookie }, payload: { fileId: crypto.randomUUID() } })).statusCode).toBe(202);
+      const retried = await provision();
+      expect(retried.statusCode, retried.body).toBe(200);
+      expect(retried.json().teamAccess).toBe(true);
+      expect(retried.json().credentials).toEqual(deferred.json().credentials);
+      expect(joined).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   test("source retries and authenticated webhook hints commit atomically and deduplicate payloads", async () => {
     const path = `/api/workspaces/${workspaceId}/penpot`;
     await app.inject({ method: "PUT", url: path, headers: { cookie }, payload: { baseUrl: "https://penpot.test", token: "secret-pat" } });

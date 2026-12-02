@@ -315,13 +315,13 @@ export async function ensureUserPenpotCounterpart(
       const sources = await db.select({ fileId: penpotSources.fileId, sourceUrl: penpotSources.sourceUrl }).from(penpotSources)
         .where(eq(penpotSources.connectionId, connection.id));
       try {
-        await inviteUserToPenpotTeam({ baseUrl: connection.baseUrl, sources, email: user.email, role: access.role,
+        const teamAccess = await inviteUserToPenpotTeam({ baseUrl: connection.baseUrl, sources, email: user.email, role: access.role,
           ownerToken: decryptRepositoryCredential(connection.apiTokenEncrypted, encryptionKey).token,
           memberToken: decryptRepositoryCredential(account.credentialEncrypted!, encryptionKey).token });
+        return { account, teamAccess };
       } catch (err) {
         throw new PenpotHttpError(502, "penpot_unavailable", `Could not join the workspace Penpot team: ${err instanceof Error ? err.message : "Check the connection and retry."}`);
       }
-      return { account, teamAccess: true };
     }
   }
   return { account, teamAccess: false };
