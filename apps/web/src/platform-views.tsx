@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
+import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
 import { lazy } from "react";
 import { RelativeTime } from "@/components/relative-time";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
@@ -302,9 +303,19 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
               disabled={reviewMutation.isPending}
               allowedAgentIds={enabledAgents.map(agent => agent.id)}
             />
-            {kind === "feature" && <label>Review type <select value={reviewKind} onChange={event => setReviewKind(event.target.value === "impact" ? "impact" : "validation")}>
-              <option value="validation">Feature validation</option><option value="impact">Change impact</option>
-            </select></label>}
+            {kind === "feature" && (
+              <Field orientation="horizontal" className="w-auto items-center gap-2">
+                <FieldLabel htmlFor="feature-review-type" className="whitespace-nowrap">Review type</FieldLabel>
+                <NativeSelect
+                  id="feature-review-type"
+                  value={reviewKind}
+                  onChange={event => setReviewKind(event.target.value === "impact" ? "impact" : "validation")}
+                >
+                  <NativeSelectOption value="validation">Feature validation</NativeSelectOption>
+                  <NativeSelectOption value="impact">Change impact</NativeSelectOption>
+                </NativeSelect>
+              </Field>
+            )}
             {kind === "feature" && !dirty ? <section className="basis-full text-sm" aria-label="Feature review sources">
               <h3 className="font-medium">Sources for this review</h3>
               {preflight.isError ? <p role="alert">{preflight.error.message} <Button type="button" variant="outline" size="sm" onClick={() => void preflight.refetch()}>Refresh sources</Button></p>
@@ -979,18 +990,26 @@ export function StoryDesignLinksCard({
           <div className="flex flex-wrap items-end gap-3 border-t pt-4">
             <Field className="min-w-60 flex-1">
               <FieldLabel htmlFor="story-penpot-select">Attach Penpot board or component</FieldLabel>
-              <NativeSelect
+              <RichCombobox
                 id="story-penpot-select"
                 value={selectedKey}
-                onChange={(e) => setSelectedKey(e.target.value)}
-              >
-                <NativeSelectOption value="">Select a Penpot object...</NativeSelectOption>
-                {unlinked.map((obj) => (
-                  <NativeSelectOption key={`${obj.penpotSourceId}:${obj.penpotObjectId}`} value={`${obj.penpotSourceId}:${obj.penpotObjectId}:${obj.currentSnapshotId}`}>
-                    [{obj.objectKind}] {obj.objectName} ({obj.sourceName})
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+                onValueChange={setSelectedKey}
+                options={unlinked.map((obj): RichComboboxOption => ({
+                  value: `${obj.penpotSourceId}:${obj.penpotObjectId}:${obj.currentSnapshotId}`,
+                  label: obj.objectName,
+                  badge: obj.objectKind,
+                  subtitle: obj.sourceName,
+                  keywords: [obj.objectKind, obj.sourceName, obj.penpotObjectId].filter(Boolean).join(" "),
+                }))}
+                popupLabel="Choose a Penpot board or component"
+                searchLabel="Search Penpot objects"
+                listLabel="Penpot objects"
+                placeholder="Select a Penpot object…"
+                searchPlaceholder="Search by name, source, or kind…"
+                emptyText="No matching Penpot objects."
+                clearLabel="Clear selection"
+                className="w-full"
+              />
             </Field>
             <Button
               size="sm"

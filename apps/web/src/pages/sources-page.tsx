@@ -23,6 +23,7 @@ import type {
   Workspace,
 } from "@concord/contracts";
 import { Button } from "@/components/ui/button";
+import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -817,37 +818,50 @@ function ForgejoRepositoryForm({
   loading: boolean;
   connect: ReturnType<typeof useMutation<RepositoryConnection, Error, { kind: RepositoryKind; externalRepositoryId: number }>>;
 }) {
+  const [selectedRepositoryId, setSelectedRepositoryId] = useState("");
+
   return (
     <form
       className="mt-4 border-t border-border/70 pt-4"
       onSubmit={(event) => {
         event.preventDefault();
-        const externalRepositoryId = Number(new FormData(event.currentTarget).get("forgejoRepository"));
-        connect.mutate({ kind, externalRepositoryId });
+        if (!selectedRepositoryId) return;
+        connect.mutate({ kind, externalRepositoryId: Number(selectedRepositoryId) });
       }}
     >
       <FieldGroup>
         <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
           <Field>
             <FieldLabel htmlFor={`${kind}-forgejo-repository`}>Forgejo repository</FieldLabel>
-            <NativeSelect
-              className="w-full"
+            <RichCombobox
               id={`${kind}-forgejo-repository`}
               name="forgejoRepository"
-              required
+              value={selectedRepositoryId}
+              onValueChange={setSelectedRepositoryId}
               disabled={loading || !repositories?.length}
-            >
-              <NativeSelectOption value="">
-                {loading ? "Loading repositories..." : repositories ? "Choose a repository" : "Load accessible repositories below"}
-              </NativeSelectOption>
-              {repositories?.map((repository) => (
-                <NativeSelectOption key={repository.externalRepositoryId} value={repository.externalRepositoryId}>
-                  {repository.fullName} · {repository.defaultBranch}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
+              options={(repositories ?? []).map((repository): RichComboboxOption => ({
+                value: String(repository.externalRepositoryId),
+                label: repository.fullName,
+                badge: repository.defaultBranch,
+                keywords: [repository.fullName, repository.defaultBranch].filter(Boolean).join(" "),
+              }))}
+              popupLabel="Choose a Forgejo repository"
+              searchLabel="Search Forgejo repositories"
+              listLabel="Forgejo repositories"
+              placeholder={
+                loading
+                  ? "Loading repositories…"
+                  : repositories
+                    ? "Choose a repository…"
+                    : "Load accessible repositories below"
+              }
+              searchPlaceholder="Search repositories by name or branch…"
+              emptyText="No matching repositories."
+              clearLabel="Clear selection"
+              className="w-full"
+            />
           </Field>
-          <Button type="submit" size="sm" variant="outline" disabled={connect.isPending || !repositories?.length}>
+          <Button type="submit" size="sm" variant="outline" disabled={connect.isPending || !repositories?.length || !selectedRepositoryId}>
             {connect.isPending && connect.variables?.kind === kind ? "Connecting..." : "Connect Forgejo repository"}
           </Button>
         </div>

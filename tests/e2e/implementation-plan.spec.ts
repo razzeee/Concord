@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { selectComboboxOption } from "./combobox";
 import { createServer, request as forward } from "node:http";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -34,7 +35,7 @@ test("start an editable plan from an approved requirement and a selected design"
   expect(outdated.status()).toBe(409);
   expect(await outdated.json()).toMatchObject({ error: { code: "stale_base" } });
   await page.goto(`${root}/artifact?path=${approved}`);
-  await page.getByLabel("Design context", { exact: true }).selectOption(designPath);
+  await selectComboboxOption(page.getByLabel("Design context", { exact: true }), designPath);
   const creating = page.waitForResponse(r => r.url().endsWith(endpoint) && r.request().method() === "POST");
   await page.getByRole("button", { name: "Start implementation plan" }).click();
   const response = await creating;
@@ -125,7 +126,7 @@ test("a stale plan preserves its citations and rejects the obsolete preview", as
   expect(git("rev-parse", "HEAD")).toBe(before);
   await login(page, process.env.FEATURE_REVIEW_EMAIL!, process.env.FEATURE_REVIEW_PASSWORD!);
   await page.goto(`/workspaces/${workspace}/artifact?path=${path}`);
-  await page.getByLabel("Design context", { exact: true }).selectOption("context/design/screens/refund-confirmation.md");
+  await selectComboboxOption(page.getByLabel("Design context", { exact: true }), "context/design/screens/refund-confirmation.md");
   const created = page.waitForResponse(r => r.url().endsWith("/implementation-plans") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Start implementation plan" }).click();
   const draft = await (await created).json();
@@ -267,7 +268,7 @@ test("publish the previewed implementation plan only after protected review and 
   const base = await head();
   await login(page, process.env.IMPACT_PUBLISHER_EMAIL!, process.env.IMPACT_PUBLISHER_PASSWORD!);
   await page.goto(`/workspaces/${workspace}/artifact?path=context/product/requirements/refunds.md&revision=${base}`);
-  await page.getByLabel("Design context", { exact: true }).selectOption("context/design/screens/refund-confirmation.md");
+  await selectComboboxOption(page.getByLabel("Design context", { exact: true }), "context/design/screens/refund-confirmation.md");
   const creating = page.waitForResponse(r => r.url().endsWith("/implementation-plans") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Start implementation plan" }).click();
   const draft = await (await creating).json();

@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 
@@ -57,8 +58,17 @@ export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelle
           event.preventDefault(); setError(null);
           const value = String(new FormData(event.currentTarget).get("scope")).trim();
           try { await onAccessRequest(requestSecret ? { secretName: value } : { destination: value }); } catch (failure) { setError(failure instanceof Error ? failure.message : "Access request failed."); }
-        }}><label>Access type <select value={requestSecret ? "secret" : "destination"} onChange={event => setRequestSecret(event.target.value === "secret")}>
-            <option value="destination">Destination</option><option value="secret">Secret</option></select></label>
+        }}><Field>
+            <FieldLabel htmlFor={`access-type-${receipt.id}`}>Access type</FieldLabel>
+            <NativeSelect
+              id={`access-type-${receipt.id}`}
+              value={requestSecret ? "secret" : "destination"}
+              onChange={event => setRequestSecret(event.target.value === "secret")}
+            >
+              <NativeSelectOption value="destination">Destination</NativeSelectOption>
+              <NativeSelectOption value="secret">Secret</NativeSelectOption>
+            </NativeSelect>
+          </Field>
           <FieldLabel htmlFor={`access-${receipt.id}`}>{requestSecret ? "Secret name (never its value)" : "Requested HTTPS origin"}</FieldLabel>
           <Input key={String(requestSecret)} id={`access-${receipt.id}`} type={requestSecret ? "text" : "url"} pattern={requestSecret ? "[A-Z][A-Z0-9_]{0,63}" : undefined} name="scope" autoComplete="off" required />
           <Button type="submit" className="w-fit" variant="outline">Request {requestSecret ? "secret" : "destination"} access</Button></form> : null}

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { selectComboboxOption } from "./combobox";
 import { createRequire } from "node:module";
 import { randomUUID } from "node:crypto";
 import type { Page } from "@playwright/test";
@@ -270,7 +271,7 @@ test("a published feature keeps inspectable pins after remapping and object dele
       return response.json();
     };
     for (const object of fixtures) {
-      await page.getByLabel("Attach Penpot board or component").selectOption(`${source.id}:${object.id}:${first}`);
+      await selectComboboxOption(page.getByLabel("Attach Penpot board or component"), `${source.id}:${object.id}:${first}`);
       const saved = page.waitForResponse(r => r.url().endsWith(mappings) && r.request().method() === "POST");
       await page.getByRole("button", { name: "Link design", exact: true }).click();
       expect((await saved).status()).toBe(201);

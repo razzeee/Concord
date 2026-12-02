@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { selectComboboxOption } from "./combobox.js";
 
 test("an administrator inspects a failed job and its retained session evidence", async ({ page, request }) => {
   const workspace = process.env.DIAGNOSTICS_WORKSPACE;
@@ -14,7 +15,7 @@ test("an administrator inspects a failed job and its retained session evidence",
   const task = `inspect-failure-${crypto.randomUUID()}`;
   await page.getByLabel("Task reference").fill(task);
   await page.getByLabel("Instruction", { exact: true }).fill("Inspect the indexed refund requirements.");
-  await page.getByLabel("Agent profile").selectOption({ label: "Local review (Workspace bot, local/gemma-4-e4b-it)" });
+  await selectComboboxOption(page.getByLabel("Agent profile"), { label: /Local review.*Workspace bot.*local\/gemma-4-e4b-it/ });
   await page.getByRole("checkbox", { name: "delivery", exact: true }).uncheck();
   await page.getByRole("button", { name: "Start analysis" }).click();
   await expect(page.getByRole("status", { name: "Analysis status" })).toContainText("Failed", { timeout: 120_000 });

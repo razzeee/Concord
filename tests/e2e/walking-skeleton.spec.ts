@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { openAccountSettings, signOut } from "./account-menu";
+import { selectComboboxOption } from "./combobox";
 import { expectContrast } from "./contrast";
 
 test("account theme persists, follows the system, and resets on sign-out", async ({ page }) => {
@@ -419,7 +420,7 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
 
   await page.getByRole("button", { name: "Load accessible repositories" }).click();
   await expect(page.getByText(/accessible repositories loaded/)).toBeVisible();
-  await contextSource.getByLabel("Forgejo repository").selectOption({ label: `${repository} · main` });
+  await selectComboboxOption(contextSource.getByLabel("Forgejo repository"), { label: new RegExp(`${repository}.*main`) });
   await contextSource.getByRole("button", { name: "Connect Forgejo repository" }).click();
   await expect(contextSource.getByText(/^[0-9a-f]{40,64}$/)).not.toHaveText(managedContextRevision!, { timeout: 20_000 });
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 20_000 });

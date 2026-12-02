@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { createServer, request as forward, type ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { expect, test, type Page } from "@playwright/test";
+import { selectComboboxOption } from "./combobox";
 
 // Opt-in real-provider acceptance, with a Product contributor and an indexed
 // partial-refunds feature. The workspace must have an enabled Pi review profile.
@@ -630,7 +631,7 @@ test("a reloaded story design conflict opens the human-confirmed object at its a
   const revision = process.env.STORY_REVIEW_CONTEXT!;
   await login(page);
   await page.goto(`/workspaces/${workspace}/artifact?path=context/product/stories/refund-approval.md&revision=${revision}`);
-  await page.getByLabel("Attach Penpot board or component").selectOption(`${source}:${object}:${snapshot}`);
+  await selectComboboxOption(page.getByLabel("Attach Penpot board or component"), `${source}:${object}:${snapshot}`);
   await page.getByRole("button", { name: "Link design" }).click();
   await expect(page.getByText(/Confirmed mapping · artifact/)).toContainText(snapshot.slice(0, 8));
   const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
@@ -720,7 +721,7 @@ test("review a saved Product story against its selected parent feature", async (
   await description.fill(savedDescription);
   await page.getByLabel("Acceptance criteria", { exact: true }).fill("Reject refunds above the remaining balance.");
   await page.getByLabel("Owner", { exact: true }).fill("Payments");
-  await page.getByLabel("Feature, optional").selectOption("partial-refunds");
+  await selectComboboxOption(page.getByLabel("Feature, optional"), "partial-refunds");
   const save = page.waitForResponse(r => r.request().method() === "PATCH" && r.url().includes("/drafts/"));
   await page.getByRole("button", { name: "Save draft", exact: true }).click();
   const draft = await (await save).json();

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { selectComboboxOption } from "./combobox.js";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 
@@ -17,7 +18,7 @@ test("task analysis sends pinned repositories, connector evidence and policy to 
   const instruction = "Review the pinned refund implementation. Identify one implementation concern and cite only supplied references.";
   await page.getByLabel("Task reference").fill(taskId);
   await page.getByLabel("Instruction", { exact: true }).fill(instruction);
-  await page.getByLabel("Agent profile").selectOption({ label: "Local review (Workspace bot, local/gemma-4-e4b-it)" });
+  await selectComboboxOption(page.getByLabel("Agent profile"), { label: /Local review.*Workspace bot.*local\/gemma-4-e4b-it/ });
   await page.getByRole("checkbox", { name: "delivery", exact: true }).uncheck();
   const created = page.waitForResponse(r => r.url().endsWith("/analysis-sessions") && r.request().method() === "POST");
   await page.getByRole("button", { name: "Start analysis" }).click();

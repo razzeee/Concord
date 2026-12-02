@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
+import { selectComboboxOption } from "./combobox";
 
 // Live, additive acceptance. Never provision, reset, or clean up the target workspace.
 // Explicitly opt in and supply an existing direct-publication Product workspace.
@@ -129,15 +130,16 @@ test.describe("retained Product story authoring", () => {
         await page.getByLabel("Owner", { exact: true }).fill(email);
         await page.getByLabel("Artifact status", { exact: true }).selectOption("active");
         await expect(page.getByLabel("Feature, optional")).toBeEnabled();
-        await page.getByLabel("Feature, optional").selectOption(linked ? feature : "");
+        await selectComboboxOption(page.getByLabel("Feature, optional"), { value: linked ? feature : "" });
         await page.getByRole("button", { name: "Edit full Markdown" }).click();
         await page.getByLabel("Markdown body").fill(`${preamble}## Description\n\n${description}\n\n## Acceptance criteria\n\n${criteria}\n\n${notes}`);
         await page.getByRole("button", { name: "Return to story fields" }).click();
         await noOverflow();
         await saveReload();
-        for (const [label, value] of [["Title", title], ["Description", description], ["Acceptance criteria", criteria], ["Owner", email], ["Artifact status", "active"], ["Feature, optional", linked ? feature : ""]]) {
+        for (const [label, value] of [["Title", title], ["Description", description], ["Acceptance criteria", criteria], ["Owner", email], ["Artifact status", "active"]]) {
           await expect(page.getByLabel(label!, { exact: true })).toHaveValue(value!);
         }
+        await expect(page.getByLabel("Feature, optional", { exact: true })).toHaveAttribute("data-value", linked ? feature : "");
         await page.getByRole("link", { name: "← Product stories", exact: true }).click();
         const savedSection = page.locator("#drafts");
         await savedSection.getByRole("link", { name: title, exact: true }).click();

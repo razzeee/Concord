@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { selectComboboxOption } from "./combobox.js";
 import { createHash } from "node:crypto";
 import { createServer, request as forward } from "node:http";
 import { createRequire } from "node:module";
@@ -73,7 +74,7 @@ test("stored design evidence survives an orphan deletion failure and retry", asy
     await page.getByLabel("Task reference").fill(`retention-${crypto.randomUUID()}`);
     await page.getByLabel("Instruction", { exact: true }).fill("Record one limitation of assessing behavior from symbols alone. Return one high-uncertainty finding with an empty evidenceReferences list.");
     await page.getByRole("checkbox", { name: "delivery", exact: true }).uncheck();
-    await page.getByLabel("Agent profile").selectOption({ label: "Local review (Workspace bot, local/gemma-4-e4b-it)" });
+    await selectComboboxOption(page.getByLabel("Agent profile"), { label: /Local review.*Workspace bot.*local\/gemma-4-e4b-it/ });
     const created = page.waitForResponse(r => r.url().endsWith("/analysis-sessions") && r.request().method() === "POST");
     await page.getByRole("button", { name: "Start analysis" }).click();
     const { session } = await (await created).json();

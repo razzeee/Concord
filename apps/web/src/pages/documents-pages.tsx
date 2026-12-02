@@ -1,5 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
-import { Combobox } from "@base-ui/react/combobox";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -18,7 +17,6 @@ import {
 import {
   ArrowLeftIcon,
   BookOpenIcon,
-  CheckIcon,
   ChevronDownIcon,
   CompassIcon,
   FileTextIcon,
@@ -30,6 +28,7 @@ import {
   UserIcon,
   XIcon,
 } from "lucide-react";
+import { RichCombobox, RichOptionContent, type RichComboboxOption } from "@/components/rich-combobox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -280,109 +279,16 @@ export function OwnerPicker({
 
 type RelationshipDocument = ArtifactCollection["artifacts"][number];
 
-function relationshipDocumentTitle(document: RelationshipDocument) {
-  return document.title || document.path || document.id;
-}
-
-function relationshipDocumentType(document: RelationshipDocument) {
-  return document.type?.replaceAll("-", " ") ?? "document";
-}
-
-function RelationshipDocumentDetails({ document, id }: { document: RelationshipDocument; id?: string }) {
-  const title = relationshipDocumentTitle(document);
-  return (
-    <span id={id} className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="truncate font-medium" title={title ?? undefined}>{title}</span>
-        <Badge variant="secondary">{relationshipDocumentType(document)}</Badge>
-      </span>
-      {document.path && document.path !== title ? (
-        <span className="truncate font-mono text-xs font-normal text-muted-foreground" title={document.path}>
-          {document.path}
-        </span>
-      ) : null}
-    </span>
-  );
-}
-
-function RelationshipDocumentPicker({
-  documents,
-  selectedDocument,
-  onSelect,
-}: {
-  documents: RelationshipDocument[];
-  selectedDocument: RelationshipDocument | null;
-  onSelect: (document: RelationshipDocument | null) => void;
-}) {
-  const { contains } = Combobox.useFilter();
-  const selectedDetailsId = useId();
-
-  return (
-    <Combobox.Root
-      items={documents}
-      value={selectedDocument}
-      onValueChange={onSelect}
-      itemToStringLabel={(document) => relationshipDocumentTitle(document) ?? ""}
-      filter={(document, query) => contains(
-        [document.title, document.path, document.id, document.type, relationshipDocumentType(document)].join(" "),
-        query,
-      )}
-      autoHighlight
-    >
-      <Combobox.Trigger
-        render={<Button type="button" variant="outline" />}
-        aria-label="Target document"
-        aria-describedby={selectedDocument ? selectedDetailsId : undefined}
-        className="h-auto min-h-8 min-w-0 flex-[1_1_13rem] justify-between gap-2 py-1.5 text-left"
-      >
-        {selectedDocument ? (
-          <RelationshipDocumentDetails document={selectedDocument} id={selectedDetailsId} />
-        ) : (
-          <span className="truncate font-normal text-muted-foreground">Select a workspace document…</span>
-        )}
-        <ChevronDownIcon aria-hidden="true" data-icon="inline-end" className="text-muted-foreground" />
-      </Combobox.Trigger>
-      <Combobox.Portal>
-        <Combobox.Positioner align="start" sideOffset={4} className="isolate z-50 outline-none">
-          <Combobox.Popup
-            aria-label="Choose a workspace document"
-            className="flex max-h-(--available-height) w-[min(max(var(--anchor-width),22rem),var(--available-width))] flex-col gap-1 overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
-          >
-            <InputGroup className="shrink-0">
-              <Combobox.Input
-                render={<InputGroupInput />}
-                aria-label="Search workspace documents"
-                placeholder="Search by title, path, or type…"
-              />
-              <InputGroupAddon><SearchIcon aria-hidden="true" /></InputGroupAddon>
-            </InputGroup>
-            {selectedDocument ? (
-              <Combobox.Clear render={<Button type="button" variant="ghost" size="sm" />} tabIndex={0} className="self-start">
-                Clear selection
-              </Combobox.Clear>
-            ) : null}
-            <Combobox.Empty className="px-2 py-4 text-center text-sm text-muted-foreground empty:hidden">
-              No matching documents.
-            </Combobox.Empty>
-            <Combobox.List aria-label="Workspace documents" className="max-h-72 overflow-y-auto overscroll-contain">
-              {(document: RelationshipDocument) => (
-                <Combobox.Item
-                  key={document.artifactId}
-                  value={document}
-                  className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
-                >
-                  <RelationshipDocumentDetails document={document} />
-                  <span className="size-4 shrink-0" aria-hidden="true">
-                    <Combobox.ItemIndicator><CheckIcon className="size-4" /></Combobox.ItemIndicator>
-                  </span>
-                </Combobox.Item>
-              )}
-            </Combobox.List>
-          </Combobox.Popup>
-        </Combobox.Positioner>
-      </Combobox.Portal>
-    </Combobox.Root>
-  );
+function documentToRichOption(document: RelationshipDocument): RichComboboxOption {
+  const title = document.title || document.path || document.id || "";
+  const typeLabel = document.type?.replaceAll("-", " ") ?? "document";
+  return {
+    value: document.artifactId,
+    label: title,
+    badge: typeLabel,
+    subtitle: document.path && document.path !== title ? document.path : undefined,
+    keywords: [document.id, document.type, document.path].filter(Boolean).join(" "),
+  };
 }
 
 export function RelationshipPicker({
@@ -406,6 +312,10 @@ export function RelationshipPicker({
   const availableArtifacts = useMemo(
     () => (artifactsQuery.data?.artifacts ?? []).filter((artifact) => artifact.id || artifact.path),
     [artifactsQuery.data],
+  );
+  const documentOptions = useMemo(
+    () => availableArtifacts.map(documentToRichOption),
+    [availableArtifacts],
   );
   const selectedDocument = availableArtifacts.find((artifact) => artifact.artifactId === selectedDocumentId) ?? null;
   const target = availableArtifacts.length > 0
@@ -435,10 +345,19 @@ export function RelationshipPicker({
           ))}
         </NativeSelect>
         {availableArtifacts.length > 0 ? (
-          <RelationshipDocumentPicker
-            documents={availableArtifacts}
-            selectedDocument={selectedDocument}
-            onSelect={(document) => setSelectedDocumentId(document?.artifactId ?? null)}
+          <RichCombobox
+            value={selectedDocumentId ?? ""}
+            onValueChange={(next) => setSelectedDocumentId(next || null)}
+            options={documentOptions}
+            aria-label="Target document"
+            popupLabel="Choose a workspace document"
+            searchLabel="Search workspace documents"
+            listLabel="Workspace documents"
+            placeholder="Select a workspace document…"
+            searchPlaceholder="Search by title, path, or type…"
+            emptyText="No matching documents."
+            clearLabel="Clear selection"
+            className="flex-[1_1_13rem]"
           />
         ) : (
           <Input
@@ -462,7 +381,7 @@ export function RelationshipPicker({
             return (
               <li key={`${rel.type}:${rel.target}:${index}`} className="flex items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-sm">
                 {matched ? (
-                  <RelationshipDocumentDetails document={matched} />
+                  <RichOptionContent option={documentToRichOption(matched)} />
                 ) : (
                   <span className="min-w-0 flex-1 truncate font-mono text-xs" title={rel.target}>{rel.target}</span>
                 )}
