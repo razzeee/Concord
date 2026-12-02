@@ -69,6 +69,7 @@ import {
 import type { DesignBoard, PenpotObject } from "@concord/penpot";
 import { loadWorkspaceDesignContext, reviewedDesignMappings } from "@concord/penpot/design-context";
 import { createOrIterateStoryPenpotMockup } from "./penpot-mockup.js";
+import { bulkImportWorkspaceSkills, discoverUpstreamSkills } from "./skills-bulk.js";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
@@ -651,6 +652,93 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       return row!;
     });
     return reply.code(201).send(publicAgentSkill(created));
+  });
+
+  app.post("/api/workspaces/:workspaceId/skills/discover", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot import agent skills");
+    const body = (request.body && typeof request.body === "object" ? request.body : {}) as { reference?: string; subpath?: string };
+    const reference = typeof body.reference === "string" ? body.reference.trim() : "";
+    if (!reference) throw new ExtensionHttpError(400, "invalid_skill_reference", "Provide a GitHub repo or skills.sh URL (e.g. mattpocock/skills)");
+    try {
+      const discovered = await discoverUpstreamSkills(reference, typeof body.subpath === "string" ? body.subpath : undefined);
+      const existingRows = await db.select({ source: workspaceAgentSkills.source, skillPath: workspaceAgentSkills.skillPath, name: workspaceAgentSkills.name })
+        .from(workspaceAgentSkills)
+        .where(eq(workspaceAgentSkills.workspaceId, ctx.workspaceId));
+      const skills = discovered.skills.map((item) => ({
+        ...item,
+        alreadyImported: existingRows.some(
+          (row) => (row.source === discovered.source && row.skillPath === item.skillPath)
+            || row.name.toLowerCase() === item.slug.toLowerCase(),
+        ),
+      }));
+      return { source: discovered.source, ref: discovered.ref, subpath: discovered.subpath, skills };
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "skill_discovery_failed";
+      if (code === "invalid_skill_reference") {
+        throw new ExtensionHttpError(400, code, "Use owner/repo, https://github.com/owner/repo, or https://skills.sh/owner/repo");
+      }
+      if (code === "skill_repo_not_found") {
+        throw new ExtensionHttpError(404, code, "Repository or branch was not found on GitHub");
+      }
+      if (code === "github_rate_limited") {
+        throw new ExtensionHttpError(429, code, "GitHub API rate limit reached. Try again shortly or configure GITHUB_TOKEN.");
+      }
+      throw new ExtensionHttpError(502, "skill_discovery_failed", `Could not scan repository (${code})`);
+    }
+  });
+
+  app.post("/api/workspaces/:workspaceId/skills/import-bulk", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot import agent skills");
+    const body = (request.body && typeof request.body === "object" ? request.body : {}) as {
+      reference?: string;
+      subpath?: string;
+      skillPaths?: string[];
+      useCases?: unknown[];
+      enabled?: boolean;
+    };
+    const reference = typeof body.reference === "string" ? body.reference.trim() : "";
+    if (!reference) throw new ExtensionHttpError(400, "invalid_skill_reference", "Provide a GitHub repo or skills.sh URL (e.g. mattpocock/skills)");
+    const parsedUseCases = Array.isArray(body.useCases)
+      ? body.useCases.map((u) => agentSkillUseCaseSchema.parse(u))
+      : ["implementation", "review", "po", "analysis", "design"] as const;
+    if (parsedUseCases.length === 0) {
+      throw new ExtensionHttpError(400, "invalid_use_cases", "Select at least one use case");
+    }
+    try {
+      const result = await bulkImportWorkspaceSkills(db, {
+        workspaceId: ctx.workspaceId,
+        userId: ctx.user.id,
+        requestId: request.id,
+        reference,
+        subpath: typeof body.subpath === "string" ? body.subpath : undefined,
+        skillPaths: Array.isArray(body.skillPaths) ? body.skillPaths.filter((p): p is string => typeof p === "string") : undefined,
+        useCases: [...parsedUseCases],
+        enabled: typeof body.enabled === "boolean" ? body.enabled : true,
+      });
+      return reply.code(201).send(result);
+    } catch (error) {
+      const code = error instanceof Error ? error.message : "skill_bulk_import_failed";
+      if (code === "invalid_skill_reference") {
+        throw new ExtensionHttpError(400, code, "Use owner/repo, https://github.com/owner/repo, or https://skills.sh/owner/repo");
+      }
+      if (code === "no_skills_found" || code === "skill_repo_not_found") {
+        throw new ExtensionHttpError(404, code, "No SKILL.md files were found in that repository/path.");
+      }
+      if (code === "github_rate_limited") {
+        throw new ExtensionHttpError(429, code, "GitHub API rate limit reached. Try again shortly or configure GITHUB_TOKEN.");
+      }
+      throw new ExtensionHttpError(502, "skill_bulk_import_failed", `Bulk import failed (${code})`);
+    }
   });
 
   app.post("/api/workspaces/:workspaceId/skills/:skillId/refresh", async (request, reply) => {

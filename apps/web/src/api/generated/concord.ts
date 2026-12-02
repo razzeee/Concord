@@ -186,8 +186,12 @@ import type {
   PostApiWorkspacesWorkspaceIdRevEngineRunBody,
   PostApiWorkspacesWorkspaceIdSkills201,
   PostApiWorkspacesWorkspaceIdSkillsBody,
+  PostApiWorkspacesWorkspaceIdSkillsDiscover200,
+  PostApiWorkspacesWorkspaceIdSkillsDiscoverBody,
   PostApiWorkspacesWorkspaceIdSkillsImport201,
   PostApiWorkspacesWorkspaceIdSkillsImportBody,
+  PostApiWorkspacesWorkspaceIdSkillsImportBulk201,
+  PostApiWorkspacesWorkspaceIdSkillsImportBulkBody,
   PostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh200,
   PostApiWorkspacesWorkspaceIdSkillsSyncLock200,
   PostApiWorkspacesWorkspaceIdSkillsSyncLockBody,
@@ -2380,6 +2384,208 @@ export function usePostApiWorkspacesWorkspaceIdSkillsImport<TData = Awaited<Retu
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getPostApiWorkspacesWorkspaceIdSkillsImportQueryOptions(workspaceId,postApiWorkspacesWorkspaceIdSkillsImportBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdSkillsDiscoverUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/skills/discover`
+}
+
+export const postApiWorkspacesWorkspaceIdSkillsDiscover = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsDiscoverBody: PostApiWorkspacesWorkspaceIdSkillsDiscoverBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsDiscover200> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsDiscover200>(getPostApiWorkspacesWorkspaceIdSkillsDiscoverUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdSkillsDiscoverBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdSkillsDiscoverQueryKey = (workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsDiscoverBody?: PostApiWorkspacesWorkspaceIdSkillsDiscoverBody,) => {
+    return [
+    'POST', `/api/workspaces/${workspaceId}/skills/discover`, postApiWorkspacesWorkspaceIdSkillsDiscoverBody
+    ] as const;
+    }
+
+
+export const getPostApiWorkspacesWorkspaceIdSkillsDiscoverQueryOptions = <TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError = ApiError>(workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsDiscoverBody: PostApiWorkspacesWorkspaceIdSkillsDiscoverBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPostApiWorkspacesWorkspaceIdSkillsDiscoverQueryKey(workspaceId,postApiWorkspacesWorkspaceIdSkillsDiscoverBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>> = ({ signal }) => postApiWorkspacesWorkspaceIdSkillsDiscover(workspaceId,postApiWorkspacesWorkspaceIdSkillsDiscoverBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PostApiWorkspacesWorkspaceIdSkillsDiscoverQueryResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>>
+export type PostApiWorkspacesWorkspaceIdSkillsDiscoverQueryError = ApiError
+
+
+export function usePostApiWorkspacesWorkspaceIdSkillsDiscover<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsDiscoverBody: PostApiWorkspacesWorkspaceIdSkillsDiscoverBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>,
+          TError,
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdSkillsDiscover<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsDiscoverBody: PostApiWorkspacesWorkspaceIdSkillsDiscoverBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>,
+          TError,
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdSkillsDiscover<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsDiscoverBody: PostApiWorkspacesWorkspaceIdSkillsDiscoverBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdSkillsDiscover<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsDiscoverBody: PostApiWorkspacesWorkspaceIdSkillsDiscoverBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsDiscover>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPostApiWorkspacesWorkspaceIdSkillsDiscoverQueryOptions(workspaceId,postApiWorkspacesWorkspaceIdSkillsDiscoverBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdSkillsImportBulkUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/skills/import-bulk`
+}
+
+export const postApiWorkspacesWorkspaceIdSkillsImportBulk = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsImportBulkBody: PostApiWorkspacesWorkspaceIdSkillsImportBulkBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdSkillsImportBulk201> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdSkillsImportBulk201>(getPostApiWorkspacesWorkspaceIdSkillsImportBulkUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdSkillsImportBulkBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdSkillsImportBulkQueryKey = (workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsImportBulkBody?: PostApiWorkspacesWorkspaceIdSkillsImportBulkBody,) => {
+    return [
+    'POST', `/api/workspaces/${workspaceId}/skills/import-bulk`, postApiWorkspacesWorkspaceIdSkillsImportBulkBody
+    ] as const;
+    }
+
+
+export const getPostApiWorkspacesWorkspaceIdSkillsImportBulkQueryOptions = <TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError = ApiError>(workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsImportBulkBody: PostApiWorkspacesWorkspaceIdSkillsImportBulkBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPostApiWorkspacesWorkspaceIdSkillsImportBulkQueryKey(workspaceId,postApiWorkspacesWorkspaceIdSkillsImportBulkBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>> = ({ signal }) => postApiWorkspacesWorkspaceIdSkillsImportBulk(workspaceId,postApiWorkspacesWorkspaceIdSkillsImportBulkBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PostApiWorkspacesWorkspaceIdSkillsImportBulkQueryResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>>
+export type PostApiWorkspacesWorkspaceIdSkillsImportBulkQueryError = ApiError
+
+
+export function usePostApiWorkspacesWorkspaceIdSkillsImportBulk<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsImportBulkBody: PostApiWorkspacesWorkspaceIdSkillsImportBulkBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>,
+          TError,
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdSkillsImportBulk<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsImportBulkBody: PostApiWorkspacesWorkspaceIdSkillsImportBulkBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>,
+          TError,
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdSkillsImportBulk<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsImportBulkBody: PostApiWorkspacesWorkspaceIdSkillsImportBulkBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdSkillsImportBulk<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdSkillsImportBulkBody: PostApiWorkspacesWorkspaceIdSkillsImportBulkBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdSkillsImportBulk>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPostApiWorkspacesWorkspaceIdSkillsImportBulkQueryOptions(workspaceId,postApiWorkspacesWorkspaceIdSkillsImportBulkBody,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

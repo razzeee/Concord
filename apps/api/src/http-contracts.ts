@@ -140,6 +140,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "PATCH /skills/:skillId": response(200, c.agentSkillSchema, c.updateAgentSkillSchema),
   "DELETE /skills/:skillId": noContent,
   "POST /skills/import": response(201, c.agentSkillSchema, c.importAgentSkillSchema),
+  "POST /skills/discover": response(200, object({ source: string, ref: string, subpath: string, skills: z.array(object({ skillPath: string, slug: string, directory: string, alreadyImported: boolean })) }), object({ reference: string, subpath: optionalString })),
+  "POST /skills/import-bulk": response(201, object({ source: string, ref: string, total: number, created: number, updated: number, unchanged: number, failed: z.array(object({ skillPath: string, reason: string })) }), object({ reference: string, subpath: optionalString, skillPaths: z.array(string).optional(), useCases: z.array(c.agentSkillUseCaseSchema).min(1), enabled: boolean.optional() })),
   "POST /skills/:skillId/refresh": read(object({ updated: boolean, skill: c.agentSkillSchema })),
   "POST /skills/sync-lock": response(200, object({ created: number, updated: number, unchanged: number, failed: z.array(object({ name: string, reason: string })) }), c.syncSkillsLockSchema.optional()),
   "GET /skills/lockfile": read(object({ version: z.literal(1), skills: z.record(string, c.skillsLockEntrySchema) })),

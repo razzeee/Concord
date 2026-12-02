@@ -218,8 +218,19 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
   const [modelInput, setModelInput] = useState("");
   const [discoveredModels, setDiscoveredModels] = useState<Array<{ id: string; name: string }>>([]);
   const [skillUseCases, setSkillUseCases] = useState<AgentSkillUseCase[]>(["po", "implementation", "review"]);
-  const [skillMode, setSkillMode] = useState<"import" | "manual">("import");
+  const [skillMode, setSkillMode] = useState<"import" | "bulk" | "manual">("bulk");
   const [skillSyncMsg, setSkillSyncMsg] = useState<string | null>(null);
+  const [bulkRef, setBulkRef] = useState("");
+  const [bulkSubpath, setBulkSubpath] = useState("");
+  const [bulkFilter, setBulkFilter] = useState("");
+  const [discoveredRepo, setDiscoveredRepo] = useState<{
+    source: string;
+    ref: string;
+    subpath: string;
+    skills: Array<{ skillPath: string; slug: string; directory: string; alreadyImported: boolean }>;
+  } | null>(null);
+  const [selectedBulkPaths, setSelectedBulkPaths] = useState<string[]>([]);
+  const [bulkResultMsg, setBulkResultMsg] = useState<string | null>(null);
   const agentsKey = ["workspaces", workspaceId, "agents"] as const;
   const mcpTokensKey = ["workspaces", workspaceId, "mcp", "tokens"] as const;
   const skillsKey = ["workspaces", workspaceId, "skills"] as const;
@@ -239,6 +250,47 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
     mutationFn: (input: { reference: string; skillPath?: string; useCases: AgentSkillUseCase[] }) =>
       api<AgentSkill>(`/api/workspaces/${workspaceId}/skills/import`, { method: "POST", body: JSON.stringify({ ...input, enabled: true }) }),
     onSuccess: async () => { await client.invalidateQueries({ queryKey: skillsKey }); },
+  });
+  const discoverSkills = useMutation({
+    mutationFn: (input: { reference: string; subpath?: string }) =>
+      api<{
+        source: string;
+        ref: string;
+        subpath: string;
+        skills: Array<{ skillPath: string; slug: string; directory: string; alreadyImported: boolean }>;
+      }>(`/api/workspaces/${workspaceId}/skills/discover`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    onSuccess: (res) => {
+      setDiscoveredRepo(res);
+      setSelectedBulkPaths(res.skills.map((s) => s.skillPath));
+      setBulkFilter("");
+      setBulkResultMsg(null);
+    },
+  });
+  const importSkillsBulk = useMutation({
+    mutationFn: (input: { reference: string; subpath?: string; skillPaths?: string[]; useCases: AgentSkillUseCase[] }) =>
+      api<{
+        source: string;
+        ref: string;
+        total: number;
+        created: number;
+        updated: number;
+        unchanged: number;
+        failed: Array<{ skillPath: string; reason: string }>;
+      }>(`/api/workspaces/${workspaceId}/skills/import-bulk`, {
+        method: "POST",
+        body: JSON.stringify({ ...input, enabled: true }),
+      }),
+    onSuccess: async (res) => {
+      setBulkResultMsg(
+        `Imported from ${res.source}: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`,
+      );
+      setDiscoveredRepo(null);
+      setSelectedBulkPaths([]);
+      await client.invalidateQueries({ queryKey: skillsKey });
+    },
   });
   const refreshSkill = useMutation({
     mutationFn: (id: string) => api<{ updated: boolean; skill: AgentSkill }>(`/api/workspaces/${workspaceId}/skills/${id}/refresh`, { method: "POST", body: "{}" }),
@@ -585,14 +637,179 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
         <Card>
           <CardHeader>
             <CardTitle className="text-base font-semibold tracking-tight">Add agent skill</CardTitle>
-            <CardDescription>Import skills from skills.sh / GitHub (tracked with SHA-256 hashes for updates) or write custom Markdown instructions.</CardDescription>
-            <CardAction className="flex gap-1.5">
-              <Button type="button" size="sm" variant={skillMode === "import" ? "default" : "outline"} onClick={() => setSkillMode("import")}>skills.sh / GitHub</Button>
+            <CardDescription>Import an entire skill repository in bulk, a single skills.sh / GitHub skill, or write custom Markdown instructions.</CardDescription>
+            <CardAction className="flex flex-wrap gap-1.5">
+              <Button type="button" size="sm" variant={skillMode === "bulk" ? "default" : "outline"} onClick={() => setSkillMode("bulk")}>Bulk repo</Button>
+              <Button type="button" size="sm" variant={skillMode === "import" ? "default" : "outline"} onClick={() => setSkillMode("import")}>Single skill</Button>
               <Button type="button" size="sm" variant={skillMode === "manual" ? "default" : "outline"} onClick={() => setSkillMode("manual")}>Manual</Button>
             </CardAction>
           </CardHeader>
           <CardContent>
-            {skillMode === "import" ? (
+            {skillMode === "bulk" ? (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const ref = bulkRef.trim();
+                  if (!ref || skillUseCases.length === 0) return;
+                  importSkillsBulk.mutate({
+                    reference: ref,
+                    ...(bulkSubpath.trim() ? { subpath: bulkSubpath.trim() } : {}),
+                    ...(discoveredRepo ? { skillPaths: selectedBulkPaths } : {}),
+                    useCases: skillUseCases,
+                  });
+                }}
+              >
+                <FieldGroup>
+                  <Field>
+                    <FieldLabel htmlFor="bulk-skill-reference">GitHub repository or skills.sh URL</FieldLabel>
+                    <div className="flex flex-wrap gap-2">
+                      <Input
+                        id="bulk-skill-reference"
+                        className="min-w-56 flex-1"
+                        value={bulkRef}
+                        onChange={(e) => {
+                          setBulkRef(e.target.value);
+                          setDiscoveredRepo(null);
+                          setSelectedBulkPaths([]);
+                        }}
+                        placeholder="owner/repo or https://github.com/owner/repo"
+                        required
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={!bulkRef.trim() || discoverSkills.isPending}
+                        onClick={() =>
+                          discoverSkills.mutate({
+                            reference: bulkRef.trim(),
+                            ...(bulkSubpath.trim() ? { subpath: bulkSubpath.trim() } : {}),
+                          })
+                        }
+                      >
+                        {discoverSkills.isPending ? "Scanning..." : "Scan repo"}
+                      </Button>
+                    </div>
+                  </Field>
+                  <Field>
+                    <FieldLabel htmlFor="bulk-skill-subpath">Subpath filter (optional)</FieldLabel>
+                    <Input
+                      id="bulk-skill-subpath"
+                      value={bulkSubpath}
+                      onChange={(e) => {
+                        setBulkSubpath(e.target.value);
+                        setDiscoveredRepo(null);
+                        setSelectedBulkPaths([]);
+                      }}
+                      placeholder="e.g. skills or plugins/pstack/skills"
+                    />
+                  </Field>
+
+                  {discoveredRepo ? (
+                    <div className="space-y-2.5 rounded-sm border bg-muted/20 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="font-medium">
+                          Found {discoveredRepo.skills.length} skill{discoveredRepo.skills.length === 1 ? "" : "s"} in <code className="font-mono">{discoveredRepo.source}</code> ({selectedBulkPaths.length} selected)
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          <Button type="button" size="xs" variant="outline" onClick={() => setSelectedBulkPaths(discoveredRepo.skills.map((s) => s.skillPath))}>
+                            All
+                          </Button>
+                          <Button type="button" size="xs" variant="outline" onClick={() => setSelectedBulkPaths(discoveredRepo.skills.filter((s) => !s.alreadyImported).map((s) => s.skillPath))}>
+                            New only
+                          </Button>
+                          <Button type="button" size="xs" variant="ghost" onClick={() => setSelectedBulkPaths([])}>
+                            None
+                          </Button>
+                        </div>
+                      </div>
+                      {discoveredRepo.skills.length > 8 ? (
+                        <Input
+                          value={bulkFilter}
+                          onChange={(e) => setBulkFilter(e.target.value)}
+                          placeholder="Filter discovered skills..."
+                          className="h-8 text-xs"
+                        />
+                      ) : null}
+                      {discoveredRepo.skills.length === 0 ? (
+                        <p className="text-xs text-muted-foreground">No SKILL.md files found at that path.</p>
+                      ) : (
+                        <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                          {discoveredRepo.skills
+                            .filter((item) => !bulkFilter.trim() || item.slug.toLowerCase().includes(bulkFilter.trim().toLowerCase()) || item.skillPath.toLowerCase().includes(bulkFilter.trim().toLowerCase()))
+                            .map((item) => {
+                              const checked = selectedBulkPaths.includes(item.skillPath);
+                              return (
+                                <label key={item.skillPath} className="flex items-center justify-between gap-2 rounded-sm px-1.5 py-1 text-xs hover:bg-muted/50">
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <Checkbox
+                                      checked={checked}
+                                      onCheckedChange={(next) =>
+                                        setSelectedBulkPaths((cur) => next ? [...new Set([...cur, item.skillPath])] : cur.filter((p) => p !== item.skillPath))
+                                      }
+                                    />
+                                    <span className="truncate font-mono font-medium">{item.slug}</span>
+                                    <span className="truncate text-muted-foreground">{item.directory}</span>
+                                  </span>
+                                  {item.alreadyImported ? <Badge variant="outline" className="shrink-0 text-[.65rem]">Added</Badge> : null}
+                                </label>
+                              );
+                            })}
+                        </div>
+                      )}
+                    </div>
+                  ) : null}
+
+                  <Field>
+                    <FieldLabel>Applies to use cases</FieldLabel>
+                    <div className="mt-1 flex flex-wrap gap-4">
+                      {([
+                        ["po", "PO / Stories"],
+                        ["implementation", "Implementation"],
+                        ["review", "Code review"],
+                        ["analysis", "Analysis"],
+                        ["design", "Design"],
+                      ] as const).map(([value, label]) => (
+                        <label key={value} className="flex items-center gap-2 text-sm">
+                          <Checkbox
+                            checked={skillUseCases.includes(value)}
+                            onCheckedChange={(checked) =>
+                              setSkillUseCases((current) => checked ? [...new Set([...current, value])] : current.filter((item) => item !== value))
+                            }
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                  {discoverSkills.isError ? (
+                    <Alert variant="destructive"><AlertTitle>Scan failed</AlertTitle><AlertDescription>{discoverSkills.error.message}</AlertDescription></Alert>
+                  ) : null}
+                  {importSkillsBulk.isError ? (
+                    <Alert variant="destructive"><AlertTitle>Bulk import failed</AlertTitle><AlertDescription>{importSkillsBulk.error.message}</AlertDescription></Alert>
+                  ) : null}
+                  {bulkResultMsg ? (
+                    <Alert><AlertTitle>Bulk import complete</AlertTitle><AlertDescription>{bulkResultMsg}</AlertDescription></Alert>
+                  ) : null}
+                  <Button
+                    type="submit"
+                    disabled={
+                      importSkillsBulk.isPending
+                      || skillUseCases.length === 0
+                      || !bulkRef.trim()
+                      || (discoveredRepo !== null && selectedBulkPaths.length === 0)
+                    }
+                    className="w-fit"
+                  >
+                    {importSkillsBulk.isPending
+                      ? "Importing skills..."
+                      : discoveredRepo
+                        ? `Import ${selectedBulkPaths.length} selected skill${selectedBulkPaths.length === 1 ? "" : "s"}`
+                        : "Import all skills from repo"}
+                  </Button>
+                </FieldGroup>
+              </form>
+            ) : skillMode === "import" ? (
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
