@@ -24,7 +24,7 @@ import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, verifyForgejoWebhook, type ForgejoProvider, type RepositoryDraftPreviewer, type RepositorySnapshotReader } from "@concord/git";
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import { decideSystemAction, decideWorkspaceAction, getWorkspaceActions } from "@concord/policy";
-import { ensureUserPenpotCounterpart, registerPenpotRoutes, type PenpotApiOptions } from "./penpot.js";
+import { connectBuiltInPenpotForWorkspace, ensureUserPenpotCounterpart, registerPenpotRoutes, type PenpotApiOptions } from "./penpot.js";
 import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
 import { cancelPendingCommands, CommandConflict, reviewCommand } from "@concord/commands";
 import { commandReviewRequestSchema } from "@concord/contracts";
@@ -797,6 +797,20 @@ async function createOwnedApp(options: AppOptions) {
     if (!user) return;
     const input = createWorkspaceSchema.parse(request.body);
     const workspace = await db.transaction(tx => createWorkspace(tx, input, user.id, request.id, Boolean(options.provisioningEnabled)));
+    if ((workspace.capabilities as Capability[]).includes("design") && options.penpotProviderFactory && process.env.PENPOT_BASE_URL) {
+      try {
+        await connectBuiltInPenpotForWorkspace(db, {
+          workspaceId: workspace.id,
+          user,
+          encryptionKey: options.repositoryEncryptionKey,
+          providerFactory: options.penpotProviderFactory,
+          requestId: request.id,
+          overwriteExisting: false,
+        });
+      } catch (err) {
+        request.log.warn({ err, workspaceId: workspace.id }, "Auto-connecting built-in Penpot skipped; owner can connect later from Sources");
+      }
+    }
     return reply.code(201).send({ ...workspace, role: "owner", actions: getWorkspaceActions("owner", workspace.capabilities as Capability[]), createdAt: workspace.createdAt.toISOString() });
   });
 

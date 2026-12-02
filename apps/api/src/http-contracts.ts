@@ -128,6 +128,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /analysis-sessions/:sessionId/events": stream,
   "GET /penpot": read(c.penpotConnectionResponseSchema),
   "PUT /penpot": response(200, c.penpotConnectionResponseSchema, c.savePenpotConnectionSchema),
+  "POST /penpot/built-in": response(200, c.penpotConnectionResponseSchema),
   "POST /penpot/test": response(200, object({ account: c.penpotAccountSchema }), c.testPenpotConnectionSchema),
   "GET /penpot/sources": read(c.penpotSourcesResponseSchema),
   "POST /penpot/sources": response(202, sourceResponse, c.addPenpotSourceSchema),

@@ -60,6 +60,7 @@ services:
       DATABASE_URL: postgres://concord:concord@postgres:5432/concord
       API_PORT: 4100
       PROVISIONING_FORGEJO_URL: ${PROVISIONING_FORGEJO_URL:-${PROVISIONING_FORGEJO_TOKEN:+http://forgejo:3000}}
+      PENPOT_BASE_URL: ${PENPOT_BASE_URL:-http://penpot-frontend:8080}
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://api:4100}
       WEB_ORIGIN: ${WEB_ORIGIN:-http://localhost:4180}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}

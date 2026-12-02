@@ -57,10 +57,24 @@ export function PenpotSettingsCard({ workspace, request }: { workspace: Workspac
 }
 
 export function PenpotArea({ workspace, request }: { workspace: Workspace; request: Request }) {
+  const client = useQueryClient();
   const base = `/api/workspaces/${workspace.id}/penpot`;
   const [embedOpen, setEmbedOpen] = useState(true);
   const connection = useQuery({ queryKey: [base], queryFn: () => request<{ connection: PenpotConnection | null }>(base), refetchInterval: 10_000 });
   const sources = useQuery({ queryKey: [base, "sources"], queryFn: () => request<{ sources: PenpotSource[] }>(`${base}/sources`), refetchInterval: 10_000 });
+  const connectBuiltIn = useMutation({
+    mutationFn: () => request<{ connection: PenpotConnection }>(`${base}/built-in`, { method: "POST" }),
+    onSuccess: async (res) => {
+      toast.add({ title: `Connected built-in Penpot as ${res.connection.account.name}` });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: [base] }),
+        client.invalidateQueries({ queryKey: ["account", "penpot", workspace.id] }),
+      ]);
+    },
+    onError: (err) => {
+      toast.add({ title: "Could not connect built-in Penpot", description: err instanceof Error ? err.message : "Check that Penpot is running." });
+    },
+  });
   const connected = connection.data?.connection ?? null;
   const primarySourceUrl = sources.data?.sources.find((s) => s.sourceUrl)?.sourceUrl ?? null;
   const externalUrl = connected ? browserPenpotUrl(primarySourceUrl ?? connected.baseUrl) : null;
@@ -115,9 +129,15 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
           <EmptyDescription>Connect a Penpot instance in Workspace settings to open or embed it here and import design snapshots.</EmptyDescription>
         </EmptyHeader>
         {workspace.role === "owner" ? (
-          <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId: workspace.id }} className={buttonVariants()}>
-            Configure Penpot in Connected sources
-          </Link>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button disabled={connectBuiltIn.isPending} onClick={() => connectBuiltIn.mutate()}>
+              {connectBuiltIn.isPending ? <Spinner data-icon="inline-start" /> : null}
+              {connectBuiltIn.isPending ? "Connecting..." : "Connect built-in Penpot"}
+            </Button>
+            <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId: workspace.id }} className={buttonVariants({ variant: "outline" })}>
+              Configure manually in Sources
+            </Link>
+          </div>
         ) : null}
       </Empty>
     ) : null}
@@ -357,17 +377,24 @@ function ConnectionControls({ base, connection, request }: { base: string; conne
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
-  async function act(action: "test" | "save" | "add" | "webhook") {
+  async function act(action: "built-in" | "test" | "save" | "add" | "webhook") {
     if (busy) return;
     setMessage(""); setError("");
     const credentials = savePenpotConnectionSchema.safeParse({ baseUrl, token });
     if ((action === "test" || action === "save") && !credentials.success) { setError("Enter an http(s) URL without credentials or query, and an access token."); return; }
     if (action === "add" && !addPenpotSourceSchema.safeParse({ fileId }).success) { setError("Enter a valid Penpot file UUID."); return; }
     setBusy(action);
-    if (action === "save" || action === "webhook") setCallback("");
+    if (action === "built-in" || action === "save" || action === "webhook") setCallback("");
     // Secrets bypass the query/mutation cache and live only in this workspace's mounted form.
     try {
-      if (action === "test") {
+      if (action === "built-in") {
+        const result = await request<{ connection: PenpotConnection }>(`${base}/built-in`, { method: "POST" });
+        setBaseUrl(result.connection.baseUrl);
+        setToken("");
+        setMessage(`Connected built-in Penpot as ${result.connection.account.name}.`);
+        toast.add({ title: `Connected built-in Penpot as ${result.connection.account.name}` });
+        await client.invalidateQueries({ queryKey: [base] });
+      } else if (action === "test") {
         const result = await request<{ account: { name: string } }>(`${base}/test`, { method: "POST", body: JSON.stringify(credentials.data) });
         setMessage(`Connected as ${result.account.name}. Credentials have not been saved.`);
       } else if (action === "save") {
@@ -382,11 +409,25 @@ function ConnectionControls({ base, connection, request }: { base: string; conne
         const result = await request<{ url: string }>(`${base}/webhook`, { method: "POST", cache: "no-store" });
         setCallback(result.url); setMessage("New callback URL generated. The previous URL is invalid.");
       }
-    } catch {
-      setError(`${action === "test" ? "Connection test" : action === "save" ? "Connection save" : action === "add" ? "Adding file" : "Callback generation"} failed. Check access and service availability, then retry.`);
+    } catch (err) {
+      setError(action === "built-in"
+        ? (err instanceof Error && err.message ? err.message : "Could not connect built-in Penpot. Check that the Penpot containers are running.")
+        : `${action === "test" ? "Connection test" : action === "save" ? "Connection save" : action === "add" ? "Adding file" : "Callback generation"} failed. Check access and service availability, then retry.`);
     } finally { setBusy(""); }
   }
   return <div className="flex min-w-0 flex-col gap-6">
+    {!connection ? (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-4">
+        <div className="min-w-0">
+          <p className="text-sm font-medium">Use Concord&apos;s built-in Penpot</p>
+          <p className="text-xs text-muted-foreground">Automatically connect this workspace to the local Penpot instance without creating a manual token.</p>
+        </div>
+        <Button type="button" disabled={Boolean(busy)} onClick={() => void act("built-in")}>
+          {busy === "built-in" ? <Spinner data-icon="inline-start" /> : null}
+          {busy === "built-in" ? "Connecting..." : "Connect built-in Penpot"}
+        </Button>
+      </div>
+    ) : null}
     <form onSubmit={(event) => { event.preventDefault(); void act("save"); }}>
       <FieldGroup>
         <Field><FieldLabel htmlFor="penpot-url">Instance URL</FieldLabel><Input id="penpot-url" type="url" required maxLength={2048} value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); setMessage(""); }} disabled={Boolean(busy)} placeholder="https://design.example" /></Field>
