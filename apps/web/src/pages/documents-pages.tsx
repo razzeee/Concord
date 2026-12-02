@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { Combobox } from "@base-ui/react/combobox";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
@@ -17,6 +18,7 @@ import {
 import {
   ArrowLeftIcon,
   BookOpenIcon,
+  CheckIcon,
   ChevronDownIcon,
   CompassIcon,
   FileTextIcon,
@@ -276,6 +278,113 @@ export function OwnerPicker({
   );
 }
 
+type RelationshipDocument = ArtifactCollection["artifacts"][number];
+
+function relationshipDocumentTitle(document: RelationshipDocument) {
+  return document.title || document.path || document.id;
+}
+
+function relationshipDocumentType(document: RelationshipDocument) {
+  return document.type?.replaceAll("-", " ") ?? "document";
+}
+
+function RelationshipDocumentDetails({ document, id }: { document: RelationshipDocument; id?: string }) {
+  const title = relationshipDocumentTitle(document);
+  return (
+    <span id={id} className="flex min-w-0 flex-1 flex-col gap-0.5 text-left">
+      <span className="flex min-w-0 items-center gap-2">
+        <span className="truncate font-medium" title={title ?? undefined}>{title}</span>
+        <Badge variant="secondary">{relationshipDocumentType(document)}</Badge>
+      </span>
+      {document.path && document.path !== title ? (
+        <span className="truncate font-mono text-xs font-normal text-muted-foreground" title={document.path}>
+          {document.path}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function RelationshipDocumentPicker({
+  documents,
+  selectedDocument,
+  onSelect,
+}: {
+  documents: RelationshipDocument[];
+  selectedDocument: RelationshipDocument | null;
+  onSelect: (document: RelationshipDocument | null) => void;
+}) {
+  const { contains } = Combobox.useFilter();
+  const selectedDetailsId = useId();
+
+  return (
+    <Combobox.Root
+      items={documents}
+      value={selectedDocument}
+      onValueChange={onSelect}
+      itemToStringLabel={(document) => relationshipDocumentTitle(document) ?? ""}
+      filter={(document, query) => contains(
+        [document.title, document.path, document.id, document.type, relationshipDocumentType(document)].join(" "),
+        query,
+      )}
+      autoHighlight
+    >
+      <Combobox.Trigger
+        render={<Button type="button" variant="outline" />}
+        aria-label="Target document"
+        aria-describedby={selectedDocument ? selectedDetailsId : undefined}
+        className="h-auto min-h-8 min-w-0 flex-[1_1_13rem] justify-between gap-2 py-1.5 text-left"
+      >
+        {selectedDocument ? (
+          <RelationshipDocumentDetails document={selectedDocument} id={selectedDetailsId} />
+        ) : (
+          <span className="truncate font-normal text-muted-foreground">Select a workspace document…</span>
+        )}
+        <ChevronDownIcon aria-hidden="true" data-icon="inline-end" className="text-muted-foreground" />
+      </Combobox.Trigger>
+      <Combobox.Portal>
+        <Combobox.Positioner align="start" sideOffset={4} className="isolate z-50 outline-none">
+          <Combobox.Popup
+            aria-label="Choose a workspace document"
+            className="flex max-h-(--available-height) w-[min(max(var(--anchor-width),22rem),var(--available-width))] flex-col gap-1 overflow-hidden rounded-lg bg-popover p-1 text-popover-foreground shadow-md ring-1 ring-foreground/10 outline-none"
+          >
+            <InputGroup className="shrink-0">
+              <Combobox.Input
+                render={<InputGroupInput />}
+                aria-label="Search workspace documents"
+                placeholder="Search by title, path, or type…"
+              />
+              <InputGroupAddon><SearchIcon aria-hidden="true" /></InputGroupAddon>
+            </InputGroup>
+            {selectedDocument ? (
+              <Combobox.Clear render={<Button type="button" variant="ghost" size="sm" />} tabIndex={0} className="self-start">
+                Clear selection
+              </Combobox.Clear>
+            ) : null}
+            <Combobox.Empty className="px-2 py-4 text-center text-sm text-muted-foreground empty:hidden">
+              No matching documents.
+            </Combobox.Empty>
+            <Combobox.List aria-label="Workspace documents" className="max-h-72 overflow-y-auto overscroll-contain">
+              {(document: RelationshipDocument) => (
+                <Combobox.Item
+                  key={document.artifactId}
+                  value={document}
+                  className="flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-none select-none data-highlighted:bg-accent data-highlighted:text-accent-foreground"
+                >
+                  <RelationshipDocumentDetails document={document} />
+                  <span className="size-4 shrink-0" aria-hidden="true">
+                    <Combobox.ItemIndicator><CheckIcon className="size-4" /></Combobox.ItemIndicator>
+                  </span>
+                </Combobox.Item>
+              )}
+            </Combobox.List>
+          </Combobox.Popup>
+        </Combobox.Positioner>
+      </Combobox.Portal>
+    </Combobox.Root>
+  );
+}
+
 export function RelationshipPicker({
   workspaceId,
   value,
@@ -291,48 +400,29 @@ export function RelationshipPicker({
     staleTime: 60_000,
   });
   const [relType, setRelType] = useState<ArtifactRelationshipType>("part-of");
-  const [selectedTarget, setSelectedTarget] = useState("");
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [customTarget, setCustomTarget] = useState("");
 
-  const availableArtifacts = (artifactsQuery.data?.artifacts ?? []).filter((a) => a.id || a.path);
+  const availableArtifacts = useMemo(
+    () => (artifactsQuery.data?.artifacts ?? []).filter((artifact) => artifact.id || artifact.path),
+    [artifactsQuery.data],
+  );
+  const selectedDocument = availableArtifacts.find((artifact) => artifact.artifactId === selectedDocumentId) ?? null;
+  const target = availableArtifacts.length > 0
+    ? (selectedDocument?.id ?? selectedDocument?.path ?? "").trim()
+    : customTarget.trim();
 
   const addRelationship = () => {
-    const target = (selectedTarget || customTarget).trim();
     if (!target) return;
     if (!value.some((r) => r.type === relType && r.target === target)) {
       onChange([...value, { type: relType, target }]);
     }
-    setSelectedTarget("");
+    setSelectedDocumentId(null);
     setCustomTarget("");
   };
 
   return (
-    <div className="space-y-2.5">
-      {value.length > 0 ? (
-        <ul className="space-y-1.5">
-          {value.map((rel, index) => {
-            const matched = availableArtifacts.find((a) => a.id === rel.target || a.path === rel.target);
-            return (
-              <li key={`${rel.type}:${rel.target}:${index}`} className="flex items-center justify-between gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs">
-                <span className="flex min-w-0 items-center gap-2">
-                  <Badge variant="outline" className="shrink-0 font-mono text-[.65rem]">{rel.type}</Badge>
-                  <span className="truncate font-medium text-foreground">{matched?.title ?? rel.target}</span>
-                  {matched?.title ? <code className="truncate font-mono text-[.65rem] text-muted-foreground">{rel.target}</code> : null}
-                </span>
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`Remove relationship ${rel.target}`}
-                  onClick={() => onChange(value.filter((_, i) => i !== index))}
-                >
-                  <XIcon className="size-3.5" />
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+    <div className="flex min-w-0 flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <NativeSelect
           aria-label="Relationship type"
@@ -345,35 +435,52 @@ export function RelationshipPicker({
           ))}
         </NativeSelect>
         {availableArtifacts.length > 0 ? (
-          <NativeSelect
-            aria-label="Target document"
-            value={selectedTarget}
-            onChange={(e) => setSelectedTarget(e.target.value)}
-            className="min-w-52 flex-1"
-          >
-            <NativeSelectOption value="">Select a workspace document...</NativeSelectOption>
-            {availableArtifacts.map((item) => {
-              const targetId = item.id ?? item.path;
-              return (
-                <NativeSelectOption key={item.path} value={targetId}>
-                  [{item.type ?? "doc"}] {item.title ?? item.path}
-                </NativeSelectOption>
-              );
-            })}
-          </NativeSelect>
+          <RelationshipDocumentPicker
+            documents={availableArtifacts}
+            selectedDocument={selectedDocument}
+            onSelect={(document) => setSelectedDocumentId(document?.artifactId ?? null)}
+          />
         ) : (
           <Input
+            aria-label="Target artifact ID"
+            disabled={artifactsQuery.isLoading}
             value={customTarget}
             onChange={(e) => setCustomTarget(e.target.value)}
-            placeholder="Target artifact ID (e.g. feature-checkout)"
-            className="min-w-52 flex-1"
+            placeholder={artifactsQuery.isLoading ? "Loading workspace documents…" : "Target artifact ID (e.g. feature-checkout)"}
+            className="min-w-0 flex-[1_1_13rem]"
           />
         )}
-        <Button type="button" size="sm" variant="outline" disabled={!(selectedTarget || customTarget.trim())} onClick={addRelationship}>
+        <Button type="button" size="sm" variant="outline" disabled={!target} onClick={addRelationship}>
           <PlusIcon className="size-3.5" />
           Link
         </Button>
       </div>
+      {value.length > 0 ? (
+        <ul className="flex flex-col gap-1.5">
+          {value.map((rel, index) => {
+            const matched = availableArtifacts.find((artifact) => artifact.id === rel.target || artifact.path === rel.target);
+            return (
+              <li key={`${rel.type}:${rel.target}:${index}`} className="flex items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-sm">
+                {matched ? (
+                  <RelationshipDocumentDetails document={matched} />
+                ) : (
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs" title={rel.target}>{rel.target}</span>
+                )}
+                <Badge variant="outline">{rel.type}</Badge>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={`Remove relationship ${rel.target}`}
+                  onClick={() => onChange(value.filter((_, i) => i !== index))}
+                >
+                  <XIcon aria-hidden="true" />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
     </div>
   );
 }
