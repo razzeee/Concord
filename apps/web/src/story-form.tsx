@@ -10,8 +10,8 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegen
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
-import { OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
+import { RichCombobox } from "@/components/rich-combobox";
+import { featureToRichOption, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
 
 export function StoryForm({
   workspaceId,
@@ -213,13 +213,7 @@ export function StoryForm({
                         badge: "missing",
                       }]
                     : []),
-                  ...featureOptions.map((item): RichComboboxOption => ({
-                    value: item.id!,
-                    label: item.title ?? item.id!,
-                    badge: "feature",
-                    subtitle: item.path,
-                    keywords: [item.id, item.path].filter(Boolean).join(" "),
-                  })),
+                  ...featureOptions.map(featureToRichOption),
                 ]}
                 popupLabel="Choose a parent feature"
                 searchLabel="Search features"

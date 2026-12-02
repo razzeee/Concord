@@ -94,13 +94,19 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
     <CardContent className="space-y-4">
       {revisions.isError ? <p role="alert">{revisions.error.message}</p> : revisions.isLoading ? <p>Loading revisions…</p>
         : (revisions.data?.length ?? 0) < 2 ? <p>Two indexed requirement revisions are needed for comparison.</p> : <>
-          {(["Before", "After"] as const).map(label => <label className="block" key={label}>{label} revision
-            <NativeSelect className="w-full" value={label === "Before" ? before : after} onChange={event => {
-              report.reset();
-              (label === "Before" ? setBefore : setAfter)(event.target.value);
-            }}><NativeSelectOption value="">Select revision</NativeSelectOption>
-              {revisions.data?.map(revision => <NativeSelectOption key={revision} value={revision}>{revision}</NativeSelectOption>)}</NativeSelect>
-          </label>)}
+          {(["Before", "After"] as const).map(label => {
+            const fieldId = `requirement-impact-${label.toLowerCase()}-revision`;
+            return (
+              <Field key={label}>
+                <FieldLabel htmlFor={fieldId}>{label} revision</FieldLabel>
+                <NativeSelect id={fieldId} className="w-full" value={label === "Before" ? before : after} onChange={event => {
+                  report.reset();
+                  (label === "Before" ? setBefore : setAfter)(event.target.value);
+                }}><NativeSelectOption value="">Select revision</NativeSelectOption>
+                  {revisions.data?.map(revision => <NativeSelectOption key={revision} value={revision}>{revision}</NativeSelectOption>)}</NativeSelect>
+              </Field>
+            );
+          })}
           <Button type="button" disabled={!before || !after || before === after || report.isPending} onClick={() => report.mutate()}>Compare requirement revisions</Button>
         </>}
       {report.isError ? <p role="alert">{report.error.message}</p> : report.data && links && <section aria-label="Requirement impact report" className="space-y-4">
@@ -935,18 +941,28 @@ export function StoryDesignLinksCard({
               {linkedBoards.length > 0 ? (
                 <Field className="min-w-48">
                   <FieldLabel htmlFor="story-penpot-mockup-target">Target board</FieldLabel>
-                  <NativeSelect
+                  <RichCombobox
                     id="story-penpot-mockup-target"
                     value={replaceBoardId}
-                    onChange={(e) => setReplaceBoardId(e.target.value)}
-                  >
-                    <NativeSelectOption value="">New board (side-by-side)</NativeSelectOption>
-                    {linkedBoards.map((board) => (
-                      <NativeSelectOption key={board.id} value={board.penpotObjectId}>
-                        Replace: {board.objectName}
-                      </NativeSelectOption>
-                    ))}
-                  </NativeSelect>
+                    onValueChange={setReplaceBoardId}
+                    options={[
+                      { value: "", label: "New board (side-by-side)" },
+                      ...linkedBoards.map((board): RichComboboxOption => ({
+                        value: board.penpotObjectId,
+                        label: board.objectName,
+                        badge: "Replace",
+                        subtitle: board.penpotObjectId,
+                        keywords: [board.objectName, board.penpotObjectId].filter(Boolean).join(" "),
+                      })),
+                    ]}
+                    popupLabel="Choose a target board"
+                    searchLabel="Search target boards"
+                    listLabel="Target boards"
+                    placeholder="New board (side-by-side)"
+                    searchPlaceholder="Search boards…"
+                    emptyText="No matching boards."
+                    className="w-full"
+                  />
                 </Field>
               ) : null}
               <Button

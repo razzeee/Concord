@@ -291,6 +291,16 @@ function documentToRichOption(document: RelationshipDocument): RichComboboxOptio
   };
 }
 
+export function featureToRichOption(item: Pick<RelationshipDocument, "id" | "title" | "path">): RichComboboxOption {
+  return {
+    value: item.id!,
+    label: item.title ?? item.id!,
+    badge: "feature",
+    subtitle: item.path,
+    keywords: [item.id, item.path].filter(Boolean).join(" "),
+  };
+}
+
 export function RelationshipPicker({
   workspaceId,
   value,

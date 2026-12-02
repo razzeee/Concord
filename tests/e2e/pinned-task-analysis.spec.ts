@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { selectComboboxOption } from "./combobox.js";
+import { selectComboboxOption } from "./combobox";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 

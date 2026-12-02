@@ -420,7 +420,8 @@ test("owner publishes a context draft through Forgejo review", async ({ page, re
 
   await page.getByRole("button", { name: "Load accessible repositories" }).click();
   await expect(page.getByText(/accessible repositories loaded/)).toBeVisible();
-  await selectComboboxOption(contextSource.getByLabel("Forgejo repository"), { label: new RegExp(`${repository}.*main`) });
+  const escapedRepository = repository!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  await selectComboboxOption(contextSource.getByLabel("Forgejo repository"), { label: new RegExp(`${escapedRepository}.*main`) });
   await contextSource.getByRole("button", { name: "Connect Forgejo repository" }).click();
   await expect(contextSource.getByText(/^[0-9a-f]{40,64}$/)).not.toHaveText(managedContextRevision!, { timeout: 20_000 });
   await expect(contextSource.getByText("Current", { exact: true })).toBeVisible({ timeout: 20_000 });

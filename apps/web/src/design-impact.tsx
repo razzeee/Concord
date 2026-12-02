@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import type { PenpotSnapshotHistory } from "@concord/contracts";
 import { Button } from "@/components/ui/button";
+import { Field, FieldLabel } from "@/components/ui/field";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
@@ -13,6 +14,7 @@ export function DesignImpact({ history, sourceId, objectId, feature }: {
   const { snapshots, sourceStatus } = history;
   const [beforeId, setBeforeId] = useState("");
   const [afterId, setAfterId] = useState("");
+  const idPrefix = useId();
   const [showReport, setShowReport] = useState(false);
   const before = snapshots.find(snapshot => snapshot.id === beforeId);
   const after = snapshots.find(snapshot => snapshot.id === afterId);
@@ -48,16 +50,22 @@ export function DesignImpact({ history, sourceId, objectId, feature }: {
   ] : [];
   return <div className="space-y-3">
     <h4 className="font-medium">Compare linked design snapshots</h4>
-    {(["Before", "After"] as const).map(label => <label className="block" key={label}>{label} snapshot
-      <NativeSelect className="w-full" value={label === "Before" ? beforeId : afterId} onChange={event => {
-        setShowReport(false);
-        (label === "Before" ? setBeforeId : setAfterId)(event.target.value);
-      }}><NativeSelectOption value="">Select snapshot</NativeSelectOption>
-        {snapshots.map(snapshot => <NativeSelectOption key={snapshot.id} value={snapshot.id}>
-          Revision {snapshot.sourceRevision} · {snapshot.id}
-        </NativeSelectOption>)}
-      </NativeSelect>
-    </label>)}
+    {(["Before", "After"] as const).map(label => {
+      const fieldId = `${idPrefix}-${label.toLowerCase()}-snapshot`;
+      return (
+        <Field key={label}>
+          <FieldLabel htmlFor={fieldId}>{label} snapshot</FieldLabel>
+          <NativeSelect id={fieldId} className="w-full" value={label === "Before" ? beforeId : afterId} onChange={event => {
+            setShowReport(false);
+            (label === "Before" ? setBeforeId : setAfterId)(event.target.value);
+          }}><NativeSelectOption value="">Select snapshot</NativeSelectOption>
+            {snapshots.map(snapshot => <NativeSelectOption key={snapshot.id} value={snapshot.id}>
+              Revision {snapshot.sourceRevision} · {snapshot.id}
+            </NativeSelectOption>)}
+          </NativeSelect>
+        </Field>
+      );
+    })}
     <Button type="button" variant="outline" size="sm" disabled={!before || !after || before.id === after.id}
       onClick={() => setShowReport(true)}>Compare design snapshots</Button>
     {showReport && before && after && <section aria-label="Design impact report" className="space-y-2 break-words border-t pt-3">

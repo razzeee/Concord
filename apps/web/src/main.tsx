@@ -31,7 +31,7 @@ const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ 
 const WorkspaceAgentsView = lazy(() => import("@/pages/agents-page").then(m => ({ default: m.WorkspaceAgentsView })));
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
-import { OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
+import { featureToRichOption, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
 import type { SessionDiagnostics } from "@concord/contracts";
 import type { CommandAccessPolicy, CommandReceipt, PenpotSnapshotHistory } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -2037,13 +2037,7 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                 options={[
                   { value: "", label: "All features" },
                   { value: "@unlinked", label: "No feature" },
-                  ...options.map((item): RichComboboxOption => ({
-                    value: item.id!,
-                    label: item.title ?? item.id!,
-                    badge: "feature",
-                    subtitle: item.path,
-                    keywords: [item.id, item.path].filter(Boolean).join(" "),
-                  })),
+                  ...options.map(featureToRichOption),
                 ]}
                 popupLabel="Filter by feature"
                 searchLabel="Search features"

@@ -108,15 +108,17 @@ function CopyButton({ value, label }: { value: string; label: string }) {
     }
   };
   return (
-    <button
+    <Button
       type="button"
+      variant="ghost"
+      size="icon-xs"
       onClick={() => void handleCopy()}
       aria-label={`Copy ${label}`}
       title={`Copy ${label}`}
-      className="inline-flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+      className="text-muted-foreground hover:text-foreground"
     >
-      {copied ? <CheckIcon className="size-3.5 text-success" /> : <CopyIcon className="size-3.5" />}
-    </button>
+      {copied ? <CheckIcon className="text-success" /> : <CopyIcon />}
+    </Button>
   );
 }
 
@@ -819,14 +821,19 @@ function ForgejoRepositoryForm({
   connect: ReturnType<typeof useMutation<RepositoryConnection, Error, { kind: RepositoryKind; externalRepositoryId: number }>>;
 }) {
   const [selectedRepositoryId, setSelectedRepositoryId] = useState("");
+  const validSelectedRepositoryId = repositories?.some(
+    (repository) => String(repository.externalRepositoryId) === selectedRepositoryId,
+  )
+    ? selectedRepositoryId
+    : "";
 
   return (
     <form
       className="mt-4 border-t border-border/70 pt-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!selectedRepositoryId) return;
-        connect.mutate({ kind, externalRepositoryId: Number(selectedRepositoryId) });
+        if (!validSelectedRepositoryId) return;
+        connect.mutate({ kind, externalRepositoryId: Number(validSelectedRepositoryId) });
       }}
     >
       <FieldGroup>
@@ -835,8 +842,7 @@ function ForgejoRepositoryForm({
             <FieldLabel htmlFor={`${kind}-forgejo-repository`}>Forgejo repository</FieldLabel>
             <RichCombobox
               id={`${kind}-forgejo-repository`}
-              name="forgejoRepository"
-              value={selectedRepositoryId}
+              value={validSelectedRepositoryId}
               onValueChange={setSelectedRepositoryId}
               disabled={loading || !repositories?.length}
               options={(repositories ?? []).map((repository): RichComboboxOption => ({
@@ -861,7 +867,7 @@ function ForgejoRepositoryForm({
               className="w-full"
             />
           </Field>
-          <Button type="submit" size="sm" variant="outline" disabled={connect.isPending || !repositories?.length || !selectedRepositoryId}>
+          <Button type="submit" size="sm" variant="outline" disabled={connect.isPending || !repositories?.length || !validSelectedRepositoryId}>
             {connect.isPending && connect.variables?.kind === kind ? "Connecting..." : "Connect Forgejo repository"}
           </Button>
         </div>

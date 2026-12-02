@@ -23,7 +23,6 @@ export type RichComboboxOption = {
   badge?: string;
   subtitle?: string;
   keywords?: string;
-  disabled?: boolean;
 };
 
 export function RichOptionContent({
@@ -61,7 +60,6 @@ export function RichOptionContent({
 
 export function RichCombobox({
   id,
-  name,
   value,
   onValueChange,
   options,
@@ -75,12 +73,10 @@ export function RichCombobox({
   disabled = false,
   compact = false,
   className,
-  contentClassName,
   "aria-label": ariaLabel,
   "aria-invalid": ariaInvalid,
 }: {
   id?: string;
-  name?: string;
   value: string;
   onValueChange: (value: string) => void;
   options: RichComboboxOption[];
@@ -94,7 +90,6 @@ export function RichCombobox({
   disabled?: boolean;
   compact?: boolean;
   className?: string;
-  contentClassName?: string;
   "aria-label"?: string;
   "aria-invalid"?: boolean;
 }) {
@@ -107,90 +102,83 @@ export function RichCombobox({
   );
 
   return (
-    <>
-      {name ? <input type="hidden" name={name} value={value} /> : null}
-      <Combobox
-        items={options}
-        value={selectedOption}
-        onValueChange={(next) => onValueChange(next?.value ?? "")}
+    <Combobox
+      items={options}
+      value={selectedOption}
+      onValueChange={(next) => onValueChange(next?.value ?? "")}
+      disabled={disabled}
+      itemToStringLabel={(option) => option.label}
+      isItemEqualToValue={(a, b) => a.value === b.value}
+      filter={(option, query) =>
+        contains(
+          [option.label, option.subtitle, option.badge, option.keywords, option.value]
+            .filter(Boolean)
+            .join(" "),
+          query,
+        )
+      }
+      autoHighlight
+    >
+      <ComboboxTrigger
+        id={id}
+        render={<Button type="button" variant="outline" />}
         disabled={disabled}
-        itemToStringLabel={(option) => option.label}
-        isItemEqualToValue={(a, b) => a.value === b.value}
-        filter={(option, query) =>
-          contains(
-            [option.label, option.subtitle, option.badge, option.keywords, option.value]
-              .filter(Boolean)
-              .join(" "),
-            query,
-          )
-        }
-        autoHighlight
+        aria-label={ariaLabel}
+        aria-invalid={ariaInvalid}
+        aria-describedby={selectedOption ? selectedDetailsId : undefined}
+        data-value={value}
+        className={cn(
+          "min-w-0 justify-between gap-2 text-left font-normal",
+          compact ? "h-8 py-1" : "h-auto min-h-8 py-1.5",
+          className,
+        )}
       >
-        <ComboboxTrigger
-          id={id}
-          render={<Button type="button" variant="outline" />}
-          disabled={disabled}
-          aria-label={ariaLabel}
-          aria-invalid={ariaInvalid}
-          aria-describedby={selectedOption ? selectedDetailsId : undefined}
-          data-value={value}
-          className={cn(
-            "min-w-0 justify-between gap-2 text-left font-normal",
-            compact ? "h-8 py-1" : "h-auto min-h-8 py-1.5",
-            className,
-          )}
+        {selectedOption ? (
+          <RichOptionContent
+            option={selectedOption}
+            id={selectedDetailsId}
+            compact={compact}
+          />
+        ) : (
+          <span className="truncate text-muted-foreground">{placeholder}</span>
+        )}
+      </ComboboxTrigger>
+      <ComboboxContent
+        aria-label={popupLabel ?? ariaLabel ?? "Select option"}
+        className="w-[min(max(var(--anchor-width),22rem),var(--available-width))]"
+      >
+        <ComboboxInput
+          showTrigger={false}
+          aria-label={searchLabel ?? `Search ${ariaLabel?.toLowerCase() ?? "options"}`}
+          placeholder={searchPlaceholder}
         >
-          {selectedOption ? (
-            <RichOptionContent
-              option={selectedOption}
-              id={selectedDetailsId}
-              compact={compact}
-            />
-          ) : (
-            <span className="truncate text-muted-foreground">{placeholder}</span>
+          <InputGroupAddon align="inline-start">
+            <SearchIcon aria-hidden="true" />
+          </InputGroupAddon>
+        </ComboboxInput>
+        {clearLabel && selectedOption && selectedOption.value !== "" ? (
+          <div className="px-1 pt-1">
+            <ComboboxClear
+              render={<Button type="button" variant="ghost" size="sm" />}
+              tabIndex={0}
+            >
+              {clearLabel}
+            </ComboboxClear>
+          </div>
+        ) : null}
+        <ComboboxEmpty>{emptyText}</ComboboxEmpty>
+        <ComboboxList aria-label={listLabel ?? popupLabel ?? ariaLabel ?? "Options"}>
+          {(option: RichComboboxOption) => (
+            <ComboboxItem
+              key={option.value}
+              value={option}
+              data-value={option.value}
+            >
+              <RichOptionContent option={option} />
+            </ComboboxItem>
           )}
-        </ComboboxTrigger>
-        <ComboboxContent
-          aria-label={popupLabel ?? ariaLabel ?? "Select option"}
-          className={cn(
-            "w-[min(max(var(--anchor-width),22rem),var(--available-width))]",
-            contentClassName,
-          )}
-        >
-          <ComboboxInput
-            showTrigger={false}
-            aria-label={searchLabel ?? `Search ${ariaLabel?.toLowerCase() ?? "options"}`}
-            placeholder={searchPlaceholder}
-          >
-            <InputGroupAddon align="inline-start">
-              <SearchIcon aria-hidden="true" />
-            </InputGroupAddon>
-          </ComboboxInput>
-          {clearLabel && selectedOption && selectedOption.value !== "" ? (
-            <div className="px-1 pt-1">
-              <ComboboxClear
-                render={<Button type="button" variant="ghost" size="sm" />}
-                tabIndex={0}
-              >
-                {clearLabel}
-              </ComboboxClear>
-            </div>
-          ) : null}
-          <ComboboxEmpty>{emptyText}</ComboboxEmpty>
-          <ComboboxList aria-label={listLabel ?? popupLabel ?? ariaLabel ?? "Options"}>
-            {(option: RichComboboxOption) => (
-              <ComboboxItem
-                key={option.value}
-                value={option}
-                disabled={option.disabled}
-                data-value={option.value}
-              >
-                <RichOptionContent option={option} />
-              </ComboboxItem>
-            )}
-          </ComboboxList>
-        </ComboboxContent>
-      </Combobox>
-    </>
+        </ComboboxList>
+      </ComboboxContent>
+    </Combobox>
   );
 }

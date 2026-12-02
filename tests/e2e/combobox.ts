@@ -7,22 +7,11 @@ export async function selectComboboxOption(
   await trigger.click();
   const popup = trigger.page().locator('[data-slot="combobox-content"]').last();
   await popup.waitFor({ state: "visible" });
-  if (typeof target === "string") {
-    const byValue = popup.locator(`[data-slot="combobox-item"][data-value=${JSON.stringify(target)}]`);
-    if ((await byValue.count()) > 0) {
-      await byValue.first().click();
-      await popup.waitFor({ state: "hidden" });
-      return;
-    }
-    await popup.getByRole("option", { name: target }).first().click();
-    await popup.waitFor({ state: "hidden" });
-    return;
-  }
-  if ("value" in target) {
-    await popup.locator(`[data-slot="combobox-item"][data-value=${JSON.stringify(target.value)}]`).first().click();
-    await popup.waitFor({ state: "hidden" });
-    return;
-  }
-  await popup.getByRole("option", { name: target.label }).first().click();
+  const option = typeof target === "string"
+    ? popup.locator(`[data-slot="combobox-item"][data-value=${JSON.stringify(target)}]`).or(popup.getByRole("option", { name: target }))
+    : "value" in target
+      ? popup.locator(`[data-slot="combobox-item"][data-value=${JSON.stringify(target.value)}]`)
+      : popup.getByRole("option", { name: target.label });
+  await option.first().click();
   await popup.waitFor({ state: "hidden" });
 }

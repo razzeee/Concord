@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { selectComboboxOption } from "./combobox.js";
+import { selectComboboxOption } from "./combobox";
 
 test("an administrator inspects a failed job and its retained session evidence", async ({ page, request }) => {
   const workspace = process.env.DIAGNOSTICS_WORKSPACE;
