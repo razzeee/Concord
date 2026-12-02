@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
-import { CreateBucketCommand, HeadBucketCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, resolve, sep } from "node:path";
 import { and, desc, eq, or } from "drizzle-orm";
 import { generateModelText } from "@concord/agents/pi-durable";
 import { recordAudit } from "@concord/audit";
@@ -151,41 +152,17 @@ export function buildFallbackWireframeBoard(storyTitle: string, storyMarkdown: s
   return sanitizeDesignBoard({ name: `${title} Mockup`, width: 1200, height: 800, fill: "#f8fafc", elements }, `${title} Mockup`);
 }
 
-async function putPenpotDocumentToS3(key: string, document: string): Promise<void> {
-  const endpoint = process.env.S3_ENDPOINT;
-  const bucket = process.env.S3_BUCKET;
-  const accessKeyId = process.env.S3_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
-  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return;
-  const client = new S3Client({
-    endpoint,
-    region: process.env.S3_REGION ?? "us-east-1",
-    credentials: { accessKeyId, secretAccessKey },
-    forcePathStyle: true,
-  });
-  const abortSignal = AbortSignal.timeout(20_000);
+async function savePenpotDocumentLocally(key: string, document: string): Promise<void> {
+  const rootDir = resolve((process.env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim());
+  const targetPath = resolve(rootDir, key.replace(/^\/+/, ""));
+  if (!targetPath.startsWith(`${rootDir}${sep}`)) return;
+  await mkdir(dirname(targetPath), { recursive: true });
+  const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
   try {
-    try {
-      await client.send(new HeadBucketCommand({ Bucket: bucket }), { abortSignal });
-    } catch (error) {
-      const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-      if (status === 404) {
-        try {
-          await client.send(new CreateBucketCommand({ Bucket: bucket }), { abortSignal });
-        } catch (createErr) {
-          if ((createErr as { name?: string }).name !== "BucketAlreadyOwnedByYou") throw createErr;
-        }
-      }
-    }
-    await client.send(new PutObjectCommand({
-      Bucket: bucket,
-      Key: key,
-      Body: document,
-      ContentType: "application/json",
-      ChecksumSHA256: createHash("sha256").update(document).digest("base64"),
-    }), { abortSignal });
-  } finally {
-    client.destroy();
+    await writeFile(tmpPath, document, "utf8");
+    await rename(tmpPath, targetPath);
+  } catch {
+    await rm(tmpPath, { force: true }).catch(() => {});
   }
 }
 
@@ -202,7 +179,7 @@ async function syncPenpotSourceSnapshotNow(
   const documentChecksum = createHash("sha256").update(document).digest("hex");
   const documentKey = `penpot/${connection.workspaceId}/${source.id}/${documentChecksum}.json`;
 
-  await putPenpotDocumentToS3(documentKey, document).catch(() => {});
+  await savePenpotDocumentLocally(documentKey, document).catch(() => {});
 
   const snapshotId = await db.transaction(async (tx) => {
     const [existing] = await tx.select().from(penpotSnapshots).where(and(

@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { assertPilotAdmission, assertPilotRecovery } from "./maintenance.js";
 import { commandAccessPolicies, commandSourceTargets, commandSourceDeliveries } from "@concord/database";
 import { commandPreparationVerificationSchema, commandSourceDescriptorSchema, digestCommandSourceDescriptor, type CommandPreparationVerification } from "@concord/contracts";
@@ -37,7 +37,18 @@ async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockA
   if (checkAccess && (!workspace || !session.capabilities.every((capability) => workspace.capabilities.includes(capability)) || decideWorkspaceAction(requester?.role ?? null, workspace.capabilities as Capability[], "engineering.use").outcome !== "allow")) return null;
   if (execution.reviewId) {
     const [review] = await tx.select().from(commandReviews).where(eq(commandReviews.id, execution.reviewId));
-    if (!review || review.outcome !== "approved" || review.commandId !== command.id || review.policyDecisionId !== decision.id || review.commandDigest !== command.digest || review.consumingOperationId !== execution.operationId || !review.consumedAt || !decision.expiresAt || review.decidedAt >= decision.expiresAt || review.consumedAt.getTime() !== review.decidedAt.getTime() || review.reviewerUserId === session.requestedByUserId) return null;
+    if (!review || review.outcome !== "approved" || review.commandId !== command.id || review.policyDecisionId !== decision.id || review.commandDigest !== command.digest || review.consumingOperationId !== execution.operationId || !review.consumedAt || !decision.expiresAt || review.decidedAt >= decision.expiresAt || review.consumedAt.getTime() !== review.decidedAt.getTime()) return null;
+    if (review.reviewerUserId === session.requestedByUserId) {
+      const [otherReviewer] = await tx.select({ userId: workspaceMemberships.userId })
+        .from(workspaceMemberships)
+        .where(and(
+          eq(workspaceMemberships.workspaceId, session.workspaceId),
+          inArray(workspaceMemberships.role, ["owner", "reviewer"]),
+          ne(workspaceMemberships.userId, session.requestedByUserId),
+        ))
+        .limit(1);
+      if (otherReviewer) return null;
+    }
   }
   const fields = { requestOperationId: execution.operationId, executionOperationId: execution.operationId, executionId: execution.id, command: parsed.data, commandDigest: command.digest, policyDecisionId: decision.id, policy: policy.data, reviewId: execution.reviewId, objectPrefix: commandObjectPrefix(command.workspaceId, command.analysisSessionId, command.id, execution.id) };
   if (command.workbenchCapture) {

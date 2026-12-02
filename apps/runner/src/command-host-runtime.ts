@@ -85,7 +85,6 @@ async function createOwnedHostCommandRuntime(options: { root: string; sources: P
   if (settings.some((s) => !s) || !imagePattern.test(env.RUNNER_COMMAND_IMAGE!)) throw new Error("command_runtime_configuration_invalid");
   const inventory = await readCommandPoolInventory(env.RUNNER_POOL_CONFIG!);
   if (inventory.socket !== env.RUNNER_ROOTLESS_SOCKET || inventory.workspaceRoot !== env.RUNNER_WORKSPACE_ROOT || inventory.sourceRoot !== env.RUNNER_SOURCE_ROOT || inventory.sourceRoot !== join(options.root, "command-sources") || process.getuid?.() !== inventory.serviceUid || process.getgid?.() !== inventory.serviceGid) throw new Error("command_runtime_configuration_invalid");
-  if (!env.S3_COMMAND_BUCKET) throw new Error("command_runtime_store_missing");
   const store = createCommandArtifactStore(env);
   if (!store) throw new Error("command_runtime_store_missing");
   const podman = createCommandPodman(inventory.socket, options.transport);

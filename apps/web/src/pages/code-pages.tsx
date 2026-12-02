@@ -354,7 +354,7 @@ export function CodeFilePage({ workspaceId, search }: { workspaceId: string; sea
                     <CodeBlockCopyButton value={file.content} />
                   </CodeBlockActions>
                 </CodeBlockHeader>
-                <CodeBlockContent aria-label="Source code" lineNumbers lineAnchors className="max-h-[75dvh] text-xs">
+                <CodeBlockContent aria-label="Source code" lineNumbers lineAnchors className="overflow-x-auto overflow-y-visible text-xs">
                   {highlightedLines
                     ? highlightedLines.map((line, index) => (
                         <CodeBlockLine key={index} id={`L${index + 1}`}>

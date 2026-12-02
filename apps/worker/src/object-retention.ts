@@ -1,23 +1,45 @@
-import { DeleteObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
+import { readdir, rm, stat } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
 
-export function createObjectRetention(env: NodeJS.ProcessEnv, bucket: string | undefined, prefix: string) {
-  if (!bucket || !env.S3_ENDPOINT || !env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY) return undefined;
-  const client = new S3Client({ endpoint: env.S3_ENDPOINT, region: env.S3_REGION ?? "us-east-1", forcePathStyle: true,
-    credentials: { accessKeyId: env.S3_ACCESS_KEY_ID, secretAccessKey: env.S3_SECRET_ACCESS_KEY } });
+async function* walkFiles(dir: string): AsyncGenerator<string> {
+  let entries;
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      yield* walkFiles(full);
+    } else if (entry.isFile()) {
+      yield full;
+    }
+  }
+}
+
+export function createObjectRetention(env: NodeJS.ProcessEnv, _bucket: string | undefined, prefix: string) {
+  const rootDir = resolve((env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim());
+  const cleanPrefix = prefix.replace(/^\/+|\/+$/g, "");
+  const startDir = cleanPrefix ? resolve(rootDir, cleanPrefix) : rootDir;
   return {
     async *expired(cutoff: Date) {
-      let token: string | undefined;
-      do {
-        const page = await client.send(new ListObjectsV2Command({ Bucket: bucket, Prefix: prefix, ContinuationToken: token }), { abortSignal: AbortSignal.timeout(30_000) })
-          .catch(error => { if (error.name === "NoSuchBucket") return undefined; throw error; });
-        for (const object of page?.Contents ?? []) {
-          if (object.Key && object.ETag && object.LastModified && object.LastModified < cutoff) yield { key: object.Key, etag: object.ETag };
+      for await (const fullPath of walkFiles(startDir)) {
+        try {
+          const info = await stat(fullPath);
+          if (info.mtime < cutoff) {
+            const key = relative(rootDir, fullPath).split(sep).join("/");
+            yield { key, etag: String(info.mtimeMs) };
+          }
+        } catch {
+          // ignore files removed concurrently
         }
-        token = page?.NextContinuationToken;
-      } while (token);
+      }
     },
-    async remove(key: string, etag: string) {
-      await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key, IfMatch: etag }), { abortSignal: AbortSignal.timeout(30_000) });
+    async remove(key: string, _etag: string) {
+      const target = resolve(rootDir, key.replace(/^\/+/, ""));
+      if (!target.startsWith(`${rootDir}${sep}`)) return;
+      await rm(target, { force: true });
     },
   };
 }

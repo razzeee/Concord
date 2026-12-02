@@ -24,7 +24,7 @@ COPY --from=build /app/apps ./apps
 COPY --from=build /app/packages ./packages
 COPY --from=build /app/tests ./tests
 COPY --from=build /app/scripts ./scripts
-RUN chown -R 1000:1000 /app
+RUN mkdir -p /var/lib/concord-artifacts && chown -R 1000:1000 /app /var/lib/concord-artifacts
 USER 1000:1000
 
 FROM runtime AS api

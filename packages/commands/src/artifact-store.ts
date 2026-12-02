@@ -1,5 +1,6 @@
-import { createHash } from "node:crypto";
-import { CreateBucketCommand, GetObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, resolve, sep } from "node:path";
 import { commandArtifactSchema, commandLimits, type CommandArtifact } from "@concord/contracts";
 import { digestWorkbenchCommandRequest, workbenchCaptureSchema, type NormalizedCommandRequest, type WorkbenchExecutionRequest } from "@concord/contracts";
 
@@ -38,54 +39,50 @@ export async function readWorkbenchCapture(store: CommandArtifactStore, body: Wo
   return { base, worktree };
 }
 
+function resolveArtifactPath(rootDir: string, key: string): string {
+  const cleanKey = key.replace(/^\/+/, "");
+  if (!cleanKey || cleanKey.includes("\0")) throw new Error("command_artifact_invalid");
+  const root = resolve(rootDir);
+  const target = resolve(root, cleanKey);
+  if (target !== root && !target.startsWith(`${root}${sep}`)) {
+    throw new Error("command_artifact_invalid");
+  }
+  return target;
+}
+
 export function createCommandArtifactStore(environment: NodeJS.ProcessEnv = process.env): CommandArtifactStore | undefined {
-  const bucket = environment.S3_COMMAND_BUCKET ?? environment.S3_BUCKET;
-  if (!bucket || !environment.S3_ENDPOINT || !environment.S3_ACCESS_KEY_ID || !environment.S3_SECRET_ACCESS_KEY) return undefined;
-  const client = new S3Client({ endpoint: environment.S3_ENDPOINT, region: environment.S3_REGION ?? "us-east-1", forcePathStyle: true, credentials: { accessKeyId: environment.S3_ACCESS_KEY_ID, secretAccessKey: environment.S3_SECRET_ACCESS_KEY }, maxAttempts: 2 });
-  let bucketReady: Promise<void> | undefined;
-  const ensureBucket = () => (bucketReady ??= (async () => {
-    const abortSignal = AbortSignal.timeout(30_000);
-    try {
-      await client.send(new HeadBucketCommand({ Bucket: bucket }), { abortSignal });
-    } catch (error) {
-      const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
-      const name = (error as { name?: string }).name;
-      if (status !== 404 && name !== "NotFound" && name !== "NoSuchBucket") throw error;
-      try {
-        await client.send(new CreateBucketCommand({ Bucket: bucket }), { abortSignal });
-      } catch (createError) {
-        const createName = (createError as { name?: string }).name;
-        if (createName !== "BucketAlreadyOwnedByYou" && createName !== "BucketAlreadyExists") throw createError;
-      }
-    }
-  })().catch((error) => {
-    bucketReady = undefined;
-    throw error;
-  }));
+  const rootDir = (environment.CONCORD_ARTIFACT_DIR ?? "").trim();
+  if (!rootDir) return undefined;
+  const bucket = "local";
   return {
     bucket,
     put: async (key, bytes, checksum) => {
-      if (bytes.length > commandLimits.diffBytes || createHash("sha256").update(bytes).digest("hex") !== checksum) throw new Error("command_artifact_invalid");
-      await ensureBucket();
-      const result = await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: bytes, ContentLength: bytes.length, ContentType: "application/octet-stream", ChecksumSHA256: Buffer.from(checksum, "hex").toString("base64") }), { abortSignal: AbortSignal.timeout(30_000) });
-      if (result.ChecksumSHA256 !== Buffer.from(checksum, "hex").toString("base64")) throw new Error("command_artifact_checksum_unverified");
+      if (bytes.length > commandLimits.diffBytes || createHash("sha256").update(bytes).digest("hex") !== checksum) {
+        throw new Error("command_artifact_invalid");
+      }
+      const targetPath = resolveArtifactPath(rootDir, key);
+      await mkdir(dirname(targetPath), { recursive: true });
+      const tmpPath = `${targetPath}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(tmpPath, bytes);
+        await rename(tmpPath, targetPath);
+      } catch (error) {
+        await rm(tmpPath, { force: true }).catch(() => {});
+        throw error;
+      }
     },
     get: async (input) => {
       const artifact = commandArtifactSchema.parse(input);
-      if (artifact.bucket !== bucket || artifact.bytes > commandLimits.diffBytes) throw new Error("command_artifact_invalid");
-      const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: artifact.key }), { abortSignal: AbortSignal.timeout(30_000) });
-      if (!response.Body || response.ContentLength !== artifact.bytes || !(Symbol.asyncIterator in response.Body)) throw new Error("command_artifact_invalid");
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for await (const chunk of response.Body as AsyncIterable<Uint8Array>) {
-        size += chunk.length;
-        if (size > artifact.bytes) throw new Error("command_artifact_invalid");
-        chunks.push(chunk);
+      if (artifact.bucket !== bucket || artifact.bytes > commandLimits.diffBytes) {
+        throw new Error("command_artifact_invalid");
       }
-      const bytes = Buffer.concat(chunks);
-      if (bytes.length !== artifact.bytes || createHash("sha256").update(bytes).digest("hex") !== artifact.checksum) throw new Error("command_artifact_invalid");
+      const targetPath = resolveArtifactPath(rootDir, artifact.key);
+      const bytes = await readFile(targetPath);
+      if (bytes.length !== artifact.bytes || createHash("sha256").update(bytes).digest("hex") !== artifact.checksum) {
+        throw new Error("command_artifact_invalid");
+      }
       return bytes;
     },
-    close: () => client.destroy(),
+    close: () => {},
   };
 }

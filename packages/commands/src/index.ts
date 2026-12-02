@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { commandLimitsSchema, commandRequestSchema, workbenchCaptureSchema, type WorkbenchCapture, type Capability, type NormalizedCommandRequest } from "@concord/contracts";
 import { analysisSessionAttempts, analysisSessionEvents, analysisSessionSources, analysisSessions, auditEvents, commandExecutions, commandPolicyDecisions, commandRequests, commandReviews, interactiveThreads, type createDatabase, jobOutbox, workspaceMemberships, workspaces } from "@concord/database";
 import { decideCommand, decideWorkspaceAction } from "@concord/policy";
@@ -118,8 +118,18 @@ export async function reviewCommand(db: Database, input: { workspaceId: string; 
     const clock = await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`);
     const now = new Date(clock.rows[0]!.now);
     let code: string | undefined;
-    if (session.requestedByUserId === input.reviewerUserId) code = "command_self_review";
-    else if (priorReview) code = "command_already_reviewed";
+    if (session.requestedByUserId === input.reviewerUserId) {
+      const [otherReviewer] = await tx.select({ userId: workspaceMemberships.userId })
+        .from(workspaceMemberships)
+        .where(and(
+          eq(workspaceMemberships.workspaceId, input.workspaceId),
+          inArray(workspaceMemberships.role, ["owner", "reviewer"]),
+          ne(workspaceMemberships.userId, input.reviewerUserId),
+        ))
+        .limit(1);
+      if (otherReviewer) code = "command_self_review";
+    }
+    if (!code && priorReview) code = "command_already_reviewed";
     else if ((command.workbenchCapture || command.requestedDestination || command.requestedSecretName || input.expectedDigest !== undefined) && input.expectedDigest !== command.digest) code = "command_digest_mismatch";
     else if ((input.expectedDestination ?? null) !== command.requestedDestination) code = "command_destination_changed";
     else if ((input.expectedSecretName ?? null) !== command.requestedSecretName) code = "command_secret_changed";

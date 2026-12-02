@@ -15,23 +15,6 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
 
-  minio:
-    image: minio/minio:RELEASE.2025-07-23T15-54-02Z
-    command: server /data --console-address :9001
-    environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-concord}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-replace-with-a-long-random-value}
-    ports:
-      - "${MINIO_API_PORT:-9000}:9000"
-      - "${MINIO_CONSOLE_PORT:-9001}:9001"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
-    volumes:
-      - minio-data:/data
-
   forgejo:
     image: codeberg.org/forgejo/forgejo:11.0.8
     environment:
@@ -68,16 +51,12 @@ services:
       RUNNER_URL: http://runner:4102
       RUNNER_TOKEN: ${RUNNER_TOKEN:?Set RUNNER_TOKEN in .env}
       RUNNER_VERIFICATION_TOKEN: ${RUNNER_VERIFICATION_TOKEN:-}
-      S3_ENDPOINT: http://minio:9000
-      S3_BUCKET: ${S3_BUCKET:-concord-snapshots}
-      S3_COMMAND_BUCKET: ${S3_COMMAND_BUCKET:-concord-command-results}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-concord}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-replace-with-a-long-random-value}
-      S3_REGION: ${S3_REGION:-us-east-1}
+      CONCORD_ARTIFACT_DIR: /var/lib/concord-artifacts
     ports:
       - "${API_HOST_PORT:-4100}:4100"
     volumes:
       - worktree-data:/var/lib/concord-worktrees
+      - artifact-data:/var/lib/concord-artifacts
     depends_on:
       postgres:
         condition: service_healthy
@@ -104,11 +83,9 @@ services:
       PUBLIC_API_URL: ${PUBLIC_API_URL:-http://api:4100}
       PROVISIONING_FORGEJO_URL: ${PROVISIONING_FORGEJO_URL:-${PROVISIONING_FORGEJO_TOKEN:+http://forgejo:3000}}
       PROVISIONING_FORGEJO_TOKEN: ${PROVISIONING_FORGEJO_TOKEN:-}
-      S3_ENDPOINT: http://minio:9000
-      S3_BUCKET: ${S3_BUCKET:-concord-snapshots}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-concord}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-replace-with-a-long-random-value}
-      S3_REGION: ${S3_REGION:-us-east-1}
+      CONCORD_ARTIFACT_DIR: /var/lib/concord-artifacts
+    volumes:
+      - artifact-data:/var/lib/concord-artifacts
     depends_on:
       api:
         condition: service_healthy
@@ -136,10 +113,12 @@ services:
       RUNNER_CHECKOUT_ROOT: /var/lib/concord-runner
       RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS: ${RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS:-http://forgejo:3000}
       RUNNER_ALLOW_LOCAL_REPOSITORIES: ${RUNNER_ALLOW_LOCAL_REPOSITORIES:-false}
+      CONCORD_ARTIFACT_DIR: /var/lib/concord-artifacts
     expose:
       - "4102"
     volumes:
       - runner-cache:/var/lib/concord-runner
+      - artifact-data:/var/lib/concord-artifacts
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4102/health',{headers:{authorization:'Bearer ${RUNNER_TOKEN}'}}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 3s
@@ -253,7 +232,7 @@ services:
 
 volumes:
   postgres-data:
-  minio-data:
+  artifact-data:
   forgejo-data:
   runner-cache:
   worktree-data:

@@ -27,7 +27,7 @@ export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelle
   }, [receipt.status]);
   const expired = receipt.decision.expiresAt !== null && now >= Date.parse(receipt.decision.expiresAt);
   const isSelfRequest = userId !== "" && userId === receipt.requestedByUserId;
-  const reviewable = canReview && !isSelfRequest && receipt.status === "waiting_for_approval" && !receipt.review && !expired && !stale && !cancelled;
+  const reviewable = canReview && receipt.status === "waiting_for_approval" && !receipt.review && !expired && !stale && !cancelled;
   const result = receipt.execution?.result;
   const preparation = receipt.execution?.preparation;
   const pending = pendingAction !== null;
