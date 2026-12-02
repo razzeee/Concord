@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Qualification blocker:** [Issue #23](23-back-up-restore-platform.md) is open again. Its MinIO restore drill does not cover the current Compose `artifact-data` volume. Require a passing restore from the current layout before signing off recovery. Update the [release notes](../../../docs/v1-release-notes.md) to describe local artifact storage and distinguish verified release behavior from deferred remote sandbox and reference-host qualification.
+
 - [ ] A fresh-volume reference deployment starts behind documented HTTPS configuration with passing health checks and no manual database or source-connection changes.
 - [ ] Desktop and mobile end-to-end suites pass in light and dark mode for code-only, product-enabled, design-enabled, and delivery-enabled workspaces and all three product workflows.
 - [ ] Concurrent drafts, conflicts, stale revisions, unavailable sources, failed commands, retries, cancellation, and human-approved pull requests pass end to end.

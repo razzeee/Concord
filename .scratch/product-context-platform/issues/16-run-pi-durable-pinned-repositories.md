@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Remaining work:** Verify one real-provider session from pinned inputs through an isolated edit, a frozen command request, reviewer approval, execution receipt and human-reviewed Forgejo PR. The missing command tool described under Verification was specific to that run: [Workbench session setup](../../../apps/api/src/platform-extensions.ts) now supplies it when command artifact storage and a base revision are available. [Workbench](../../../apps/web/src/interactive-workbench-view.tsx) also has push, review and merge controls. Neither establishes that the complete flow works in the remote sandbox.
+
 - [x] The Pi Durable adapter receives an explicit snapshot of pinned context, code, connector evidence, capabilities, policy, and the originating task.
 - [ ] The UI streams conversation, commands, approvals, changed files, diffs, tests, findings, evidence, and uncertainty from durable events.
 - [ ] Pi Durable edits only its isolated branch and worktree and cannot merge or deploy changes.

@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Remaining work:** The [runner](../../../apps/runner/src/command-runtime.ts) already handles destination and secret grants. Qualify denial, single use and cleanup through the deployed command path once [Issue #14](14-approve-execute-isolated-command.md) provides it. The fixture-backed runs under Verification are historical: `command-destination-execution.spec.mts` is no longer in the tree. Re-establish runnable end-to-end coverage before relying on those results for acceptance.
+
 - [x] Workspace policy defines network allowlists and which scoped secrets a command may request.
 - [x] Approval clearly identifies the command, destination or secret, session, actor, expiry, and one-time scope.
 - [ ] The runner denies network and secret access when no matching valid approval exists.

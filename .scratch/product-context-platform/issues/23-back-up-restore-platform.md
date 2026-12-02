@@ -4,12 +4,14 @@
 
 **Blocked by:** 21: Map Penpot designs into product workflows; 22: Operate failed jobs and interrupted sessions.
 
-**Status:** completed
+**Status:** ready-for-agent
 
-- [x] Backup procedures cover PostgreSQL, object storage, Forgejo repositories and state, Penpot data, context repositories, and encrypted connector credentials.
-- [x] Each state category has a named owner, retention rule, consistency requirement, and integrity check.
+**Reopened:** [Compose](../../../compose.yaml) stores local artifacts in `artifact-data`, but the [backup script](../../../scripts/reference-recovery.sh), [restore drill](../../../scripts/reference-recovery-test.sh) and [operator procedure](../../../docs/reference-recovery.md) still target `minio-data`. Update all three, then restore into empty volumes and verify that a retained Penpot snapshot and command worktree capture resolve from their original references with matching bytes. The November drill below qualifies the previous storage layout only.
+
+- [ ] Backup procedures cover PostgreSQL, local artifact storage, Forgejo repositories and state, Penpot data, context repositories, and encrypted connector credentials.
+- [ ] Each state category has a named owner, retention rule, consistency requirement, and integrity check.
 - [x] Backups do not expose plaintext passwords, session tokens, provider credentials, or scoped secrets.
-- [x] A restore into an empty reference deployment recovers users, workspaces, repositories, artifacts, mappings, jobs, sessions, audit records, and evidence links.
+- [ ] A restore into an empty reference deployment recovers users, workspaces, repositories, artifacts, mappings, jobs, sessions, audit records, and evidence links.
 - [x] Post-restore synchronization detects source changes and marks stale or unavailable data without silently replacing restored evidence.
 - [x] Automated or scripted restore verification records recovery duration, integrity results, and any operator actions required.
 
