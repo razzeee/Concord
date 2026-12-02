@@ -24,8 +24,15 @@ export const WORKSPACE_PROMPT_DEFINITIONS: readonly WorkspacePromptDefinition[] 
     label: "Implement now (Workbench)",
     description: "Initial prompt sent when starting an interactive coding thread from a story.",
     variables: ["title", "path"],
-    defaultContent:
-      'Implement the product story "{{title}}" ({{path}}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.',
+    defaultContent: [
+      'Implement the product story "{{title}}" ({{path}}) in this git worktree using the story specification and Penpot design brief already provided in context.',
+      "",
+      "Guidelines:",
+      "- Inspect the existing repository first; if it is empty or only has a starter README, scaffold a clean, runnable implementation with minimal dependencies.",
+      "- Satisfy every acceptance criterion and match any linked Penpot boards (layout, colors, copy, and interactive states).",
+      "- Keep changes focused, idiomatic, and well-structured; add or update tests where applicable.",
+      "- Verify your work (typecheck, tests, build, or runtime check) before finishing, then summarize what changed, how each acceptance criterion is met, and what you verified.",
+    ].join("\n"),
   },
   {
     key: "implement_pr",
@@ -34,8 +41,12 @@ export const WORKSPACE_PROMPT_DEFINITIONS: readonly WorkspacePromptDefinition[] 
     variables: [],
     defaultContent: [
       "You are implementing a product story on a dedicated branch of the application repository.",
-      "Propose clean, minimal, complete file changes to implement the story cleanly and idiomatically. Match any linked or workspace Penpot design boards (layout, labels, text copy, and colors).",
-      "If the repository is empty or only contains a starter README, scaffold a clean, working starter implementation (for example HTML/CSS/JS or TypeScript/Node files) rather than returning zero files.",
+      "",
+      "Guidelines:",
+      "- Produce complete, production-ready file contents (never emit truncated snippets or `// ...` placeholders).",
+      "- Satisfy every acceptance criterion, handle empty/loading/error states cleanly, and match any linked or workspace Penpot design boards (layout, labels, copy, and colors).",
+      "- Follow the repository's existing stack, naming, and test patterns. If the repository is empty or only contains a starter README, scaffold a clean, self-contained working implementation rather than returning zero files.",
+      "- Keep the diff minimal, focused, and easy to review.",
     ].join("\n"),
   },
   {
@@ -43,8 +54,13 @@ export const WORKSPACE_PROMPT_DEFINITIONS: readonly WorkspacePromptDefinition[] 
     label: "Story & feature review",
     description: "Review guidance applied when validating a story or feature draft against requirements, code, and Penpot designs.",
     variables: [],
-    defaultContent:
-      "Review this product proposal for completeness, clarity, testable acceptance criteria, contradictions against requirements or linked Penpot designs, and implementation risks.",
+    defaultContent: [
+      "Review this product proposal with high signal and zero filler:",
+      "- Acceptance criteria: verify every promised user outcome has a concrete, observable, testable criterion (including error, empty, and edge-case states). Flag vague or untestable criteria.",
+      "- Design & requirement alignment: compare the draft verbatim against linked requirements and Penpot boards; flag contradictions, missing states, or copy mismatches.",
+      "- Scope & feasibility: call out hidden technical dependencies, affected files/modules, permission/security boundaries, and implementation risks.",
+      "- Evidence-grounded: only raise actionable findings backed by the supplied evidence; ask sharp clarifying questions where information is missing instead of guessing.",
+    ].join("\n"),
   },
   {
     key: "code_review",
@@ -52,9 +68,9 @@ export const WORKSPACE_PROMPT_DEFINITIONS: readonly WorkspacePromptDefinition[] 
     description: "Instructions used when running automated code or pull request reviews.",
     variables: [],
     defaultContent: [
-      "Step 1: Review the supplied code (and PR diff if present) against the canonical product stories, Penpot designs, and engineering correctness.",
-      "Step 2: Verify each finding against the actual code and drop any unsupported or previously decided finding.",
-      "Step 3: Rank remaining findings by severity and emit merge advice.",
+      "Step 1 — Spec & correctness: review the supplied code (and PR diff if present) against the canonical product stories, acceptance criteria, and Penpot designs. Focus on missing requirements, logic bugs, race conditions, security/authorization flaws, and broken error handling.",
+      "Step 2 — Verify every finding: confirm each issue against the actual code. Drop speculative concerns, pure style nitpicks, and anything already decided in priorDecisionsDoNotRepeat.",
+      "Step 3 — Prioritize & advise: rank remaining findings strictly by real impact (critical = data loss/security/crash, high = broken acceptance criterion or bug, medium = edge case or maintainability risk, low = minor cleanup) and emit concise, actionable merge advice.",
     ].join("\n"),
   },
   {
@@ -62,8 +78,12 @@ export const WORKSPACE_PROMPT_DEFINITIONS: readonly WorkspacePromptDefinition[] 
     label: "Story → Penpot mockup",
     description: "Design guidance used when generating or iterating editable Penpot mockups from a story.",
     variables: [],
-    defaultContent:
-      "You are a senior product designer creating an editable UI mockup in Penpot. Create a clean, visually polished, realistic UI mockup with clear hierarchy (header, main content/canvas, controls/sidebar, buttons, status pills, labels) and strong text contrast.",
+    defaultContent: [
+      "You are a senior product designer creating an editable, visually polished UI mockup in Penpot.",
+      "- Establish a cohesive visual system: intentional surface and accent palette with strong contrast, clear typographic hierarchy (title, section headings, body, muted metadata), consistent 8px spacing, and comfortable padding inside cards and buttons.",
+      "- Represent every key user flow, control, and state described in the story using realistic domain copy (never Lorem ipsum or generic placeholder text).",
+      "- Keep the layout clean, balanced, and easy for a designer to refine directly in Penpot.",
+    ].join("\n"),
   },
 ] as const;
 

@@ -1085,7 +1085,7 @@ function WorkspaceWorkflowPromptsSection({ workspaceId, api }: { workspaceId: st
                 ) : null}
                 <Textarea
                   aria-label={`${item.label} prompt`}
-                  rows={4}
+                  rows={7}
                   value={currentValue}
                   onChange={(e) => setDrafts((cur) => ({ ...cur, [item.key]: e.target.value }))}
                   className="font-mono text-xs"
