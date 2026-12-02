@@ -4,9 +4,9 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import { addPenpotSourceSchema, idSchema, penpotConnectionSchema, penpotSnapshotSchema, penpotSourceSchema, provisionUserPenpotSchema, savePenpotConnectionSchema, userPenpotAccountSchema } from "@concord/contracts";
-import { createDatabase, jobOutbox, penpotConnections, penpotSnapshots, penpotSources, penpotWebhookDeliveries, userPenpotAccounts } from "@concord/database";
+import { createDatabase, jobOutbox, penpotConnections, penpotSnapshots, penpotSources, penpotWebhookDeliveries, userPenpotAccounts, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
-import { inviteUserToPenpotTeam, provisionPenpotUser, type PenpotProvider } from "@concord/penpot";
+import { inviteUserToPenpotTeam, provisionPenpotUser, provisionWorkspacePenpotProject, type PenpotProvider } from "@concord/penpot";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -400,7 +400,7 @@ export async function connectBuiltInPenpotForWorkspace(
     throw new PenpotHttpError(code === "penpot_rate_limited" ? 429 : 502, code, "Could not reach the built-in Penpot instance. Check that the Penpot containers are running.");
   }
 
-  return db.transaction(async (tx) => {
+  const connection = await db.transaction(async (tx) => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`penpot:${options.workspaceId}`}, 0))`);
     const [existing] = await tx.select().from(penpotConnections).where(eq(penpotConnections.workspaceId, options.workspaceId)).for("update");
     if (existing && !options.overwriteExisting) return existing;
@@ -419,17 +419,58 @@ export async function connectBuiltInPenpotForWorkspace(
       webhookSecretHash: null,
       updatedAt: new Date(),
     };
-    const [connection] = existing
+    const [saved] = existing
       ? await tx.update(penpotConnections).set(values).where(eq(penpotConnections.id, existing.id)).returning()
       : await tx.insert(penpotConnections).values(values).returning();
     const sources = await tx.update(penpotSources)
       .set({ status: "stale", errorCode: null, generation: sql`${penpotSources.generation} + 1`, attempts: 0, leaseId: null, leaseExpiresAt: null, nextPollAt: new Date(Date.now() + 300_000) })
-      .where(eq(penpotSources.connectionId, connection!.id))
+      .where(eq(penpotSources.connectionId, saved!.id))
       .returning();
     for (const source of sources) {
-      await tx.insert(jobOutbox).values({ queue: "penpot-synchronize", payload: { sourceId: source.id, generation: source.generation, connectionGeneration: connection!.generation, operationId: crypto.randomUUID() } });
+      await tx.insert(jobOutbox).values({ queue: "penpot-synchronize", payload: { sourceId: source.id, generation: source.generation, connectionGeneration: saved!.generation, operationId: crypto.randomUUID() } });
     }
-    await recordAudit(tx, { workspaceId: options.workspaceId, actorId: options.user.id, action: "penpot.connection_saved", targetType: "penpot_connection", targetId: connection!.id, requestId: options.requestId, outcome: "succeeded", metadata: { builtIn: true } });
-    return connection!;
+    await recordAudit(tx, { workspaceId: options.workspaceId, actorId: options.user.id, action: "penpot.connection_saved", targetType: "penpot_connection", targetId: saved!.id, requestId: options.requestId, outcome: "succeeded", metadata: { builtIn: true } });
+    return saved!;
   });
+
+  // If this workspace has no Penpot design sources yet, create a dedicated project + starter file in Penpot.
+  const existingSources = await db.select({ id: penpotSources.id }).from(penpotSources).where(eq(penpotSources.connectionId, connection.id)).limit(1);
+  if (existingSources.length === 0) {
+    const [ws] = await db.select({ name: workspaces.name }).from(workspaces).where(eq(workspaces.id, options.workspaceId)).limit(1);
+    try {
+      const created = await provisionWorkspacePenpotProject({
+        baseUrl,
+        token,
+        workspaceName: ws?.name ?? "Concord workspace",
+      });
+      await db.transaction(async (tx) => {
+        const [source] = await tx.insert(penpotSources).values({
+          connectionId: connection.id,
+          fileId: created.fileId,
+          name: created.fileName,
+          sourceUrl: `${baseUrl}/#/workspace?team-id=${created.teamId}&file-id=${created.fileId}`,
+        }).onConflictDoNothing().returning();
+        if (source) {
+          await tx.insert(jobOutbox).values({
+            queue: "penpot-synchronize",
+            payload: { sourceId: source.id, generation: source.generation, connectionGeneration: connection.generation, operationId: crypto.randomUUID() },
+          });
+          await recordAudit(tx, {
+            workspaceId: options.workspaceId,
+            actorId: options.user.id,
+            action: "penpot.synchronization_requested",
+            targetType: "penpot_source",
+            targetId: source.id,
+            requestId: options.requestId,
+            outcome: "succeeded",
+            metadata: { builtInProjectId: created.projectId },
+          });
+        }
+      });
+    } catch {
+      // Keep the workspace connection active even if project auto-creation fails; owners can add a file UUID manually.
+    }
+  }
+
+  return connection;
 }

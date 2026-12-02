@@ -574,3 +574,27 @@ export async function inviteUserToPenpotTeam(input: {
   }
   return true;
 }
+
+export async function provisionWorkspacePenpotProject(input: {
+  baseUrl: string;
+  token: string;
+  workspaceName: string;
+}, fetchImplementation = fetch): Promise<{ teamId: string; projectId: string; fileId: string; fileName: string }> {
+  const rpc = penpotRpc(input.baseUrl, input.token, fetchImplementation);
+  const profile = record(await rpc("get-profile", {}));
+  let teamId = typeof profile.defaultTeamId === "string" && profile.defaultTeamId ? profile.defaultTeamId : "";
+  if (!teamId) {
+    const teams = await rpc("get-teams", {});
+    if (Array.isArray(teams) && teams.length > 0) {
+      teamId = uuid(record(teams[0]).id);
+    }
+  }
+  if (!teamId) invalid();
+  const projectName = input.workspaceName.trim() || "Concord workspace";
+  const project = record(await rpc("create-project", { teamId, name: projectName }));
+  const projectId = uuid(project.id);
+  const fileName = `${projectName} Design`;
+  const file = record(await rpc("create-file", { projectId, name: fileName }));
+  const fileId = uuid(file.id);
+  return { teamId, projectId, fileId, fileName };
+}
