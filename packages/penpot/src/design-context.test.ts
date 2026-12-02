@@ -1,8 +1,77 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { eq } from "drizzle-orm";
-import { expect, test } from "vitest";
+import { describe, expect, test } from "vitest";
 import { createDatabase, migrateDatabase, penpotConnections, penpotSnapshots, penpotSources, storyDesignLinks, users, workspaces } from "@concord/database";
-import { loadWorkspaceDesignContext } from "./design-context.js";
+import { loadWorkspaceDesignContext, readPenpotSnapshotDocument } from "./design-context.js";
+
+describe("readPenpotSnapshotDocument", () => {
+  test("reads and verifies a local Penpot snapshot document under CONCORD_ARTIFACT_DIR", async () => {
+    const rootDir = await mkdtemp(join(tmpdir(), "concord-penpot-snap-"));
+    try {
+      const payload = JSON.stringify({
+        data: {
+          pages: ["page-1"],
+          pagesIndex: {
+            "page-1": {
+              id: "page-1",
+              name: "Page 1",
+              objects: {
+                "board-1": { id: "board-1", type: "frame", name: "Color Settings", width: 640, height: 480 },
+              },
+            },
+          },
+        },
+      });
+      const bytes = Buffer.from(payload, "utf8");
+      const documentChecksum = createHash("sha256").update(bytes).digest("hex");
+      const documentKey = `penpot/ws-1/src-1/${documentChecksum}.json`;
+      const fullPath = join(rootDir, documentKey);
+      await mkdir(dirname(fullPath), { recursive: true });
+      await writeFile(fullPath, bytes);
+
+      const loaded = await readPenpotSnapshotDocument(
+        { documentKey, documentBytes: bytes.length, documentChecksum },
+        { CONCORD_ARTIFACT_DIR: rootDir },
+      );
+      expect(loaded).toEqual(JSON.parse(payload));
+
+      // Rejects checksum mismatch
+      expect(await readPenpotSnapshotDocument(
+        { documentKey, documentBytes: bytes.length, documentChecksum: "0".repeat(64) },
+        { CONCORD_ARTIFACT_DIR: rootDir },
+      )).toBeNull();
+
+      // Rejects byte-length mismatch
+      expect(await readPenpotSnapshotDocument(
+        { documentKey, documentBytes: bytes.length + 1, documentChecksum },
+        { CONCORD_ARTIFACT_DIR: rootDir },
+      )).toBeNull();
+
+      // Rejects path traversal outside CONCORD_ARTIFACT_DIR
+      expect(await readPenpotSnapshotDocument(
+        { documentKey: "../outside.json", documentBytes: bytes.length, documentChecksum },
+        { CONCORD_ARTIFACT_DIR: rootDir },
+      )).toBeNull();
+
+      // Returns null for missing file
+      expect(await readPenpotSnapshotDocument(
+        { documentKey: "penpot/ws-1/src-1/missing.json", documentBytes: 2, documentChecksum: "a".repeat(64) },
+        { CONCORD_ARTIFACT_DIR: rootDir },
+      )).toBeNull();
+
+      // Rejects oversized snapshot (> 32 MiB)
+      expect(await readPenpotSnapshotDocument(
+        { documentKey, documentBytes: 33 * 1024 * 1024, documentChecksum },
+        { CONCORD_ARTIFACT_DIR: rootDir },
+      )).toBeNull();
+    } finally {
+      await rm(rootDir, { recursive: true, force: true });
+    }
+  });
+});
 
 test.skipIf(!process.env.TEST_DATABASE_URL)("story evidence keeps separate pins from one source and never replaces a missing pin with the current snapshot", async () => {
   const url = process.env.TEST_DATABASE_URL!;

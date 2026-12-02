@@ -137,6 +137,7 @@ type PairedToolStep = {
   argsText?: string;
   resultText?: string;
   isError: boolean;
+  isMissingFile: boolean;
   label: string;
 };
 
@@ -145,13 +146,54 @@ type GroupedTurn =
   | { kind: "assistant"; item: NormalizedTranscriptItem }
   | { kind: "trace"; id: string; steps: PairedToolStep[] };
 
-function formatToolLabel(toolName: string, argsText?: string, isError?: boolean): string {
+function isMissingFileRead(toolName: string, isError: boolean, resultText?: string): boolean {
+  return toolName === "read" && isError && /ENOENT|no such file or directory/i.test(resultText ?? "");
+}
+
+function cleanToolOutput(raw: string): string {
+  return raw
+    .replace(/^<harness>\s*\n?/gm, "")
+    .replace(/\n?<\/harness>\s*$/gm, "")
+    .replace(/\/var\/lib\/concord-worktrees\/[a-f0-9-]+\/worktrees\/[a-f0-9-]+\//gi, "./")
+    .trim();
+}
+
+function summarizeTraceSteps(steps: PairedToolStep[]): string {
+  let reads = 0;
+  let edits = 0;
+  let runs = 0;
+  let missing = 0;
+  let failures = 0;
+  for (const step of steps) {
+    if (step.isMissingFile) {
+      missing += 1;
+      continue;
+    }
+    if (step.isError) failures += 1;
+    if (step.toolName === "read") reads += 1;
+    else if (step.toolName === "write" || step.toolName === "edit") edits += 1;
+    else runs += 1;
+  }
+  const parts: string[] = [];
+  if (reads > 0) parts.push(`${reads} read`);
+  if (edits > 0) parts.push(`${edits} edited`);
+  if (runs > 0) parts.push(`${runs} ran`);
+  if (missing > 0) parts.push(`${missing} not found`);
+  if (failures > 0) parts.push(`${failures} failed`);
+  const verb = edits > 0 ? "Worked through" : "Explored";
+  return `${verb} ${steps.length} steps${parts.length > 0 ? ` (${parts.join(", ")})` : ""}`;
+}
+
+function formatToolLabel(toolName: string, argsText?: string, isError?: boolean, isMissingFile?: boolean): string {
   let parsed: Record<string, unknown> | null = null;
   if (argsText) {
     try {
       const v = JSON.parse(argsText);
       if (v && typeof v === "object" && !Array.isArray(v)) parsed = v as Record<string, unknown>;
     } catch { /* ignore */ }
+  }
+  if (isMissingFile) {
+    return typeof parsed?.path === "string" ? `Checked ${parsed.path} (not found)` : "Checked file (not found)";
   }
   const verb = isError ? "Failed" : toolName === "bash" || toolName === "request_command" ? "Ran" : toolName === "read" ? "Read" : toolName === "write" ? "Wrote" : toolName === "edit" ? "Edited" : toolName === "codemode" ? "Ran script" : toolName === "subagent" ? "Subagent" : `Ran ${toolName}`;
   if (toolName === "bash" && typeof parsed?.command === "string") {
@@ -188,7 +230,8 @@ function groupTranscriptItems(items: NormalizedTranscriptItem[]): GroupedTurn[] 
         toolCallId: item.toolCallId,
         argsText: item.text,
         isError: false,
-        label: formatToolLabel(item.toolName ?? "tool", item.text, false),
+        isMissingFile: false,
+        label: formatToolLabel(item.toolName ?? "tool", item.text, false, false),
       };
       if (item.toolCallId) stepByCallId.set(item.toolCallId, step);
       const prev = groups[groups.length - 1];
@@ -202,15 +245,20 @@ function groupTranscriptItems(items: NormalizedTranscriptItem[]): GroupedTurn[] 
       if (existing) {
         existing.resultText = item.text;
         existing.isError = Boolean(item.isError);
-        existing.label = formatToolLabel(existing.toolName, existing.argsText, existing.isError);
+        existing.isMissingFile = isMissingFileRead(existing.toolName, existing.isError, item.text);
+        existing.label = formatToolLabel(existing.toolName, existing.argsText, existing.isError, existing.isMissingFile);
       } else {
+        const toolName = item.toolName ?? "tool";
+        const isError = Boolean(item.isError);
+        const isMissingFile = isMissingFileRead(toolName, isError, item.text);
         const step: PairedToolStep = {
           id: item.id,
-          toolName: item.toolName ?? "tool",
+          toolName,
           toolCallId: item.toolCallId,
           resultText: item.text,
-          isError: Boolean(item.isError),
-          label: formatToolLabel(item.toolName ?? "tool", undefined, Boolean(item.isError)),
+          isError,
+          isMissingFile,
+          label: formatToolLabel(toolName, undefined, isError, isMissingFile),
         };
         const prev = groups[groups.length - 1];
         if (prev && prev.kind === "trace") {
@@ -848,79 +896,104 @@ export function InteractiveWorkbenchPanel({
                           }
 
                           if (turn.kind === "trace") {
+                            const hasRealError = turn.steps.some((step) => step.isError && !step.isMissingFile);
+                            const renderTraceStep = (step: PairedToolStep) => {
+                              const showErrorStyle = step.isError && !step.isMissingFile;
+                              const Icon = step.toolName === "bash" || step.toolName === "request_command"
+                                ? TerminalIcon
+                                : step.toolName === "read"
+                                  ? FileTextIcon
+                                  : step.toolName === "write" || step.toolName === "edit"
+                                    ? FilePenIcon
+                                    : step.toolName === "subagent"
+                                      ? BotIcon
+                                      : WrenchIcon;
+                              const cleanedResult = step.resultText !== undefined ? cleanToolOutput(step.resultText) || "(empty output)" : null;
+                              const combinedOutput = [
+                                step.argsText ? `$ ${step.toolName}\n${step.argsText}` : null,
+                                cleanedResult,
+                              ].filter(Boolean).join("\n\n---\n\n");
+                              const isLongOutput = combinedOutput.length > 900 || combinedOutput.split("\n").length > 24;
+                              if (isLongOutput) {
+                                return (
+                                  <Sheet key={step.id}>
+                                    <SheetTrigger>
+                                      <TraceLine status={showErrorStyle ? "error" : undefined} className={`text-xs ${step.isMissingFile ? "opacity-65" : ""}`}>
+                                        <TraceIcon>
+                                          {showErrorStyle ? <AlertCircleIcon /> : <Icon />}
+                                        </TraceIcon>
+                                        <TraceTitle>{step.label}</TraceTitle>
+                                        <TraceIcon>
+                                          <ChevronRightIcon />
+                                        </TraceIcon>
+                                      </TraceLine>
+                                    </SheetTrigger>
+                                    <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
+                                      <SheetHeader>
+                                        <SheetTitle className="font-mono text-sm">{step.label}</SheetTitle>
+                                        <SheetDescription>
+                                          {combinedOutput.split("\n").length} lines · {step.toolName}
+                                        </SheetDescription>
+                                      </SheetHeader>
+                                      <CodeBlock size="sm" variant={showErrorStyle ? "destructive" : "default"} className="mx-4 mb-4 w-auto">
+                                        <CodeBlockActions>
+                                          <CodeBlockCopyButton value={cleanedResult ?? step.argsText ?? ""} />
+                                        </CodeBlockActions>
+                                        <CodeBlockContent lineNumbers wrap className="max-h-[75dvh]">
+                                          {combinedOutput}
+                                        </CodeBlockContent>
+                                      </CodeBlock>
+                                    </SheetContent>
+                                  </Sheet>
+                                );
+                              }
+                              return (
+                                <TraceCollapsible key={step.id}>
+                                  <TraceCollapsibleTrigger>
+                                    <TraceLine status={showErrorStyle ? "error" : undefined} className={`text-xs ${step.isMissingFile ? "opacity-65" : ""}`}>
+                                      <TraceIcon>
+                                        {showErrorStyle ? <AlertCircleIcon /> : <Icon />}
+                                      </TraceIcon>
+                                      <TraceTitle>{step.label}</TraceTitle>
+                                    </TraceLine>
+                                  </TraceCollapsibleTrigger>
+                                  <TraceCollapsibleContent>
+                                    <CodeBlock size="sm" variant={showErrorStyle ? "destructive" : "default"}>
+                                      <CodeBlockActions>
+                                        <CodeBlockCopyButton value={cleanedResult ?? step.argsText ?? ""} />
+                                      </CodeBlockActions>
+                                      <CodeBlockContent wrap className="max-h-64">{combinedOutput || "(no details)"}</CodeBlockContent>
+                                    </CodeBlock>
+                                  </TraceCollapsibleContent>
+                                </TraceCollapsible>
+                              );
+                            };
+
                             return (
                               <MessageScrollerItem key={turn.id} messageId={turn.id}>
-                                <Trace className="gap-1.5 pl-1">
-                                  {turn.steps.map((step) => {
-                                    const Icon = step.toolName === "bash"
-                                      ? TerminalIcon
-                                      : step.toolName === "read"
-                                        ? FileTextIcon
-                                        : step.toolName === "write" || step.toolName === "edit"
-                                          ? FilePenIcon
-                                          : step.toolName === "subagent"
-                                            ? BotIcon
-                                            : WrenchIcon;
-                                    const combinedOutput = [
-                                      step.argsText ? `$ ${step.toolName}\n${step.argsText}` : null,
-                                      step.resultText !== undefined ? step.resultText || "(empty output)" : null,
-                                    ].filter(Boolean).join("\n\n---\n\n");
-                                    const isLongOutput = combinedOutput.length > 900 || combinedOutput.split("\n").length > 24;
-                                    if (isLongOutput) {
-                                      return (
-                                        <Sheet key={step.id}>
-                                          <SheetTrigger>
-                                            <TraceLine status={step.isError ? "error" : undefined} className="text-xs">
-                                              <TraceIcon>
-                                                {step.isError ? <AlertCircleIcon /> : <Icon />}
-                                              </TraceIcon>
-                                              <TraceTitle>{step.label}</TraceTitle>
-                                              <TraceIcon>
-                                                <ChevronRightIcon />
-                                              </TraceIcon>
-                                            </TraceLine>
-                                          </SheetTrigger>
-                                          <SheetContent className="data-[side=right]:w-[90vw] data-[side=right]:sm:max-w-2xl">
-                                            <SheetHeader>
-                                              <SheetTitle className="font-mono text-sm">{step.label}</SheetTitle>
-                                              <SheetDescription>
-                                                {combinedOutput.split("\n").length} lines · {step.toolName}
-                                              </SheetDescription>
-                                            </SheetHeader>
-                                            <CodeBlock size="sm" variant={step.isError ? "destructive" : "default"} className="mx-4 mb-4 w-auto">
-                                              <CodeBlockActions>
-                                                <CodeBlockCopyButton value={step.resultText ?? step.argsText ?? ""} />
-                                              </CodeBlockActions>
-                                              <CodeBlockContent lineNumbers wrap className="max-h-[75dvh]">
-                                                {combinedOutput}
-                                              </CodeBlockContent>
-                                            </CodeBlock>
-                                          </SheetContent>
-                                        </Sheet>
-                                      );
-                                    }
-                                    return (
-                                      <TraceCollapsible key={step.id}>
-                                        <TraceCollapsibleTrigger>
-                                          <TraceLine status={step.isError ? "error" : undefined} className="text-xs">
-                                            <TraceIcon>
-                                              {step.isError ? <AlertCircleIcon /> : <Icon />}
-                                            </TraceIcon>
-                                            <TraceTitle>{step.label}</TraceTitle>
-                                          </TraceLine>
-                                        </TraceCollapsibleTrigger>
-                                        <TraceCollapsibleContent>
-                                          <CodeBlock size="sm" variant={step.isError ? "destructive" : "default"}>
-                                            <CodeBlockActions>
-                                              <CodeBlockCopyButton value={step.resultText ?? step.argsText ?? ""} />
-                                            </CodeBlockActions>
-                                            <CodeBlockContent wrap className="max-h-64">{combinedOutput || "(no details)"}</CodeBlockContent>
-                                          </CodeBlock>
-                                        </TraceCollapsibleContent>
-                                      </TraceCollapsible>
-                                    );
-                                  })}
-                                </Trace>
+                                {turn.steps.length > 2 ? (
+                                  <Trace className="gap-1.5 pl-1">
+                                    <TraceCollapsible defaultOpen={hasRealError}>
+                                      <TraceCollapsibleTrigger>
+                                        <TraceLine status={hasRealError ? "error" : undefined} className="text-xs">
+                                          <TraceIcon>
+                                            {hasRealError ? <AlertCircleIcon /> : <WrenchIcon />}
+                                          </TraceIcon>
+                                          <TraceTitle>{summarizeTraceSteps(turn.steps)}</TraceTitle>
+                                        </TraceLine>
+                                      </TraceCollapsibleTrigger>
+                                      <TraceCollapsibleContent>
+                                        <Trace className="gap-1.5">
+                                          {turn.steps.map(renderTraceStep)}
+                                        </Trace>
+                                      </TraceCollapsibleContent>
+                                    </TraceCollapsible>
+                                  </Trace>
+                                ) : (
+                                  <Trace className="gap-1.5 pl-1">
+                                    {turn.steps.map(renderTraceStep)}
+                                  </Trace>
+                                )}
                               </MessageScrollerItem>
                             );
                           }

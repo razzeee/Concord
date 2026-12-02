@@ -1,5 +1,6 @@
-import { GetObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { resolve, sep } from "node:path";
 import { and, asc, eq } from "drizzle-orm";
 import { type createDatabase, penpotConnections, penpotSnapshots, penpotSources, storyDesignLinks } from "@concord/database";
 import { extractPenpotDesignBrief, formatDesignBriefsForPrompt, type PenpotDesignBrief } from "./index.js";
@@ -7,35 +8,22 @@ export { reviewedDesignMappings } from "./reviewed-design-mappings.js";
 
 type Database = Pick<ReturnType<typeof createDatabase>["db"], "select">;
 
-let cachedS3: S3Client | null | undefined;
+const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 
-function getS3Client(): { client: S3Client; bucket: string } | null {
-  const endpoint = process.env.S3_ENDPOINT;
-  const bucket = process.env.S3_BUCKET;
-  const accessKeyId = process.env.S3_ACCESS_KEY_ID;
-  const secretAccessKey = process.env.S3_SECRET_ACCESS_KEY;
-  if (!endpoint || !bucket || !accessKeyId || !secretAccessKey) return null;
-  if (!cachedS3) {
-    cachedS3 = new S3Client({
-      endpoint,
-      region: process.env.S3_REGION ?? "us-east-1",
-      credentials: { accessKeyId, secretAccessKey },
-      forcePathStyle: true,
-    });
-  }
-  return { client: cachedS3, bucket };
-}
-
-async function readSnapshotDocument(snapshot: typeof penpotSnapshots.$inferSelect): Promise<Record<string, unknown> | null> {
-  const s3 = getS3Client();
-  if (!s3) return null;
+export async function readPenpotSnapshotDocument(
+  snapshot: Pick<typeof penpotSnapshots.$inferSelect, "documentKey" | "documentBytes" | "documentChecksum">,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<Record<string, unknown> | null> {
+  if (snapshot.documentBytes < 0 || snapshot.documentBytes > MAX_SNAPSHOT_BYTES) return null;
+  const rootDir = resolve((env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim() || "/var/lib/concord-artifacts");
+  const relativeKey = snapshot.documentKey.replace(/^\/+/, "");
+  if (!relativeKey) return null;
+  const targetPath = resolve(rootDir, relativeKey);
+  if (!targetPath.startsWith(`${rootDir}${sep}`)) return null;
   try {
-    const res = await s3.client.send(new GetObjectCommand({ Bucket: s3.bucket, Key: snapshot.documentKey }), {
-      abortSignal: AbortSignal.timeout(8_000),
-    });
-    if (!res.Body || res.ContentLength !== snapshot.documentBytes || snapshot.documentBytes > 32 * 1024 * 1024) return null;
-    const bytes = await res.Body.transformToByteArray();
-    if (bytes.length !== snapshot.documentBytes || createHash("sha256").update(bytes).digest("hex") !== snapshot.documentChecksum) return null;
+    const bytes = await readFile(targetPath);
+    if (bytes.length !== snapshot.documentBytes) return null;
+    if (createHash("sha256").update(bytes).digest("hex") !== snapshot.documentChecksum) return null;
     const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
@@ -99,7 +87,7 @@ export async function loadWorkspaceDesignContext(
         gaps.push(`Penpot snapshot unavailable for ${src.sourceName}.`);
         continue;
       }
-      const document = await readSnapshotDocument(snap);
+      const document = await readPenpotSnapshotDocument(snap);
       for (const link of humanLinks.filter(link => link.penpotSourceId === src.sourceId && link.pinnedSnapshotId === snap.id)) {
         const object = snap.objects.find(item => item.id === link.penpotObjectId);
         if (object) confirmedObjects.push({ sourceId: src.sourceId, revision: snap.sourceRevision, snapshotId: snap.id,
