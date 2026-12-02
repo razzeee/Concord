@@ -597,7 +597,6 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
   const relatedPrs = (prsQuery.data?.pullRequests ?? []).filter(
     (pr) => pr.body.includes(path) || pr.headRef.includes(artifactId.slice(0, 16).toLowerCase()),
   );
-  const displayPrs = relatedPrs.length > 0 ? relatedPrs : (prsQuery.data?.pullRequests ?? []).slice(0, 5);
 
   return (
     <Card className={surfaceCard}>
@@ -690,13 +689,11 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
           </div>
         ) : null}
 
-        {displayPrs.length > 0 ? (
+        {relatedPrs.length > 0 ? (
           <div className="space-y-2">
-            <p className="text-xs font-medium text-muted-foreground">
-              {relatedPrs.length > 0 ? "Linked pull requests" : "Recent repository pull requests"}
-            </p>
+            <p className="text-xs font-medium text-muted-foreground">Linked pull requests</p>
             <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
-              {displayPrs.map((pr) => {
+              {relatedPrs.map((pr) => {
                 const stateColor = pr.state === "open"
                   ? "bg-primary"
                   : pr.state === "merged"
@@ -828,6 +825,7 @@ export function StoryDesignLinksCard({
 }) {
   const client = useQueryClient();
   const [selectedKey, setSelectedKey] = useState("");
+  const [mockupOpen, setMockupOpen] = useState(false);
   const [mockupPrompt, setMockupPrompt] = useState("");
   const [replaceBoardId, setReplaceBoardId] = useState("");
   const [lastMockup, setLastMockup] = useState<{
@@ -908,8 +906,8 @@ export function StoryDesignLinksCard({
   return (
     <Card className={surfaceCard}>
       <CardHeader className={cardHeaderBorder}>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
             <CardTitle className={`flex items-center gap-2 ${cardSectionTitle}`}>
               <LayersIcon className="size-4 text-muted-foreground" />
               Linked Penpot designs
@@ -919,17 +917,26 @@ export function StoryDesignLinksCard({
                 </span>
               ) : null}
             </CardTitle>
-            <CardDescription className="text-xs">
-              Pin Penpot boards or components to this artifact revision, or generate an editable mockup.
-            </CardDescription>
           </div>
+          {canEdit ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={mockupOpen ? "secondary" : "outline"}
+              aria-expanded={mockupOpen}
+              onClick={() => setMockupOpen((open) => !open)}
+            >
+              <SparklesIcon data-icon="inline-start" />
+              {linkedBoards.length > 0 ? "Iterate mockup" : "Generate mockup"}
+            </Button>
+          ) : null}
         </div>
       </CardHeader>
-      <CardContent className="space-y-5 pt-5">
+      <CardContent className="space-y-4 pt-4">
         {reviewed.length > 0 ? (
-          <div className="space-y-2.5">
+          <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
             {reviewed.map(pin => (
-              <div role="group" aria-label={`Mapping: ${pin.name}`} className="space-y-1.5 rounded-lg border border-border/70 bg-background/40 p-3.5 text-sm" key={pin.target}>
+              <div role="group" aria-label={`Mapping: ${pin.name}`} className="space-y-1.5 p-3.5 text-sm" key={pin.target}>
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="outline" className="capitalize">{pin.kind}</Badge>
                   <strong className="font-medium text-foreground">{pin.name}</strong>
@@ -950,9 +957,9 @@ export function StoryDesignLinksCard({
         ) : null}
 
         {links.length > 0 ? (
-          <div className="space-y-2.5">
+          <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
             {links.map((link) => (
-              <div key={link.id} role="group" aria-label={`Mapping: ${link.objectName}`} className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border/70 bg-background/40 p-3.5 text-sm">
+              <div key={link.id} role="group" aria-label={`Mapping: ${link.objectName}`} className="flex flex-wrap items-start justify-between gap-3 p-3.5 text-sm">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="capitalize">{link.objectKind}</Badge>
@@ -967,11 +974,9 @@ export function StoryDesignLinksCard({
                     </a>
                     <DesignMappingStatusBadge unavailable={link.unavailable} stale={link.stale} />
                   </div>
-                  <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[0.7rem] text-muted-foreground">
-                    <span>Confirmed mapping</span>
-                    <span>artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"}</span>
-                    <span>design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}</span>
-                  </div>
+                  <p className="mt-1 font-mono text-[0.7rem] text-muted-foreground">
+                    Confirmed mapping · artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} · design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}
+                  </p>
                   <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId} api={api}
                     feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: link.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
                 </div>
@@ -1006,36 +1011,36 @@ export function StoryDesignLinksCard({
             ))}
           </div>
         ) : !reviewed.length && (
-          <p className="text-sm text-muted-foreground">No design objects mapped to this artifact yet.</p>
+          <p className="text-xs text-muted-foreground">No Penpot boards or components linked to this artifact yet.</p>
         )}
 
-        {canEdit ? (
-          <div className="space-y-3 rounded-lg border border-border/60 bg-muted/30 p-4">
+        {canEdit && mockupOpen ? (
+          <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-4">
             <div className="space-y-0.5">
-              <p className="text-sm font-medium text-foreground">Generate or iterate mockup in Penpot</p>
+              <p className="text-xs font-semibold text-foreground">Generate or iterate mockup in Penpot</p>
               <p className="text-xs text-muted-foreground">
-                Creates an editable Penpot board from this artifact, syncs the snapshot, and pins it here. Also available via MCP (<code className="font-mono">create_penpot_mockup</code>).
+                Creates an editable board from this specification, syncs its snapshot, and pins it above.
               </p>
             </div>
-            <div className="flex flex-col gap-2.5 lg:flex-row lg:items-end">
-              <Field className="min-w-0 flex-1">
-                <FieldLabel htmlFor="story-penpot-mockup-prompt">Design or iteration prompt (optional)</FieldLabel>
-                <Input
-                  id="story-penpot-mockup-prompt"
-                  value={mockupPrompt}
-                  onChange={(e) => setMockupPrompt(e.target.value)}
-                  className="bg-background/70"
-                  placeholder={linkedBoards.length > 0 ? "e.g. Add a move counter, timer, and scramble button at the top" : "e.g. Clean desktop layout with interactive canvas and controls sidebar"}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !generateMockupMutation.isPending) {
-                      e.preventDefault();
-                      generateMockupMutation.mutate();
-                    }
-                  }}
-                />
-              </Field>
+            <Field className="min-w-0">
+              <FieldLabel htmlFor="story-penpot-mockup-prompt">Prompt (optional)</FieldLabel>
+              <Input
+                id="story-penpot-mockup-prompt"
+                value={mockupPrompt}
+                onChange={(e) => setMockupPrompt(e.target.value)}
+                className="bg-background/70"
+                placeholder={linkedBoards.length > 0 ? "e.g. Add a move counter, timer, and scramble button at the top" : "e.g. Clean desktop layout with interactive canvas and controls sidebar"}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !generateMockupMutation.isPending) {
+                    e.preventDefault();
+                    generateMockupMutation.mutate();
+                  }
+                }}
+              />
+            </Field>
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between">
               {linkedBoards.length > 0 ? (
-                <Field className="lg:w-52">
+                <Field className="min-w-0 flex-1 sm:max-w-xs">
                   <FieldLabel htmlFor="story-penpot-mockup-target">Target board</FieldLabel>
                   <RichCombobox
                     id="story-penpot-mockup-target"
@@ -1060,7 +1065,7 @@ export function StoryDesignLinksCard({
                     className="w-full"
                   />
                 </Field>
-              ) : null}
+              ) : <div />}
               <Button
                 size="default"
                 variant="secondary"
@@ -1076,23 +1081,6 @@ export function StoryDesignLinksCard({
                     : "Generate mockup"}
               </Button>
             </div>
-            {lastMockup ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-2 text-xs">
-                <span>
-                  Created <strong>{lastMockup.boardName}</strong> ({lastMockup.shapeCount} editable elements
-                  {lastMockup.generator.mode === "ai" && lastMockup.generator.model ? ` · ${lastMockup.generator.model}` : lastMockup.generator.mode === "wireframe" ? " · starter wireframe" : ""}).
-                </span>
-                <a
-                  href={browserPenpotUrl(lastMockup.sourceUrl)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
-                >
-                  Open in Penpot
-                  <ExternalLinkIcon className="size-3" />
-                </a>
-              </div>
-            ) : null}
             {generateMockupMutation.isError ? (
               <Alert variant="destructive">
                 <AlertTitle>Could not generate Penpot mockup</AlertTitle>
@@ -1102,10 +1090,28 @@ export function StoryDesignLinksCard({
           </div>
         ) : null}
 
+        {lastMockup ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-2 text-xs">
+            <span>
+              Created <strong>{lastMockup.boardName}</strong> ({lastMockup.shapeCount} editable elements
+              {lastMockup.generator.mode === "ai" && lastMockup.generator.model ? ` · ${lastMockup.generator.model}` : lastMockup.generator.mode === "wireframe" ? " · starter wireframe" : ""}).
+            </span>
+            <a
+              href={browserPenpotUrl(lastMockup.sourceUrl)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+            >
+              Open in Penpot
+              <ExternalLinkIcon className="size-3" />
+            </a>
+          </div>
+        ) : null}
+
         {canEdit && unlinked.length > 0 ? (
-          <div className="flex flex-col gap-2.5 border-t border-border/70 pt-4 sm:flex-row sm:items-end">
-            <Field className="min-w-0 flex-1">
-              <FieldLabel htmlFor="story-penpot-select">Attach Penpot board or component</FieldLabel>
+          <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5 sm:flex-row sm:items-center">
+            <label htmlFor="story-penpot-select" className="sr-only">Attach Penpot board or component</label>
+            <div className="min-w-0 flex-1">
               <RichCombobox
                 id="story-penpot-select"
                 value={selectedKey}
@@ -1120,13 +1126,13 @@ export function StoryDesignLinksCard({
                 popupLabel="Choose a Penpot board or component"
                 searchLabel="Search Penpot objects"
                 listLabel="Penpot objects"
-                placeholder="Select a Penpot object…"
+                placeholder="Attach a Penpot board or component…"
                 searchPlaceholder="Search by name, source, or kind…"
                 emptyText="No matching Penpot objects."
                 clearLabel="Clear selection"
                 className="w-full"
               />
-            </Field>
+            </div>
             <Button
               size="default"
               variant="outline"
