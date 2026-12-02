@@ -4,8 +4,8 @@ This file tells engineering skills how to read Concord's domain documentation be
 
 ## Before exploring
 
-- Read `CONTEXT-MAP.md` at the repository root. It points to the `CONTEXT.md` files for each context.
-- Read every context file relevant to the task.
+- Read [GLOSSARY-MAP.md](../../GLOSSARY-MAP.md) at the repository root. It points to the `GLOSSARY.md` files for each context.
+- Read every glossary relevant to the task.
 - Check `docs/adr/` for system-wide decisions.
 - Check `<context>/docs/adr/` for decisions scoped to an app or package.
 
@@ -17,21 +17,21 @@ Concord uses a multi-context layout:
 
 ```
 /
-├── CONTEXT-MAP.md
+├── GLOSSARY-MAP.md
 ├── docs/adr/                  # System-wide decisions
 ├── apps/
 │   └── <app>/
-│       ├── CONTEXT.md
+│       ├── GLOSSARY.md
 │       └── docs/adr/          # App-specific decisions
 └── packages/
     └── <package>/
-        ├── CONTEXT.md
+        ├── GLOSSARY.md
         └── docs/adr/          # Package-specific decisions
 ```
 
 ## Use glossary terms
 
-When output names a domain concept in an issue title, proposal, hypothesis, or test, use the term defined in the relevant `CONTEXT.md`. Do not replace it with a synonym that the glossary rejects.
+When output names a domain concept in an issue title, proposal, hypothesis, or test, use the term defined in the relevant `GLOSSARY.md`. Do not replace it with a synonym that the glossary rejects.
 
 If the glossary does not define the concept, reconsider whether the term belongs to the project. If it exposes a real gap, record it for `/domain-modeling`.
 

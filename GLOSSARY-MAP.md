@@ -1,8 +1,8 @@
-# Context map
+# Glossary map
 
 ## Contexts
 
-- [Canonical context](packages/context/CONTEXT.md): shared language for product knowledge, its relationships, and its authoring lifecycle.
+- [Canonical context](packages/context/GLOSSARY.md): shared language for product knowledge, its relationships, and its authoring lifecycle.
 
 ## Relationships
 

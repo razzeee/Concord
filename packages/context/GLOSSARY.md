@@ -1,4 +1,4 @@
-# Canonical context
+# Canonical context glossary
 
 Canonical context describes the product and the evidence behind its decisions. It distinguishes product intent from proposed edits and analysis findings.
 
