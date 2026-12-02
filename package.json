@@ -5,6 +5,7 @@
   "scripts": {
     "build": "pnpm -r build",
     "check": "pnpm -r check",
+    "api:generate": "pnpm --filter @concord/api openapi:export && pnpm --filter @concord/web api:generate",
     "dev": "pnpm --filter './packages/*' build && pnpm --parallel --filter './apps/*' dev",
     "test": "pnpm test:runner-host && pnpm test:command-supervisor && pnpm test:setup && pnpm -r test",
     "test:setup": "node --test scripts/concord-setup/*.test.mjs && cargo test --locked --manifest-path tools/concord-setup-host/Cargo.toml && pnpm test:qualification-guest",
