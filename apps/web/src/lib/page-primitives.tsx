@@ -1,0 +1,132 @@
+import { useEffect } from "react";
+import type { ArtifactCollection, RepositoryConnection, Session, Workspace } from "@concord/contracts";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ApiError, api } from "@/lib/api-client";
+
+export const displayTitle = "text-3xl sm:text-4xl font-semibold tracking-tight leading-[1.1] text-balance";
+export const pageTitle = "text-2xl sm:text-[1.75rem] font-semibold tracking-tight leading-tight";
+export const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
+export const sectionTitle = "text-base font-semibold tracking-tight";
+export const eyebrow = "text-xs font-medium text-muted-foreground";
+export const pin = "break-all rounded border-l-2 border-pin bg-pin-surface px-1.5 py-0.5 font-mono text-xs text-pin box-decoration-clone";
+export const ledgerHead = "flex items-baseline justify-between gap-4 border-b pb-3";
+export const ledgerCount = "text-xs font-medium text-muted-foreground tabular-nums";
+export const traceabilityRow = "flex min-w-0 flex-col gap-1 border-b pb-4 last:border-b-0 last:pb-0";
+export const markdownBody = "markdown-body max-w-[68ch] text-[1.0625rem] leading-[1.7] [&>:first-child]:mt-0 [&_:is(h1,h2,h3)]:mt-[1.6em] [&_:is(h1,h2,h3)]:mb-[.5em] [&_:is(h1,h2,h3)]:font-heading [&_:is(h1,h2,h3)]:leading-[1.15] [&_:is(h1,h2,h3)]:font-medium [&_h1]:text-[2rem] [&_h2]:text-[1.625rem] [&_h3]:text-[1.3125rem] [&_h4]:mt-[1.4em] [&_h4]:mb-[.4em] [&_h4]:font-semibold [&_p]:my-4 [&_ul]:my-4 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1 [&_a]:text-primary [&_a]:underline [&_pre]:my-5 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-secondary [&_pre]:p-4 [&_code]:font-mono [&_code]:text-[.84em] [&_blockquote]:my-5 [&_blockquote]:border-l-2 [&_blockquote]:border-primary [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground";
+
+export const repositoryStatusCopy = {
+  current: "Current",
+  stale: "Stale",
+  unavailable: "Unavailable",
+  never_synchronized: "Never synchronized",
+} as const;
+
+export const statusVariant = (status: RepositoryConnection["status"] | "empty") =>
+  status === "unavailable" ? "destructive" : status === "current" ? "default" : "outline";
+
+export const sessionQuery = () => ({
+  queryKey: ["session"],
+  queryFn: () => api<Session>("/api/session"),
+  retry: false,
+});
+
+export function workspaceFor(workspaceId: string) {
+  return {
+    queryKey: ["workspaces"],
+    queryFn: () => api<Workspace[]>("/api/workspaces"),
+    select: (workspaces: Workspace[]) => workspaces.find((workspace) => workspace.id === workspaceId),
+  };
+}
+
+export function ErrorAlert({ message }: { message: string }) {
+  return <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription>{message}</AlertDescription></Alert>;
+}
+
+export function RequestErrorAlert({ error }: { error: Error }) {
+  const code = error instanceof ApiError ? error.code : undefined;
+  return <Alert variant="destructive"><AlertTitle>Error</AlertTitle><AlertDescription><p>{error.message}</p>{code ? <code className="mt-2 block font-mono text-xs">{code}</code> : null}</AlertDescription></Alert>;
+}
+
+export function Wordmark({ large = false }: { large?: boolean }) {
+  return <span className={`inline-flex items-center font-heading leading-none font-semibold tracking-[-.02em] text-foreground ${large ? "gap-3 text-[1.875rem]" : "gap-2.5 text-[1.5rem]"}`}>
+    <svg aria-hidden viewBox="0 0 24 24" className={`shrink-0 text-primary ${large ? "size-8" : "size-6"}`}><path d="M1 12h22" stroke="currentColor" strokeWidth="2" /><circle cx="12" cy="12" r="7" fill="var(--background)" stroke="currentColor" strokeWidth="2.25" /><circle cx="12" cy="12" r="3" fill="var(--pin)" /></svg>
+    Concord
+  </span>;
+}
+
+export function Revision({ time, title, description, code, muted = false }: { time: React.ReactNode; title: string; description: string; code?: string; muted?: boolean }) {
+  return <article className={`grid grid-cols-1 gap-x-6 gap-y-2 border-b py-4 sm:grid-cols-[120px_minmax(0,1fr)] ${muted ? "text-muted-foreground" : ""}`}><span className="font-mono text-xs text-muted-foreground">{time}</span><div className="min-w-0"><h3 className="text-sm font-medium">{title}</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p>{code ? <code className="mt-2 block wrap-anywhere font-mono text-xs">{code}</code> : null}</div></article>;
+}
+
+export function useDocumentTitle(page: string | undefined, workspaceName?: string) {
+  useEffect(() => {
+    const parts = [page, workspaceName, "Concord"].filter(Boolean);
+    document.title = parts.join(" · ");
+  }, [page, workspaceName]);
+}
+
+export function PageHeading({ children, description }: { children: React.ReactNode; description?: React.ReactNode }) {
+  return (
+    <div className="pb-5">
+      <h1 className={pageTitle}>{children}</h1>
+      {description ? <p className="mt-1.5 max-w-[68ch] text-sm text-muted-foreground">{description}</p> : null}
+    </div>
+  );
+}
+
+export function PageSkeleton() {
+  return (
+    <div className={`${pagePad} flex max-w-6xl flex-col gap-5`}>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Skeleton className="h-28 rounded-xl" />
+        <Skeleton className="h-28 rounded-xl" />
+        <Skeleton className="h-28 rounded-xl" />
+        <Skeleton className="h-28 rounded-xl" />
+      </div>
+      <Skeleton className="h-64 rounded-xl" />
+    </div>
+  );
+}
+
+export function WorkspaceShell({ workspace, active, title, children }: { workspace: Workspace | undefined; active: string; title?: string; children: React.ReactNode }) {
+  const defaultTitles: Record<string, string> = {
+    activity: "Overview",
+    product: "Stories",
+    design: "Design",
+    code: "Code",
+    workbench: "Workbench",
+    delivery: "Delivery",
+    agentsview: "AgentsView",
+    repositories: "Sources",
+    agents: "Agents & skills",
+    members: "Members",
+    sessions: "Analysis sessions",
+    artifacts: "Documents",
+  };
+  useDocumentTitle(title ?? defaultTitles[active], workspace?.name);
+  return <>{children}</>;
+}
+
+export function SourceNotice({ sourceStatus, errorCode, indexedRevision, sourceRevision, indexStatus, subject = "context" }: Pick<ArtifactCollection, "sourceStatus" | "indexedRevision" | "sourceRevision" | "indexStatus"> & { errorCode: string | null; subject?: "context" | "application" }) {
+  if (indexStatus === "current" && sourceStatus === "current") return null;
+  const title = indexStatus === "failed"
+    ? `${subject === "context" ? "Context" : "Application"} indexing failed`
+    : sourceRevision && sourceRevision !== indexedRevision
+      ? `${subject === "context" ? "Context" : "Application"} index is catching up`
+      : `${subject === "context" ? "Context" : "Application"} source is ${repositoryStatusCopy[sourceStatus].toLowerCase()}`;
+  const description = indexStatus === "failed"
+    ? "Showing the last completed index as a fallback."
+    : sourceRevision && sourceRevision !== indexedRevision
+      ? `Showing revision ${indexedRevision.slice(0, 7)} while ${sourceRevision.slice(0, 7)} finishes indexing.`
+      : "Showing the last completed index as a fallback.";
+  return (
+    <Alert variant={indexStatus === "failed" ? "destructive" : "default"} role="status" className="my-4">
+      <AlertTitle>{title}</AlertTitle>
+      <AlertDescription>
+        {description}
+        {errorCode ? <span className="ml-2 font-mono text-xs">{errorCode}</span> : null}
+      </AlertDescription>
+    </Alert>
+  );
+}
