@@ -947,7 +947,7 @@ function WorkspaceLayout() {
         </nav>
       </div>
     </aside>
-    <div className="flex min-w-0 flex-col sm:p-1 sm:pl-0">
+    <div className="flex min-w-0 flex-col sm:pr-1 sm:pb-1">
       <div className="min-w-0 flex-1 bg-background sm:rounded-lg sm:border sm:border-border/70">
         <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
       </div>
