@@ -33,27 +33,58 @@ function browserPenpotUrl(rawUrl: string): string {
 export function PenpotSettingsCard({ workspace, request }: { workspace: Workspace; request: Request }) {
   const base = `/api/workspaces/${workspace.id}/penpot`;
   const connection = useQuery({ queryKey: [base], queryFn: () => request<{ connection: PenpotConnection | null }>(base), refetchInterval: 10_000 });
-  return <Card className="mt-10 min-w-0 bg-card">
-    <CardHeader className="border-b pb-5">
-      <CardTitle><h2 className="text-lg font-semibold tracking-tight">Penpot connection</h2></CardTitle>
-      <CardDescription>Connect a Penpot instance, manage webhook callbacks, and register file UUIDs to import.</CardDescription>
-      <CardAction>
-        {connection.data?.connection ? (
-          <Badge variant={connection.data.connection.status === "current" ? "default" : "destructive"}>{statusLabels[connection.data.connection.status]}</Badge>
-        ) : (
-          <Badge variant="outline">Not connected</Badge>
-        )}
-      </CardAction>
-    </CardHeader>
-    <CardContent className="flex min-w-0 flex-col gap-5 pt-5">
-      {connection.isPending ? <p role="status">Loading Penpot connection...</p> : null}
-      {connection.isError ? <Failure title="Could not load Penpot connection" retry={() => void connection.refetch()} /> : null}
-      {connection.data ? <>
-        {connection.data.connection ? <div><p>{connection.data.connection.account.name}</p><p className="font-mono text-xs text-muted-foreground">{connection.data.connection.baseUrl}</p>{connection.data.connection.errorCode ? <p className="mt-2 text-sm text-destructive">{connection.data.connection.errorCode.replaceAll("_", " ")}</p> : null}</div> : <p className="text-sm text-muted-foreground">No Penpot connection yet. A workspace owner can connect an instance below.</p>}
-        {workspace.role === "owner" ? <ConnectionControls base={base} connection={connection.data.connection} request={request} /> : <p className="text-sm text-muted-foreground">Only workspace owners can manage Penpot settings.</p>}
-      </> : null}
-    </CardContent>
-  </Card>;
+  const conn = connection.data?.connection ?? null;
+  const statusTone = !conn
+    ? "border-border bg-muted/70 text-muted-foreground"
+    : conn.status === "current"
+      ? "border-success/25 bg-success/10 text-success"
+      : "border-destructive/30 bg-destructive/10 text-destructive";
+  const statusDot = !conn
+    ? "bg-muted-foreground/60"
+    : conn.status === "current"
+      ? "bg-success"
+      : "bg-destructive";
+
+  return (
+    <div className="min-w-0 overflow-hidden rounded-lg border border-border bg-card">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/80 px-5 py-4">
+        <div className="min-w-0">
+          <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">Penpot connection</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">Connect a Penpot instance, manage webhook callbacks, and register file UUIDs to import.</p>
+        </div>
+        <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${statusTone}`}>
+          <span aria-hidden className={`size-1.5 rounded-full ${statusDot}`} />
+          {conn ? statusLabels[conn.status] : "Not connected"}
+        </span>
+      </div>
+      <div className="flex min-w-0 flex-col gap-5 p-5">
+        {connection.isPending ? <p role="status" className="text-sm text-muted-foreground">Loading Penpot connection...</p> : null}
+        {connection.isError ? <Failure title="Could not load Penpot connection" retry={() => void connection.refetch()} /> : null}
+        {connection.data ? (
+          <>
+            {conn ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/70 bg-muted/30 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-foreground">{conn.account.name}</p>
+                  <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{conn.baseUrl}</p>
+                </div>
+                {conn.errorCode ? (
+                  <p className="text-xs font-medium text-destructive">{conn.errorCode.replaceAll("_", " ")}</p>
+                ) : null}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">No Penpot connection yet. A workspace owner can connect an instance below.</p>
+            )}
+            {workspace.role === "owner" ? (
+              <ConnectionControls base={base} connection={conn} request={request} />
+            ) : (
+              <p className="text-xs text-muted-foreground">Only workspace owners can manage Penpot settings.</p>
+            )}
+          </>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 export function PenpotArea({ workspace, request }: { workspace: Workspace; request: Request }) {
@@ -422,34 +453,67 @@ function ConnectionControls({ base, connection, request }: { base: string; conne
         : `${action === "test" ? "Connection test" : action === "save" ? "Connection save" : action === "add" ? "Adding file" : "Callback generation"} failed. Check access and service availability, then retry.`);
     } finally { setBusy(""); }
   }
-  return <div className="flex min-w-0 flex-col gap-6">
+  return <div className="flex min-w-0 flex-col gap-5">
     {!connection ? (
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border/80 bg-muted/30 p-4">
         <div className="min-w-0">
           <p className="text-sm font-medium">Use Concord&apos;s built-in Penpot</p>
-          <p className="text-xs text-muted-foreground">Automatically connect this workspace to the local Penpot instance without creating a manual token.</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">Automatically connect this workspace to the local Penpot instance without creating a manual token.</p>
         </div>
-        <Button type="button" disabled={Boolean(busy)} onClick={() => void act("built-in")}>
+        <Button type="button" size="sm" disabled={Boolean(busy)} onClick={() => void act("built-in")}>
           {busy === "built-in" ? <Spinner data-icon="inline-start" /> : null}
           {busy === "built-in" ? "Connecting..." : "Connect built-in Penpot"}
         </Button>
       </div>
     ) : null}
     <form onSubmit={(event) => { event.preventDefault(); void act("save"); }}>
-      <FieldGroup>
-        <Field><FieldLabel htmlFor="penpot-url">Instance URL</FieldLabel><Input id="penpot-url" type="url" required maxLength={2048} value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); setMessage(""); }} disabled={Boolean(busy)} placeholder="https://design.example" /></Field>
-        <Field><FieldLabel htmlFor="penpot-token">Access token</FieldLabel><Input id="penpot-token" type="password" autoComplete="off" required maxLength={4096} value={token} onChange={(event) => { setToken(event.target.value); setMessage(""); }} disabled={Boolean(busy)} /></Field>
-        <p className="text-sm text-muted-foreground">Tokens are encrypted and never shown again. Enter one to test or replace the connection.</p>
-        <div className="flex flex-wrap gap-3"><Button type="button" variant="outline" disabled={Boolean(busy)} onClick={() => void act("test")}>{busy === "test" ? "Testing..." : "Test connection"}</Button><Button type="submit" disabled={Boolean(busy)}>{busy === "save" ? "Saving..." : "Save connection"}</Button></div>
+      <FieldGroup className="gap-3.5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <Field><FieldLabel htmlFor="penpot-url" className="text-xs text-muted-foreground">Instance URL</FieldLabel><Input id="penpot-url" type="url" required maxLength={2048} value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); setMessage(""); }} disabled={Boolean(busy)} placeholder="https://design.example" className="h-8 font-mono text-xs" /></Field>
+          <Field><FieldLabel htmlFor="penpot-token" className="text-xs text-muted-foreground">Access token</FieldLabel><Input id="penpot-token" type="password" autoComplete="off" required maxLength={4096} value={token} onChange={(event) => { setToken(event.target.value); setMessage(""); }} disabled={Boolean(busy)} className="h-8 text-xs" /></Field>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-0.5">
+          <p className="text-xs text-muted-foreground">Tokens are encrypted and never shown again. Enter one to test or replace.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void act("test")}>{busy === "test" ? "Testing..." : "Test connection"}</Button>
+            <Button type="submit" size="sm" disabled={Boolean(busy)}>{busy === "save" ? "Saving..." : "Save connection"}</Button>
+          </div>
+        </div>
       </FieldGroup>
     </form>
-    <Alert><AlertTitle>Callback URL is a secret</AlertTitle><AlertDescription>Generate it only when ready to configure Penpot. It is shown once and is not stored in this browser. Rotating the callback or re-saving the connection invalidates the old callback URL. Keep it out of logs and shared documents.</AlertDescription></Alert>
-    {connection ? <>
-      <Button className="w-fit" variant="outline" disabled={Boolean(busy)} onClick={() => void act("webhook")}>{busy === "webhook" ? "Generating..." : "Generate new callback URL"}</Button>
-      {callback ? <FieldGroup><Field><FieldLabel htmlFor="penpot-callback">One-time callback URL</FieldLabel><Textarea id="penpot-callback" readOnly value={callback} autoComplete="off" spellCheck={false} className="min-w-0 break-all" /></Field><Button className="w-fit" variant="outline" onClick={() => setCallback("")}>Hide callback URL</Button></FieldGroup> : null}
-      <form onSubmit={(event) => { event.preventDefault(); void act("add"); }}><FieldGroup><Field><FieldLabel htmlFor="penpot-file">File UUID</FieldLabel><Input id="penpot-file" value={fileId} onChange={(event) => setFileId(event.target.value.trim())} required disabled={Boolean(busy)} /></Field><Button className="w-fit" type="submit" disabled={Boolean(busy)}>{busy === "add" ? "Adding..." : "Add file"}</Button></FieldGroup></form>
-    </> : null}
-    {message ? <p role="status" className="text-sm">{message}</p> : null}
+    <div className="border-t border-border/70 pt-5 space-y-4">
+      <Alert>
+        <AlertTitle>Callback URL is a secret</AlertTitle>
+        <AlertDescription>Generate it only when ready to configure Penpot. It is shown once and is not stored in this browser. Rotating the callback or re-saving the connection invalidates the old callback URL. Keep it out of logs and shared documents.</AlertDescription>
+      </Alert>
+      {connection ? (
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-muted-foreground">Webhook callback</p>
+            <Button className="w-fit" size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void act("webhook")}>{busy === "webhook" ? "Generating..." : "Generate new callback URL"}</Button>
+            {callback ? (
+              <FieldGroup className="gap-2.5 pt-1">
+                <Field>
+                  <FieldLabel htmlFor="penpot-callback" className="text-xs text-muted-foreground">One-time callback URL</FieldLabel>
+                  <Textarea id="penpot-callback" readOnly value={callback} autoComplete="off" spellCheck={false} className="min-w-0 break-all font-mono text-xs" />
+                </Field>
+                <Button className="w-fit" size="sm" variant="outline" onClick={() => setCallback("")}>Hide callback URL</Button>
+              </FieldGroup>
+            ) : null}
+          </div>
+          <form onSubmit={(event) => { event.preventDefault(); void act("add"); }}>
+            <FieldGroup className="grid grid-cols-1 items-end gap-2.5 sm:grid-cols-[minmax(0,1fr)_auto]">
+              <Field>
+                <FieldLabel htmlFor="penpot-file" className="text-xs text-muted-foreground">File UUID</FieldLabel>
+                <Input id="penpot-file" value={fileId} onChange={(event) => setFileId(event.target.value.trim())} required disabled={Boolean(busy)} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" className="h-8 font-mono text-xs" />
+              </Field>
+              <Button className="w-fit" size="sm" type="submit" disabled={Boolean(busy)}>{busy === "add" ? "Adding..." : "Add file"}</Button>
+            </FieldGroup>
+          </form>
+        </div>
+      ) : null}
+    </div>
+    {message ? <p role="status" className="text-sm font-medium text-success">{message}</p> : null}
     {error ? <Alert variant="destructive"><AlertTitle>Penpot request failed</AlertTitle><AlertDescription>{error}</AlertDescription></Alert> : null}
   </div>;
 }

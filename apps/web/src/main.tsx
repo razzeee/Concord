@@ -27,7 +27,7 @@ const DraftAiReviewCard = lazy(() => import("@/platform-views").then(m => ({ def
 const RequirementImpactCard = lazy(() => import("@/platform-views").then(m => ({ default: m.RequirementImpactCard })));
 const ImplementStoryCard = lazy(() => import("@/platform-views").then(m => ({ default: m.ImplementStoryCard })));
 const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ default: m.StoryDesignLinksCard })));
-const WorkspaceAgentsView = lazy(() => import("@/platform-views").then(m => ({ default: m.WorkspaceAgentsView })));
+const WorkspaceAgentsView = lazy(() => import("@/pages/agents-page").then(m => ({ default: m.WorkspaceAgentsView })));
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
 import { OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
