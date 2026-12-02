@@ -240,18 +240,64 @@ function Wordmark({ large = false }: { large?: boolean }) {
   </span>;
 }
 
-function SampleReceipt() {
-  const rows: Array<[string, React.ReactNode]> = [
-    ["Story", "Retry a declined card payment"],
-    ["Feature", "Reliable payments"],
-    ["Based on", <span className={pin}>context@3f9a2c1</span>],
-    ["Checked against", <span className={pin}>app@b81e07d</span>],
-    ["Published", "Reviewed and merged in Forgejo"],
+function WorkflowShowcase() {
+  const steps: Array<{ icon: React.ReactNode; stage: string; title: string; detail: string; status: string }> = [
+    {
+      icon: <BookOpenIcon className="size-4 text-primary" />,
+      stage: "Story",
+      title: "Retry a declined card payment",
+      detail: "Clear goals, acceptance criteria, and AI review before engineering starts.",
+      status: "Approved",
+    },
+    {
+      icon: <PenToolIcon className="size-4 text-primary" />,
+      stage: "Design",
+      title: "Checkout recovery flow",
+      detail: "Live Penpot screens linked directly to the story so nothing gets lost in handoff.",
+      status: "Synced",
+    },
+    {
+      icon: <TerminalSquareIcon className="size-4 text-primary" />,
+      stage: "Workbench",
+      title: "AI coding session + human review",
+      detail: "Agents build in isolated branches with full context from your stories and designs.",
+      status: "PR #42",
+    },
+    {
+      icon: <GitPullRequestIcon className="size-4 text-primary" />,
+      stage: "Delivery",
+      title: "Reviewed and shipped together",
+      detail: "Code, design, and product status stay in sync from first draft to production.",
+      status: "Merged",
+    },
   ];
-  return <div className="hidden max-w-md drop-shadow-[0_14px_22px_rgba(16,26,22,.16)] sm:block dark:drop-shadow-[0_14px_22px_rgba(0,0,0,.45)]"><figure aria-label="Example publication receipt" className="rounded-t-md [mask:linear-gradient(#000_0_0)_top/100%_calc(100%-6px)_no-repeat,radial-gradient(circle_at_50%_100%,transparent_4.5px,#000_5px)_bottom/13px_7px_repeat-x] bg-card px-6 pt-5 pb-8 text-sm">
-    <figcaption className="flex items-baseline justify-between border-b border-dashed pb-3 text-muted-foreground"><span className="font-semibold text-foreground">Publication receipt</span><span>14 Nov, 10:42</span></figcaption>
-    <dl className="mt-3 grid grid-cols-[8.5rem_minmax(0,1fr)] gap-x-4 gap-y-2.5">{rows.map(([term, value]) => <div key={term} className="contents"><dt className="text-muted-foreground">{term}</dt><dd className="min-w-0">{value}</dd></div>)}</dl>
-  </figure></div>;
+  return (
+    <Card className="w-full max-w-xl border-border/80 bg-card/80 backdrop-blur">
+      <CardHeader className="border-b pb-3.5">
+        <CardDescription className="text-xs font-medium uppercase tracking-wider text-muted-foreground">How teams ship in Concord</CardDescription>
+        <CardTitle className="text-base font-semibold">One connected workspace from idea to release</CardTitle>
+      </CardHeader>
+      <CardContent className="divide-y divide-border/70 p-0">
+        {steps.map((step) => (
+          <div key={step.stage} className="flex items-start gap-3.5 px-5 py-3.5">
+            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border bg-background">
+              {step.icon}
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium text-foreground">
+                  <span className="text-muted-foreground">{step.stage} · </span>
+                  {step.title}
+                </p>
+                <Badge variant="secondary" className="text-[.7rem]">{step.status}</Badge>
+              </div>
+              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{step.detail}</p>
+            </div>
+          </div>
+        ))}
+      </CardContent>
+    </Card>
+  );
 }
 
 function LoginPage() {
@@ -262,21 +308,25 @@ function LoginPage() {
     onSuccess: async (session) => { themeController.apply(session.user.themePreference); queryClient.setQueryData(["session"], session); await router.navigate({ to: "/" }); },
     onError: (error) => setMessage(error.message),
   });
-  return <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.35fr_minmax(340px,.65fr)]">
-    <section className="flex flex-col gap-12 border-border bg-sidebar px-6 py-8 sm:px-10 lg:min-h-dvh lg:border-r lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-[clamp(2.5rem,5vw,5rem)]">
+  return <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.25fr_minmax(380px,.75fr)]">
+    <section className="flex flex-col justify-between gap-10 border-border bg-sidebar px-6 py-8 sm:px-10 lg:min-h-dvh lg:border-r lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-12">
       <Wordmark large />
-      <div className="lg:mt-auto">
-        <h1 className={`${displayTitle} max-w-[14ch]`}>Product decisions, with their receipts.</h1>
-        <p className="mt-6 max-w-[52ch] text-lg leading-8 text-muted-foreground">Every story, design and code review points to the Git commit it was based on.</p>
+      <div className="my-auto flex max-w-xl flex-col gap-8 py-6">
+        <div className="flex flex-col gap-4">
+          <h1 className={`${displayTitle} max-w-[16ch]`}>Product, design, and code in sync.</h1>
+          <p className="max-w-[50ch] text-base leading-7 text-muted-foreground sm:text-lg">
+            Write stories, link live designs, and ship with AI coding agents—all in one workspace so everyone knows what&apos;s being built and why.
+          </p>
+        </div>
+        <WorkflowShowcase />
       </div>
-      <SampleReceipt />
+      <p className="text-xs text-muted-foreground">Self-hosted collaborative workspace for product teams.</p>
     </section>
-    <div className="flex items-center justify-center p-4 sm:p-10 lg:p-12"><Card className="w-full max-w-md bg-card">
+    <div className="flex items-center justify-center bg-background p-6 sm:p-10 lg:p-12"><Card className="w-full max-w-md bg-card">
       <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); login.mutate({ email: String(data.get("email")), password: String(data.get("password")) }); }}>
          <CardHeader className="pb-6">
-          
-           <CardTitle><h2 className="font-heading text-[2.25rem] font-medium tracking-[-.02em]">Sign in</h2></CardTitle>
-          <CardDescription>Use your local Concord account.</CardDescription>
+           <CardTitle><h2 className="font-heading text-[2rem] font-medium tracking-[-.02em]">Sign in</h2></CardTitle>
+          <CardDescription>Use your Concord account to open your workspaces.</CardDescription>
         </CardHeader>
         <CardContent>
           <FieldGroup>
@@ -509,7 +559,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     || ((canDeliver || canReview) && openPrs.length > 0)
     || (canDesign && staleDesigns.length > 0);
 
-  return <WorkspaceShell workspace={workspace} active="activity"><section className={`${pagePad} mx-auto max-w-6xl`}>
+  return <WorkspaceShell workspace={workspace} active="activity"><section className={`${pagePad} max-w-6xl`}>
     <h1 className="sr-only">{workspace?.name ?? "Workspace"}</h1>
     <div className="flex flex-wrap items-center justify-end gap-2 pb-5">
       {canProduct ? (
@@ -538,7 +588,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><BookOpenIcon className="size-3.5" />Stories</CardDescription>
-            <CardTitle className="text-3xl font-semibold tabular-nums">{storyCount}</CardTitle>
+            <CardTitle className="text-3xl font-semibold tabular-nums">{storiesSummary.isPending ? <Skeleton className="h-9 w-12" /> : storyCount}</CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">Write requirements and link designs</CardContent>
         </Card>
@@ -548,7 +598,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><PenToolIcon className="size-3.5" />Design files</CardDescription>
-            <CardTitle className="text-3xl font-semibold tabular-nums">{designCount}</CardTitle>
+            <CardTitle className="text-3xl font-semibold tabular-nums">{penpotSummary.isPending ? <Skeleton className="h-9 w-12" /> : designCount}</CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">Synced Penpot boards and tokens</CardContent>
         </Card>
@@ -558,7 +608,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><TerminalSquareIcon className="size-3.5" />Active threads</CardDescription>
-            <CardTitle className="text-3xl font-semibold tabular-nums">{activeThreads.length}</CardTitle>
+            <CardTitle className="text-3xl font-semibold tabular-nums">{threadsSummary.isPending ? <Skeleton className="h-9 w-12" /> : activeThreads.length}</CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">Coding sessions in Git worktrees</CardContent>
         </Card>
@@ -568,7 +618,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><GitPullRequestIcon className="size-3.5" />Open PRs</CardDescription>
-            <CardTitle className="text-3xl font-semibold tabular-nums">{openPrs.length}</CardTitle>
+            <CardTitle className="text-3xl font-semibold tabular-nums">{prsSummary.isPending ? <Skeleton className="h-9 w-12" /> : openPrs.length}</CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">Review and merge code with stories</CardContent>
         </Card>
@@ -734,6 +784,20 @@ function PageHeading({ children, description }: { children: React.ReactNode; des
   );
 }
 
+function PageSkeleton() {
+  return (
+    <div className={`${pagePad} flex max-w-6xl flex-col gap-5`}>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Skeleton className="h-28 rounded-xl" />
+        <Skeleton className="h-28 rounded-xl" />
+        <Skeleton className="h-28 rounded-xl" />
+        <Skeleton className="h-28 rounded-xl" />
+      </div>
+      <Skeleton className="h-64 rounded-xl" />
+    </div>
+  );
+}
+
 function WorkspaceShell({ workspace, active, title, children }: { workspace: Workspace | undefined; active: string; title?: string; children: React.ReactNode }) {
   const workspaceId = workspace?.id ?? "";
   const defaultTitles: Record<string, string> = {
@@ -878,7 +942,9 @@ function WorkspaceShell({ workspace, active, title, children }: { workspace: Wor
         </nav>
       </div>
     </aside>
-    {children}
+    <div className="min-w-0">
+      <Suspense fallback={<PageSkeleton />}>{children}</Suspense>
+    </div>
   </main>;
 }
 
@@ -1035,7 +1101,7 @@ function AnalysisSessionPage() {
     },
   });
 
-  return <WorkspaceShell workspace={workspace} active="sessions" title={parsedInstruction?.headline ?? origin}><section className={`${pagePad} mx-auto max-w-6xl`}>
+  return <WorkspaceShell workspace={workspace} active="sessions" title={parsedInstruction?.headline ?? origin}><section className={`${pagePad} max-w-6xl`}>
     <nav aria-label="Breadcrumb" className="mb-6 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} className="inline-flex items-center gap-1 hover:text-foreground">
         <ArrowLeftIcon className="size-3.5" />
@@ -1382,7 +1448,7 @@ function RepositoriesPage() {
   const savePublicationMode = useMutation({ mutationFn: (contextPublicationMode: Workspace["contextPublicationMode"]) => api<Workspace>(`/api/workspaces/${workspaceId}`, { method: "PATCH", body: JSON.stringify({ contextPublicationMode }) }), onSuccess: async () => { await client.invalidateQueries({ queryKey: ["workspaces"] }); } });
   const error = repositories.error ?? save.error ?? synchronize.error ?? remove.error;
   const forgejoMissing = forgejo.error instanceof ApiError && forgejo.error.status === 404;
-  return <WorkspaceShell workspace={workspace} active="repositories"><section className={`${pagePad} mx-auto max-w-6xl`}>
+  return <WorkspaceShell workspace={workspace} active="repositories"><section className={`${pagePad} max-w-6xl`}>
     <h1 className="sr-only">Sources</h1>
     <p className="max-w-[68ch] text-sm leading-6 text-muted-foreground">Each operation uses the recorded commit, even if its branch moves later. Platform-owned repositories stay in place if replaced or removed.</p>
     {error ? <div className="mt-6"><RequestErrorAlert error={error} /></div> : null}
@@ -1583,7 +1649,7 @@ function CodePage() {
   const showFiles = search.scope !== "symbols";
   const showSymbols = search.scope !== "files";
 
-  return <WorkspaceShell workspace={workspace} active="code"><section className={`${pagePad} mx-auto flex max-w-6xl flex-col gap-5`}>
+  return <WorkspaceShell workspace={workspace} active="code"><section className={`${pagePad} flex max-w-6xl flex-col gap-5`}>
     <h1 className="sr-only">Code</h1>
     {code.data ? (
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -1750,7 +1816,7 @@ function CodeFilePage() {
   const lineCount = file ? (file.content ? file.content.replace(/\n$/, "").split("\n").length : 0) : 0;
   const hasSymbols = Boolean(file && file.symbols.length > 0);
 
-  return <WorkspaceShell workspace={workspace} active="code" title={file?.path ?? search.path}><section className={`${pagePad} mx-auto flex max-w-6xl flex-col gap-5`}>
+  return <WorkspaceShell workspace={workspace} active="code" title={file?.path ?? search.path}><section className={`${pagePad} flex max-w-6xl flex-col gap-5`}>
     <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
       <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} className="inline-flex items-center gap-1 hover:text-foreground">
         <ArrowLeftIcon className="size-3.5" />
@@ -1899,7 +1965,7 @@ function DesignEvidencePage() {
   const snapshot = history.data?.snapshots.find(item => item.id === search.snapshot);
   const object = snapshot?.objects.find(item => item.id === search.object);
   return <WorkspaceShell workspace={workspace} active="design" title="Pinned design evidence">
-    <section className={`${pagePad} mx-auto max-w-5xl space-y-4 break-all`} aria-label="Pinned design evidence">
+    <section className={`${pagePad} max-w-5xl space-y-4 break-all`} aria-label="Pinned design evidence">
       <h1 className="font-semibold">Pinned design evidence</h1>
       {history.isPending ? <p>Loading evidence...</p> : history.isError ? <RequestErrorAlert error={history.error} /> :
         !snapshot ? <p>The cited snapshot is unavailable.</p> : <>
@@ -1919,7 +1985,7 @@ function ContextEvidencePage() {
     queryFn: () => api<{ artifact: { properties: Record<string, unknown>; markdown: string } | null }>(
       `/api/workspaces/${workspaceId}/context-evidence?${new URLSearchParams(search)}`) });
   return <WorkspaceShell workspace={workspace} active="artifacts" title="Pinned context evidence">
-    <section className={`${pagePad} mx-auto max-w-5xl space-y-4`} aria-label="Pinned context evidence">
+    <section className={`${pagePad} max-w-5xl space-y-4`} aria-label="Pinned context evidence">
       <h1 className="font-semibold">Pinned context evidence</h1><code className="break-all">{search.path} @ {search.revision}</code>
       {detail.isPending ? <p>Loading evidence...</p> : detail.isError ? <RequestErrorAlert error={detail.error} /> :
         detail.data.artifact ? <>
@@ -1997,7 +2063,7 @@ function ArtifactPage() {
   );
   const isSourceHealthy = detail.data?.indexStatus === "current" && detail.data?.sourceStatus === "current";
 
-  return <WorkspaceShell workspace={workspace} active={inProduct ? "product" : "artifacts"} title={artifact?.title ?? artifact?.path}><section className={`${pagePad} mx-auto max-w-6xl`}>
+  return <WorkspaceShell workspace={workspace} active={inProduct ? "product" : "artifacts"} title={artifact?.title ?? artifact?.path}><section className={`${pagePad} max-w-6xl`}>
     {inProduct ? (
       <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(router.state.location.search)} className="mb-6 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
         ← Product stories
@@ -2474,7 +2540,7 @@ function DraftPage() {
   if (denied || accessRevoked) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10"><Alert variant="destructive"><AlertTitle>Draft access unavailable</AlertTitle><AlertDescription>You no longer have access. Reload once access is restored.</AlertDescription></Alert></section></WorkspaceShell>;
   if (!current) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10">{draft.error ? <><ErrorAlert message={draft.error.message} /><Button variant="outline" className="w-fit" onClick={() => void draft.refetch()}>Retry draft</Button></> : <p role="status">Loading draft...</p>}</section></WorkspaceShell>;
   if (current.artifact.type === "story" && current.status === "abandoned") return <WorkspaceShell workspace={workspace} active="product"><section className="min-w-0 p-6 sm:p-10"><PageHeading>{current.artifact.title || "Untitled story"}</PageHeading><Alert className="my-6"><AlertTitle>Draft closed without publishing</AlertTitle><AlertDescription>Nothing was published. Your saved work stays in history.</AlertDescription></Alert><Link className={buttonVariants({ variant: "outline" })} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link></section></WorkspaceShell>;
-  if (current?.artifact.type === "story") return <WorkspaceShell workspace={workspace} active="product" title={current.artifact.title || "Story draft"}><section className={`${pagePad} mx-auto max-w-6xl`}>
+  if (current?.artifact.type === "story") return <WorkspaceShell workspace={workspace} active="product" title={current.artifact.title || "Story draft"}><section className={`${pagePad} max-w-6xl`}>
     <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)} className="mb-6 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">← Product stories</Link>
     <div className="flex flex-wrap items-baseline justify-between gap-3">
       <PageHeading description={draftGuidance(current)}>{(liveArtifact?.title ?? current.artifact.title) || "New story"}</PageHeading>
@@ -2710,7 +2776,7 @@ function MembersPage() {
   const changeRole = useMutation({ mutationFn: ({ userId, role }: { userId: string; role: WorkspaceRole }) => api<WorkspaceMember>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "PATCH", body: JSON.stringify({ role }) }), onSuccess: async (_member, input) => { await refreshAccess(); if (input.userId === session.data?.user.id && input.role !== "owner") await router.navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } }); } });
   const remove = useMutation({ mutationFn: (userId: string) => api<void>(`/api/workspaces/${workspaceId}/members/${userId}`, { method: "DELETE" }), onSuccess: async (_result, userId) => { await refreshAccess(); if (userId === session.data?.user.id) await router.navigate({ to: "/" }); } });
   const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
-  return <WorkspaceShell workspace={workspace} active="members"><section className={`${pagePad} mx-auto max-w-5xl`}>
+  return <WorkspaceShell workspace={workspace} active="members"><section className={`${pagePad} max-w-5xl`}>
     <h1 className="sr-only">Members</h1>
     {workspaces.isSuccess && !canManageMembers ? <div className="mt-6"><ErrorAlert message="You do not have permission to manage this workspace." /></div> : null}
     {error ? <div className="mt-6"><ErrorAlert message={error.message} /></div> : null}
@@ -2815,7 +2881,7 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
   };
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-6">
+    <div className="flex max-w-6xl flex-col gap-6">
       {/* Top action + tabs bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Tabs value={canEdit ? tab : "stories"} onValueChange={(v) => setTab(v as "stories" | "drafts")}>
