@@ -534,7 +534,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
 
     {/* 4-stage delivery pipeline */}
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {canProduct && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="group block no-underline">
+      {workspace?.capabilities.includes("product") && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="group block no-underline">
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><BookOpenIcon className="size-3.5" />Stories</CardDescription>
@@ -544,7 +544,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
         </Card>
       </Link>}
 
-      {canDesign && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className="group block no-underline">
+      {workspace?.capabilities.includes("design") && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className="group block no-underline">
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><PenToolIcon className="size-3.5" />Design files</CardDescription>
@@ -554,7 +554,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
         </Card>
       </Link>}
 
-      {(canEngineer || canReview) && <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className="group block no-underline">
+      <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className="group block no-underline">
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><TerminalSquareIcon className="size-3.5" />Active threads</CardDescription>
@@ -562,9 +562,9 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">Coding sessions in Git worktrees</CardContent>
         </Card>
-      </Link>}
+      </Link>
 
-      {(canDeliver || canReview) && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className="group block no-underline">
+      {workspace?.capabilities.includes("delivery") && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className="group block no-underline">
         <Card className="h-full transition-colors group-hover:border-primary/50">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5"><GitPullRequestIcon className="size-3.5" />Open PRs</CardDescription>
@@ -809,22 +809,22 @@ function WorkspaceShell({ workspace, active, title, children }: { workspace: Wor
             <LayoutGridIcon className="size-4 shrink-0" />{!collapsed ? "Overview" : null}
           </Link>
           {(() => {
-            const hasDefine = Boolean(workspace?.actions.includes("product.use") || workspace?.actions.includes("design.use"));
-            const canBuild = Boolean(workspace?.actions.some((a) => a === "engineering.use" || a === "reviews.manage"));
-            const canDeliver = Boolean(workspace?.actions.includes("delivery.use"));
+            const hasProduct = Boolean(workspace?.capabilities.includes("product"));
+            const hasDesign = Boolean(workspace?.capabilities.includes("design"));
+            const hasDelivery = Boolean(workspace?.capabilities.includes("delivery"));
             const canManageSources = Boolean(workspace?.actions.includes("workspace.setup"));
             const canManageAgents = Boolean(workspace?.actions.some((a) => a === "engineering.use" || a === "product.use" || a === "workspace.setup"));
             const canManageMembers = Boolean(workspace?.actions.includes("members.manage"));
             const hasWorkspaceSettings = canManageSources || canManageAgents || canManageMembers;
             return (
               <>
-                {hasDefine ? (collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Define</p>) : null}
-                {workspace?.actions.includes("product.use") ? (
+                {collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Define</p>}
+                {hasProduct ? (
                   <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(router.state.location.search) : {}} title="Stories" className={navLink("product")}>
                     <BookOpenIcon className="size-4 shrink-0" />{!collapsed ? "Stories" : null}
                   </Link>
                 ) : null}
-                {workspace?.actions.includes("design.use") ? (
+                {hasDesign ? (
                   <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} title="Design" className={navLink("design")}>
                     <PenToolIcon className="size-4 shrink-0" />{!collapsed ? "Design" : null}
                   </Link>
@@ -837,26 +837,20 @@ function WorkspaceShell({ workspace, active, title, children }: { workspace: Wor
                 <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} title="Code" className={navLink("code")}>
                   <Code2Icon className="size-4 shrink-0" />{!collapsed ? "Code" : null}
                 </Link>
-                {canBuild ? (
-                  <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} title="Workbench" className={navLink("workbench")}>
-                    <TerminalSquareIcon className="size-4 shrink-0" />{!collapsed ? "Workbench" : null}
-                  </Link>
-                ) : null}
-                {canBuild ? (
-                  <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} title="Analysis sessions" className={navLink("sessions")}>
-                    <PlayIcon className="size-4 shrink-0" />{!collapsed ? "Analysis sessions" : null}
-                  </Link>
-                ) : null}
-                {canDeliver ? (
+                <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} title="Workbench" className={navLink("workbench")}>
+                  <TerminalSquareIcon className="size-4 shrink-0" />{!collapsed ? "Workbench" : null}
+                </Link>
+                <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} title="Analysis sessions" className={navLink("sessions")}>
+                  <PlayIcon className="size-4 shrink-0" />{!collapsed ? "Analysis sessions" : null}
+                </Link>
+                {hasDelivery ? (
                   <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} title="Delivery" className={navLink("delivery")}>
                     <GitPullRequestIcon className="size-4 shrink-0" />{!collapsed ? "Delivery" : null}
                   </Link>
                 ) : null}
-                {canBuild ? (
-                  <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} title="AgentsView" className={navLink("agentsview")}>
-                    <ActivityIcon className="size-4 shrink-0" />{!collapsed ? "AgentsView" : null}
-                  </Link>
-                ) : null}
+                <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} title="AgentsView" className={navLink("agentsview")}>
+                  <ActivityIcon className="size-4 shrink-0" />{!collapsed ? "AgentsView" : null}
+                </Link>
 
                 {hasWorkspaceSettings ? (
                   <>
@@ -1392,7 +1386,7 @@ function RepositoriesPage() {
     <h1 className="sr-only">Sources</h1>
     <p className="max-w-[68ch] text-sm leading-6 text-muted-foreground">Each operation uses the recorded commit, even if its branch moves later. Platform-owned repositories stay in place if replaced or removed.</p>
     {error ? <div className="mt-6"><RequestErrorAlert error={error} /></div> : null}
-    <ForgejoCard connection={forgejo.data} loadError={!forgejoMissing ? forgejo.error : null} canManage={canManage} loading={forgejo.isPending} test={testForgejo} save={saveForgejo} repositories={accessibleRepositories} onLoadRepositories={async () => { await accessibleRepositories.refetch(); await client.invalidateQueries({ queryKey: forgejoKey }); }} />
+    <ForgejoCard connection={forgejo.data} managedRepositories={(repositories.data ?? []).filter((repo) => repo.provider?.type === "forgejo")} loadError={!forgejoMissing ? forgejo.error : null} canManage={canManage} loading={forgejo.isPending} test={testForgejo} save={saveForgejo} repositories={accessibleRepositories} onLoadRepositories={async () => { await accessibleRepositories.refetch(); await client.invalidateQueries({ queryKey: forgejoKey }); }} />
     <PublicationPolicyCard workspace={workspace} forgejo={forgejo.data} contextRepository={repositories.data?.find((item) => item.kind === "context")} save={savePublicationMode} />
     {workspace?.actions.includes("workspace.setup") && <CommandAccessPolicyCard key={workspaceId} workspaceId={workspaceId} />}
     <div className="mt-10 grid grid-cols-1 gap-5 xl:grid-cols-2">{repositoryKinds.map(({ kind, title, description }) => {
@@ -1448,20 +1442,56 @@ function PublicationPolicyCard({ workspace, forgejo, contextRepository, save }: 
   </Card>;
 }
 
-function ForgejoCard({ connection, loadError, canManage, loading, test, save, repositories, onLoadRepositories }: { connection: ForgejoConnection | undefined; loadError: Error | null; canManage: boolean; loading: boolean; test: ReturnType<typeof useMutation<ForgejoAccount, Error, SaveForgejoConnection>>; save: ReturnType<typeof useMutation<ForgejoConnection, Error, SaveForgejoConnection>>; repositories: ReturnType<typeof useQuery<ForgejoRepositorySummary[], Error>>; onLoadRepositories: () => Promise<void> }) {
+function ForgejoCard({ connection, managedRepositories, loadError, canManage, loading, test, save, repositories, onLoadRepositories }: { connection: ForgejoConnection | undefined; managedRepositories: RepositoryConnection[]; loadError: Error | null; canManage: boolean; loading: boolean; test: ReturnType<typeof useMutation<ForgejoAccount, Error, SaveForgejoConnection>>; save: ReturnType<typeof useMutation<ForgejoConnection, Error, SaveForgejoConnection>>; repositories: ReturnType<typeof useQuery<ForgejoRepositorySummary[], Error>>; onLoadRepositories: () => Promise<void> }) {
   const [baseUrl, setBaseUrl] = useState("");
   const [token, setToken] = useState("");
+  const [showExternalForm, setShowExternalForm] = useState(false);
   useEffect(() => { if (connection) setBaseUrl(connection.baseUrl); }, [connection]);
   const mutationError = loadError ?? test.error ?? save.error ?? repositories.error;
+  const usingManaged = !connection && managedRepositories.length > 0;
+  const formVisible = !usingManaged || showExternalForm;
   return <Card className="mt-10 bg-card">
-    <CardHeader className="border-b pb-5"><CardTitle className="text-lg font-semibold tracking-tight">Forgejo connection</CardTitle><CardDescription>One Forgejo account gives Concord access to your repositories.</CardDescription><CardAction><Badge role="status"  variant={statusVariant(connection?.status ?? "empty")}>{connection ? repositoryStatusCopy[connection.status] : "Not connected"}</Badge></CardAction></CardHeader>
-    <CardContent className="grid grid-cols-1 gap-8 lg:grid-cols-[minmax(0,.8fr)_minmax(320px,1.2fr)]">
-      <div>{connection ? <dl>{[["Account", connection.account.username], ["Base URL", connection.baseUrl], ["Credential", connection.credentialConfigured ? "Configured" : "Not configured"], ["Updated", new Date(connection.updatedAt).toLocaleString()], ["Error code", connection.errorCode]].filter(([, value]) => value !== null).map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[105px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`wrap-anywhere text-xs ${term === "Error code" ? "font-mono text-destructive" : ""}`}>{value}</dd></div>)}</dl> : <p className="text-sm leading-6 text-muted-foreground">{loading ? "Loading Forgejo connection..." : "No Forgejo account is connected to this workspace."}</p>}</div>
-      {canManage ? <form onSubmit={(event) => { event.preventDefault(); const input = { baseUrl, token }; const submitter = (event.nativeEvent as SubmitEvent).submitter; const action = submitter instanceof HTMLButtonElement ? submitter.value : "save"; if (action === "test") test.mutate(input); else save.mutate(input, { onSuccess: () => setToken("") }); }}>
+    <CardHeader className="border-b pb-5">
+      <CardTitle className="text-lg font-semibold tracking-tight">Forgejo connection</CardTitle>
+      <CardDescription>
+        {usingManaged
+          ? "Repositories are hosted on Concord's built-in Forgejo instance. Connect an external Forgejo account only if you want to import repositories from another server."
+          : "One Forgejo account gives Concord access to your repositories."}
+      </CardDescription>
+      <CardAction>
+        <Badge role="status" variant={usingManaged ? "default" : statusVariant(connection?.status ?? "empty")}>
+          {connection ? repositoryStatusCopy[connection.status] : usingManaged ? "Managed (built-in)" : "Not connected"}
+        </Badge>
+      </CardAction>
+    </CardHeader>
+    <CardContent className={formVisible ? "grid grid-cols-1 gap-8 pt-5 lg:grid-cols-[minmax(0,.8fr)_minmax(320px,1.2fr)]" : "flex flex-wrap items-center justify-between gap-4 pt-5"}>
+      <div>
+        {connection ? (
+          <dl>{[["Account", connection.account.username], ["Base URL", connection.baseUrl], ["Credential", connection.credentialConfigured ? "Configured" : "Not configured"], ["Updated", new Date(connection.updatedAt).toLocaleString()], ["Error code", connection.errorCode]].filter(([, value]) => value !== null).map(([term, value]) => <div key={term} className="grid grid-cols-1 gap-1 py-2 sm:grid-cols-[105px_minmax(0,1fr)]"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`wrap-anywhere text-xs ${term === "Error code" ? "font-mono text-destructive" : ""}`}>{value}</dd></div>)}</dl>
+        ) : usingManaged ? (
+          <div className="flex flex-col gap-1">
+            <p className="text-sm text-foreground">Using built-in Forgejo for {managedRepositories.map((r) => r.provider?.fullName).filter(Boolean).join(" and ")}.</p>
+            <p className="text-xs text-muted-foreground">No external Forgejo token is needed unless you want to bring your own Forgejo server.</p>
+          </div>
+        ) : (
+          <p className="text-sm leading-6 text-muted-foreground">{loading ? "Loading Forgejo connection..." : "No Forgejo account is connected to this workspace."}</p>
+        )}
+      </div>
+      {canManage && usingManaged && !showExternalForm ? (
+        <Button type="button" variant="outline" size="sm" onClick={() => setShowExternalForm(true)}>
+          Connect external Forgejo
+        </Button>
+      ) : null}
+      {canManage && formVisible ? <form onSubmit={(event) => { event.preventDefault(); const input = { baseUrl, token }; const submitter = (event.nativeEvent as SubmitEvent).submitter; const action = submitter instanceof HTMLButtonElement ? submitter.value : "save"; if (action === "test") test.mutate(input); else save.mutate(input, { onSuccess: () => setToken("") }); }}>
         <FieldGroup><Field><FieldLabel htmlFor="forgejo-base-url">Forgejo base URL</FieldLabel><Input id="forgejo-base-url" type="url" value={baseUrl} onChange={(event) => { setBaseUrl(event.target.value); test.reset(); }} placeholder="https://forgejo.example.com" required /></Field><Field><FieldLabel htmlFor="forgejo-token">{connection ? "New access token" : "Access token"}</FieldLabel><Input id="forgejo-token" type="password" value={token} onChange={(event) => { setToken(event.target.value); test.reset(); }} autoComplete="new-password" required /></Field>
           {test.data ? <p role="status" className="text-sm text-success">Connection succeeded for {test.data.username}.</p> : null}
           {mutationError ? <RequestErrorAlert error={mutationError} /> : null}
-          <div className="flex flex-col gap-3 sm:flex-row"><Button type="submit" name="action" value="test" variant="outline" disabled={test.isPending || save.isPending}>{test.isPending ? "Testing..." : "Test connection"}</Button><Button type="submit" name="action" value="save" disabled={test.isPending || save.isPending}>{save.isPending ? "Saving..." : "Save connection"}</Button>{connection ? <Button type="button" variant="outline" disabled={repositories.isFetching} onClick={onLoadRepositories}>{repositories.isFetching ? "Loading..." : "Load accessible repositories"}</Button> : null}</div>
+          <div className="flex flex-col gap-3 sm:flex-row">
+            <Button type="submit" name="action" value="test" variant="outline" disabled={test.isPending || save.isPending}>{test.isPending ? "Testing..." : "Test connection"}</Button>
+            <Button type="submit" name="action" value="save" disabled={test.isPending || save.isPending}>{save.isPending ? "Saving..." : "Save connection"}</Button>
+            {connection ? <Button type="button" variant="outline" disabled={repositories.isFetching} onClick={onLoadRepositories}>{repositories.isFetching ? "Loading..." : "Load accessible repositories"}</Button> : null}
+            {usingManaged ? <Button type="button" variant="ghost" onClick={() => setShowExternalForm(false)}>Cancel</Button> : null}
+          </div>
           {repositories.isSuccess ? <p role="status" className="text-sm text-muted-foreground">{repositories.data.length} accessible {repositories.data.length === 1 ? "repository" : "repositories"} loaded.</p> : null}
         </FieldGroup>
       </form> : null}
@@ -2691,7 +2721,7 @@ function MembersPage() {
   </section></WorkspaceShell>;
 }
 
-function ProductStories({ workspaceId }: { workspaceId: string }) {
+function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
   const session = useQuery(sessionQuery());
   const filters = moduleRoute.useSearch();
   const [searchInput, setSearchInput] = useState(filters.q ?? "");
@@ -2706,6 +2736,7 @@ function ProductStories({ workspaceId }: { workspaceId: string }) {
   const drafts = useQuery({
     queryKey: ["workspaces", workspaceId, "story-drafts"],
     queryFn: () => api<{ drafts: ContextDraft[] }>(`/api/workspaces/${workspaceId}/stories/drafts`),
+    enabled: canEdit,
   });
   const stories = useQuery({
     queryKey: ["workspaces", workspaceId, "stories", filters],
@@ -2787,21 +2818,25 @@ function ProductStories({ workspaceId }: { workspaceId: string }) {
     <div className="mx-auto flex max-w-6xl flex-col gap-6">
       {/* Top action + tabs bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as "stories" | "drafts")}>
+        <Tabs value={canEdit ? tab : "stories"} onValueChange={(v) => setTab(v as "stories" | "drafts")}>
           <TabsList>
             <TabsTrigger value="stories">
               Published <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{storyList.length}</Badge>
             </TabsTrigger>
-            <TabsTrigger value="drafts">
-              Drafts {activeDrafts.length > 0 ? <Badge variant="default" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{activeDrafts.length}</Badge> : null}
-            </TabsTrigger>
+            {canEdit ? (
+              <TabsTrigger value="drafts">
+                Drafts {activeDrafts.length > 0 ? <Badge variant="default" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{activeDrafts.length}</Badge> : null}
+              </TabsTrigger>
+            ) : null}
           </TabsList>
         </Tabs>
 
-        <Button id="start-story" size="sm" disabled={create.isPending || !session.data || drafts.isError} onClick={() => create.mutate()}>
-          {create.isPending ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
-          {create.isPending ? "Creating..." : "New story"}
-        </Button>
+        {canEdit ? (
+          <Button id="start-story" size="sm" disabled={create.isPending || !session.data || drafts.isError} onClick={() => create.mutate()}>
+            {create.isPending ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
+            {create.isPending ? "Creating..." : "New story"}
+          </Button>
+        ) : null}
       </div>
 
       {create.error ? <ErrorAlert message={create.error.message} /> : null}
@@ -3113,18 +3148,28 @@ function ModulePage() {
   const { workspaceId, module } = moduleRoute.useParams();
   const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
-  const availability = useQuery({ queryKey: ["workspaces", workspaceId, "modules", module], queryFn: () => api<{ module: string; status: "available" }>(`/api/workspaces/${workspaceId}/modules/${module}`), enabled: module !== "design" });
   const moduleMeta = module === "product"
     ? { title: "Stories", description: "Write product requirements, link Penpot boards, and start coding threads." }
     : module === "design"
       ? { title: "Design", description: "Edit Penpot files and sync boards into stories and coding agents." }
       : { title: "Delivery", description: "Review pull requests by story and merge code together with story status." };
+  const capabilityEnabled = Boolean(workspace?.capabilities.includes(module as "product" | "design" | "delivery"));
   return <WorkspaceShell workspace={workspace} active={module} title={moduleMeta.title}>
     <section className={pagePad}>
       <h1 className="sr-only">{moduleMeta.title}</h1>
-      {module === "product" ? availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <ProductStories key={workspaceId} workspaceId={workspaceId} /> : <p role="status">Checking Product access...</p> : module === "design" ? <>
-        {workspaces.isError ? <><ErrorAlert message={workspaces.error.message} /><Button onClick={() => void workspaces.refetch()}>Retry</Button></> : workspaces.isPending ? <p role="status">Checking workspace access...</p> : workspace?.capabilities.includes("design") ? <PenpotArea key={`${workspaceId}-${workspace.role}`} workspace={workspace} request={api} /> : <Alert><AlertTitle>Design unavailable</AlertTitle><AlertDescription>Design is not enabled or this workspace is not accessible.</AlertDescription></Alert>}
-      </> : <div>{availability.isError ? <ErrorAlert message={availability.error.message} /> : availability.data ? <DeliveryHubView workspaceId={workspaceId} api={api} /> : <p role="status">Checking workspace access...</p>}</div>}
+      {workspaces.isError ? (
+        <><ErrorAlert message={workspaces.error.message} /><Button onClick={() => void workspaces.refetch()}>Retry</Button></>
+      ) : workspaces.isPending ? (
+        <p role="status">Checking workspace access...</p>
+      ) : !capabilityEnabled ? (
+        <Alert><AlertTitle>{moduleMeta.title} unavailable</AlertTitle><AlertDescription>{moduleMeta.title} is not enabled on this workspace.</AlertDescription></Alert>
+      ) : module === "product" ? (
+        <ProductStories key={workspaceId} workspaceId={workspaceId} canEdit={Boolean(workspace?.actions.includes("product.use"))} />
+      ) : module === "design" ? (
+        <PenpotArea key={`${workspaceId}-${workspace?.role}`} workspace={workspace!} request={api} />
+      ) : (
+        <DeliveryHubView workspaceId={workspaceId} api={api} />
+      )}
     </section>
   </WorkspaceShell>;
 }
