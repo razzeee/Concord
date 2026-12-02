@@ -15,6 +15,7 @@ import type {
 } from "@concord/contracts";
 import { ArrowLeftIcon, BookOpenIcon, PlayIcon } from "lucide-react";
 import { AiSourcesTrace } from "@/components/ai-elements";
+import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
 import { RelativeTime } from "@/components/relative-time";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -156,14 +157,32 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
                   </FieldGroup>
                   <Field>
                     <FieldLabel htmlFor="analysis-agent-profile">Agent profile</FieldLabel>
-                    <NativeSelect id="analysis-agent-profile" value={agentProfileId} onChange={(event) => setAgentProfileId(event.target.value)}>
-                      <NativeSelectOption value="">Deterministic demo analyst (built-in)</NativeSelectOption>
-                      {enabledAgents.map((agent) => (
-                        <NativeSelectOption key={agent.id} value={agent.id}>
-                          {agent.name} ({agent.scope === "workspace_bot" ? "Workspace bot" : "Personal"}, {agent.provider}/{agent.model})
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
+                    <RichCombobox
+                      id="analysis-agent-profile"
+                      value={agentProfileId}
+                      onValueChange={setAgentProfileId}
+                      options={[
+                        {
+                          value: "",
+                          label: "Deterministic demo analyst",
+                          badge: "Built-in",
+                        },
+                        ...enabledAgents.map((agent): RichComboboxOption => ({
+                          value: agent.id,
+                          label: agent.name,
+                          badge: agent.scope === "workspace_bot" ? "Workspace bot" : "Personal",
+                          subtitle: `${agent.provider}/${agent.model}`,
+                          keywords: [agent.provider, agent.model, agent.scope].filter(Boolean).join(" "),
+                        })),
+                      ]}
+                      popupLabel="Choose an agent profile"
+                      searchLabel="Search agent profiles"
+                      listLabel="Agent profiles"
+                      placeholder="Deterministic demo analyst (built-in)"
+                      searchPlaceholder="Search by name, scope, or model…"
+                      emptyText="No matching agent profiles."
+                      className="w-full"
+                    />
                   </Field>
                   <Field>
                     <FieldLabel htmlFor="analysis-instruction">Instruction</FieldLabel>

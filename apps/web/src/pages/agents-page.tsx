@@ -35,6 +35,7 @@ import type {
   WorkspacePromptKey,
 } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
@@ -575,13 +576,24 @@ function ProvidersTab({
                 <Field>
                   <FieldLabel htmlFor="agent-model">Default model</FieldLabel>
                   {discoveredModels.length > 0 ? (
-                    <NativeSelect id="agent-model" value={modelInput} onChange={(e) => setModelInput(e.target.value)}>
-                      {discoveredModels.map((m) => (
-                        <NativeSelectOption key={m.id} value={m.id}>
-                          {m.name === m.id ? m.id : `${m.name} (${m.id})`}
-                        </NativeSelectOption>
-                      ))}
-                    </NativeSelect>
+                    <RichCombobox
+                      id="agent-model"
+                      value={modelInput}
+                      onValueChange={setModelInput}
+                      options={discoveredModels.map((m): RichComboboxOption => ({
+                        value: m.id,
+                        label: m.name || m.id,
+                        subtitle: m.name && m.name !== m.id ? m.id : undefined,
+                        keywords: m.id,
+                      }))}
+                      popupLabel="Choose a default model"
+                      searchLabel="Search models"
+                      listLabel="Discovered models"
+                      placeholder="Select a model…"
+                      searchPlaceholder="Search by model name or ID…"
+                      emptyText="No matching models."
+                      className="w-full"
+                    />
                   ) : (
                     <Input
                       id="agent-model"

@@ -28,6 +28,7 @@ import {
   UserIcon,
   XIcon,
 } from "lucide-react";
+import { RichCombobox, RichOptionContent, type RichComboboxOption } from "@/components/rich-combobox";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -276,6 +277,30 @@ export function OwnerPicker({
   );
 }
 
+type RelationshipDocument = ArtifactCollection["artifacts"][number];
+
+function documentToRichOption(document: RelationshipDocument): RichComboboxOption {
+  const title = document.title || document.path || document.id || "";
+  const typeLabel = document.type?.replaceAll("-", " ") ?? "document";
+  return {
+    value: document.artifactId,
+    label: title,
+    badge: typeLabel,
+    subtitle: document.path && document.path !== title ? document.path : undefined,
+    keywords: [document.id, document.type, document.path].filter(Boolean).join(" "),
+  };
+}
+
+export function featureToRichOption(item: Pick<RelationshipDocument, "id" | "title" | "path">): RichComboboxOption {
+  return {
+    value: item.id!,
+    label: item.title ?? item.id!,
+    badge: "feature",
+    subtitle: item.path,
+    keywords: [item.id, item.path].filter(Boolean).join(" "),
+  };
+}
+
 export function RelationshipPicker({
   workspaceId,
   value,
@@ -291,48 +316,33 @@ export function RelationshipPicker({
     staleTime: 60_000,
   });
   const [relType, setRelType] = useState<ArtifactRelationshipType>("part-of");
-  const [selectedTarget, setSelectedTarget] = useState("");
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [customTarget, setCustomTarget] = useState("");
 
-  const availableArtifacts = (artifactsQuery.data?.artifacts ?? []).filter((a) => a.id || a.path);
+  const availableArtifacts = useMemo(
+    () => (artifactsQuery.data?.artifacts ?? []).filter((artifact) => artifact.id || artifact.path),
+    [artifactsQuery.data],
+  );
+  const documentOptions = useMemo(
+    () => availableArtifacts.map(documentToRichOption),
+    [availableArtifacts],
+  );
+  const selectedDocument = availableArtifacts.find((artifact) => artifact.artifactId === selectedDocumentId) ?? null;
+  const target = availableArtifacts.length > 0
+    ? (selectedDocument?.id ?? selectedDocument?.path ?? "").trim()
+    : customTarget.trim();
 
   const addRelationship = () => {
-    const target = (selectedTarget || customTarget).trim();
     if (!target) return;
     if (!value.some((r) => r.type === relType && r.target === target)) {
       onChange([...value, { type: relType, target }]);
     }
-    setSelectedTarget("");
+    setSelectedDocumentId(null);
     setCustomTarget("");
   };
 
   return (
-    <div className="space-y-2.5">
-      {value.length > 0 ? (
-        <ul className="space-y-1.5">
-          {value.map((rel, index) => {
-            const matched = availableArtifacts.find((a) => a.id === rel.target || a.path === rel.target);
-            return (
-              <li key={`${rel.type}:${rel.target}:${index}`} className="flex items-center justify-between gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-xs">
-                <span className="flex min-w-0 items-center gap-2">
-                  <Badge variant="outline" className="shrink-0 font-mono text-[.65rem]">{rel.type}</Badge>
-                  <span className="truncate font-medium text-foreground">{matched?.title ?? rel.target}</span>
-                  {matched?.title ? <code className="truncate font-mono text-[.65rem] text-muted-foreground">{rel.target}</code> : null}
-                </span>
-                <Button
-                  type="button"
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={`Remove relationship ${rel.target}`}
-                  onClick={() => onChange(value.filter((_, i) => i !== index))}
-                >
-                  <XIcon className="size-3.5" />
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
-      ) : null}
+    <div className="flex min-w-0 flex-col gap-2.5">
       <div className="flex flex-wrap items-center gap-2">
         <NativeSelect
           aria-label="Relationship type"
@@ -345,35 +355,61 @@ export function RelationshipPicker({
           ))}
         </NativeSelect>
         {availableArtifacts.length > 0 ? (
-          <NativeSelect
+          <RichCombobox
+            value={selectedDocumentId ?? ""}
+            onValueChange={(next) => setSelectedDocumentId(next || null)}
+            options={documentOptions}
             aria-label="Target document"
-            value={selectedTarget}
-            onChange={(e) => setSelectedTarget(e.target.value)}
-            className="min-w-52 flex-1"
-          >
-            <NativeSelectOption value="">Select a workspace document...</NativeSelectOption>
-            {availableArtifacts.map((item) => {
-              const targetId = item.id ?? item.path;
-              return (
-                <NativeSelectOption key={item.path} value={targetId}>
-                  [{item.type ?? "doc"}] {item.title ?? item.path}
-                </NativeSelectOption>
-              );
-            })}
-          </NativeSelect>
+            popupLabel="Choose a workspace document"
+            searchLabel="Search workspace documents"
+            listLabel="Workspace documents"
+            placeholder="Select a workspace document…"
+            searchPlaceholder="Search by title, path, or type…"
+            emptyText="No matching documents."
+            clearLabel="Clear selection"
+            className="flex-[1_1_13rem]"
+          />
         ) : (
           <Input
+            aria-label="Target artifact ID"
+            disabled={artifactsQuery.isLoading}
             value={customTarget}
             onChange={(e) => setCustomTarget(e.target.value)}
-            placeholder="Target artifact ID (e.g. feature-checkout)"
-            className="min-w-52 flex-1"
+            placeholder={artifactsQuery.isLoading ? "Loading workspace documents…" : "Target artifact ID (e.g. feature-checkout)"}
+            className="min-w-0 flex-[1_1_13rem]"
           />
         )}
-        <Button type="button" size="sm" variant="outline" disabled={!(selectedTarget || customTarget.trim())} onClick={addRelationship}>
+        <Button type="button" size="sm" variant="outline" disabled={!target} onClick={addRelationship}>
           <PlusIcon className="size-3.5" />
           Link
         </Button>
       </div>
+      {value.length > 0 ? (
+        <ul className="flex flex-col gap-1.5">
+          {value.map((rel, index) => {
+            const matched = availableArtifacts.find((artifact) => artifact.id === rel.target || artifact.path === rel.target);
+            return (
+              <li key={`${rel.type}:${rel.target}:${index}`} className="flex items-center gap-2 rounded-md border bg-muted/30 px-2.5 py-1.5 text-sm">
+                {matched ? (
+                  <RichOptionContent option={documentToRichOption(matched)} />
+                ) : (
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs" title={rel.target}>{rel.target}</span>
+                )}
+                <Badge variant="outline">{rel.type}</Badge>
+                <Button
+                  type="button"
+                  size="icon-xs"
+                  variant="ghost"
+                  aria-label={`Remove relationship ${rel.target}`}
+                  onClick={() => onChange(value.filter((_, i) => i !== index))}
+                >
+                  <XIcon aria-hidden="true" />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      ) : null}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import { CommandPalette } from "@/components/command-palette";
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import remarkGfm from "remark-gfm";
 import { AiSourcesTrace, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
+import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
 const ArtifactMarkdown = lazy(() => import("@/artifact-markdown").then(m => ({ default: m.ArtifactMarkdown })));
 import { StoryForm } from "@/story-form";
 import { draftGuidance } from "@/story-guidance";
@@ -30,7 +31,7 @@ const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ 
 const WorkspaceAgentsView = lazy(() => import("@/pages/agents-page").then(m => ({ default: m.WorkspaceAgentsView })));
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
-import { OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
+import { featureToRichOption, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
 import type { SessionDiagnostics } from "@concord/contracts";
 import type { CommandAccessPolicy, CommandReceipt, PenpotSnapshotHistory } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -1364,11 +1365,32 @@ function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { w
   return <section aria-label="Implementation planning" className="grid gap-3">
     <h2 className={sectionTitle}>Implementation planning</h2>
     {hasDesign && <Field><FieldLabel htmlFor="plan-design">Design context</FieldLabel>
-      <NativeSelect id="plan-design" value={designPath} onChange={event => setDesignPath(event.target.value)}>
-        <NativeSelectOption value="">No design selected</NativeSelectOption>
-        {designs.data?.indexedRevision === revision && designs.data.artifacts.filter(item => item.authoritative && item.path.startsWith("context/design/")).map(item =>
-          <NativeSelectOption key={item.path} value={item.path}>{item.title} · {item.path}</NativeSelectOption>)}
-      </NativeSelect></Field>}
+      <RichCombobox
+        id="plan-design"
+        value={designPath}
+        onValueChange={setDesignPath}
+        options={[
+          { value: "", label: "No design selected" },
+          ...(designs.data?.indexedRevision === revision
+            ? designs.data.artifacts
+                .filter(item => item.authoritative && item.path.startsWith("context/design/"))
+                .map((item): RichComboboxOption => ({
+                  value: item.path,
+                  label: item.title ?? item.path,
+                  badge: item.type?.replaceAll("-", " ") ?? "design",
+                  subtitle: item.path,
+                  keywords: [item.id, item.type, item.path].filter(Boolean).join(" "),
+                }))
+            : []),
+        ]}
+        popupLabel="Choose design context"
+        searchLabel="Search design documents"
+        listLabel="Design documents"
+        placeholder="No design selected"
+        searchPlaceholder="Search by title, path, or type…"
+        emptyText="No matching design documents."
+        className="w-full"
+      /></Field>}
     {designs.isError && <RequestErrorAlert error={designs.error} />}
     <Button className="w-fit" disabled={start.isPending} onClick={() => start.mutate()}>Start implementation plan</Button>
     {start.isError && <RequestErrorAlert error={start.error} />}
@@ -2008,18 +2030,24 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
             </NativeSelect>
 
             {options.length > 0 ? (
-              <NativeSelect
+              <RichCombobox
                 aria-label="Filter by feature"
                 value={filters.feature ?? ""}
-                onChange={(e) => updateFilter({ feature: e.target.value || undefined })}
-                className="w-44"
-              >
-                <NativeSelectOption value="">All features</NativeSelectOption>
-                <NativeSelectOption value="@unlinked">No feature</NativeSelectOption>
-                {options.map((item) => (
-                  <NativeSelectOption key={item.path} value={item.id!}>{item.title}</NativeSelectOption>
-                ))}
-              </NativeSelect>
+                onValueChange={(next) => updateFilter({ feature: next || undefined })}
+                options={[
+                  { value: "", label: "All features" },
+                  { value: "@unlinked", label: "No feature" },
+                  ...options.map(featureToRichOption),
+                ]}
+                popupLabel="Filter by feature"
+                searchLabel="Search features"
+                listLabel="Features"
+                placeholder="All features"
+                searchPlaceholder="Search features…"
+                emptyText="No matching features."
+                compact
+                className="w-48"
+              />
             ) : null}
 
             {hasFilters ? (

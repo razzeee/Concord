@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { selectComboboxOption } from "./combobox";
 import { createHash } from "node:crypto";
 import { createServer, request as forward } from "node:http";
 import { createRequire } from "node:module";
@@ -47,7 +48,7 @@ test("a same-length Penpot document replacement is excluded from the next provid
     await page.goto(`/workspaces/${workspace}/sessions`);
     await page.getByLabel("Task reference").fill(`checksum-${crypto.randomUUID()}`);
     await page.getByLabel("Instruction", { exact: true }).fill("Record one limitation of assessing runtime behavior from symbols alone. Return one high-uncertainty finding with an empty evidenceReferences list.");
-    await page.getByLabel("Agent profile").selectOption({ label: "Local review (Workspace bot, local/gemma-4-e4b-it)" });
+    await selectComboboxOption(page.getByLabel("Agent profile"), { label: /Local review.*Workspace bot.*local\/gemma-4-e4b-it/ });
     await page.getByRole("checkbox", { name: "delivery", exact: true }).uncheck();
     const created = page.waitForResponse(r => r.url().endsWith("/analysis-sessions") && r.request().method() === "POST");
     await page.getByRole("button", { name: "Start analysis" }).click();

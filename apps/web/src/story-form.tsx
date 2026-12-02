@@ -10,7 +10,8 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegen
 import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
-import { OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
+import { RichCombobox } from "@/components/rich-combobox";
+import { featureToRichOption, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
 
 export function StoryForm({
   workspaceId,
@@ -191,30 +192,38 @@ export function StoryForm({
             {/* Feature + Additional relationships (aligned with New Document) */}
             <Field data-invalid={errors("relationships").length > 0}>
               <FieldLabel htmlFor="story-feature">Feature, optional</FieldLabel>
-              <NativeSelect
+              <RichCombobox
                 id="story-feature"
                 value={displayedFeature}
                 disabled={!featureCurrent}
-                onChange={(event) =>
+                onValueChange={(next) =>
                   change({
                     relationships: [
                       ...extraRelationships,
-                      ...(event.target.value ? [{ type: "part-of" as const, target: event.target.value }] : []),
+                      ...(next ? [{ type: "part-of" as const, target: next }] : []),
                     ],
                   })
                 }
+                options={[
+                  { value: "", label: "Unlinked" },
+                  ...(feature && !featureOptions.some((item) => item.id === displayedFeature)
+                    ? [{
+                        value: feature,
+                        label: `${feature} (no longer available) in this snapshot`,
+                        badge: "missing",
+                      }]
+                    : []),
+                  ...featureOptions.map(featureToRichOption),
+                ]}
+                popupLabel="Choose a parent feature"
+                searchLabel="Search features"
+                listLabel="Features"
+                placeholder="Unlinked"
+                searchPlaceholder="Search features by title or path…"
+                emptyText="No matching features."
                 aria-invalid={errors("relationships").length > 0}
-              >
-                <NativeSelectOption value="">Unlinked</NativeSelectOption>
-                {feature && !featureOptions.some((item) => item.id === displayedFeature) ? (
-                  <NativeSelectOption value={feature}>{feature} (no longer available) in this snapshot</NativeSelectOption>
-                ) : null}
-                {featureOptions.map((item) => (
-                  <NativeSelectOption key={item.path} value={item.id!}>
-                    {item.title}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
+                className="w-full"
+              />
               <FieldDescription>
                 {featureError
                   ? featureError.message

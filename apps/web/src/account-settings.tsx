@@ -9,6 +9,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Separator } from "@/components/ui/separator";
+import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
@@ -192,15 +193,14 @@ export function AccountSettingsDialog({
                 </div>
                 <div className="flex items-center gap-3">
                   <ZoomInIcon className="size-4 shrink-0 text-muted-foreground" />
-                  <input
-                    type="range"
+                  <Slider
                     aria-label="Zoom avatar"
                     min={1}
                     max={3}
                     step={0.05}
                     value={zoom}
-                    onChange={(e) => setZoom(Number(e.target.value))}
-                    className="h-1.5 flex-1 cursor-pointer accent-primary"
+                    onValueChange={(next) => setZoom(Array.isArray(next) ? (next[0] ?? 1) : next)}
+                    className="flex-1"
                   />
                 </div>
                 <div className="flex items-center justify-end gap-2">
