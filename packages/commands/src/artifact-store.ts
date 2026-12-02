@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { CreateBucketCommand, GetObjectCommand, HeadBucketCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { commandArtifactSchema, commandLimits, type CommandArtifact } from "@concord/contracts";
 import { digestWorkbenchCommandRequest, workbenchCaptureSchema, type NormalizedCommandRequest, type WorkbenchExecutionRequest } from "@concord/contracts";
 
@@ -42,10 +42,31 @@ export function createCommandArtifactStore(environment: NodeJS.ProcessEnv = proc
   const bucket = environment.S3_COMMAND_BUCKET ?? environment.S3_BUCKET;
   if (!bucket || !environment.S3_ENDPOINT || !environment.S3_ACCESS_KEY_ID || !environment.S3_SECRET_ACCESS_KEY) return undefined;
   const client = new S3Client({ endpoint: environment.S3_ENDPOINT, region: environment.S3_REGION ?? "us-east-1", forcePathStyle: true, credentials: { accessKeyId: environment.S3_ACCESS_KEY_ID, secretAccessKey: environment.S3_SECRET_ACCESS_KEY }, maxAttempts: 2 });
+  let bucketReady: Promise<void> | undefined;
+  const ensureBucket = () => (bucketReady ??= (async () => {
+    const abortSignal = AbortSignal.timeout(30_000);
+    try {
+      await client.send(new HeadBucketCommand({ Bucket: bucket }), { abortSignal });
+    } catch (error) {
+      const status = (error as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+      const name = (error as { name?: string }).name;
+      if (status !== 404 && name !== "NotFound" && name !== "NoSuchBucket") throw error;
+      try {
+        await client.send(new CreateBucketCommand({ Bucket: bucket }), { abortSignal });
+      } catch (createError) {
+        const createName = (createError as { name?: string }).name;
+        if (createName !== "BucketAlreadyOwnedByYou" && createName !== "BucketAlreadyExists") throw createError;
+      }
+    }
+  })().catch((error) => {
+    bucketReady = undefined;
+    throw error;
+  }));
   return {
     bucket,
     put: async (key, bytes, checksum) => {
       if (bytes.length > commandLimits.diffBytes || createHash("sha256").update(bytes).digest("hex") !== checksum) throw new Error("command_artifact_invalid");
+      await ensureBucket();
       const result = await client.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: bytes, ContentLength: bytes.length, ContentType: "application/octet-stream", ChecksumSHA256: Buffer.from(checksum, "hex").toString("base64") }), { abortSignal: AbortSignal.timeout(30_000) });
       if (result.ChecksumSHA256 !== Buffer.from(checksum, "hex").toString("base64")) throw new Error("command_artifact_checksum_unverified");
     },

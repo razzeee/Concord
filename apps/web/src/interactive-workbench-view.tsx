@@ -153,9 +153,14 @@ function formatToolLabel(toolName: string, argsText?: string, isError?: boolean)
       if (v && typeof v === "object" && !Array.isArray(v)) parsed = v as Record<string, unknown>;
     } catch { /* ignore */ }
   }
-  const verb = isError ? "Failed" : toolName === "bash" ? "Ran" : toolName === "read" ? "Read" : toolName === "write" ? "Wrote" : toolName === "edit" ? "Edited" : toolName === "codemode" ? "Ran script" : toolName === "subagent" ? "Subagent" : `Ran ${toolName}`;
+  const verb = isError ? "Failed" : toolName === "bash" || toolName === "request_command" ? "Ran" : toolName === "read" ? "Read" : toolName === "write" ? "Wrote" : toolName === "edit" ? "Edited" : toolName === "codemode" ? "Ran script" : toolName === "subagent" ? "Subagent" : `Ran ${toolName}`;
   if (toolName === "bash" && typeof parsed?.command === "string") {
     const cmd = parsed.command.replace(/\s+/g, " ").trim();
+    return `${verb} ${cmd.length > 72 ? `${cmd.slice(0, 72)}...` : cmd}`;
+  }
+  if (toolName === "request_command" && typeof parsed?.executable === "string") {
+    const args = Array.isArray(parsed.arguments) ? parsed.arguments.map(String) : [];
+    const cmd = [parsed.executable, ...args].join(" ").replace(/\s+/g, " ").trim();
     return `${verb} ${cmd.length > 72 ? `${cmd.slice(0, 72)}...` : cmd}`;
   }
   if ((toolName === "read" || toolName === "write" || toolName === "edit") && typeof parsed?.path === "string") {
@@ -164,6 +169,9 @@ function formatToolLabel(toolName: string, argsText?: string, isError?: boolean)
   if (toolName === "subagent" && typeof parsed?.task === "string") {
     const t = parsed.task.replace(/\s+/g, " ").trim();
     return `${verb}: ${t.length > 64 ? `${t.slice(0, 64)}...` : t}`;
+  }
+  if (isError) {
+    return toolName === "codemode" ? "Failed script" : `Failed ${toolName}`;
   }
   return verb;
 }
