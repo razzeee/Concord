@@ -490,7 +490,12 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
                     key={receipt.id}
                     receipt={receipt}
                     userId={account.data?.user.id ?? ""}
-                    canReview={Boolean(account.data && workspace?.actions.includes("reviews.manage"))}
+                    canReview={Boolean(
+                      account.data && (
+                        workspace?.actions.includes("reviews.manage")
+                        || (!receipt.requestedDestination && !receipt.requestedSecretName && account.data.user.id === receipt.requestedByUserId && workspace?.actions.includes("engineering.use"))
+                      ),
+                    )}
                     stale={current.stale}
                     cancelled={Boolean(current.cancellation)}
                     onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note, expectedDigest: receipt.digest, expectedDestination: receipt.requestedDestination, expectedSecretName: receipt.requestedSecretName })}

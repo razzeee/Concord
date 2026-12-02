@@ -38,7 +38,8 @@ async function authority(tx: Transaction, row: Loaded, checkAccess = true, lockA
   if (execution.reviewId) {
     const [review] = await tx.select().from(commandReviews).where(eq(commandReviews.id, execution.reviewId));
     if (!review || review.outcome !== "approved" || review.commandId !== command.id || review.policyDecisionId !== decision.id || review.commandDigest !== command.digest || review.consumingOperationId !== execution.operationId || !review.consumedAt || !decision.expiresAt || review.decidedAt >= decision.expiresAt || review.consumedAt.getTime() !== review.decidedAt.getTime()) return null;
-    if (review.reviewerUserId === session.requestedByUserId) {
+    const requiresCrossUserReview = Boolean(command.requestedDestination || command.requestedSecretName);
+    if (requiresCrossUserReview && review.reviewerUserId === session.requestedByUserId) {
       const [otherReviewer] = await tx.select({ userId: workspaceMemberships.userId })
         .from(workspaceMemberships)
         .where(and(

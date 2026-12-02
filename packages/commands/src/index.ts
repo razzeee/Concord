@@ -105,20 +105,25 @@ export async function reviewCommand(db: Database, input: { workspaceId: string; 
     const [workspace] = await tx.select().from(workspaces).where(eq(workspaces.id, input.workspaceId)).for("share");
     const [membership] = await tx.select().from(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, input.workspaceId), eq(workspaceMemberships.userId, input.reviewerUserId))).for("share");
     if (!workspace || !membership) throw new CommandConflict("command_not_found");
-    if (decideWorkspaceAction(membership.role, workspace.capabilities as Capability[], "reviews.manage").outcome !== "allow") {
-      await tx.insert(auditEvents).values({ workspaceId: input.workspaceId, actorId: input.reviewerUserId, action: "command.review_rejected", targetType: "command", targetId: input.commandId, requestId: input.requestId, outcome: "denied", metadata: { code: "command_forbidden" } });
-      return { code: "command_forbidden" };
-    }
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`analysis-session:${input.analysisSessionId}`}))`);
     const [command] = await tx.select().from(commandRequests).where(and(eq(commandRequests.workspaceId, input.workspaceId), eq(commandRequests.analysisSessionId, input.analysisSessionId), eq(commandRequests.id, input.commandId))).for("update");
     if (!command) throw new CommandConflict("command_not_found");
     const { session, attempt } = await lockSession(tx, input.workspaceId, input.analysisSessionId, command.attemptId);
+    const requiresCrossUserReview = Boolean(command.requestedDestination || command.requestedSecretName);
+    const canManageReviews = decideWorkspaceAction(membership.role, workspace.capabilities as Capability[], "reviews.manage").outcome === "allow";
+    const canApproveOwnSandboxed = !requiresCrossUserReview
+      && session.requestedByUserId === input.reviewerUserId
+      && decideWorkspaceAction(membership.role, workspace.capabilities as Capability[], "engineering.use").outcome === "allow";
+    if (!canManageReviews && !canApproveOwnSandboxed) {
+      await tx.insert(auditEvents).values({ workspaceId: input.workspaceId, actorId: input.reviewerUserId, action: "command.review_rejected", targetType: "command", targetId: input.commandId, requestId: input.requestId, outcome: "denied", metadata: { code: "command_forbidden" } });
+      return { code: "command_forbidden" };
+    }
     const [decision] = await tx.select().from(commandPolicyDecisions).where(eq(commandPolicyDecisions.commandId, command.id)).for("update");
     const [priorReview] = await tx.select().from(commandReviews).where(eq(commandReviews.commandId, command.id)).for("update");
     const clock = await tx.execute<{ now: string }>(sql`select clock_timestamp() as now`);
     const now = new Date(clock.rows[0]!.now);
     let code: string | undefined;
-    if (session.requestedByUserId === input.reviewerUserId) {
+    if (requiresCrossUserReview && session.requestedByUserId === input.reviewerUserId) {
       const [otherReviewer] = await tx.select({ userId: workspaceMemberships.userId })
         .from(workspaceMemberships)
         .where(and(
