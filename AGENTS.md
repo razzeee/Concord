@@ -27,7 +27,7 @@ Channel "measure twice, cut once" and YAGNI. Fight scope creep, and honor the de
 ## Terminology and domain docs
 
 - **you** = the agent reading this file. **we / maintainers** = the people building Concord. **user** = a person using Concord. **agent** = an AI agent running inside Concord.
-- Domain terms and bounded contexts start at [CONTEXT-MAP.md](CONTEXT-MAP.md) (see [packages/context/CONTEXT.md](packages/context/CONTEXT.md) for canonical context terms such as *Feature*, *Story*, *Requirement*, *Context draft*, *Authoritative revision*, and *Story validation*).
+- Domain terms and bounded contexts start at [GLOSSARY-MAP.md](GLOSSARY-MAP.md). The [canonical context glossary](packages/context/GLOSSARY.md) defines terms such as *Feature*, *Story*, and *Requirement*.
 - Read [docs/agents/domain.md](docs/agents/domain.md) before exploring a domain area. Use glossary terms verbatim and flag any ADR conflict explicitly instead of silently overriding it.
 
 ## Ways to hurt yourself
@@ -116,7 +116,7 @@ Read the matching doc before changing code in that area:
 
 | Area | Read first |
 | --- | --- |
-| Domain vocabulary & context boundaries | [CONTEXT-MAP.md](CONTEXT-MAP.md), [docs/agents/domain.md](docs/agents/domain.md) |
+| Domain vocabulary & context boundaries | [GLOSSARY-MAP.md](GLOSSARY-MAP.md), [docs/agents/domain.md](docs/agents/domain.md) |
 | Local issue tracker & triage | [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md), [docs/agents/triage-labels.md](docs/agents/triage-labels.md) |
 | Penpot integration & live acceptance | [docs/penpot.md](docs/penpot.md) |
 | Rootless command runner host setup | [docs/runner-host.md](docs/runner-host.md) |
