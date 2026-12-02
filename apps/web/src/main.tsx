@@ -117,6 +117,19 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10
 const themeController = createThemeController(document.documentElement, window.matchMedia.bind(window), document.querySelector<HTMLMetaElement>("#theme-color") ?? undefined);
 const bootstrappedTheme = document.documentElement.dataset.themePreference;
 themeController.apply(bootstrappedTheme === "light" || bootstrappedTheme === "dark" ? bootstrappedTheme : "system");
+
+window.addEventListener("vite:preloadError", (event) => {
+  const key = "concord.preload.reloaded";
+  try {
+    if (window.sessionStorage.getItem(key) === "1") return;
+    window.sessionStorage.setItem(key, "1");
+  } catch { /* ignore storage errors */ }
+  event.preventDefault();
+  window.location.reload();
+});
+window.addEventListener("load", () => {
+  try { window.sessionStorage.removeItem("concord.preload.reloaded"); } catch { /* ignore */ }
+});
 const artifactTypes = artifactTypeSchema.options;
 const artifactStatuses: ArtifactStatus[] = ["proposed", "active", "approved", "deprecated", "superseded", "archived"];
 const applicationSymbolKinds = applicationSymbolKindSchema.options;
