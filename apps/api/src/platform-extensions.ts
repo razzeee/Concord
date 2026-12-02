@@ -2908,15 +2908,39 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
             limits: commandLimits,
             resultContractVersion: "command-result-v1",
           });
-          const capture = await retainWorkbenchCapture(commandArtifacts, normalizedRequest, thread.id, base, worktree, reviewDiff);
-          const recorded = await recordCommandRequest(db, normalizedRequest, `workbench:${thread.id}:${taskId}`, capture);
-          return {
-            id: recorded.id,
-            status: recorded.status,
-            sessionId: sessionInfo.session.id,
-            digest: recorded.digest,
-            reviewPath: `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
-          };
+          try {
+            const capture = await retainWorkbenchCapture(commandArtifacts, normalizedRequest, thread.id, base, worktree, reviewDiff);
+            const recorded = await recordCommandRequest(db, normalizedRequest, `workbench:${thread.id}:${taskId}`, capture);
+            return {
+              id: recorded.id,
+              status: recorded.status,
+              sessionId: sessionInfo.session.id,
+              digest: recorded.digest,
+              reviewPath: `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
+            };
+          } catch (error) {
+            const failedAt = new Date();
+            const message = error instanceof Error ? error.message.slice(0, 500) : "Workbench command capture failed";
+            await db.transaction(async (tx) => {
+              await tx.update(analysisSessions).set({
+                status: "failed",
+                errorCode: "workbench_command_capture_failed",
+                errorMessage: message,
+                errorRetryable: true,
+                completedAt: failedAt,
+                updatedAt: failedAt,
+              }).where(eq(analysisSessions.id, sessionInfo.session.id));
+              await tx.update(analysisSessionAttempts).set({
+                status: "failed",
+                errorCode: "workbench_command_capture_failed",
+                errorMessage: message,
+                errorRetryable: true,
+                completedAt: failedAt,
+                updatedAt: failedAt,
+              }).where(eq(analysisSessionAttempts.id, sessionInfo.attempt.id));
+            }).catch(() => {});
+            throw error;
+          }
         }
       : undefined;
 

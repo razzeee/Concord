@@ -91,6 +91,7 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
   const [selectedCapabilities, setSelectedCapabilities] = useState<Capability[]>([]);
   const [originKind, setOriginKind] = useState<"task" | "artifact">("task");
   const [agentProfileId, setAgentProfileId] = useState<string>("");
+  const [showWorkbenchCommands, setShowWorkbenchCommands] = useState(false);
   const optionalCapabilities = workspace?.capabilities.filter((capability) => capability !== "core") ?? [];
   useEffect(() => setSelectedCapabilities(optionalCapabilities), [workspaceId, workspace?.capabilities]);
   const sessionsKey = ["workspaces", workspaceId, "analysis-sessions"] as const;
@@ -112,6 +113,13 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
     },
   });
   const canStart = workspace?.actions.includes("engineering.use") ?? false;
+  const allSessions = sessions.data?.sessions ?? [];
+  const isWorkbenchCommandSession = (session: AnalysisSession) =>
+    session.origin.kind === "task" && session.origin.taskId.startsWith("workbench:");
+  const workbenchCommandCount = allSessions.filter(isWorkbenchCommandSession).length;
+  const visibleSessions = showWorkbenchCommands
+    ? allSessions
+    : allSessions.filter((session) => !isWorkbenchCommandSession(session));
   return (
     <WorkspaceShell workspace={workspace} active="sessions">
       <section className={pagePad}>
@@ -193,9 +201,23 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
         <section className="mt-12" aria-labelledby="session-ledger-heading">
           <div className={ledgerHead}>
             <h2 id="session-ledger-heading" className={sectionTitle}>Session ledger</h2>
-            <span className={ledgerCount}>{sessions.data?.sessions.length ?? 0} recorded</span>
+            <div className="flex flex-wrap items-center gap-3">
+              {workbenchCommandCount > 0 ? (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => setShowWorkbenchCommands((v) => !v)}
+                >
+                  {showWorkbenchCommands
+                    ? `Hide Workbench commands (${workbenchCommandCount})`
+                    : `Show Workbench commands (${workbenchCommandCount})`}
+                </Button>
+              ) : null}
+              <span className={ledgerCount}>{visibleSessions.length} recorded</span>
+            </div>
           </div>
-          {sessions.data?.sessions.map((session) => (
+          {visibleSessions.map((session) => (
             <Link
               key={session.id}
               to="/workspaces/$workspaceId/sessions/$sessionId"
@@ -214,7 +236,7 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
               </div>
             </Link>
           ))}
-          {sessions.data?.sessions.length === 0 ? (
+          {visibleSessions.length === 0 ? (
             <Empty className="rounded-none border-0 py-12">
               <EmptyHeader>
                 <EmptyTitle className={sectionTitle}>No analysis sessions</EmptyTitle>
