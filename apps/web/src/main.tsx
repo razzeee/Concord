@@ -14,7 +14,7 @@ import { AiSourcesTrace, WorkspaceModelPicker, type SelectedModel } from "@/comp
 const ArtifactMarkdown = lazy(() => import("@/artifact-markdown").then(m => ({ default: m.ArtifactMarkdown })));
 import { StoryForm } from "@/story-form";
 import { draftGuidance } from "@/story-guidance";
-const Markdown = lazy(() => import("react-markdown"));
+const Streamdown = lazy(() => import("streamdown").then((m) => ({ default: m.Streamdown })));
 import { projectStoryMarkdown } from "@concord/context/story";
 import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
 import { createUuid } from "@/lib/uuid";
@@ -144,11 +144,49 @@ const appRoute = createRoute({
   },
   component: AppLayout,
 });
-const workspacesRoute = createRoute({ getParentRoute: () => appRoute, path: "/", component: WorkspacesPage });
-const workspaceLayoutRoute = createRoute({ getParentRoute: () => appRoute, path: "/workspaces/$workspaceId", component: WorkspaceLayout });
-const workspaceRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/", component: WorkspacePage });
-const membersRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/members", component: MembersPage });
-const repositoriesRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/repositories", component: RepositoriesPage });
+function prefetch(queryKey: readonly unknown[], path: string) {
+  void queryClient.prefetchQuery({ queryKey, queryFn: () => api<unknown>(path) });
+}
+
+const workspacesRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/",
+  loader: () => prefetch(["workspaces"], "/api/workspaces"),
+  component: WorkspacesPage,
+});
+const workspaceLayoutRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workspaces/$workspaceId",
+  loader: () => prefetch(["workspaces"], "/api/workspaces"),
+  component: WorkspaceLayout,
+});
+const workspaceRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/",
+  loader: ({ params: { workspaceId } }) => {
+    prefetch(["workspaces", workspaceId, "overview", "stories"], `/api/workspaces/${workspaceId}/artifacts?type=story&capability=product`);
+    prefetch(["workspaces", workspaceId, "workbench", "threads"], `/api/workspaces/${workspaceId}/workbench/threads`);
+    prefetch(["workspaces", workspaceId, "pull-requests"], `/api/workspaces/${workspaceId}/pull-requests`);
+    prefetch(["workspaces", workspaceId, "overview", "penpot"], `/api/workspaces/${workspaceId}/penpot/sources`);
+    prefetch(["workspaces", workspaceId, "activity-feed"], `/api/workspaces/${workspaceId}/activity`);
+  },
+  component: WorkspacePage,
+});
+const membersRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/members",
+  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "members"], `/api/workspaces/${workspaceId}/members`),
+  component: MembersPage,
+});
+const repositoriesRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/repositories",
+  loader: ({ params: { workspaceId } }) => {
+    prefetch(["workspaces", workspaceId, "repositories"], `/api/workspaces/${workspaceId}/repositories`);
+    prefetch(["workspaces", workspaceId, "forgejo"], `/api/workspaces/${workspaceId}/forgejo`);
+  },
+  component: RepositoriesPage,
+});
 const artifactsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/artifacts",
@@ -159,6 +197,7 @@ const artifactsRoute = createRoute({
     owner: normalizedSearchValues(search.owner),
     capability: normalizedEnumValues(search.capability, ["core", "product", "design", "delivery"] as const),
   }),
+  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "artifacts", "", [], [], [], []], `/api/workspaces/${workspaceId}/artifacts`),
   component: ArtifactsPage,
 });
 const codeRoute = createRoute({
@@ -169,6 +208,7 @@ const codeRoute = createRoute({
     scope: codeSearchScopeSchema.safeParse(search.scope).data ?? "all",
     symbolKind: normalizedEnumValues(search.symbolKind, applicationSymbolKinds),
   }),
+  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "code", "", "all", []], `/api/workspaces/${workspaceId}/code?scope=all`),
   component: CodePage,
 });
 const codeFileRoute = createRoute({
@@ -196,7 +236,12 @@ const designEvidenceRoute = createRoute({ getParentRoute: () => workspaceLayoutR
   component: DesignEvidencePage });
 const newDraftRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/drafts/new", component: NewDraftPage });
 const draftRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/drafts/$draftId", validateSearch: productNavigation, component: DraftRoutePage });
-const sessionsRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/sessions", component: SessionsPage });
+const sessionsRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/sessions",
+  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "analysis-sessions"], `/api/workspaces/${workspaceId}/analysis-sessions`),
+  component: SessionsPage,
+});
 const analysisSessionRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/sessions/$sessionId", component: AnalysisSessionPage });
 const analysisEvidenceRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
@@ -217,9 +262,37 @@ function productSearch(search: Record<string, unknown>) {
 function productNavigation(search: Record<string, unknown>) {
   return { ...productSearch(search), ...(search.product === true ? { product: true as const } : {}) };
 }
-const moduleRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/modules/$module", validateSearch: productSearch, component: ModulePage });
-const workbenchRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/workbench", component: WorkbenchPage });
-const agentsRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/agents", component: WorkspaceAgentsPage });
+const moduleRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/modules/$module",
+  validateSearch: productSearch,
+  loader: ({ params: { workspaceId, module } }) => {
+    if (module === "product") {
+      prefetch(["workspaces", workspaceId, "stories", {}], `/api/workspaces/${workspaceId}/artifacts?type=story&capability=product`);
+      prefetch(["workspaces", workspaceId, "workbench", "threads"], `/api/workspaces/${workspaceId}/workbench/threads`);
+      prefetch(["workspaces", workspaceId, "pull-requests"], `/api/workspaces/${workspaceId}/pull-requests`);
+    } else if (module === "design") {
+      const base = `/api/workspaces/${workspaceId}/penpot`;
+      prefetch([base], base);
+      prefetch([base, "sources"], `${base}/sources`);
+    } else if (module === "delivery") {
+      prefetch(["workspaces", workspaceId, "pull-requests"], `/api/workspaces/${workspaceId}/pull-requests`);
+    }
+  },
+  component: ModulePage,
+});
+const workbenchRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/workbench",
+  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "workbench", "threads"], `/api/workspaces/${workspaceId}/workbench/threads`),
+  component: WorkbenchPage,
+});
+const agentsRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/agents",
+  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "agents"], `/api/workspaces/${workspaceId}/agents`),
+  component: WorkspaceAgentsPage,
+});
 const agentsViewRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/agentsview", component: AgentsViewPage });
 const routeTree = rootRoute.addChildren([
   loginRoute,
@@ -247,7 +320,7 @@ const routeTree = rootRoute.addChildren([
     ]),
   ]),
 ]);
-const router = createRouter({ routeTree });
+const router = createRouter({ routeTree, defaultPreload: "intent", defaultPreloadStaleTime: 0 });
 declare module "@tanstack/react-router" { interface Register { router: typeof router } }
 
 function ErrorAlert({ message }: { message: string }) {
@@ -2679,7 +2752,7 @@ function DraftPage() {
 function SavedImplementationPlan({ draft }: { draft: ContextDraft }) {
   return <section aria-label="Saved implementation plan" className={`${markdownBody} break-words`}>
     <h2>Saved implementation plan</h2>
-    <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null }}>{draft.artifact.markdown}</Markdown>
+    <Streamdown mode="static" remarkPlugins={[remarkGfm]} components={{ img: () => null }}>{draft.artifact.markdown}</Streamdown>
   </section>;
 }
 
@@ -2764,9 +2837,9 @@ function StoryPreview({ draft, liveArtifact, preview }: { draft: ContextDraft; l
       <article className={`${markdownBody} rounded-lg border bg-card p-5`}>
         <h3>{shown.title || "Untitled story"}</h3>
         <h4>Description</h4>
-        {body.description.trim() ? <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null }}>{body.description}</Markdown> : <p className="text-sm text-muted-foreground">No description yet.</p>}
+        {body.description.trim() ? <Streamdown mode="static" remarkPlugins={[remarkGfm]} components={{ img: () => null }}>{body.description}</Streamdown> : <p className="text-sm text-muted-foreground">No description yet.</p>}
         <h4>Acceptance criteria</h4>
-        {body.acceptanceCriteria.trim() ? <Markdown remarkPlugins={[remarkGfm]} skipHtml components={{ img: () => null }}>{body.acceptanceCriteria}</Markdown> : <p className="text-sm text-muted-foreground">No acceptance criteria yet.</p>}
+        {body.acceptanceCriteria.trim() ? <Streamdown mode="static" remarkPlugins={[remarkGfm]} components={{ img: () => null }}>{body.acceptanceCriteria}</Streamdown> : <p className="text-sm text-muted-foreground">No acceptance criteria yet.</p>}
       </article>
       {preview ? (
         <details className="text-sm">

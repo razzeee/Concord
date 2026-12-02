@@ -1,5 +1,5 @@
 import remarkGfm from "remark-gfm";
-import Markdown, { type Components } from "react-markdown";
+import { Streamdown, type Components } from "streamdown";
 import { Link } from "@tanstack/react-router";
 import type { IndexedContextArtifact } from "@concord/contracts";
 import { Children, type ReactNode } from "react";
@@ -55,5 +55,5 @@ export function ArtifactMarkdown({ artifact, workspaceId, revision, navigation }
     h3: ({ children }) => <h3 id={headingId(children)}>{children}</h3>,
     h4: ({ children }) => <h4 id={headingId(children)}>{children}</h4>,
    };
-  return <Markdown remarkPlugins={[remarkGfm]} components={components}>{renderableMarkdown(artifact)}</Markdown>;
+  return <Streamdown mode="static" remarkPlugins={[remarkGfm]} components={components}>{renderableMarkdown(artifact)}</Streamdown>;
 }
