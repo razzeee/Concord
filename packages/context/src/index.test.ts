@@ -319,7 +319,7 @@ describe("renderContextArtifact", () => {
       markdown: "Describe checkout.\n",
     });
 
-    expect(rendered).toBe("---\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: proposed\nowners:\n  - product@example.com\ncapabilities:\n  - product\nrelationships: []\n---\nDescribe checkout.\n");
+    expect(rendered).toBe("---\nconcord_version: 1\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: proposed\nowners:\n  - product@example.com\ncapabilities:\n  - product\nrelationships: []\n---\nDescribe checkout.\n");
   });
 });
 

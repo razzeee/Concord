@@ -81,6 +81,9 @@ export function renderContextArtifact(baseContent: string, input: DraftArtifactI
   if (document.errors.length > 0 || (value !== null && (typeof value !== "object" || Array.isArray(value)))) {
     throw new Error("Base artifact front matter is invalid");
   }
+  if (value?.concord_version === undefined) {
+    document.set("concord_version", 1);
+  }
   for (const field of ["id", "type", "title", "status", "owners", "capabilities", "relationships"] as const) {
     if (field === "relationships") {
       const sequence = document.get(field, true);

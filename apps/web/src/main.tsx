@@ -30,6 +30,7 @@ const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ 
 const WorkspaceAgentsView = lazy(() => import("@/platform-views").then(m => ({ default: m.WorkspaceAgentsView })));
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
+import { OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
 import type { SessionDiagnostics } from "@concord/contracts";
 import type { CommandAccessPolicy, CommandReceipt, PenpotSnapshotHistory } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -109,6 +110,8 @@ const MembersPageView = lazy(() => import("@/pages/members-page").then(m => ({ d
 const RepositoriesPageView = lazy(() => import("@/pages/sources-page").then(m => ({ default: m.RepositoriesPage })));
 const CodePageView = lazy(() => import("@/pages/code-pages").then(m => ({ default: m.CodePage })));
 const CodeFilePageView = lazy(() => import("@/pages/code-pages").then(m => ({ default: m.CodeFilePage })));
+const DocumentsPageView = lazy(() => import("@/pages/documents-pages").then(m => ({ default: m.DocumentsPage })));
+const NewDocumentDraftPageView = lazy(() => import("@/pages/documents-pages").then(m => ({ default: m.NewDocumentDraftPage })));
 const SessionsPageView = lazy(() => import("@/pages/analysis-pages").then(m => ({ default: m.SessionsPage })));
 const AnalysisSessionPageView = lazy(() => import("@/pages/analysis-pages").then(m => ({ default: m.AnalysisSessionPage })));
 const AnalysisEvidencePageView = lazy(() => import("@/pages/analysis-pages").then(m => ({ default: m.AnalysisEvidencePage })));
@@ -944,8 +947,8 @@ function WorkspaceLayout() {
         </nav>
       </div>
     </aside>
-    <div className="flex min-w-0 flex-col sm:py-2 sm:pr-2">
-      <div className="min-w-0 flex-1 bg-background sm:rounded-xl sm:border sm:border-border/70 sm:shadow-xs">
+    <div className="flex min-w-0 flex-col sm:p-1 sm:pl-0">
+      <div className="min-w-0 flex-1 bg-background sm:rounded-lg sm:border sm:border-border/70">
         <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
       </div>
     </div>
@@ -1011,57 +1014,7 @@ function CodeFilePage() {
 function ArtifactsPage() {
   const { workspaceId } = artifactsRoute.useParams();
   const search = artifactsRoute.useSearch();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  const artifacts = useQuery({ queryKey: ["workspaces", workspaceId, "artifacts", search], queryFn: () => {
-    const query = new URLSearchParams();
-    if (search.q) query.set("q", search.q);
-    search.type.forEach((value) => query.append("type", value));
-    search.status.forEach((value) => query.append("status", value));
-    search.owner.forEach((value) => query.append("owner", value));
-    search.capability.forEach((value) => query.append("capability", value));
-    const suffix = query.size ? `?${query}` : "";
-    return api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts${suffix}`);
-  } });
-  const activeFilters: Array<[string, string]> = [
-    ...(search.q ? [["Search", search.q] as [string, string]] : []),
-    ...search.type.map((value) => ["Type", value] as [string, string]),
-    ...search.status.map((value) => ["Status", value] as [string, string]),
-    ...search.owner.map((value) => ["Owner", value] as [string, string]),
-    ...search.capability.map((value) => ["Capability", value] as [string, string]),
-  ];
-  return <WorkspaceShell workspace={workspace} active="artifacts"><section className={pagePad}>
-    <h1 className="sr-only">Documents</h1>
-    {workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use") ? <div className="mb-4 flex justify-end"><Button size="sm" render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>New draft</Button></div> : null}
-    <form className="border-b py-6" aria-label="Search and filter artifacts" onSubmit={(event) => {
-      event.preventDefault();
-      const data = new FormData(event.currentTarget);
-      void router.navigate({ to: "/workspaces/$workspaceId/artifacts", params: { workspaceId }, search: {
-        q: String(data.get("q") ?? "").trim(),
-        type: normalizedEnumValues(data.getAll("type"), artifactTypes),
-        status: normalizedEnumValues(data.getAll("status"), artifactStatuses),
-        owner: normalizedSearchValues(String(data.get("owner") ?? "").split(",")),
-        capability: normalizedEnumValues(data.getAll("capability"), workspace?.capabilities ?? []),
-      } });
-    }}>
-      <FieldGroup key={JSON.stringify(search)} className="grid grid-cols-1 items-start gap-4 max-[420px]:[&_[data-slot=native-select-wrapper]]:w-full max-[420px]:[&_button]:w-full md:grid-cols-2 xl:grid-cols-[minmax(220px,1.5fr)_repeat(4,minmax(140px,1fr))_auto]">
-        <Field><FieldLabel htmlFor="artifact-search">Search</FieldLabel><Input id="artifact-search" name="q" type="search" defaultValue={search.q} maxLength={200} placeholder="ID, title, path, owner, or content" /></Field>
-        <Field><FieldLabel htmlFor="artifact-type">Type</FieldLabel><NativeSelect id="artifact-type" name="type" multiple defaultValue={search.type} className="w-full">{artifactTypes.map((type) => <NativeSelectOption key={type} value={type}>{type.replaceAll("-", " ")}</NativeSelectOption>)}</NativeSelect></Field>
-        <Field><FieldLabel htmlFor="artifact-status">Status</FieldLabel><NativeSelect id="artifact-status" name="status" multiple defaultValue={search.status} className="w-full">{artifactStatuses.map((status) => <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>)}</NativeSelect></Field>
-        <Field><FieldLabel htmlFor="artifact-owner">Owners</FieldLabel><Input id="artifact-owner" name="owner" defaultValue={search.owner.join(", ")} placeholder="name@example.com, ..." /></Field>
-        <Field><FieldLabel htmlFor="artifact-capability">Capability</FieldLabel><NativeSelect id="artifact-capability" name="capability" multiple defaultValue={search.capability} className="w-full">{workspace?.capabilities.map((capability) => <NativeSelectOption key={capability} value={capability}>{capability}</NativeSelectOption>)}</NativeSelect></Field>
-        <div className="flex flex-wrap gap-2 self-end"><Button type="submit">Apply</Button>{activeFilters.length ? <Button type="button" variant="outline" onClick={() => void router.navigate({ to: "/workspaces/$workspaceId/artifacts", params: { workspaceId }, search: { q: "", type: [], status: [], owner: [], capability: [] } })}>Clear</Button> : null}</div>
-      </FieldGroup>
-    </form>
-    {artifacts.isError ? <div className="mt-6"><ErrorAlert message={artifacts.error.message} /></div> : null}
-    {artifacts.data ? <><SourceNotice sourceStatus={artifacts.data.sourceStatus} errorCode={artifacts.data.sourceErrorCode} indexedRevision={artifacts.data.indexedRevision} sourceRevision={artifacts.data.sourceRevision} indexStatus={artifacts.data.indexStatus} />
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3" role="status"><p className="text-sm font-semibold">{artifacts.data.artifacts.length} {artifacts.data.artifacts.length === 1 ? "result" : "results"}</p>{activeFilters.length ? <ul className="flex flex-wrap gap-2" aria-label="Active filters">{activeFilters.map(([name, value]) => <li key={`${name}-${value}`}><Badge variant="outline" className="max-w-full"><span className="wrap-anywhere">{name}: {value}</span></Badge></li>)}</ul> : <p className="text-xs text-muted-foreground">No active filters</p>}</div>
-      <div className="border-t">{artifacts.data.artifacts.map((artifact) => <Link key={artifact.path} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ path: artifact.path }} className="grid grid-cols-1 items-center gap-5 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-8">
-        <div className="min-w-0"><p className="text-sm text-muted-foreground capitalize">{artifact.type}</p><h2 className="my-1 text-base font-semibold tracking-tight font-medium">{artifact.title ?? artifact.path.split("/").at(-1)}</h2><code className="wrap-anywhere font-mono text-[.67rem] text-muted-foreground">{artifact.path}</code></div>
-        <div className="flex flex-col items-start gap-2 text-xs text-muted-foreground sm:items-end"><Badge  variant={artifact.authoritative ? "outline" : "destructive"}>{artifact.authoritative ? "Authoritative" : `${artifact.errors.length} validation ${artifact.errors.length === 1 ? "error" : "errors"}`}</Badge><span>{artifact.status ?? "No status"}</span></div>
-      </Link>)}</div>
-      {artifacts.data.artifacts.length === 0 ? <Empty className="rounded-none border-0 py-16"><EmptyHeader><EmptyTitle className={sectionTitle}>No canonical artifacts</EmptyTitle><EmptyDescription>This commit has no Markdown files in the context folders.</EmptyDescription></EmptyHeader></Empty> : null}
-    </> : null}
-  </section></WorkspaceShell>;
+  return <DocumentsPageView workspaceId={workspaceId} search={search} />;
 }
 
 function DesignEvidencePage() {
@@ -1597,18 +1550,41 @@ function artifactInput(data: FormData): DraftArtifactInput {
 
 function NewDraftPage() {
   const { workspaceId } = newDraftRoute.useParams();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  const create = useMutation({ mutationFn: ({ path, artifact }: { path: string; artifact: DraftArtifactInput }) => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({ path, artifact }) }), onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } }) });
-  return <WorkspaceShell workspace={workspace} active="artifacts"><section className={pagePad}><Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="mb-8 inline-block text-xs">← All artifacts</Link><PageHeading>New context draft</PageHeading><form className="mt-10 max-w-3xl" onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ path: String(data.get("path")), artifact: artifactInput(data) }); }}><ArtifactFields />{create.isError ? <ErrorAlert message={create.error.message} /> : null}<Button type="submit" disabled={create.isPending}>{create.isPending ? "Creating..." : "Create draft"}</Button></form></section></WorkspaceShell>;
+  return <NewDocumentDraftPageView workspaceId={workspaceId} />;
 }
 
-function ArtifactFields({ artifact }: { artifact?: DraftArtifactInput }) {
+function ArtifactFields({ workspaceId, artifact }: { workspaceId?: string; artifact?: DraftArtifactInput }) {
+  const [owners, setOwners] = useState<string[]>(artifact?.owners ?? []);
+  const [relationships, setRelationships] = useState<Array<{ type: ArtifactRelationshipType; target: string }>>(artifact?.relationships ?? []);
   return <FieldGroup>
     {!artifact ? <Field><FieldLabel htmlFor="draft-path">Repository path</FieldLabel><Input id="draft-path" name="path" placeholder="context/product/features/checkout.md" required /></Field> : null}
     <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2"><Field><FieldLabel htmlFor="draft-id">Stable ID</FieldLabel><Input id="draft-id" name="id" defaultValue={artifact?.id} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required /></Field><Field><FieldLabel htmlFor="draft-title">Title</FieldLabel><Input id="draft-title" name="title" defaultValue={artifact?.title} required /></Field></FieldGroup>
     <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2"><Field><FieldLabel htmlFor="draft-type">Type</FieldLabel><NativeSelect id="draft-type" name="type" defaultValue={artifact?.type ?? "feature"}>{artifactTypes.map((type) => <NativeSelectOption key={type} value={type}>{type.replaceAll("-", " ")}</NativeSelectOption>)}</NativeSelect></Field><Field><FieldLabel htmlFor="draft-status">Status</FieldLabel><NativeSelect id="draft-status" name="status" defaultValue={artifact?.status ?? "proposed"}>{artifactStatuses.map((status) => <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>)}</NativeSelect></Field></FieldGroup>
-    <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2"><Field><FieldLabel htmlFor="draft-owners">Owners</FieldLabel><Input id="draft-owners" name="owners" defaultValue={artifact?.owners.join(", ")} placeholder="product@example.com" required /></Field><Field><FieldLabel htmlFor="draft-capabilities">Capabilities</FieldLabel><Input id="draft-capabilities" name="capabilities" defaultValue={artifact?.capabilities.join(", ") ?? "product"} placeholder="product" required /></Field></FieldGroup>
-    <Field><FieldLabel htmlFor="draft-relationships">Relationships</FieldLabel><Textarea id="draft-relationships" name="relationships" className="min-h-28 font-mono text-xs" defaultValue={artifact?.relationships.map(({ type, target }) => `${type}: ${target}`).join("\n")} placeholder="implements: requirement-checkout" /></Field>
+    <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2">
+      <Field>
+        <FieldLabel htmlFor="draft-owners">Owners</FieldLabel>
+        {workspaceId ? (
+          <>
+            <input type="hidden" name="owners" value={owners.join(", ")} />
+            <OwnerPicker workspaceId={workspaceId} value={owners} onChange={setOwners} id="draft-owners" />
+          </>
+        ) : (
+          <Input id="draft-owners" name="owners" defaultValue={artifact?.owners.join(", ")} placeholder="product@example.com" required />
+        )}
+      </Field>
+      <Field><FieldLabel htmlFor="draft-capabilities">Capabilities</FieldLabel><Input id="draft-capabilities" name="capabilities" defaultValue={artifact?.capabilities.join(", ") ?? "product"} placeholder="product" required /></Field>
+    </FieldGroup>
+    <Field>
+      <FieldLabel htmlFor="draft-relationships">Relationships</FieldLabel>
+      {workspaceId ? (
+        <>
+          <input type="hidden" name="relationships" value={relationships.map(({ type, target }) => `${type}: ${target}`).join("\n")} />
+          <RelationshipPicker workspaceId={workspaceId} value={relationships} onChange={setRelationships} />
+        </>
+      ) : (
+        <Textarea id="draft-relationships" name="relationships" className="min-h-28 font-mono text-xs" defaultValue={artifact?.relationships.map(({ type, target }) => `${type}: ${target}`).join("\n")} placeholder="implements: requirement-checkout" />
+      )}
+    </Field>
     <Field><FieldLabel htmlFor="draft-markdown">Markdown body</FieldLabel><Textarea id="draft-markdown" name="markdown" className="min-h-72 font-mono text-sm" defaultValue={artifact?.markdown} required /></Field>
   </FieldGroup>;
 }
@@ -1754,7 +1730,7 @@ function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandon
   }
   return <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
     <form ref={form} onChange={markEdited} onSubmit={event => { event.preventDefault(); onSave(artifactInput(new FormData(event.currentTarget))); }}>
-      <ArtifactFields artifact={draft.artifact} /><PublicationIntent mode={mode} />
+      <ArtifactFields workspaceId={draft.workspaceId} artifact={draft.artifact} /><PublicationIntent mode={mode} />
       <div className="mt-6 flex flex-wrap gap-3">
         <Button type="submit" disabled={saving}>{saving ? "Preparing preview..." : "Save and preview"}</Button>
         <Button type="button" variant="outline" disabled={dirty || !preview || preview.errors.length > 0 || publishing} onClick={onPublish}>{publishing ? "Queuing..." : mode === "forgejo_review" ? "Send for Forgejo review" : "Publish validated draft"}</Button>
@@ -1849,7 +1825,7 @@ function restoringDeletedStory(draft: ContextDraft) {
 }
 
 function ConflictDraft({ draft, pending, onResolve, onAbandon }: { draft: ContextDraft; pending: boolean; onResolve: (artifact: DraftArtifactInput) => void; onAbandon: () => void }) {
-  return <div className="mt-8 grid grid-cols-1 gap-8 2xl:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]"><Card className="h-fit ring-destructive/40"><CardHeader><CardTitle className="text-base font-semibold tracking-tight">Explicit resolution required</CardTitle><CardDescription>The source moved to {draft.conflictRevision}. Concord kept the base, your draft, and the current value for every overlap.</CardDescription></CardHeader><CardContent><ul className="flex flex-col gap-5">{draft.conflicts.map((conflict) => <li key={conflict.field}><Badge variant="outline">{conflict.field}</Badge><dl className="mt-2 grid grid-cols-1 gap-2 text-xs"><div><dt className="text-muted-foreground">Base</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.base, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Your draft</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.draft, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Current source</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.current, null, 2)}</pre></dd></div></dl></li>)}</ul></CardContent></Card><form key={`${draft.updatedAt}:${draft.conflictRevision}`} onSubmit={(event) => { event.preventDefault(); onResolve(artifactInput(new FormData(event.currentTarget))); }}><FieldSet><FieldLegend>Resolved artifact</FieldLegend><ArtifactFields artifact={draft.artifact} /></FieldSet><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={pending}>{restoringDeletedStory(draft) ? "Restore deleted story" : "Validate resolution"}</Button><Button type="button" variant="outline" disabled={pending} onClick={onAbandon}>Abandon draft</Button></div></form></div>;
+  return <div className="mt-8 grid grid-cols-1 gap-8 2xl:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]"><Card className="h-fit ring-destructive/40"><CardHeader><CardTitle className="text-base font-semibold tracking-tight">Explicit resolution required</CardTitle><CardDescription>The source moved to {draft.conflictRevision}. Concord kept the base, your draft, and the current value for every overlap.</CardDescription></CardHeader><CardContent><ul className="flex flex-col gap-5">{draft.conflicts.map((conflict) => <li key={conflict.field}><Badge variant="outline">{conflict.field}</Badge><dl className="mt-2 grid grid-cols-1 gap-2 text-xs"><div><dt className="text-muted-foreground">Base</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.base, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Your draft</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.draft, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Current source</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.current, null, 2)}</pre></dd></div></dl></li>)}</ul></CardContent></Card><form key={`${draft.updatedAt}:${draft.conflictRevision}`} onSubmit={(event) => { event.preventDefault(); onResolve(artifactInput(new FormData(event.currentTarget))); }}><FieldSet><FieldLegend>Resolved artifact</FieldLegend><ArtifactFields workspaceId={draft.workspaceId} artifact={draft.artifact} /></FieldSet><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={pending}>{restoringDeletedStory(draft) ? "Restore deleted story" : "Validate resolution"}</Button><Button type="button" variant="outline" disabled={pending} onClick={onAbandon}>Abandon draft</Button></div></form></div>;
 }
 
 function DraftPreview({ preview }: { preview: ContextDraftPreview | undefined }) {

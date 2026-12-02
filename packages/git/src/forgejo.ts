@@ -306,23 +306,19 @@ export function createForgejoProvider(baseUrl: string, token: string, fetchImple
       }
       const body: unknown = await readJson(response);
       const repository = parseManagedRepository(body, input.marker);
-      const commitsPath = `${repositoryPath}/commits?sha=${encodeURIComponent(repository.defaultBranch)}&path=.concord-provisioning&limit=1&page=1`;
+      const commitsPath = `${repositoryPath}/commits?sha=${encodeURIComponent(repository.defaultBranch)}&limit=1&page=1`;
       const loadSeedCommit = async () => {
         const response = await request("GET", commitsPath, undefined, [404]);
         if (response.status === 404) return null;
         const commits = await readJson(response);
-        if (!Array.isArray(commits)) throw new ForgejoError("forgejo_unavailable");
-        const match = commits.find((commit) => isRecord(commit)
-          && isRecord(commit.commit)
-          && typeof commit.commit.message === "string"
-          && commit.commit.message.trimEnd() === input.marker);
-        return match ? parseProvisioningCommit(match) : null;
+        if (!Array.isArray(commits) || commits.length === 0) return null;
+        return parseProvisioningCommit(commits[0]);
       };
       let seedCommit = await loadSeedCommit();
       if (!seedCommit) {
-        const seedResponse = await request("POST", `${repositoryPath}/contents/.concord-provisioning`, {
-          content: Buffer.from(`${input.marker}\n`).toString("base64"),
-          message: input.marker,
+        const seedResponse = await request("POST", `${repositoryPath}/contents/README.md`, {
+          content: Buffer.from(`# ${input.name}\n`).toString("base64"),
+          message: "Initial commit",
           branch: repository.defaultBranch,
         }, [409, 422]);
         seedCommit = seedResponse.ok ? parseProvisioningCommit(await readJson(seedResponse)) : await loadSeedCommit();
