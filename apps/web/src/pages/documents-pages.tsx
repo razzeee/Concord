@@ -18,6 +18,7 @@ import {
   ArrowLeftIcon,
   BookOpenIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   CompassIcon,
   FileTextIcon,
   GitBranchIcon,
@@ -40,7 +41,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api-client";
-import { ErrorAlert, pagePad, PageHeading, sectionTitle, sessionQuery, SourceNotice, workspaceFor, WorkspaceShell } from "@/lib/page-primitives";
+import { ErrorAlert, pagePad, pageTitle, sectionTitle, sessionQuery, SourceNotice, studioContainer, surfaceCard, workspaceFor, WorkspaceShell } from "@/lib/page-primitives";
 
 const artifactTypes = artifactTypeSchema.options;
 const artifactStatuses = artifactStatusSchema.options;
@@ -451,83 +452,93 @@ export function DocumentsPage({
 
   return (
     <WorkspaceShell workspace={workspace} active="artifacts">
-      <section className={`${pagePad} flex max-w-6xl flex-col gap-5`}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-xl font-semibold tracking-tight">Documents</h1>
-            <p className="mt-0.5 text-sm text-muted-foreground">
+      <section className={`${pagePad} ${studioContainer} flex flex-col gap-6`}>
+        <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/80 pb-5">
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2.5">
+              <h1 className={pageTitle}>Documents</h1>
+              {artifacts.data ? (
+                <span className="rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
+                  {artifacts.data.artifacts.length}
+                </span>
+              ) : null}
+            </div>
+            <p className="max-w-[64ch] text-sm text-muted-foreground">
               Features, requirements, architecture decisions, and plans stored as versioned Markdown in Git.
             </p>
           </div>
           {canCreate ? (
-            <Button size="sm" render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>
+            <Button size="default" render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>
               <PlusIcon data-icon="inline-start" />
               New document
             </Button>
           ) : null}
-        </div>
+        </header>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Tabs
-            value={activeTypeTab}
-            onValueChange={(val) => updateSearch({ type: val === "all" ? [] : [val as ArtifactType] })}
-          >
-            <TabsList>
-              <TabsTrigger value="all">All</TabsTrigger>
-              <TabsTrigger value="feature">Features</TabsTrigger>
-              <TabsTrigger value="requirement">Requirements</TabsTrigger>
-              <TabsTrigger value="decision">Decisions</TabsTrigger>
-              <TabsTrigger value="plan">Plans</TabsTrigger>
-              <TabsTrigger value="story">Stories</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        </div>
-
-        <form
-          aria-label="Search documents"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const data = new FormData(event.currentTarget);
-            const rawStatus = String(data.get("status") ?? "");
-            updateSearch({
-              q: String(data.get("q") ?? "").trim(),
-              status: rawStatus && artifactStatuses.includes(rawStatus as ArtifactStatus) ? [rawStatus as ArtifactStatus] : [],
-            });
-          }}
-        >
-          <div key={`${search.q}:${search.status.join(",")}`} className="flex flex-wrap items-center gap-2">
-            <InputGroup className="min-w-60 flex-1">
-              <InputGroupAddon align="inline-start"><SearchIcon /></InputGroupAddon>
-              <InputGroupInput
-                id="artifact-search"
-                name="q"
-                type="search"
-                aria-label="Search documents"
-                defaultValue={search.q}
-                maxLength={200}
-                placeholder="Search title, path, owner, or content..."
-              />
-            </InputGroup>
-            <NativeSelect name="status" aria-label="Status" defaultValue={search.status[0] ?? ""} className="w-36">
-              <NativeSelectOption value="">All statuses</NativeSelectOption>
-              {artifactStatuses.map((status) => (
-                <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <Button type="submit" size="sm">Apply</Button>
-            {hasFilters ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => updateSearch({ q: "", type: [], status: [], owner: [], capability: [] })}
-              >
-                <XIcon data-icon="inline-start" />
-                Clear
-              </Button>
-            ) : null}
+        <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+          <div className="min-w-0 max-w-full overflow-x-auto pb-0.5 xl:pb-0">
+            <Tabs
+              value={activeTypeTab}
+              onValueChange={(val) => updateSearch({ type: val === "all" ? [] : [val as ArtifactType] })}
+            >
+              <TabsList>
+                <TabsTrigger value="all">All</TabsTrigger>
+                <TabsTrigger value="feature">Features</TabsTrigger>
+                <TabsTrigger value="requirement">Requirements</TabsTrigger>
+                <TabsTrigger value="decision">Decisions</TabsTrigger>
+                <TabsTrigger value="plan">Plans</TabsTrigger>
+                <TabsTrigger value="story">Stories</TabsTrigger>
+              </TabsList>
+            </Tabs>
           </div>
-        </form>
+
+          <form
+            aria-label="Search documents"
+            className="w-full xl:w-auto xl:min-w-[420px]"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              const rawStatus = String(data.get("status") ?? "");
+              updateSearch({
+                q: String(data.get("q") ?? "").trim(),
+                status: rawStatus && artifactStatuses.includes(rawStatus as ArtifactStatus) ? [rawStatus as ArtifactStatus] : [],
+              });
+            }}
+          >
+            <div key={`${search.q}:${search.status.join(",")}`} className="flex flex-wrap items-center gap-2">
+              <InputGroup className="min-w-52 flex-1 bg-card/60">
+                <InputGroupAddon align="inline-start"><SearchIcon /></InputGroupAddon>
+                <InputGroupInput
+                  id="artifact-search"
+                  name="q"
+                  type="search"
+                  aria-label="Search documents"
+                  defaultValue={search.q}
+                  maxLength={200}
+                  placeholder="Search title, path, owner, or content..."
+                />
+              </InputGroup>
+              <NativeSelect name="status" aria-label="Status" defaultValue={search.status[0] ?? ""} className="w-36">
+                <NativeSelectOption value="">All statuses</NativeSelectOption>
+                {artifactStatuses.map((status) => (
+                  <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>
+                ))}
+              </NativeSelect>
+              <Button type="submit" size="sm" variant="secondary">Apply</Button>
+              {hasFilters ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => updateSearch({ q: "", type: [], status: [], owner: [], capability: [] })}
+                >
+                  <XIcon data-icon="inline-start" />
+                  Clear
+                </Button>
+              ) : null}
+            </div>
+          </form>
+        </div>
 
         {search.owner.length > 0 ? (
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -554,32 +565,32 @@ export function DocumentsPage({
               sourceRevision={artifacts.data.sourceRevision}
               indexStatus={artifacts.data.indexStatus}
             />
-            <Card>
+            <Card className={`overflow-hidden ${surfaceCard}`}>
               <CardContent className="p-0">
                 {artifacts.data.artifacts.length > 0 ? (
-                  <ul className="divide-y">
+                  <ul className="divide-y divide-border/70">
                     {artifacts.data.artifacts.map((artifact) => (
                       <li key={artifact.path}>
                         <Link
                           to="/workspaces/$workspaceId/artifact"
                           params={{ workspaceId }}
                           search={{ path: artifact.path }}
-                          className="grid grid-cols-1 items-center gap-3 px-4 py-3.5 no-underline transition-colors hover:bg-muted/40 sm:grid-cols-[minmax(0,1fr)_auto]"
+                          className="grid grid-cols-1 items-center gap-3 px-5 py-4 no-underline transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1fr)_auto]"
                         >
-                          <div className="min-w-0 space-y-1">
+                          <div className="min-w-0 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2">
                               <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                              <span className="truncate text-sm font-medium text-foreground">
+                              <span className="truncate text-[0.9375rem] font-medium text-foreground">
                                 {artifact.title ?? artifact.path.split("/").at(-1)}
                               </span>
                               {artifact.type ? (
-                                <Badge variant="outline" className="capitalize text-[.65rem]">
+                                <Badge variant="outline" className="capitalize text-[0.65rem]">
                                   {artifact.type.replaceAll("-", " ")}
                                 </Badge>
                               ) : null}
                             </div>
                             <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
-                              <code className="truncate font-mono text-[.68rem]">{artifact.path}</code>
+                              <code className="truncate font-mono text-[0.68rem]">{artifact.path}</code>
                               <OwnerChips
                                 workspaceId={workspaceId}
                                 owners={artifact.owners}
@@ -675,20 +686,27 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
 
   return (
     <WorkspaceShell workspace={workspace} active="artifacts" title="New document">
-      <section className={`${pagePad} max-w-4xl space-y-6`}>
-        <Link
-          to="/workspaces/$workspaceId/artifacts"
-          params={{ workspaceId }}
-          search={{ q: "", type: [], status: [], owner: [], capability: [] }}
-          className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeftIcon className="size-3.5" />
-          All documents
-        </Link>
+      <section className={`${pagePad} mx-auto w-full max-w-4xl space-y-7`}>
+        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Link
+            to="/workspaces/$workspaceId/artifacts"
+            params={{ workspaceId }}
+            search={{ q: "", type: [], status: [], owner: [], capability: [] }}
+            className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
+          >
+            <ArrowLeftIcon className="size-3.5" />
+            All documents
+          </Link>
+          <ChevronRightIcon className="size-3 opacity-50" aria-hidden="true" />
+          <span className="text-foreground/80">New document</span>
+        </nav>
 
-        <PageHeading description="Start from a template. Concord generates the Git file path, stable ID, and concord_version frontmatter automatically.">
-          New document draft
-        </PageHeading>
+        <header className="space-y-1.5 border-b border-border/80 pb-5">
+          <h1 className={pageTitle}>New document draft</h1>
+          <p className="max-w-[68ch] text-sm text-muted-foreground">
+            Start from a template. Concord generates the Git file path, stable ID, and concord_version frontmatter automatically.
+          </p>
+        </header>
 
         <div className="space-y-3">
           <p className="text-xs font-medium text-muted-foreground">Choose a document type</p>
@@ -701,8 +719,8 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                   key={tpl.type}
                   type="button"
                   onClick={() => selectTemplate(tpl.type)}
-                  className={`flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left transition-colors ${
-                    active ? "border-primary bg-primary/5 ring-1 ring-primary/30" : "border-border bg-card hover:bg-muted/40"
+                  className={`flex flex-col items-start gap-1.5 rounded-lg border p-3.5 text-left transition-colors ${
+                    active ? "border-primary bg-primary/8 ring-1 ring-primary/30" : `${surfaceCard} hover:bg-muted/40`
                   }`}
                 >
                   <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
@@ -739,7 +757,7 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
         </div>
 
         <form
-          className="space-y-5"
+          className={`space-y-5 rounded-xl border ${surfaceCard} p-5 sm:p-7`}
           onSubmit={(event) => {
             event.preventDefault();
             if (!title.trim() || owners.length === 0) return;

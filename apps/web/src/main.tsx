@@ -31,7 +31,7 @@ const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ 
 const WorkspaceAgentsView = lazy(() => import("@/pages/agents-page").then(m => ({ default: m.WorkspaceAgentsView })));
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
-import { featureToRichOption, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
+import { featureToRichOption, OwnerChips, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
 import type { SessionDiagnostics } from "@concord/contracts";
 import type { CommandAccessPolicy, CommandReceipt, PenpotSnapshotHistory } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -73,16 +73,23 @@ import {
   PlusIcon,
   SearchIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
+  MoreHorizontalIcon,
+  PencilIcon,
   SparklesIcon,
   TerminalSquareIcon,
+  Trash2Icon,
   UsersIcon,
   XIcon,
 } from "lucide-react";
 import { ApiError, api } from "@/lib/api-client";
 import {
+  cardHeaderBorder,
+  cardSectionTitle,
   displayTitle,
   ErrorAlert,
   eyebrow,
+  inspectorCard,
   ledgerCount,
   ledgerHead,
   markdownBody,
@@ -95,6 +102,8 @@ import {
   sectionTitle,
   sessionQuery,
   SourceNotice,
+  studioContainer,
+  surfaceCard,
   traceabilityRow,
   useDocumentTitle,
   Wordmark,
@@ -1104,15 +1113,15 @@ function ArtifactPage() {
   const mergedStoryPr = storyPrs.find((pr) => pr.state === "closed" || pr.state === "merged");
   const hasCompletedValidation = storyValidationSessions.some((s) => s.status === "completed");
 
-  const lifecycleStage = mergedStoryPr
-    ? "Shipped"
+  const lifecycle = mergedStoryPr
+    ? { stage: "Shipped", dotClass: "bg-success" }
     : openStoryPr
-      ? "In review"
+      ? { stage: "In review", dotClass: "bg-primary" }
       : activeStoryThread
-        ? "In progress"
+        ? { stage: "In progress", dotClass: "bg-warning" }
         : hasCompletedValidation
-          ? "Validated"
-          : "Published";
+          ? { stage: "Validated", dotClass: "bg-success/80" }
+          : { stage: "Published", dotClass: "bg-muted-foreground/70" };
 
   const owners = Array.isArray(artifact?.properties?.owners) ? (artifact.properties.owners as string[]) : [];
   const capabilities = Array.isArray(artifact?.properties?.capabilities) ? (artifact.properties.capabilities as string[]) : [];
@@ -1124,47 +1133,78 @@ function ArtifactPage() {
     ),
   );
   const isSourceHealthy = detail.data?.indexStatus === "current" && detail.data?.sourceStatus === "current";
+  const [confirmingDeletePath, setConfirmingDeletePath] = useState<string | null>(null);
+  const canDeleteStory = Boolean(artifact?.type === "story" && artifact.path.startsWith("context/product/stories/") && workspace?.actions.includes("product.use"));
+  const confirmingDelete = Boolean(canDeleteStory && artifact && confirmingDeletePath === artifact.path);
+  const canEditDraft = Boolean(
+    artifact
+    && (artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status))
+    && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction),
+  );
+  const showContinueThread = Boolean(isStoryOrFeature && workspace?.actions.includes("engineering.use") && activeStoryThread);
+  const showReviewPr = Boolean(!showContinueThread && isStoryOrFeature && (workspace?.actions.includes("delivery.use") || workspace?.actions.includes("reviews.manage")) && openStoryPr);
+  const hasPrimaryWorkflowAction = showContinueThread || showReviewPr;
 
-  return <WorkspaceShell workspace={workspace} active={inProduct ? "product" : "artifacts"} title={artifact?.title ?? artifact?.path}><section className={`${pagePad} max-w-6xl`}>
-    {inProduct ? (
-      <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(router.state.location.search)} className="mb-6 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-        ← Product stories
-      </Link>
-    ) : (
-      <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="mb-6 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-        ← All artifacts
-      </Link>
-    )}
+  const showValidationCard = Boolean(isStoryOrFeature && latestValidationId);
+  const showImplementCard = Boolean(isStoryOrFeature && workspace?.actions.includes("engineering.use"));
+  const showDesignLinksCard = Boolean(artifact?.id && workspace?.capabilities.includes("design"));
+  const showRequirementImpact = Boolean(artifact?.id && artifact.type === "requirement" && workspace?.actions.includes("product.use"));
+  const showImplementationPlan = Boolean(artifact?.type === "requirement" && artifact.authoritative && artifact.status === "approved" && isSourceHealthy && workspace?.actions.includes("delivery.use"));
+  const hasWorkflowPanels = showValidationCard || showImplementCard || showDesignLinksCard || showRequirementImpact || showImplementationPlan;
+
+  return <WorkspaceShell workspace={workspace} active={inProduct ? "product" : "artifacts"} title={artifact?.title ?? artifact?.path}><section className={`${pagePad} ${studioContainer}`}>
+    <nav aria-label="Breadcrumb" className="mb-5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+      {inProduct ? (
+        <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(router.state.location.search)} className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground">
+          <ArrowLeftIcon className="size-3.5" />
+          Product stories
+        </Link>
+      ) : (
+        <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground">
+          <ArrowLeftIcon className="size-3.5" />
+          All documents
+        </Link>
+      )}
+      {artifact ? (
+        <>
+          <ChevronRightIcon className="size-3 opacity-50" aria-hidden="true" />
+          <span className="capitalize text-foreground/80">{artifact.type?.replaceAll("-", " ") ?? "Document"}</span>
+        </>
+      ) : null}
+    </nav>
+
     {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
-    {detail.isError && revision ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ ...navigation, path }}>Open current artifact</Link> : null}
+    {detail.isError && revision ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ ...navigation, path }} className="mt-3 inline-block text-sm text-primary hover:underline">Open current artifact</Link> : null}
+
     {detail.data && artifact ? (
-      <div className="flex flex-col gap-6">
-        {/* Focused Story Header with live stage + role-aware primary next action */}
-        <header className="flex flex-wrap items-start justify-between gap-4 border-b pb-6">
+      <div className="flex flex-col gap-7">
+        {/* Authoritative Header: Title + single primary CTA + grouped AI validation + safe overflow */}
+        <header className="flex flex-col gap-4 border-b border-border/80 pb-6 lg:flex-row lg:items-end lg:justify-between">
           <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="outline" className="capitalize">{artifact.type?.replaceAll("-", " ") ?? "Artifact"}</Badge>
+            <h1 className={`${pageTitle} break-words text-foreground`}>{artifact.title ?? "Invalid artifact"}</h1>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
               {isStoryOrFeature ? (
-                <Badge variant={lifecycleStage === "Shipped" ? "default" : "secondary"}>{lifecycleStage}</Badge>
+                <span className="inline-flex items-center gap-1.5 font-medium text-foreground/90">
+                  <span className={`size-2 rounded-full ${lifecycle.dotClass}`} aria-hidden="true" />
+                  {lifecycle.stage}
+                </span>
               ) : artifact.status ? (
-                <Badge variant="secondary" className="capitalize">{artifact.status}</Badge>
+                <span className="inline-flex items-center gap-1.5 font-medium capitalize text-foreground/90">
+                  <span className="size-1.5 rounded-full bg-primary/80" aria-hidden="true" />
+                  {artifact.status}
+                </span>
               ) : null}
               {artifact.type === "story" ? <StoryFeatureLink artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} /> : null}
+              {owners.length > 0 ? (
+                <span className="hidden items-center gap-3 sm:inline-flex">
+                  {(isStoryOrFeature || artifact.status) ? <span className="h-3 w-px bg-border" aria-hidden="true" /> : null}
+                  <OwnerChips workspaceId={workspaceId} owners={owners} />
+                </span>
+              ) : null}
             </div>
-            <h1 className={`${pageTitle} break-words`}>{artifact.title ?? "Invalid artifact"}</h1>
           </div>
+
           <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {isStoryOrFeature && workspace?.actions.includes("engineering.use") && activeStoryThread ? (
-              <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} search={{ thread: activeStoryThread.id } as Record<string, string>} className={buttonVariants({ size: "sm" })}>
-                <TerminalSquareIcon data-icon="inline-start" />
-                Continue thread
-              </Link>
-            ) : isStoryOrFeature && (workspace?.actions.includes("delivery.use") || workspace?.actions.includes("reviews.manage")) && openStoryPr ? (
-              <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={buttonVariants({ size: "sm" })}>
-                <GitPullRequestIcon data-icon="inline-start" />
-                Review PR #{openStoryPr.number}
-              </Link>
-            ) : null}
             {isStoryOrFeature && workspace?.actions.some((a) => a === "product.use" || a === "engineering.use") ? (
               <ValidateArtifactButton
                 workspaceId={workspaceId}
@@ -1174,14 +1214,49 @@ function ArtifactPage() {
                 onStarted={(sessionId) => setActiveValidationId(sessionId)}
               />
             ) : null}
-            {(artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status)) && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction) ? (
-              <StartDraftButton workspaceId={workspaceId} path={artifact.path} baseRevision={detail.data.indexedRevision} />
+            {showContinueThread && activeStoryThread ? (
+              <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} search={{ thread: activeStoryThread.id } as Record<string, string>} className={buttonVariants({ size: "default" })}>
+                <TerminalSquareIcon data-icon="inline-start" />
+                Continue thread
+              </Link>
+            ) : showReviewPr && openStoryPr ? (
+              <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={buttonVariants({ size: "default" })}>
+                <GitPullRequestIcon data-icon="inline-start" />
+                Review PR #{openStoryPr.number}
+              </Link>
             ) : null}
-            {artifact.type === "story" && artifact.path.startsWith("context/product/stories/") && workspace?.actions.includes("product.use") ? (
-              <DeleteStoryButton workspaceId={workspaceId} path={artifact.path} title={artifact.title ?? artifact.path} />
+            {canEditDraft ? (
+              <StartDraftButton
+                workspaceId={workspaceId}
+                path={artifact.path}
+                baseRevision={detail.data.indexedRevision}
+                variant={hasPrimaryWorkflowAction ? "outline" : "default"}
+              />
+            ) : null}
+            {canDeleteStory ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More actions" />}>
+                  <MoreHorizontalIcon className="size-4" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-44">
+                  <DropdownMenuItem variant="destructive" onClick={() => setConfirmingDeletePath(artifact.path)}>
+                    <Trash2Icon className="size-4" />
+                    Delete story
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : null}
           </div>
         </header>
+
+        {confirmingDelete ? (
+          <DeleteStoryConfirmationBanner
+            workspaceId={workspaceId}
+            path={artifact.path}
+            title={artifact.title ?? artifact.path}
+            onCancel={() => setConfirmingDeletePath(null)}
+          />
+        ) : null}
 
         {/* Only surface sync banner when something actually needs attention */}
         {!isSourceHealthy ? (
@@ -1202,64 +1277,87 @@ function ArtifactPage() {
           </Alert>
         ) : null}
 
-        {/* Primary 2-column layout: Story + Inline Validation + Most-used Actions on left, Clean Metadata on right */}
-        <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_310px]">
-          <div className="flex min-w-0 flex-col gap-8">
-            <article className={`${markdownBody} max-w-[68ch] min-w-0`}>
-              <ArtifactMarkdown artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} />
+        {/* Studio 2-column layout: Elevated Editorial Document + Workflow on left, Sticky Inspector Rail on right */}
+        <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start">
+          <div className="flex min-w-0 flex-col gap-7">
+            {/* Elevated Document Reading Surface */}
+            <article className={`min-w-0 rounded-xl border ${surfaceCard} px-6 py-6 sm:px-9 sm:py-8`}>
+              <div className={`${markdownBody} min-w-0`}>
+                <ArtifactMarkdown artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} />
+              </div>
             </article>
 
-            {isStoryOrFeature && latestValidationId ? (
-              <InlineStoryValidationCard
-                workspaceId={workspaceId}
-                sessionId={latestValidationId}
-                canEngineer={Boolean(workspace?.actions.includes("engineering.use"))}
-                priorCount={Math.max(0, storyValidationSessions.length - 1)}
-              />
-            ) : null}
+            {hasWorkflowPanels ? (
+              <div className="flex min-w-0 flex-col gap-5">
+                {showValidationCard && latestValidationId ? (
+                  <InlineStoryValidationCard
+                    workspaceId={workspaceId}
+                    sessionId={latestValidationId}
+                    canEngineer={Boolean(workspace?.actions.includes("engineering.use"))}
+                    priorCount={Math.max(0, storyValidationSessions.length - 1)}
+                  />
+                ) : null}
 
-            {artifact.id && (artifact.type === "story" || artifact.type === "feature") && workspace?.actions.includes("engineering.use") ? (
-              <ImplementStoryCard workspaceId={workspaceId} artifactId={artifact.id} path={artifact.path} title={artifact.title ?? artifact.path} api={api} />
-            ) : null}
+                {showImplementCard && artifact.id ? (
+                  <ImplementStoryCard workspaceId={workspaceId} artifactId={artifact.id} path={artifact.path} title={artifact.title ?? artifact.path} api={api} />
+                ) : null}
 
-            {artifact.id && workspace?.capabilities.includes("design") ? (
-              <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} artifactRevision={detail.data.indexedRevision}
-                connectionId={detail.data.connectionId}
-                featurePath={artifact.type === "feature" ? artifact.path : undefined}
-                draftContext={workspace.actions.includes("delivery.use") ? { workspaceId, owners: artifact.owners, capabilities: workspace.capabilities, api } : undefined}
-                canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} api={api} />
+                {showDesignLinksCard && artifact.id && workspace ? (
+                  <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} artifactRevision={detail.data.indexedRevision}
+                    connectionId={detail.data.connectionId}
+                    featurePath={artifact.type === "feature" ? artifact.path : undefined}
+                    draftContext={workspace.actions.includes("delivery.use") ? { workspaceId, owners: artifact.owners, capabilities: workspace.capabilities, api } : undefined}
+                    canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} api={api} />
+                ) : null}
+
+                {showRequirementImpact && artifact.id && workspace ? (
+                  <RequirementImpactCard key={`${workspaceId}:${artifact.id}`} workspaceId={workspaceId} stableId={artifact.id} owners={artifact.owners} workspace={workspace} api={api} />
+                ) : null}
+
+                {showImplementationPlan && workspace ? (
+                  <StartImplementationPlan key={`${artifact.path}:${detail.data.indexedRevision}`} workspaceId={workspaceId} path={artifact.path}
+                    revision={detail.data.indexedRevision} hasDesign={workspace.capabilities.includes("design")} />
+                ) : null}
+              </div>
             ) : null}
-            {artifact.id && artifact.type === "requirement" && workspace?.actions.includes("product.use") &&
-              <RequirementImpactCard key={`${workspaceId}:${artifact.id}`} workspaceId={workspaceId} stableId={artifact.id} owners={artifact.owners} workspace={workspace} api={api} />}
-            {artifact.type === "requirement" && artifact.authoritative && artifact.status === "approved" && isSourceHealthy && workspace?.actions.includes("delivery.use") &&
-              <StartImplementationPlan key={`${artifact.path}:${detail.data.indexedRevision}`} workspaceId={workspaceId} path={artifact.path}
-                revision={detail.data.indexedRevision} hasDesign={workspace.capabilities.includes("design")} />}
           </div>
 
-          <aside className="flex min-w-0 flex-col gap-5 xl:sticky xl:top-6 xl:self-start">
-            <Card>
-              <CardHeader className="border-b pb-3">
-                <CardTitle className="text-sm font-semibold">Details</CardTitle>
+          {/* Dedicated Sticky Inspector Rail */}
+          <aside className="flex min-w-0 flex-col gap-5 xl:sticky xl:top-6">
+            <Card className={inspectorCard}>
+              <CardHeader className="border-b border-border/70 pb-3">
+                <CardTitle className="text-xs font-semibold text-muted-foreground">Properties</CardTitle>
               </CardHeader>
-              <CardContent className="flex flex-col gap-4 pt-4 text-xs">
-                <div className="flex items-center justify-between gap-2">
+              <CardContent className="flex flex-col gap-3.5 pt-4 text-xs">
+                {isStoryOrFeature ? (
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted-foreground">Lifecycle</span>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <span className={`size-2 rounded-full ${lifecycle.dotClass}`} aria-hidden="true" />
+                      {lifecycle.stage}
+                    </span>
+                  </div>
+                ) : null}
+
+                <div className="flex items-center justify-between gap-3">
                   <span className="text-muted-foreground">Status</span>
                   <Badge variant="secondary" className="capitalize">{artifact.status ?? "unknown"}</Badge>
                 </div>
 
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-muted-foreground">Type</span>
+                  <span className="font-medium capitalize text-foreground">{artifact.type?.replaceAll("-", " ") ?? "Artifact"}</span>
+                </div>
+
                 {owners.length > 0 ? (
-                  <div className="flex flex-col gap-1.5 border-t pt-3">
+                  <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
                     <span className="text-muted-foreground">Owners</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {owners.map((owner) => (
-                        <Badge key={owner} variant="outline" className="font-normal">{owner}</Badge>
-                      ))}
-                    </div>
+                    <OwnerChips workspaceId={workspaceId} owners={owners} />
                   </div>
                 ) : null}
 
                 {capabilities.length > 0 ? (
-                  <div className="flex flex-col gap-1.5 border-t pt-3">
+                  <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
                     <span className="text-muted-foreground">Capabilities</span>
                     <div className="flex flex-wrap gap-1.5">
                       {capabilities.map((cap) => (
@@ -1269,22 +1367,54 @@ function ArtifactPage() {
                   </div>
                 ) : null}
 
-                <details className="border-t pt-3">
-                  <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Technical details</summary>
+                {(activeStoryThread || openStoryPr || mergedStoryPr) ? (
+                  <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
+                    <span className="text-muted-foreground">Delivery</span>
+                    {activeStoryThread ? (
+                      <Link
+                        to="/workspaces/$workspaceId/workbench"
+                        params={{ workspaceId }}
+                        search={{ thread: activeStoryThread.id } as Record<string, string>}
+                        className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                      >
+                        <TerminalSquareIcon className="size-3.5 shrink-0" />
+                        <span className="truncate">Active coding thread</span>
+                      </Link>
+                    ) : null}
+                    {openStoryPr ? (
+                      <Link
+                        to="/workspaces/$workspaceId/modules/$module"
+                        params={{ workspaceId, module: "delivery" }}
+                        className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                      >
+                        <GitPullRequestIcon className="size-3.5 shrink-0" />
+                        <span className="truncate">PR #{openStoryPr.number} open</span>
+                      </Link>
+                    ) : mergedStoryPr ? (
+                      <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                        <GitPullRequestIcon className="size-3.5 shrink-0 text-success" />
+                        <span className="truncate">PR #{mergedStoryPr.number} merged</span>
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
+
+                <details className="border-t border-border/70 pt-3.5">
+                  <summary className="cursor-pointer select-none font-medium text-muted-foreground transition-colors hover:text-foreground">Technical details</summary>
                   <dl className="mt-3 flex flex-col gap-2.5">
                     <div>
                       <dt className="text-muted-foreground">Source path</dt>
-                      <dd className="mt-0.5 wrap-anywhere font-mono">{artifact.path}</dd>
+                      <dd className="mt-0.5 wrap-anywhere font-mono text-[0.7rem] text-foreground/90">{artifact.path}</dd>
                     </div>
                     {artifact.id ? (
                       <div>
                         <dt className="text-muted-foreground">Stable ID</dt>
-                        <dd className="mt-0.5 wrap-anywhere font-mono">{artifact.id}</dd>
+                        <dd className="mt-0.5 wrap-anywhere font-mono text-[0.7rem] text-foreground/90">{artifact.id}</dd>
                       </div>
                     ) : null}
                     <div>
                       <dt className="text-muted-foreground">Indexed revision</dt>
-                      <dd className="mt-0.5 font-mono">{detail.data.indexedRevision.slice(0, 7)}</dd>
+                      <dd className="mt-0.5 font-mono text-[0.7rem] text-foreground/90">{detail.data.indexedRevision.slice(0, 7)}</dd>
                     </div>
                   </dl>
                 </details>
@@ -1292,20 +1422,20 @@ function ArtifactPage() {
             </Card>
 
             {hasTraceability ? (
-              <Card>
-                <CardHeader className="border-b pb-3">
-                  <CardTitle className="text-sm font-semibold">Traceability</CardTitle>
+              <Card className={inspectorCard}>
+                <CardHeader className="border-b border-border/70 pb-3">
+                  <CardTitle className="text-xs font-semibold text-muted-foreground">Traceability</CardTitle>
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4 pt-4">
                   {(detail.data.backlinks.length > 0 || detail.data.incomingRelationships.length > 0) ? (
                     <section aria-labelledby="incoming-traceability-heading">
-                      <h2 id="incoming-traceability-heading" className="mb-2 text-xs font-semibold text-muted-foreground">Incoming</h2>
+                      <h2 id="incoming-traceability-heading" className="mb-2.5 text-xs font-medium text-muted-foreground">Incoming</h2>
                       <TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} backlinks={detail.data.backlinks} relationships={detail.data.incomingRelationships} direction="incoming" />
                     </section>
                   ) : null}
                   {detail.data.outgoingRelationships.length > 0 ? (
-                    <section aria-labelledby="outgoing-relationships-heading">
-                      <h2 id="outgoing-relationships-heading" className="mb-2 text-xs font-semibold text-muted-foreground">Outgoing</h2>
+                    <section aria-labelledby="outgoing-relationships-heading" className={detail.data.backlinks.length > 0 || detail.data.incomingRelationships.length > 0 ? "border-t border-border/70 pt-4" : ""}>
+                      <h2 id="outgoing-relationships-heading" className="mb-2.5 text-xs font-medium text-muted-foreground">Outgoing</h2>
                       <TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} relationships={detail.data.outgoingRelationships} direction="outgoing" />
                     </section>
                   ) : null}
@@ -1344,14 +1474,14 @@ function RelatedContext({ workspaceId, depth, onDepthChange, neighborhood, navig
       return Math.max(1, sourceDistance, targetDistance) === distance;
     }) ?? [],
   })).filter((group) => group.edges.length > 0);
-  return <section className="mt-16 min-w-0 border-t pt-8" aria-labelledby="related-context-heading"><div className="flex flex-wrap items-end justify-between gap-5"><div><h2 id="related-context-heading" className={sectionTitle}>Related context</h2></div><Field className="w-32"><FieldLabel htmlFor="relationship-depth">Depth</FieldLabel><NativeSelect id="relationship-depth" value={String(depth)} onChange={(event) => onDepthChange(Number(event.target.value))} className="w-full"><NativeSelectOption value="1">1</NativeSelectOption><NativeSelectOption value="2">2</NativeSelectOption><NativeSelectOption value="3">3</NativeSelectOption></NativeSelect></Field></div>
-    {neighborhood.isError ? <div className="mt-6"><RequestErrorAlert error={neighborhood.error} /></div> : null}
-    {neighborhood.isPending ? <p role="status" className="mt-6 text-sm text-muted-foreground">Loading related context...</p> : null}
-    {neighborhood.data ? <><p className="mt-4 wrap-anywhere font-mono text-xs text-muted-foreground">Indexed revision {neighborhood.data.indexedRevision}</p>{groups.map((group) => <section key={group.distance} className="mt-7" aria-labelledby={`distance-${group.distance}`}><h3 id={`distance-${group.distance}`} className="text-sm font-semibold">Distance {group.distance}</h3><ul className="mt-3 border-t" aria-label={`Relationships at distance ${group.distance}`}>{group.edges.map((edge) => {
+  return <section className="mt-4 min-w-0 border-t border-border/80 pt-7" aria-labelledby="related-context-heading"><div className="flex flex-wrap items-end justify-between gap-4"><div><h2 id="related-context-heading" className={sectionTitle}>Related context</h2>{neighborhood.data ? <p className="mt-1 wrap-anywhere font-mono text-[0.7rem] text-muted-foreground">Indexed revision {neighborhood.data.indexedRevision.slice(0, 7)}</p> : null}</div><Field className="w-28"><FieldLabel htmlFor="relationship-depth">Depth</FieldLabel><NativeSelect id="relationship-depth" value={String(depth)} onChange={(event) => onDepthChange(Number(event.target.value))} className="w-full"><NativeSelectOption value="1">1</NativeSelectOption><NativeSelectOption value="2">2</NativeSelectOption><NativeSelectOption value="3">3</NativeSelectOption></NativeSelect></Field></div>
+    {neighborhood.isError ? <div className="mt-5"><RequestErrorAlert error={neighborhood.error} /></div> : null}
+    {neighborhood.isPending ? <p role="status" className="mt-5 text-sm text-muted-foreground">Loading related context...</p> : null}
+    {neighborhood.data ? <>{groups.map((group) => <section key={group.distance} className="mt-5" aria-labelledby={`distance-${group.distance}`}><h3 id={`distance-${group.distance}`} className="mb-2 text-xs font-medium text-muted-foreground">Distance {group.distance}</h3><ul className={`divide-y divide-border/70 overflow-hidden rounded-lg border ${inspectorCard}`} aria-label={`Relationships at distance ${group.distance}`}>{group.edges.map((edge) => {
       const source = nodes.get(edge.sourceArtifactId)?.artifact;
       const target = edge.resolvedTargetArtifactId ? nodes.get(edge.resolvedTargetArtifactId)?.artifact : undefined;
-       return <li key={edge.key} className="grid min-w-0 *:min-w-0 grid-cols-1 gap-2 border-b py-4 text-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center"><Link className="wrap-anywhere" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.sourcePath, neighborhood.data.indexedRevision, navigation)}>{source?.title ?? edge.sourcePath}</Link><span className="text-xs font-medium text-muted-foreground sm:text-center">{edge.type}</span>{edge.resolvedTargetArtifactId && edge.targetPath ? <Link className="wrap-anywhere sm:text-right" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.targetPath, neighborhood.data.indexedRevision, navigation)}>{target?.title ?? edge.target}</Link> : <span className="wrap-anywhere sm:text-right"><code>{edge.target}</code> <Badge variant="destructive" className="ml-1">Unresolved</Badge></span>}<code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground sm:col-span-3">revision {neighborhood.data.indexedRevision}</code></li>;
-    })}</ul></section>)}{groups.length === 0 ? <p className="mt-6 text-sm text-muted-foreground">No typed relationships within depth {depth}.</p> : null}</> : null}
+       return <li key={edge.key} className="grid min-w-0 *:min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center"><Link className="wrap-anywhere font-medium hover:text-primary hover:underline" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.sourcePath, neighborhood.data.indexedRevision, navigation)}>{source?.title ?? edge.sourcePath}</Link><Badge variant="outline" className="w-fit font-mono text-[0.65rem] sm:mx-auto">{edge.type}</Badge>{edge.resolvedTargetArtifactId && edge.targetPath ? <Link className="wrap-anywhere font-medium hover:text-primary hover:underline sm:text-right" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.targetPath, neighborhood.data.indexedRevision, navigation)}>{target?.title ?? edge.target}</Link> : <span className="wrap-anywhere sm:text-right"><code>{edge.target}</code> <Badge variant="destructive" className="ml-1">Unresolved</Badge></span>}<code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground sm:col-span-3">revision {neighborhood.data.indexedRevision}</code></li>;
+    })}</ul></section>)}{groups.length === 0 ? <p className="mt-5 text-sm text-muted-foreground">No typed relationships within depth {depth}.</p> : null}</> : null}
   </section>;
 }
 
@@ -1362,44 +1492,71 @@ function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { w
   const start = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/implementation-plans`, {
     method: "POST", body: JSON.stringify({ requirementPath: path, baseRevision: revision, designPath: designPath || undefined }),
   }), onSuccess: draft => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: {} }) });
-  return <section aria-label="Implementation planning" className="grid gap-3">
-    <h2 className={sectionTitle}>Implementation planning</h2>
-    {hasDesign && <Field><FieldLabel htmlFor="plan-design">Design context</FieldLabel>
-      <RichCombobox
-        id="plan-design"
-        value={designPath}
-        onValueChange={setDesignPath}
-        options={[
-          { value: "", label: "No design selected" },
-          ...(designs.data?.indexedRevision === revision
-            ? designs.data.artifacts
-                .filter(item => item.authoritative && item.path.startsWith("context/design/"))
-                .map((item): RichComboboxOption => ({
-                  value: item.path,
-                  label: item.title ?? item.path,
-                  badge: item.type?.replaceAll("-", " ") ?? "design",
-                  subtitle: item.path,
-                  keywords: [item.id, item.type, item.path].filter(Boolean).join(" "),
-                }))
-            : []),
-        ]}
-        popupLabel="Choose design context"
-        searchLabel="Search design documents"
-        listLabel="Design documents"
-        placeholder="No design selected"
-        searchPlaceholder="Search by title, path, or type…"
-        emptyText="No matching design documents."
-        className="w-full"
-      /></Field>}
-    {designs.isError && <RequestErrorAlert error={designs.error} />}
-    <Button className="w-fit" disabled={start.isPending} onClick={() => start.mutate()}>Start implementation plan</Button>
-    {start.isError && <RequestErrorAlert error={start.error} />}
-  </section>;
+  return (
+    <section aria-label="Implementation planning">
+      <Card className={surfaceCard}>
+        <CardHeader className={cardHeaderBorder}>
+          <CardTitle className={cardSectionTitle}>
+            <h2>Implementation planning</h2>
+          </CardTitle>
+          <CardDescription className="text-xs">Draft an implementation plan grounded in this approved requirement and optional design context.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3 pt-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            {hasDesign ? (
+              <Field className="min-w-0 flex-1">
+                <FieldLabel htmlFor="plan-design">Design context</FieldLabel>
+                <RichCombobox
+                  id="plan-design"
+                  value={designPath}
+                  onValueChange={setDesignPath}
+                  options={[
+                    { value: "", label: "No design selected" },
+                    ...(designs.data?.indexedRevision === revision
+                      ? designs.data.artifacts
+                          .filter(item => item.authoritative && item.path.startsWith("context/design/"))
+                          .map((item): RichComboboxOption => ({
+                            value: item.path,
+                            label: item.title ?? item.path,
+                            badge: item.type?.replaceAll("-", " ") ?? "design",
+                            subtitle: item.path,
+                            keywords: [item.id, item.type, item.path].filter(Boolean).join(" "),
+                          }))
+                      : []),
+                  ]}
+                  popupLabel="Choose design context"
+                  searchLabel="Search design documents"
+                  listLabel="Design documents"
+                  placeholder="No design selected"
+                  searchPlaceholder="Search by title, path, or type…"
+                  emptyText="No matching design documents."
+                  className="w-full"
+                />
+              </Field>
+            ) : null}
+            <Button className="w-fit shrink-0" variant="secondary" disabled={start.isPending} onClick={() => start.mutate()}>
+              Start implementation plan
+            </Button>
+          </div>
+          {designs.isError && <RequestErrorAlert error={designs.error} />}
+          {start.isError && <RequestErrorAlert error={start.error} />}
+        </CardContent>
+      </Card>
+    </section>
+  );
 }
 
-function StartDraftButton({ workspaceId, path, baseRevision }: { workspaceId: string; path: string; baseRevision?: string }) {
+function StartDraftButton({ workspaceId, path, baseRevision, variant = "default" }: { workspaceId: string; path: string; baseRevision?: string; variant?: "default" | "outline" }) {
   const start = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({ path, baseRevision }) }), onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: productSearch(router.state.location.search) }) });
-  return <div className="flex flex-col items-end gap-2"><Button disabled={start.isPending} onClick={() => start.mutate()}>{start.isPending ? "Starting..." : "Edit draft"}</Button>{start.isError ? <small className="text-destructive">{start.error.message}</small> : null}</div>;
+  return (
+    <div className="flex flex-col items-end gap-1.5">
+      <Button variant={variant} disabled={start.isPending} onClick={() => start.mutate()}>
+        <PencilIcon data-icon="inline-start" className="size-3.5" />
+        {start.isPending ? "Starting..." : "Edit draft"}
+      </Button>
+      {start.isError ? <small className="text-destructive">{start.error.message}</small> : null}
+    </div>
+  );
 }
 
 function InlineStoryValidationCard({
@@ -1435,10 +1592,13 @@ function InlineStoryValidationCard({
   if (detail.isPending || !session) return null;
 
   return (
-    <Card className="bg-card">
-      <CardHeader className="border-b pb-4">
+    <Card className={surfaceCard}>
+      <CardHeader className={cardHeaderBorder}>
         <div className="flex flex-wrap items-center gap-2">
-          <CardTitle className="text-base font-semibold tracking-tight">AI validation</CardTitle>
+          <CardTitle className={`flex items-center gap-2 ${cardSectionTitle}`}>
+            <SparklesIcon className="size-4 text-muted-foreground" />
+            AI validation
+          </CardTitle>
           <Badge variant={analysisStatusVariant(session.status)}>
             {isActive ? <Spinner data-icon="inline-start" /> : null}
             {analysisStatusLabel(session.status)}
@@ -1507,15 +1667,16 @@ function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities, 
   });
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div className="inline-flex flex-wrap items-center gap-0.5 rounded-md border border-border/80 bg-card/60 p-0.5">
         <WorkspaceModelPicker
           workspaceId={workspaceId}
           api={api}
           value={selectedModel}
           onChange={setSelectedModel}
+          variant="composer"
           disabled={validate.isPending}
         />
-        <Button variant="outline" size="sm" disabled={validate.isPending} onClick={() => validate.mutate()}>
+        <Button variant="ghost" size="sm" className="h-7 px-2.5 text-xs font-medium text-foreground hover:bg-muted" disabled={validate.isPending} onClick={() => validate.mutate()}>
           {validate.isPending ? <Spinner data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
           {validate.isPending ? "Validating..." : "Validate with AI"}
         </Button>
@@ -1525,9 +1686,8 @@ function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities, 
   );
 }
 
-function DeleteStoryButton({ workspaceId, path, title }: { workspaceId: string; path: string; title: string }) {
+function DeleteStoryConfirmationBanner({ workspaceId, path, title, onCancel }: { workspaceId: string; path: string; title: string; onCancel: () => void }) {
   const client = useQueryClient();
-  const [confirming, setConfirming] = useState(false);
   const remove = useMutation({
     mutationFn: () => api<{ deleted: boolean }>(`/api/workspaces/${workspaceId}/stories/delete`, {
       method: "POST",
@@ -1541,20 +1701,23 @@ function DeleteStoryButton({ workspaceId, path, title }: { workspaceId: string; 
       await router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: {} });
     },
   });
-  if (confirming) {
-    return (
-      <div className="flex flex-col items-end gap-2">
-        <div className="flex items-center gap-2">
-          <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={() => remove.mutate()}>
-            {remove.isPending ? "Deleting..." : `Confirm delete "${title.slice(0, 24)}"`}
-          </Button>
-          <Button variant="outline" size="sm" disabled={remove.isPending} onClick={() => setConfirming(false)}>Cancel</Button>
-        </div>
-        {remove.isError ? <small className="text-destructive">{remove.error.message}</small> : null}
+  return (
+    <Alert variant="destructive" className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="min-w-0">
+        <AlertTitle>Delete story</AlertTitle>
+        <AlertDescription>
+          Remove “{title}” from the context repository. This creates a deletion commit and returns you to Stories.
+          {remove.isError ? <span className="mt-1 block font-medium">{remove.error.message}</span> : null}
+        </AlertDescription>
       </div>
-    );
-  }
-  return <Button variant="destructive" onClick={() => setConfirming(true)}>Delete story</Button>;
+      <div className="flex shrink-0 items-center gap-2">
+        <Button variant="outline" size="sm" disabled={remove.isPending} onClick={onCancel}>Cancel</Button>
+        <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={() => remove.mutate()}>
+          {remove.isPending ? "Deleting..." : "Confirm delete"}
+        </Button>
+      </div>
+    </Alert>
+  );
 }
 
 function artifactInput(data: FormData): DraftArtifactInput {
@@ -2301,7 +2464,28 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
 function StoryFeatureLink({ artifact, workspaceId, revision }: { artifact: IndexedContextArtifact; workspaceId: string; revision: string }) {
   const parents = artifact.relationships.map((relationship, index) => ({ relationship, index })).filter(({ relationship }) => relationship.type === "part-of");
   if (!parents.length) return null;
-  return <div className="text-sm">{parents.map(({ relationship, index }) => <p key={index}>Feature: {parents.length === 1 && relationship.targetPath && relationship.resolvedTargetArtifactId && !artifact.errors.some((error) => error.field?.startsWith(`relationships.${index}.`) || error.field === `relationships.${index}` || error.code === "duplicate_story_parent") ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(relationship.targetPath, revision, { ...productNavigation(router.state.location.search), product: true })}>{relationship.target}</Link> : <span>{relationship.target} (unavailable)</span>}</p>)}</div>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+      <span className="h-3 w-px bg-border" aria-hidden="true" />
+      {parents.map(({ relationship, index }) => (
+        <span key={index}>
+          Feature:{" "}
+          {parents.length === 1 && relationship.targetPath && relationship.resolvedTargetArtifactId && !artifact.errors.some((error) => error.field?.startsWith(`relationships.${index}.`) || error.field === `relationships.${index}` || error.code === "duplicate_story_parent") ? (
+            <Link
+              to="/workspaces/$workspaceId/artifact"
+              params={{ workspaceId }}
+              search={artifactNavigationSearch(relationship.targetPath, revision, { ...productNavigation(router.state.location.search), product: true })}
+              className="font-medium text-foreground/90 underline-offset-4 hover:text-primary hover:underline"
+            >
+              {relationship.target}
+            </Link>
+          ) : (
+            <span>{relationship.target} (unavailable)</span>
+          )}
+        </span>
+      ))}
+    </span>
+  );
 }
 
 function ModulePage() {
