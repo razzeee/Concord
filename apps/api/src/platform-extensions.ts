@@ -2614,11 +2614,20 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const apiKey = profile.encryptedCredential
       ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
       : null;
-    const [designContext, skills, ctxRun] = await Promise.all([
+    const [linkedDesignContext, skills, ctxRun] = await Promise.all([
       loadWorkspaceDesignContext(db, workspaceId, { storyArtifactId: thread.storyArtifactId ?? undefined }),
       loadActiveSkills(workspaceId, "implementation"),
       latestContextRun(workspaceId),
     ]);
+    let designPromptBlock = linkedDesignContext.promptBlock;
+    const hasBoards = linkedDesignContext.briefs.some((brief) => brief.boards.length > 0);
+    const hasNewerRevision = linkedDesignContext.gaps.some((gap) => gap.startsWith("A newer revision exists"));
+    if (thread.storyArtifactId && (!hasBoards || hasNewerRevision)) {
+      const currentDesignContext = await loadWorkspaceDesignContext(db, workspaceId);
+      if (currentDesignContext.briefs.some((brief) => brief.boards.length > 0)) {
+        designPromptBlock = currentDesignContext.promptBlock;
+      }
+    }
     let storySection = "";
     if (ctxRun && (thread.storyArtifactId || thread.storyPath)) {
       const [artifact] = await db.select().from(indexedContextArtifacts)
@@ -2636,8 +2645,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }
     const systemContext = [
       `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
+      "Worktree note: This Git worktree contains the primary application repository only. Product stories and Penpot design briefs are already provided inline below — do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree.",
       storySection,
-      designContext.promptBlock,
+      designPromptBlock,
     ].filter(Boolean).join("\n\n");
 
     const commandArtifacts = options.commandArtifacts;
