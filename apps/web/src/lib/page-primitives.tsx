@@ -5,15 +5,20 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ApiError, api } from "@/lib/api-client";
 
 export const displayTitle = "text-3xl sm:text-4xl font-semibold tracking-tight leading-[1.1] text-balance";
-export const pageTitle = "text-2xl sm:text-[1.75rem] font-semibold tracking-tight leading-tight";
+export const pageTitle = "text-[1.625rem] sm:text-[2rem] font-semibold tracking-[-0.025em] leading-[1.15]";
 export const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
+export const studioContainer = "mx-auto w-full max-w-[1320px]";
+export const surfaceCard = "border-border/80 ring-border/80 bg-card/70";
+export const inspectorCard = "border-border/80 ring-border/80 bg-card/55";
+export const cardHeaderBorder = "border-b border-border/70 pb-4";
+export const cardSectionTitle = "text-[0.95rem] font-semibold tracking-tight";
 export const sectionTitle = "text-base font-semibold tracking-tight";
 export const eyebrow = "text-xs font-medium text-muted-foreground";
 export const pin = "break-all rounded border-l-2 border-pin bg-pin-surface px-1.5 py-0.5 font-mono text-xs text-pin box-decoration-clone";
 export const ledgerHead = "flex items-baseline justify-between gap-4 border-b pb-3";
 export const ledgerCount = "text-xs font-medium text-muted-foreground tabular-nums";
-export const traceabilityRow = "flex min-w-0 flex-col gap-1 border-b pb-4 last:border-b-0 last:pb-0";
-export const markdownBody = "markdown-body max-w-[68ch] text-[1.0625rem] leading-[1.7] [&>:first-child]:mt-0 [&_:is(h1,h2,h3)]:mt-[1.6em] [&_:is(h1,h2,h3)]:mb-[.5em] [&_:is(h1,h2,h3)]:font-heading [&_:is(h1,h2,h3)]:leading-[1.15] [&_:is(h1,h2,h3)]:font-medium [&_h1]:text-[2rem] [&_h2]:text-[1.625rem] [&_h3]:text-[1.3125rem] [&_h4]:mt-[1.4em] [&_h4]:mb-[.4em] [&_h4]:font-semibold [&_p]:my-4 [&_ul]:my-4 [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:my-4 [&_ol]:list-decimal [&_ol]:pl-6 [&_li]:my-1 [&_a]:text-primary [&_a]:underline [&_pre]:my-5 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:bg-secondary [&_pre]:p-4 [&_code]:font-mono [&_code]:text-[.84em] [&_blockquote]:my-5 [&_blockquote]:border-l-2 [&_blockquote]:border-primary [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground";
+export const traceabilityRow = "flex min-w-0 flex-col gap-1 border-b border-border/70 pb-3.5 last:border-b-0 last:pb-0";
+export const markdownBody = "markdown-body max-w-[68ch] text-[0.96875rem] leading-[1.72] text-foreground/92 [&>:first-child]:mt-0 [&_:is(h1,h2,h3)]:font-heading [&_:is(h1,h2,h3)]:tracking-[-0.015em] [&_:is(h1,h2,h3)]:text-foreground [&_h1]:mt-8 [&_h1]:mb-3 [&_h1]:text-[1.375rem] [&_h1]:font-semibold [&_h1]:leading-[1.25] [&_h2]:mt-8 [&_h2]:mb-3 [&_h2]:text-[1.125rem] [&_h2]:font-semibold [&_h2]:leading-[1.3] [&_h3]:mt-6 [&_h3]:mb-2 [&_h3]:text-[0.975rem] [&_h3]:font-semibold [&_h3]:leading-[1.35] [&_h4]:mt-5 [&_h4]:mb-1.5 [&_h4]:text-sm [&_h4]:font-semibold [&_p]:my-3.5 [&_ul]:my-3.5 [&_ul]:list-disc [&_ul]:space-y-1.5 [&_ul]:pl-5 [&_ul]:marker:text-muted-foreground [&_ol]:my-3.5 [&_ol]:list-decimal [&_ol]:space-y-1.5 [&_ol]:pl-5 [&_ol]:marker:text-muted-foreground [&_li]:leading-[1.65] [&_a]:text-primary [&_a]:underline [&_a]:underline-offset-4 [&_pre]:my-4 [&_pre]:max-w-full [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:border [&_pre]:border-border/70 [&_pre]:bg-muted/60 [&_pre]:p-4 [&_code]:font-mono [&_code]:text-[0.84em] [&_:not(pre)>code]:rounded [&_:not(pre)>code]:bg-muted/80 [&_:not(pre)>code]:px-1.5 [&_:not(pre)>code]:py-0.5 [&_blockquote]:my-4 [&_blockquote]:border-l-2 [&_blockquote]:border-primary/60 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_hr]:my-6 [&_hr]:border-border/70";
 
 export const repositoryStatusCopy = {
   current: "Current",

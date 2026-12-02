@@ -30,6 +30,17 @@ import type {
   RevEngineReview,
   Workspace,
 } from "@concord/contracts";
+import {
+  ExternalLinkIcon,
+  GitPullRequestIcon,
+  HistoryIcon,
+  LayersIcon,
+  Link2Icon,
+  RefreshCwIcon,
+  SparklesIcon,
+  TerminalSquareIcon,
+} from "lucide-react";
+import { cardHeaderBorder, cardSectionTitle, surfaceCard } from "@/lib/page-primitives";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
 import { Badge } from "./components/ui/badge.js";
 import { Button, buttonVariants } from "./components/ui/button.js";
@@ -89,15 +100,15 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
   const [after, setAfter] = useState("");
   const report = useMutation({ mutationFn: () => api<RequirementImpact>(`${url}/impact`, { method: "POST", body: JSON.stringify({ before, after }) }) });
   const links = report.data && impactEvidenceLinks(workspaceId, report.data);
-  return <Card><CardHeader><CardTitle>Requirement impact</CardTitle>
-    <CardDescription>Compare two recorded versions and trace the relationships through features, decisions, plans and acceptance evidence.</CardDescription></CardHeader>
-    <CardContent className="space-y-4">
-      {revisions.isError ? <p role="alert">{revisions.error.message}</p> : revisions.isLoading ? <p>Loading revisions…</p>
-        : (revisions.data?.length ?? 0) < 2 ? <p>Two indexed requirement revisions are needed for comparison.</p> : <>
+  return <Card className={surfaceCard}><CardHeader className={cardHeaderBorder}><CardTitle className={cardSectionTitle}>Requirement impact</CardTitle>
+    <CardDescription>Compare two recorded versions and trace relationships through features, decisions, plans, and acceptance evidence.</CardDescription></CardHeader>
+    <CardContent className="space-y-4 pt-5">
+      {revisions.isError ? <p role="alert" className="text-sm text-destructive">{revisions.error.message}</p> : revisions.isLoading ? <p className="text-sm text-muted-foreground">Loading revisions…</p>
+        : (revisions.data?.length ?? 0) < 2 ? <p className="text-sm text-muted-foreground">Two indexed requirement revisions are needed for comparison.</p> : <div className="flex flex-wrap items-end gap-3">
           {(["Before", "After"] as const).map(label => {
             const fieldId = `requirement-impact-${label.toLowerCase()}-revision`;
             return (
-              <Field key={label}>
+              <Field key={label} className="min-w-44 flex-1">
                 <FieldLabel htmlFor={fieldId}>{label} revision</FieldLabel>
                 <NativeSelect id={fieldId} className="w-full" value={label === "Before" ? before : after} onChange={event => {
                   report.reset();
@@ -107,8 +118,8 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
               </Field>
             );
           })}
-          <Button type="button" disabled={!before || !after || before === after || report.isPending} onClick={() => report.mutate()}>Compare requirement revisions</Button>
-        </>}
+          <Button type="button" size="sm" variant="secondary" disabled={!before || !after || before === after || report.isPending} onClick={() => report.mutate()}>Compare requirement revisions</Button>
+        </div>}
       {report.isError ? <p role="alert">{report.error.message}</p> : report.data && links && <section aria-label="Requirement impact report" className="space-y-4">
         <section aria-label="Changed meaning" className="space-y-2">
           <h3 className="font-semibold">Changed meaning</h3>
@@ -586,37 +597,51 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
   const relatedPrs = (prsQuery.data?.pullRequests ?? []).filter(
     (pr) => pr.body.includes(path) || pr.headRef.includes(artifactId.slice(0, 16).toLowerCase()),
   );
-  const displayPrs = relatedPrs.length > 0 ? relatedPrs : (prsQuery.data?.pullRequests ?? []).slice(0, 5);
 
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base font-semibold tracking-tight">Implementation &amp; pull requests</CardTitle>
-        <CardDescription>Start an interactive coding thread in a worktree or generate a one-shot pull request for "{title}".</CardDescription>
+    <Card className={surfaceCard}>
+      <CardHeader className={cardHeaderBorder}>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <CardTitle className={`flex items-center gap-2 ${cardSectionTitle}`}>
+              <TerminalSquareIcon className="size-4 text-muted-foreground" />
+              Implementation &amp; pull requests
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Start an interactive coding thread in a worktree or open a one-shot pull request.
+            </CardDescription>
+          </div>
+          {enabledAgents.length > 0 ? (
+            <WorkspaceModelPicker
+              workspaceId={workspaceId}
+              api={api}
+              value={selectedModel}
+              onChange={setSelectedModel}
+              disabled={startInteractiveMutation.isPending || implementMutation.isPending}
+            />
+          ) : null}
+        </div>
       </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+      <CardContent className="flex flex-col gap-5 pt-5">
         {enabledAgents.length > 0 ? (
-          <div className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
               <Input
                 value={extraInstruction}
                 onChange={(e) => setExtraInstruction(e.target.value)}
                 placeholder="Optional guidance (target module, test style, constraints)..."
-                className="min-w-[220px] flex-1"
+                className="h-9 min-w-0 flex-1 bg-background/60 text-sm"
               />
-              <WorkspaceModelPicker
-                workspaceId={workspaceId}
-                api={api}
-                value={selectedModel}
-                onChange={setSelectedModel}
-                disabled={startInteractiveMutation.isPending || implementMutation.isPending}
-              />
-              <Button type="button" size="sm" disabled={startInteractiveMutation.isPending} onClick={() => startInteractiveMutation.mutate()}>
-                {startInteractiveMutation.isPending ? "Creating worktree..." : "Start coding in worktree"}
-              </Button>
-              <Button type="button" size="sm" variant="outline" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
-                {implementMutation.isPending ? "Opening PR..." : "One-shot PR"}
-              </Button>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <Button type="button" size="default" variant="secondary" disabled={startInteractiveMutation.isPending} onClick={() => startInteractiveMutation.mutate()}>
+                  <TerminalSquareIcon data-icon="inline-start" />
+                  {startInteractiveMutation.isPending ? "Creating worktree..." : "Start coding in worktree"}
+                </Button>
+                <Button type="button" size="default" variant="outline" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
+                  <GitPullRequestIcon data-icon="inline-start" />
+                  {implementMutation.isPending ? "Opening PR..." : "One-shot PR"}
+                </Button>
+              </div>
             </div>
             {startInteractiveMutation.isError ? (
               <p className="text-xs text-destructive">{startInteractiveMutation.error.message}</p>
@@ -635,19 +660,19 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
         ) : null}
 
         {result ? (
-          <div className="space-y-3 border-t pt-4 text-sm">
+          <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge>PR #{result.pullRequestNumber} opened</Badge>
-              <span className="font-mono text-xs text-muted-foreground">{result.branch} into {result.baseBranch}</span>
+              <span className="font-mono text-xs text-muted-foreground">{result.branch} → {result.baseBranch}</span>
             </div>
-            <p>{result.summary}</p>
+            <p className="text-foreground/90">{result.summary}</p>
             <div>
               <p className={`${eyebrow} mb-1.5`}>Changed files ({result.changedFiles.length})</p>
               <ul className="space-y-1 text-xs">
                 {result.changedFiles.map((f) => (
                   <li key={f.path} className="flex items-center gap-2 font-mono">
                     <Badge variant="outline">{f.action}</Badge>
-                    <span>{f.path}</span>
+                    <span className="truncate">{f.path}</span>
                   </li>
                 ))}
               </ul>
@@ -656,27 +681,48 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
               href={browserForgejoUrl(result.pullRequestUrl)}
               target="_blank"
               rel="noreferrer"
-              className="inline-block text-sm text-primary underline"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
             >
               Open PR #{result.pullRequestNumber} in Forgejo
+              <ExternalLinkIcon className="size-3" />
             </a>
           </div>
         ) : null}
 
-        {displayPrs.length > 0 ? (
-          <div className="space-y-2 border-t pt-4 text-xs">
-            <p className={eyebrow}>{relatedPrs.length > 0 ? "Linked pull requests" : "Recent repository pull requests"}</p>
-            {displayPrs.map((pr) => (
-              <div key={pr.number} className="flex flex-wrap items-center justify-between gap-2 rounded-sm border px-3 py-2">
-                <div className="min-w-0">
-                  <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                    PR #{pr.number}: {pr.title}
-                  </a>
-                  <p className="font-mono text-[.65rem] text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
-                </div>
-                <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
-              </div>
-            ))}
+        {relatedPrs.length > 0 ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-muted-foreground">Linked pull requests</p>
+            <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
+              {relatedPrs.map((pr) => {
+                const stateColor = pr.state === "open"
+                  ? "bg-primary"
+                  : pr.state === "merged"
+                    ? "bg-success"
+                    : "bg-muted-foreground/60";
+                return (
+                  <div key={pr.number} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition-colors hover:bg-muted/30">
+                    <div className="min-w-0 space-y-0.5">
+                      <a
+                        href={browserForgejoUrl(pr.url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex max-w-full items-center gap-1.5 font-medium text-foreground hover:text-primary hover:underline"
+                      >
+                        <span className={`size-1.5 shrink-0 rounded-full ${stateColor}`} aria-hidden="true" />
+                        <span className="truncate">PR #{pr.number}: {pr.title}</span>
+                        <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
+                      </a>
+                      <p className="truncate pl-3 font-mono text-[0.68rem] text-muted-foreground">
+                        {pr.headRef} into {pr.baseRef}
+                      </p>
+                    </div>
+                    <Badge variant={pr.state === "open" ? "default" : "secondary"} className="capitalize">
+                      {pr.state}
+                    </Badge>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         ) : null}
       </CardContent>
@@ -735,18 +781,27 @@ function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, api,
     queryFn: () => api<PenpotSnapshotHistory>(`/api/workspaces/${workspaceId}/penpot/sources/${sourceId}/snapshots`),
   });
   return <>
-    <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setOpen(!open)}>Snapshot history</Button>
-    {open && <div className="space-y-2 text-xs">
-      {history.isPending ? <p>Loading snapshots...</p> : history.isError ? <p role="alert">{history.error.message}</p> : history.data.snapshots.map(snapshot => {
+    <Button size="xs" variant="ghost" className="mt-1.5 -ml-2 text-muted-foreground hover:text-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <HistoryIcon data-icon="inline-start" />
+      Snapshot history
+    </Button>
+    {open && <div className="mt-2.5 space-y-2 rounded-md border border-border/60 bg-muted/30 p-3 text-xs">
+      {history.isPending ? <p className="text-muted-foreground">Loading snapshots...</p> : history.isError ? <p role="alert" className="text-destructive">{history.error.message}</p> : history.data.snapshots.map(snapshot => {
         const object = snapshot.objects.find(item => item.id === objectId);
-        return <p key={snapshot.id} className="break-all">
+        return <p key={snapshot.id} className="break-all font-mono text-[0.7rem] text-muted-foreground">
           {snapshot.id === pinned ? "Pinned · " : ""}{snapshot.id === current ? "Current · " : ""}
-          {object?.name ?? "Object absent"} · revision {snapshot.sourceRevision} · {new Date(snapshot.createdAt).toLocaleString()}
+          <span className="text-foreground">{object?.name ?? "Object absent"}</span> · revision {snapshot.sourceRevision} · {new Date(snapshot.createdAt).toLocaleString()}
         </p>;
       })}
       {feature && history.isSuccess && <DesignImpact feature={feature} sourceId={sourceId} objectId={objectId} history={history.data} />}
     </div>}
   </>;
+}
+
+function DesignMappingStatusBadge({ unavailable, stale }: { unavailable: boolean; stale: boolean }) {
+  if (unavailable) return <Badge variant="destructive">Design unavailable</Badge>;
+  if (stale) return <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning">Revision changed</Badge>;
+  return null;
 }
 
 export function StoryDesignLinksCard({
@@ -770,6 +825,7 @@ export function StoryDesignLinksCard({
 }) {
   const client = useQueryClient();
   const [selectedKey, setSelectedKey] = useState("");
+  const [mockupOpen, setMockupOpen] = useState(false);
   const [mockupPrompt, setMockupPrompt] = useState("");
   const [replaceBoardId, setReplaceBoardId] = useState("");
   const [lastMockup, setLastMockup] = useState<{
@@ -845,43 +901,87 @@ export function StoryDesignLinksCard({
   if (linksQuery.isError) return <Alert variant="destructive"><AlertTitle>Could not load design mappings</AlertTitle><AlertDescription>{linksQuery.error.message}</AlertDescription></Alert>;
   if (!canEdit && available.length === 0 && links.length === 0 && !reviewed.length) return null;
 
+  const totalMapped = links.length + reviewed.length;
+
   return (
-    <Card className="bg-card">
-      <CardHeader className="border-b pb-4">
-        <CardTitle className="text-base font-semibold tracking-tight">Linked Penpot designs</CardTitle>
-        <CardDescription>
-          Confirm which Penpot objects represent this artifact. Each mapping records the artifact revision and the design snapshot you selected.
-        </CardDescription>
+    <Card className={surfaceCard}>
+      <CardHeader className={cardHeaderBorder}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <CardTitle className={`flex items-center gap-2 ${cardSectionTitle}`}>
+              <LayersIcon className="size-4 text-muted-foreground" />
+              Linked Penpot designs
+              {totalMapped > 0 ? (
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
+                  {totalMapped}
+                </span>
+              ) : null}
+            </CardTitle>
+          </div>
+          {canEdit ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={mockupOpen ? "secondary" : "outline"}
+              aria-expanded={mockupOpen}
+              onClick={() => setMockupOpen((open) => !open)}
+            >
+              <SparklesIcon data-icon="inline-start" />
+              {linkedBoards.length > 0 ? "Iterate mockup" : "Generate mockup"}
+            </Button>
+          ) : null}
+        </div>
       </CardHeader>
-      <CardContent className="space-y-4 pt-5">
-        {reviewed.map(pin => <div role="group" aria-label={`Mapping: ${pin.name}`} className="space-y-1 rounded-sm border p-3 text-sm" key={pin.target}>
-          <strong>{pin.name}</strong> · {pin.kind} · proposed by agent, published through draft
-          <p className="break-all">Object {pin.objectId} · revision {pin.revision} · snapshot {pin.snapshotId}</p>
-          <p className="break-all">Artifact revision {pin.artifactRevision}</p>
-          {pin.unavailable ? "Design unavailable" : pin.stale ? "Revision changed" : null}
-          <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId} api={api}
-            feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: pin.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
-        </div>)}
+      <CardContent className="space-y-4 pt-4">
+        {reviewed.length > 0 ? (
+          <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
+            {reviewed.map(pin => (
+              <div role="group" aria-label={`Mapping: ${pin.name}`} className="space-y-1.5 p-3.5 text-sm" key={pin.target}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="outline" className="capitalize">{pin.kind}</Badge>
+                  <strong className="font-medium text-foreground">{pin.name}</strong>
+                  <span className="text-xs text-muted-foreground">proposed by agent, published through draft</span>
+                  <DesignMappingStatusBadge unavailable={pin.unavailable} stale={pin.stale} />
+                </div>
+                <div className="flex flex-wrap gap-x-4 gap-y-0.5 break-all font-mono text-[0.7rem] text-muted-foreground">
+                  <span>Object {pin.objectId}</span>
+                  <span>revision {pin.revision}</span>
+                  <span>snapshot {pin.snapshotId}</span>
+                  <span>Artifact revision {pin.artifactRevision}</span>
+                </div>
+                <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId} api={api}
+                  feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: pin.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
+              </div>
+            ))}
+          </div>
+        ) : null}
+
         {links.length > 0 ? (
-          <div className="space-y-2.5">
+          <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
             {links.map((link) => (
-              <div key={link.id} role="group" aria-label={`Mapping: ${link.objectName}`} className="flex flex-wrap items-center justify-between gap-3 rounded-sm border p-3 text-sm">
-                <div className="min-w-0">
+              <div key={link.id} role="group" aria-label={`Mapping: ${link.objectName}`} className="flex flex-wrap items-start justify-between gap-3 p-3.5 text-sm">
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge variant="outline" className="capitalize">{link.objectKind}</Badge>
-                    <a href={browserPenpotUrl(link.sourceUrl)} target="_blank" rel="noreferrer" className="font-medium text-primary underline">
-                      {link.objectName}
+                    <a
+                      href={browserPenpotUrl(link.sourceUrl)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex max-w-full items-center gap-1.5 font-medium text-foreground hover:text-primary hover:underline"
+                    >
+                      <span className="truncate">{link.objectName}</span>
+                      <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
                     </a>
-                    {link.unavailable ? <Badge variant="destructive">Design unavailable</Badge> : link.stale ? <Badge variant="outline">Revision changed</Badge> : null}
+                    <DesignMappingStatusBadge unavailable={link.unavailable} stale={link.stale} />
                   </div>
-                  <p className="mt-1 font-mono text-xs text-muted-foreground">
+                  <p className="mt-1 font-mono text-[0.7rem] text-muted-foreground">
                     Confirmed mapping · artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} · design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}
                   </p>
                   <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId} api={api}
                     feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: link.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
                 </div>
                 {canEdit ? (
-                  <div className="flex items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-1.5">
                     {link.stale && !link.unavailable ? (
                       <Button
                         size="sm"
@@ -892,12 +992,14 @@ export function StoryDesignLinksCard({
                           if (object) linkMutation.mutate(object);
                         }}
                       >
+                        <RefreshCwIcon data-icon="inline-start" />
                         Re-pin latest
                       </Button>
                     ) : null}
                     <Button
                       size="sm"
                       variant="ghost"
+                      className="text-muted-foreground hover:text-foreground"
                       disabled={unlinkMutation.isPending}
                       onClick={() => unlinkMutation.mutate(link.id)}
                     >
@@ -909,37 +1011,36 @@ export function StoryDesignLinksCard({
             ))}
           </div>
         ) : !reviewed.length && (
-          <p className="text-sm text-muted-foreground">No design objects mapped to this artifact.</p>
+          <p className="text-xs text-muted-foreground">No Penpot boards or components linked to this artifact yet.</p>
         )}
 
-        {canEdit ? (
-          <div className="space-y-3 border-t pt-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <p className="text-sm font-medium">Generate or iterate mockup in Penpot</p>
-                <p className="text-xs text-muted-foreground">
-                  Creates an editable Penpot board from this story, syncs the snapshot, and links it here. Also available via Concord MCP (<code className="font-mono">create_penpot_mockup</code>).
-                </p>
-              </div>
+        {canEdit && mockupOpen ? (
+          <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-4">
+            <div className="space-y-0.5">
+              <p className="text-xs font-semibold text-foreground">Generate or iterate mockup in Penpot</p>
+              <p className="text-xs text-muted-foreground">
+                Creates an editable board from this specification, syncs its snapshot, and pins it above.
+              </p>
             </div>
-            <div className="flex flex-wrap items-end gap-2.5">
-              <Field className="min-w-64 flex-1">
-                <FieldLabel htmlFor="story-penpot-mockup-prompt">Design or iteration prompt (optional)</FieldLabel>
-                <Input
-                  id="story-penpot-mockup-prompt"
-                  value={mockupPrompt}
-                  onChange={(e) => setMockupPrompt(e.target.value)}
-                  placeholder={linkedBoards.length > 0 ? "e.g. Add a move counter, timer, and scramble button at the top" : "e.g. Clean desktop layout with interactive canvas and controls sidebar"}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !generateMockupMutation.isPending) {
-                      e.preventDefault();
-                      generateMockupMutation.mutate();
-                    }
-                  }}
-                />
-              </Field>
+            <Field className="min-w-0">
+              <FieldLabel htmlFor="story-penpot-mockup-prompt">Prompt (optional)</FieldLabel>
+              <Input
+                id="story-penpot-mockup-prompt"
+                value={mockupPrompt}
+                onChange={(e) => setMockupPrompt(e.target.value)}
+                className="bg-background/70"
+                placeholder={linkedBoards.length > 0 ? "e.g. Add a move counter, timer, and scramble button at the top" : "e.g. Clean desktop layout with interactive canvas and controls sidebar"}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !generateMockupMutation.isPending) {
+                    e.preventDefault();
+                    generateMockupMutation.mutate();
+                  }
+                }}
+              />
+            </Field>
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between">
               {linkedBoards.length > 0 ? (
-                <Field className="min-w-48">
+                <Field className="min-w-0 flex-1 sm:max-w-xs">
                   <FieldLabel htmlFor="story-penpot-mockup-target">Target board</FieldLabel>
                   <RichCombobox
                     id="story-penpot-mockup-target"
@@ -964,12 +1065,15 @@ export function StoryDesignLinksCard({
                     className="w-full"
                   />
                 </Field>
-              ) : null}
+              ) : <div />}
               <Button
-                size="sm"
+                size="default"
+                variant="secondary"
+                className="shrink-0"
                 disabled={generateMockupMutation.isPending}
                 onClick={() => generateMockupMutation.mutate()}
               >
+                <SparklesIcon data-icon="inline-start" />
                 {generateMockupMutation.isPending
                   ? "Generating..."
                   : replaceBoardId
@@ -977,22 +1081,6 @@ export function StoryDesignLinksCard({
                     : "Generate mockup"}
               </Button>
             </div>
-            {lastMockup ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-sm border bg-muted/40 px-3 py-2 text-xs">
-                <span>
-                  Created <strong>{lastMockup.boardName}</strong> ({lastMockup.shapeCount} editable elements
-                  {lastMockup.generator.mode === "ai" && lastMockup.generator.model ? ` · ${lastMockup.generator.model}` : lastMockup.generator.mode === "wireframe" ? " · starter wireframe" : ""}).
-                </span>
-                <a
-                  href={browserPenpotUrl(lastMockup.sourceUrl)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-medium text-primary underline"
-                >
-                  Open in Penpot
-                </a>
-              </div>
-            ) : null}
             {generateMockupMutation.isError ? (
               <Alert variant="destructive">
                 <AlertTitle>Could not generate Penpot mockup</AlertTitle>
@@ -1002,10 +1090,28 @@ export function StoryDesignLinksCard({
           </div>
         ) : null}
 
+        {lastMockup ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-2 text-xs">
+            <span>
+              Created <strong>{lastMockup.boardName}</strong> ({lastMockup.shapeCount} editable elements
+              {lastMockup.generator.mode === "ai" && lastMockup.generator.model ? ` · ${lastMockup.generator.model}` : lastMockup.generator.mode === "wireframe" ? " · starter wireframe" : ""}).
+            </span>
+            <a
+              href={browserPenpotUrl(lastMockup.sourceUrl)}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
+            >
+              Open in Penpot
+              <ExternalLinkIcon className="size-3" />
+            </a>
+          </div>
+        ) : null}
+
         {canEdit && unlinked.length > 0 ? (
-          <div className="flex flex-wrap items-end gap-3 border-t pt-4">
-            <Field className="min-w-60 flex-1">
-              <FieldLabel htmlFor="story-penpot-select">Attach Penpot board or component</FieldLabel>
+          <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5 sm:flex-row sm:items-center">
+            <label htmlFor="story-penpot-select" className="sr-only">Attach Penpot board or component</label>
+            <div className="min-w-0 flex-1">
               <RichCombobox
                 id="story-penpot-select"
                 value={selectedKey}
@@ -1020,18 +1126,21 @@ export function StoryDesignLinksCard({
                 popupLabel="Choose a Penpot board or component"
                 searchLabel="Search Penpot objects"
                 listLabel="Penpot objects"
-                placeholder="Select a Penpot object…"
+                placeholder="Attach a Penpot board or component…"
                 searchPlaceholder="Search by name, source, or kind…"
                 emptyText="No matching Penpot objects."
                 clearLabel="Clear selection"
                 className="w-full"
               />
-            </Field>
+            </div>
             <Button
-              size="sm"
+              size="default"
+              variant="outline"
+              className="shrink-0"
               disabled={!selectedObject || linkMutation.isPending}
               onClick={() => { if (selectedObject) linkMutation.mutate(selectedObject); }}
             >
+              <Link2Icon data-icon="inline-start" />
               {linkMutation.isPending ? "Linking..." : "Link design"}
             </Button>
           </div>
