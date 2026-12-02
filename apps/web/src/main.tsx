@@ -1625,16 +1625,17 @@ function DraftPage() {
   if (!current) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10">{draft.error ? <><ErrorAlert message={draft.error.message} /><Button variant="outline" className="w-fit" onClick={() => void draft.refetch()}>Retry draft</Button></> : <p role="status">Loading draft...</p>}</section></WorkspaceShell>;
   if (current.artifact.type === "story" && current.status === "abandoned") return <WorkspaceShell workspace={workspace} active="product"><section className="min-w-0 p-6 sm:p-10"><PageHeading>{current.artifact.title || "Untitled story"}</PageHeading><Alert className="my-6"><AlertTitle>Draft closed without publishing</AlertTitle><AlertDescription>Nothing was published. Your saved work stays in history.</AlertDescription></Alert><Link className={buttonVariants({ variant: "outline" })} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link></section></WorkspaceShell>;
   if (current?.artifact.type === "story") return <WorkspaceShell workspace={workspace} active="product" title={current.artifact.title || "Story draft"}><section className={`${pagePad} max-w-6xl`}>
-    <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)} className="mb-6 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">← Product stories</Link>
-    <div className="flex flex-wrap items-baseline justify-between gap-3">
-      <PageHeading description={draftGuidance(current)}>{(liveArtifact?.title ?? current.artifact.title) || "New story"}</PageHeading>
-      <details className="text-xs"><summary className="cursor-pointer text-muted-foreground hover:text-foreground">Version details</summary><p className="mt-1.5 font-mono text-muted-foreground">Base revision: {current.baseRevision.slice(0, 7)}</p></details>
-    </div>
+    <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)} className="mb-5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
+      <ArrowLeftIcon className="size-3.5" />
+      All stories
+    </Link>
+    <PageHeading description={draftGuidance(current)}>{(liveArtifact?.title ?? current.artifact.title) || "New story"}</PageHeading>
     {error || saveStory.error || previewStory.error ? <div className="mt-4"><ErrorAlert message={(error ?? saveStory.error ?? previewStory.error)!.message} /></div> : null}
     {current.status === "draft" ? (
-      <div className="mt-6 grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+      <div className="mt-4 grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
         <StoryForm
           key={`${current.id}:${current.baseRevision}`}
+          workspaceId={workspaceId}
           draft={current}
           publicationMode={workspace?.contextPublicationMode}
           features={features.data}
