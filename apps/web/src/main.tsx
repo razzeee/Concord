@@ -2,7 +2,7 @@ import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useRef, useStat
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useRouterState } from "@tanstack/react-router";
-import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, artifactTypeSchema, codeSearchScopeSchema, idSchema, type IndexedContextArtifact } from "@concord/contracts";
+import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, artifactTypeSchema, codeSearchScopeSchema, idSchema, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type IndexedContextArtifact, type WorkspacePrompt } from "@concord/contracts";
 import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { RelativeTime } from "@/components/relative-time";
 import { Toaster, toast } from "@/components/ui/toast";
@@ -1924,16 +1924,25 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
     },
   });
 
+  const promptsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "prompts"],
+    queryFn: () => api<WorkspacePrompt[]>(`/api/workspaces/${workspaceId}/prompts`),
+    staleTime: 60_000,
+  });
+
   const startCoding = useMutation({
     mutationFn: (story: { id: string; path: string; title: string }) => {
       setStartingStoryId(story.id);
+      const workbenchTemplate =
+        promptsQuery.data?.find((p) => p.key === "implement_workbench")?.content
+        ?? WORKSPACE_PROMPT_DEFAULTS.implement_workbench.defaultContent;
       return api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
         method: "POST",
         body: JSON.stringify({
           title: `Implement: ${story.title}`,
           storyArtifactId: story.id,
           storyPath: story.path,
-          prompt: `Implement the product story "${story.title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
+          prompt: renderPromptTemplate(workbenchTemplate, { title: story.title, path: story.path }),
         }),
       });
     },

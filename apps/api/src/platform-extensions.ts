@@ -28,6 +28,8 @@ import {
   syncSkillsLockSchema,
   updateAgentProfileSchema,
   updateAgentSkillSchema,
+  updateWorkspacePromptSchema,
+  workspacePromptKeySchema,
   type AgentSkillUseCase,
   type Capability,
 } from "@concord/contracts";
@@ -70,6 +72,7 @@ import type { DesignBoard, PenpotObject } from "@concord/penpot";
 import { loadWorkspaceDesignContext, reviewedDesignMappings } from "@concord/penpot/design-context";
 import { createOrIterateStoryPenpotMockup } from "./penpot-mockup.js";
 import { bulkImportWorkspaceSkills, discoverUpstreamSkills } from "./skills-bulk.js";
+import { getWorkspacePrompt, listWorkspacePrompts, resetWorkspacePrompt, saveWorkspacePrompt } from "./workspace-prompts.js";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
@@ -863,6 +866,46 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return { version: 1, skills };
   });
 
+  app.get("/api/workspaces/:workspaceId/prompts", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    return listWorkspacePrompts(db, ctx.workspaceId);
+  });
+
+  app.put("/api/workspaces/:workspaceId/prompts/:promptKey", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot edit workflow prompts");
+    const promptKey = workspacePromptKeySchema.parse((request.params as { promptKey: string }).promptKey);
+    const input = updateWorkspacePromptSchema.parse(request.body);
+    return saveWorkspacePrompt(db, {
+      workspaceId: ctx.workspaceId,
+      promptKey,
+      content: input.content,
+      userId: ctx.user.id,
+      requestId: request.id,
+    });
+  });
+
+  app.delete("/api/workspaces/:workspaceId/prompts/:promptKey", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const canManage = ctx.access.role === "owner"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome === "allow"
+      || decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "product.use").outcome === "allow";
+    if (!canManage) throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot reset workflow prompts");
+    const promptKey = workspacePromptKeySchema.parse((request.params as { promptKey: string }).promptKey);
+    return resetWorkspacePrompt(db, {
+      workspaceId: ctx.workspaceId,
+      promptKey,
+      userId: ctx.user.id,
+      requestId: request.id,
+    });
+  });
+
   // ==================== 1. WORKSPACE BOT & USER-SPECIFIC AGENTS (ISSUE 27) ====================
 
   app.post("/api/workspaces/:workspaceId/agents/discover", async (request, reply) => {
@@ -1530,14 +1573,16 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       priorDecisionsDoNotRepeat: decidedList,
       codeFiles: codeFiles.map(f => ({ path: f.path, content: f.content.slice(0, 4000) })),
     });
-    const reviewSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "review"));
+    const [reviewSkillsList, codeReviewPrompt] = await Promise.all([
+      loadActiveSkills(ctx.workspaceId, "review"),
+      getWorkspacePrompt(db, ctx.workspaceId, "code_review"),
+    ]);
+    const reviewSkills = formatSkillsBlock(reviewSkillsList);
     const instruction = [
       `You are RevEngine running in ${mode} mode (read-only multi-pass code review).`,
       ...(reviewSkills ? [reviewSkills] : []),
       ...(designContext.promptBlock ? [designContext.promptBlock] : []),
-      "Step 1: Review the supplied code (and PR diff if present) against the canonical product stories, Penpot designs, and engineering correctness.",
-      "Step 2: Verify each finding against the actual code and drop any unsupported or previously decided finding.",
-      "Step 3: Rank remaining findings by severity and emit merge advice.",
+      codeReviewPrompt,
       'Return ONLY valid JSON: {"mergeAdvice":"...","summary":"...","findings":[{"filePath":"...","startLine":1,"endLine":1,"severity":"low|medium|high|critical","verifiersConfirmed":2,"title":"...","body":"..."}]}.',
       promptPayload,
     ].join("\n\n");
@@ -1814,14 +1859,18 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       },
     });
 
-    const poSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "po", capabilities.includes("core") ? appRun ?? null : null));
+    const [poSkillsList, storyReviewPrompt] = await Promise.all([
+      loadActiveSkills(ctx.workspaceId, "po", capabilities.includes("core") ? appRun ?? null : null),
+      getWorkspacePrompt(db, ctx.workspaceId, "story_review"),
+    ]);
+    const poSkills = formatSkillsBlock(poSkillsList);
     const instruction = [
       `You are reviewing a saved ${feature ? "feature proposal" : "Product Story draft"} against the workspace's canonical context, Penpot designs, and application source code.`,
       ...(impact ? ["Review the impact of the proposed change relative to previousFeature. Trace affected requirements, code, and accepted design mappings using the supplied evidence. Describe consequences and uncertainty. When a newer design revision exists, its contents are not evidence; do not infer its changes."] : []),
       ...(feature ? ["In the summary identify risks, requirement or design gaps, evidence coverage and remaining uncertainty. Name affected symbols only when visible in a supplied code excerpt. Draft relationships are human-authored. Treat suggested relationships as recommendations."] : []),
       ...(poSkills ? [poSkills] : []),
       ...(!feature && designContext.promptBlock ? [designContext.promptBlock] : []),
-      "Evaluate technical feasibility, acceptance-criteria completeness, alignment with Penpot boards/copy/states, edge cases, conflicts with existing features/requirements, and affected codebase files.",
+      storyReviewPrompt,
       "Use only paths from applicationCodeSnapshot.files in affectedFiles. If no code is supplied, leave affectedFiles empty and explain the limitation from coverageNotes.",
       `Return ONLY valid JSON: ${JSON.stringify({
         feasibility: "ready|needs_clarification|high_risk", summary: "...", affectedFiles: [{ path: "...", reason: "..." }],
@@ -2011,13 +2060,15 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       repository: { fullName: codeRepo.fullName, baseBranch: codeRepo.ref, revision: appRun?.revision ?? codeRepo.currentRevision },
       codeFiles: codeFiles.map(f => ({ path: f.path, language: f.language, content: f.content.slice(0, 4000) })),
     });
-    const implSkills = formatSkillsBlock(await loadActiveSkills(ctx.workspaceId, "implementation"));
+    const [implSkillsList, implementPrPrompt] = await Promise.all([
+      loadActiveSkills(ctx.workspaceId, "implementation"),
+      getWorkspacePrompt(db, ctx.workspaceId, "implement_pr"),
+    ]);
+    const implSkills = formatSkillsBlock(implSkillsList);
     const instruction = [
-      "You are implementing a product story on a dedicated branch of the application repository.",
+      implementPrPrompt,
       ...(implSkills ? [implSkills] : []),
       ...(designContext.promptBlock ? [designContext.promptBlock] : []),
-      "Propose clean, minimal, complete file changes to implement the story cleanly and idiomatically. Match any linked or workspace Penpot design boards (layout, labels, text copy, and colors).",
-      "If the repository is empty or only contains a starter README, scaffold a clean, working starter implementation (for example HTML/CSS/JS or TypeScript/Node files) rather than returning zero files.",
       "Format your response using these exact XML tags (do NOT wrap code in JSON strings):",
       "<summary>Short summary of what was implemented</summary>",
       "<commit_message>Concise git commit message</commit_message>",

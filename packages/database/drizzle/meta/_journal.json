@@ -302,6 +302,13 @@
       "when": 1795960402838,
       "tag": "0042_member_ai_validation",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796220000000,
+      "tag": "0043_workspace_prompts",
+      "breakpoints": true
     }
   ]
 }

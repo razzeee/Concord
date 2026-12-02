@@ -7,7 +7,7 @@ import { lazy } from "react";
 import { RelativeTime } from "@/components/relative-time";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
 import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
-import { penpotReviewTarget, type PenpotReviewObject } from "@concord/contracts";
+import { penpotReviewTarget, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type PenpotReviewObject, type WorkspacePrompt, type WorkspacePromptKey } from "@concord/contracts";
 const InteractiveWorkbenchPanel = lazy(() => import("@/interactive-workbench-view").then(m => ({ default: m.InteractiveWorkbenchPanel })));
 import type {
   AgentProfile,
@@ -990,6 +990,148 @@ export function WorkspaceAgentsView({ workspace, workspaceId, api }: { workspace
           </div>
         </section>
       </div>
+
+      {/* Workspace Workflow Prompts */}
+      <WorkspaceWorkflowPromptsSection workspaceId={workspaceId} api={api} />
+    </section>
+  );
+}
+
+function WorkspaceWorkflowPromptsSection({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
+  const client = useQueryClient();
+  const promptsKey = ["workspaces", workspaceId, "prompts"] as const;
+  const promptsQuery = useQuery({
+    queryKey: promptsKey,
+    queryFn: () => api<WorkspacePrompt[]>(`/api/workspaces/${workspaceId}/prompts`),
+  });
+  const [drafts, setDrafts] = useState<Partial<Record<WorkspacePromptKey, string>>>({});
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
+
+  const savePrompt = useMutation({
+    mutationFn: ({ key, content }: { key: WorkspacePromptKey; content: string }) =>
+      api<WorkspacePrompt>(`/api/workspaces/${workspaceId}/prompts/${key}`, {
+        method: "PUT",
+        body: JSON.stringify({ content }),
+      }),
+    onSuccess: async (saved) => {
+      setDrafts((cur) => {
+        const next = { ...cur };
+        delete next[saved.key];
+        return next;
+      });
+      setStatusMessage(`Saved "${saved.label}" prompt for this workspace.`);
+      await client.invalidateQueries({ queryKey: promptsKey });
+    },
+  });
+
+  const resetPrompt = useMutation({
+    mutationFn: (key: WorkspacePromptKey) =>
+      api<WorkspacePrompt>(`/api/workspaces/${workspaceId}/prompts/${key}`, { method: "DELETE" }),
+    onSuccess: async (reset) => {
+      setDrafts((cur) => {
+        const next = { ...cur };
+        delete next[reset.key];
+        return next;
+      });
+      setStatusMessage(`Reset "${reset.label}" prompt to built-in default.`);
+      await client.invalidateQueries({ queryKey: promptsKey });
+    },
+  });
+
+  const prompts = promptsQuery.data ?? [];
+
+  return (
+    <section className="mt-12 space-y-4">
+      <div className="border-b pb-2">
+        <h2 className="text-base font-semibold tracking-tight">Workflow prompts ({prompts.length})</h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Customize the default prompts used across this workspace for Implement now, Story review, Code review, and Penpot mockups.
+        </p>
+      </div>
+      {statusMessage ? (
+        <Alert>
+          <AlertDescription>{statusMessage}</AlertDescription>
+        </Alert>
+      ) : null}
+      {savePrompt.isError || resetPrompt.isError ? (
+        <Alert variant="destructive">
+          <AlertTitle>Prompt update failed</AlertTitle>
+          <AlertDescription>{savePrompt.error?.message ?? resetPrompt.error?.message}</AlertDescription>
+        </Alert>
+      ) : null}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        {prompts.map((item) => {
+          const currentValue = drafts[item.key] ?? item.content;
+          const isDirty = drafts[item.key] !== undefined && drafts[item.key] !== item.content;
+          return (
+            <Card key={item.key}>
+              <CardHeader className="pb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <CardTitle className="text-base">{item.label}</CardTitle>
+                  <div className="flex items-center gap-1.5">
+                    {item.isCustomized ? <Badge variant="default">Customized</Badge> : <Badge variant="outline">Default</Badge>}
+                  </div>
+                </div>
+                <CardDescription>{item.description}</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {item.variables.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <span>Variables:</span>
+                    {item.variables.map((v) => (
+                      <code key={v} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[.7rem] text-foreground">{`{{${v}}}`}</code>
+                    ))}
+                  </div>
+                ) : null}
+                <Textarea
+                  aria-label={`${item.label} prompt`}
+                  rows={4}
+                  value={currentValue}
+                  onChange={(e) => setDrafts((cur) => ({ ...cur, [item.key]: e.target.value }))}
+                  className="font-mono text-xs"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!isDirty || !currentValue.trim() || savePrompt.isPending}
+                    onClick={() => savePrompt.mutate({ key: item.key, content: currentValue.trim() })}
+                  >
+                    {savePrompt.isPending && savePrompt.variables?.key === item.key ? "Saving..." : "Save prompt"}
+                  </Button>
+                  {item.isCustomized ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={resetPrompt.isPending}
+                      onClick={() => resetPrompt.mutate(item.key)}
+                    >
+                      Reset to default
+                    </Button>
+                  ) : null}
+                  {isDirty ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() =>
+                        setDrafts((cur) => {
+                          const next = { ...cur };
+                          delete next[item.key];
+                          return next;
+                        })
+                      }
+                    >
+                      Discard
+                    </Button>
+                  ) : null}
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -1308,22 +1450,32 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
     queryKey: ["workspaces", workspaceId, "pull-requests"],
     queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
   });
+  const promptsQuery = useQuery({
+    queryKey: ["workspaces", workspaceId, "prompts"],
+    queryFn: () => api<WorkspacePrompt[]>(`/api/workspaces/${workspaceId}/prompts`),
+    staleTime: 60_000,
+  });
   const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
   const startInteractiveMutation = useMutation({
-    mutationFn: () => api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
-      method: "POST",
-      body: JSON.stringify({
-        title: `Implement: ${title}`,
-        storyArtifactId: artifactId,
-        storyPath: path,
-        prompt: [
-          `Implement the product story "${title}" (${path}) in this git worktree.`,
-          "Match any linked Penpot design boards and verify your changes before finishing.",
-          ...(extraInstruction.trim() ? [`Additional guidance: ${extraInstruction.trim()}`] : []),
-        ].join("\n\n"),
-        ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-      }),
-    }),
+    mutationFn: () => {
+      const workbenchTemplate =
+        promptsQuery.data?.find((p) => p.key === "implement_workbench")?.content
+        ?? WORKSPACE_PROMPT_DEFAULTS.implement_workbench.defaultContent;
+      const basePrompt = renderPromptTemplate(workbenchTemplate, { title, path });
+      return api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
+        method: "POST",
+        body: JSON.stringify({
+          title: `Implement: ${title}`,
+          storyArtifactId: artifactId,
+          storyPath: path,
+          prompt: [
+            basePrompt,
+            ...(extraInstruction.trim() ? [`Additional guidance: ${extraInstruction.trim()}`] : []),
+          ].join("\n\n"),
+          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
+        }),
+      });
+    },
     onSuccess: (res) => {
       void navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
     },

@@ -1021,6 +1021,19 @@ export const workspaceAgentSkills = pgTable("workspace_agent_skills", {
   index("workspace_agent_skill_workspace_idx").on(table.workspaceId, table.enabled),
 ]);
 
+export const workspacePrompts = pgTable("workspace_prompts", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  promptKey: text("prompt_key").notNull(),
+  content: text("content").notNull(),
+  updatedByUserId: uuid("updated_by_user_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [
+  uniqueIndex("workspace_prompts_workspace_key_unique").on(table.workspaceId, table.promptKey),
+  index("workspace_prompts_workspace_idx").on(table.workspaceId),
+]);
+
 export const storyDesignLinks = pgTable("story_design_links", {
   id: uuid("id").primaryKey().defaultRandom(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),

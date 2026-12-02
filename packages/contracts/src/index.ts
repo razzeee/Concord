@@ -1364,3 +1364,4 @@ export type AgentSkillUseCase = z.infer<typeof agentSkillUseCaseSchema>;
 export type AgentSkill = z.infer<typeof agentSkillSchema>;
 export type CreateAgentSkill = z.infer<typeof createAgentSkillSchema>;
 export type UpdateAgentSkill = z.infer<typeof updateAgentSkillSchema>;
+export * from "./prompts.js";

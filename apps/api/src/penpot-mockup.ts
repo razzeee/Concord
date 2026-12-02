@@ -22,6 +22,7 @@ import {
 } from "@concord/penpot";
 import { loadWorkspaceDesignContext } from "@concord/penpot/design-context";
 import { connectBuiltInPenpotForWorkspace } from "./penpot.js";
+import { getWorkspacePrompt } from "./workspace-prompts.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
@@ -58,6 +59,7 @@ export interface StoryMockupResult {
 }
 
 function buildMockupPrompt(input: {
+  leadPrompt: string;
   storyTitle: string;
   storyPath: string;
   storyMarkdown: string;
@@ -65,7 +67,7 @@ function buildMockupPrompt(input: {
   existingDesignSummary?: string;
 }): string {
   const parts = [
-    "You are a senior product designer creating an editable UI mockup in Penpot.",
+    input.leadPrompt,
     "Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:",
     JSON.stringify({
       name: "Short descriptive board name (e.g. 'Rubix Cube - Main Game View')",
@@ -329,8 +331,12 @@ export async function createOrIterateStoryPenpotMockup(
       const apiKey = chosenProfile.encryptedCredential
         ? decryptRepositoryCredential(chosenProfile.encryptedCredential, input.encryptionKey).token
         : null;
-      const designCtx = await loadWorkspaceDesignContext(db, input.workspaceId);
+      const [designCtx, mockupLeadPrompt] = await Promise.all([
+        loadWorkspaceDesignContext(db, input.workspaceId),
+        getWorkspacePrompt(db, input.workspaceId, "penpot_mockup"),
+      ]);
       const prompt = buildMockupPrompt({
+        leadPrompt: mockupLeadPrompt,
         storyTitle,
         storyPath,
         storyMarkdown,
