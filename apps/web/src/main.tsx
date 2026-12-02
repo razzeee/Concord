@@ -364,7 +364,7 @@ function AppLayout() {
     }
   }, [data?.user.themePreference, pendingTheme]);
   return <div className="min-h-dvh overflow-x-hidden">
-    <header className="sticky top-0 z-20 flex h-13 items-center gap-4 border-b bg-card/95 px-4 backdrop-blur sm:px-6">
+    <header className="sticky top-0 z-20 flex h-13 items-center gap-4 bg-sidebar/95 px-4 backdrop-blur sm:px-6">
       <Link to="/" className="mr-auto flex items-center rounded-sm no-underline"><Wordmark /></Link>
       <div className="flex items-center gap-2 text-sm">
         {data ? (
