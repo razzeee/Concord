@@ -21,6 +21,7 @@ import {
   discoveredAgentModelsSchema,
   draftAiReviewRequestSchema,
   idSchema,
+  questionResponseSchema,
   implementStoryRequestSchema,
   implementStoryResponseSchema,
   importAgentSkillSchema,
@@ -3381,9 +3382,32 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return reply.code(202).send({ submissionId: result.submissionId, mode, provider: activeProvider, model: activeModel });
   });
 
+  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/questions/:taskId/respond", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot answer Workbench questions");
+    }
+    const params = request.params as { threadId: string; taskId: string };
+    const [thread] = await db.select().from(interactiveThreads)
+      .where(and(eq(interactiveThreads.id, idSchema.parse(params.threadId)), eq(interactiveThreads.workspaceId, ctx.workspaceId))).limit(1);
+    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    if (thread.status !== "active") throw new ExtensionHttpError(409, "thread_closed", "Thread is no longer active");
+    const response = questionResponseSchema.parse(request.body);
+    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
+    const outcome = await handle.respond(params.taskId, response);
+    if (outcome === "not_found") throw new ExtensionHttpError(404, "question_not_found", "Question not found");
+    if (outcome === "invalid") throw new ExtensionHttpError(400, "invalid_answer", "Answer does not match the question");
+    if (outcome !== "delivered") throw new ExtensionHttpError(409, "question_closed", "Question no longer awaits a response");
+    return { responded: true };
+  });
+
   app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/abort", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot stop interactive threads");
+    }
     const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
     const [thread] = await db.select().from(interactiveThreads)
       .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))

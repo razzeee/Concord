@@ -1,0 +1,100 @@
+import { useEffect, useState } from "react";
+import type { PendingQuestion, QuestionResponse } from "@concord/contracts";
+import { usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond } from "@/api/generated/concord";
+import { Button } from "@/components/ui/button";
+import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupTextarea } from "@/components/ui/input-group";
+import { selectOption, type QuestionAnswer } from "@/lib/question-answers";
+import { cn } from "@/lib/utils";
+
+export function QuestionComposer({ workspaceId, threadId, pending, attached, refresh, stop }: {
+  workspaceId: string; threadId: string; pending: PendingQuestion; attached: boolean; refresh: () => void; stop: () => void;
+}) {
+  const [step, setStep] = useState(0);
+  const [collapsed, setCollapsed] = useState(false);
+  const [answers, setAnswers] = useState<QuestionAnswer[]>(() => pending.questions.map(q => ({ id: q.id, values: [] })));
+  const mutation = usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond({
+    mutation: { onSettled: refresh },
+  });
+  const locked = mutation.isPending || mutation.isSuccess;
+  const q = pending.questions[step]!;
+  const answer = answers[step]!;
+  function respond(data: QuestionResponse) {
+    if (!locked) mutation.mutate({ workspaceId, threadId, taskId: pending.taskId, data });
+  }
+  function advance(next: QuestionAnswer[]) {
+    if (step < next.length - 1) return setStep(step + 1);
+    const missing = next.findIndex(a => !a.values.length && !a.custom?.trim());
+    if (missing !== -1) return setStep(missing);
+    respond({ kind: "answered", answers: next.map(({ id, values, custom }) =>
+      custom?.trim() ? { id, values, custom: custom.trim() } : { id, values }) });
+  }
+  function update(value: QuestionAnswer) {
+    const next = answers.map((a, i) => i === step ? value : a);
+    setAnswers(next);
+    return next;
+  }
+  function choose(index: number) {
+    const option = q.options[index];
+    if (!option || locked) return;
+    const next = update(selectOption(answer, option.value ?? option.label, q.multiSelect));
+    if (!q.multiSelect) advance(next);
+  }
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (collapsed || event.defaultPrevented || event.repeat || event.metaKey || event.ctrlKey || event.altKey
+        || !/^[1-9]$/.test(event.key) || document.querySelector('[role="dialog"],dialog[open]')
+        || (event.target instanceof HTMLElement && (event.target.isContentEditable
+          || event.target.closest('textarea,input:not([type="checkbox"]):not([type="radio"]),select')))) return;
+      const index = Number(event.key) - 1;
+      if (q.options[index]) {
+        event.preventDefault();
+        choose(index);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  });
+
+  return <section aria-label="Pending question" className={cn("min-w-0 rounded-xl border bg-card shadow-xs", attached && "rounded-t-none")}>
+    <div className="flex flex-wrap items-center gap-1 border-b px-2 py-1">
+      <Button variant="ghost" size="sm" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+        {collapsed ? "Show question" : "Hide question"}
+      </Button>
+      <span className="me-auto text-xs tabular-nums">{step + 1}/{answers.length}</span>
+      {answers.length > 1 && <>
+        <Button size="sm" variant="ghost" disabled={!step || locked} onClick={() => setStep(step - 1)}>Previous</Button>
+        <Button size="sm" variant="ghost" disabled={step === answers.length - 1 || locked} onClick={() => setStep(step + 1)}>Next</Button>
+      </>}
+      <Button size="sm" variant="ghost" disabled={locked} onClick={() => respond({ kind: "dismissed" })}>Dismiss</Button>
+    </div>
+    {!collapsed && <fieldset disabled={locked} className="max-h-[30dvh] min-w-0 overflow-auto px-3 py-2">
+      <legend className="break-words pt-2 text-sm font-medium">{q.header}</legend>
+      <p className="mb-1 break-words text-sm">{q.question}</p>
+      {q.options.map((o, i) => <label key={o.value ?? o.label} className="flex cursor-pointer items-baseline gap-2 rounded-md p-1.5 text-sm hover:bg-muted">
+        <input type={q.multiSelect ? "checkbox" : "radio"} name={`question-${pending.taskId}-${step}`}
+          checked={answer.values.includes(o.value ?? o.label)} onChange={() => choose(i)} />
+        {i < 9 && <kbd className="text-xs text-muted-foreground">{i + 1}</kbd>}
+        <span className="min-w-0 break-words">{o.label}{o.description && <small className="block text-muted-foreground">{o.description}</small>}</span>
+      </label>)}
+    </fieldset>}
+    <InputGroup className="rounded-t-none">
+      <InputGroupTextarea aria-label="Custom answer" disabled={!q.allowCustomAnswer || locked} rows={1}
+        placeholder={q.allowCustomAnswer ? "Type your own answer…" : "Choose an option above"}
+        value={answer.custom ?? ""} maxLength={4000}
+        onChange={e => update({ ...answer, values: !q.multiSelect && e.target.value.trim() ? [] : answer.values, custom: e.target.value })}
+        onKeyDown={e => {
+          if (e.key === "Enter" && !e.shiftKey && answer.custom?.trim() && !e.nativeEvent.isComposing) {
+            e.preventDefault();
+            advance(answers);
+          }
+        }} />
+      <InputGroupAddon align="block-end" className="flex-wrap">
+        <InputGroupText className="me-auto">{locked ? "Sending response…" : "Awaiting your answer"}</InputGroupText>
+        <InputGroupButton onClick={stop}>Stop run</InputGroupButton>
+        <InputGroupButton variant="default" disabled={locked || (!answer.values.length && !answer.custom?.trim())}
+          onClick={() => advance(answers)}>{step < answers.length - 1 ? "Continue" : "Send answer"}</InputGroupButton>
+      </InputGroupAddon>
+    </InputGroup>
+    {mutation.isError && <p role="alert" className="px-3 py-2 text-sm text-destructive">{mutation.error.message}</p>}
+  </section>;
+}

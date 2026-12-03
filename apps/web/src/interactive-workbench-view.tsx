@@ -93,6 +93,7 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { AiPromptSuggestions, ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
+import { QuestionComposer } from "@/components/question-composer";
 import { ComposerCommandDock, partitionThreadCommands } from "@/components/composer-command-dock";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
@@ -273,7 +274,7 @@ export function InteractiveWorkbenchPanel({
         : null,
   );
   const [composer, setComposer] = useState("");
-  const [liveView, setLiveView] = useState<InteractiveThreadView | null>(null);
+  const [liveView, setLiveView] = useState<{ threadId: string; view: InteractiveThreadView } | null>(null);
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
 
@@ -379,17 +380,18 @@ export function InteractiveWorkbenchPanel({
     const handle = (event: MessageEvent<string>) => {
       try {
         const parsed = JSON.parse(event.data) as InteractiveThreadView;
-        setLiveView(parsed);
+        setLiveView({ threadId: activeId, view: parsed });
         if (!parsed.busy) {
           void client.invalidateQueries({ queryKey: detailKey });
         }
       } catch { /* ignore */ }
     };
     source.addEventListener("update", handle as EventListener);
+    source.onerror = () => setLiveView(null);
     return () => source.close();
   }, [workspaceId, activeId]);
 
-  const view = liveView ?? detailQuery.data?.view ?? null;
+  const view = liveView && liveView.threadId === activeId ? liveView.view : detailQuery.data?.view ?? null;
   const thread = detailQuery.data?.thread ?? threads.find((t) => t.id === activeId) ?? null;
   const diff = detailQuery.data?.diff ?? null;
   const groupedTurns = groupTranscriptItems(view?.items ?? []);
@@ -1189,6 +1191,7 @@ export function InteractiveWorkbenchPanel({
                 const threadCommands = detailQuery.data?.commands ?? [];
                 const showComposer = canEdit && thread.status === "active";
                 if (!showComposer && threadCommands.length === 0) return null;
+                const pendingQuestion = showComposer ? view?.pendingQuestions?.[0] : undefined;
                 const hasPendingApproval = partitionThreadCommands(threadCommands, Date.now()).pendingApprovals.length > 0;
                 return (
                   <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-4 pb-4 pt-2">
@@ -1215,7 +1218,12 @@ export function InteractiveWorkbenchPanel({
                         onReview={reviewCommandReceipt}
                         onAccessRequest={requestCommandAccess}
                       />
-                      {showComposer ? (
+                      {pendingQuestion ? (
+                        <QuestionComposer key={`${thread.id}:${pendingQuestion.taskId}`} workspaceId={workspaceId} threadId={thread.id}
+                          pending={pendingQuestion} attached={threadCommands.length > 0}
+                          refresh={() => { void detailQuery.refetch(); }}
+                          stop={() => abortRun.mutate({ workspaceId, threadId: thread.id })} />
+                      ) : showComposer ? (
                         <InputGroup className="rounded-xl bg-card shadow-xs">
                           <InputGroupTextarea
                             rows={2}
