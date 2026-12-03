@@ -834,8 +834,9 @@ function WorkspaceLayout() {
   const groupLabel = collapsed
     ? "my-2 border-t border-sidebar-border"
     : "mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
-  return <main className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 bg-sidebar transition-[grid-template-columns] duration-150 ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}>
-    <aside className={`min-w-0 border-b bg-sidebar py-4 sm:border-b-0 sm:py-5 ${collapsed ? "px-2" : "px-3"}`}>
+  const isFullHeightView = active === "workbench";
+  return <main className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 bg-sidebar transition-[grid-template-columns] duration-150 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}>
+    <aside className={`min-w-0 border-b bg-sidebar py-4 sm:border-b-0 sm:py-5 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}>
       <div className="sm:sticky sm:top-[4.5rem]">
         <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-2.5"}`}>
           {!collapsed ? (
@@ -940,8 +941,8 @@ function WorkspaceLayout() {
         </nav>
       </div>
     </aside>
-    <div className="flex min-w-0 flex-col sm:pr-1 sm:pb-1">
-      <div className="min-w-0 flex-1 bg-background sm:rounded-lg sm:border sm:border-border/70">
+    <div className="flex min-h-0 min-w-0 flex-col sm:pr-1 sm:pb-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:rounded-lg sm:border sm:border-border/70">
         <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
       </div>
     </div>
@@ -2558,7 +2559,7 @@ function ModulePage() {
       ) : module === "design" ? (
         <PenpotArea key={`${workspaceId}-${workspace?.role}`} workspace={workspace!} />
       ) : (
-        <DeliveryHubView key={workspaceId} workspaceId={workspaceId} canEdit={Boolean(workspace?.actions.includes("delivery.use"))} />
+        <DeliveryHubView key={workspaceId} workspaceId={workspaceId} />
       )}
     </section>
   </WorkspaceShell>;

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { commitShaSchema, type CommitStatus, type createDeliveryIssueSchema } from "@concord/contracts";
+import { commitShaSchema, type CommitStatus } from "@concord/contracts";
 
 const state = z.enum(["success", "failure", "error", "pending", "warning"]);
 const combinedStatus = z.object({
@@ -45,24 +45,6 @@ export function forgejoDelivery(base: string, fullName: string, token: string) {
       } catch {
         return "unavailable";
       }
-    },
-    async resolveTarget(target: z.infer<typeof createDeliveryIssueSchema>["target"]) {
-      try {
-        const res = await get("commit" in target ? `git/commits/${target.commit}` : `tags/${encodeURIComponent(target.tag)}`);
-        if (res.status === 404) throw new DeliveryError(404, "not_found", "Commit or release tag not found in the application repository");
-        if (!res.ok) throw new Error();
-        const data: unknown = await res.json();
-        if ("commit" in target) {
-          const commit = z.object({ sha: commitShaSchema }).parse(data);
-          if (commit.sha === target.commit) return commit.sha;
-        } else {
-          const tag = z.object({ name: z.string(), commit: z.object({ sha: commitShaSchema }) }).parse(data);
-          if (tag.name === target.tag) return tag.commit.sha;
-        }
-      } catch (error) {
-        if (error instanceof DeliveryError) throw error;
-      }
-      throw new DeliveryError(502, "forgejo_unavailable", "Forgejo could not verify the revision");
     },
   };
 }
