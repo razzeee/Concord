@@ -9,8 +9,11 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json ./
 COPY apps/web ./apps/web
 COPY packages/contracts ./packages/contracts
 COPY packages/context ./packages/context
+COPY packages/reporting ./packages/reporting
 RUN --mount=type=cache,id=concord-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
-RUN pnpm --filter @concord/contracts build && pnpm --filter @concord/context build && pnpm --filter @concord/web build
+ARG VITE_SENTRY_DSN
+ARG VITE_SENTRY_RELEASE
+RUN pnpm --filter @concord/web... build
 
 FROM ${NGINX_IMAGE}
 RUN apk add --no-cache util-linux

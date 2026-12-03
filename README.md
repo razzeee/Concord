@@ -2,7 +2,7 @@
 
 Concord is a self-hosted workspace platform for product specs, Penpot designs, application code, and AI agent runs. Git holds your published product context and source repositories, PostgreSQL tracks workspace state and jobs, and local disk stores snapshots and large outputs.
 
-The monorepo splits into four apps and eleven shared packages under `packages/`:
+The monorepo contains four apps and their shared packages:
 
 - `apps/api` runs the Fastify HTTP API, OpenAPI spec, and MCP server.
 - `apps/worker` runs background `pg-boss` jobs for repository sync, indexing, Penpot imports, and agent analysis.
@@ -37,6 +37,8 @@ docker compose run --rm \
 ```
 
 Open `http://localhost:4180` once the stack is healthy. Set `WEB_PORT` and a matching `WEB_ORIGIN` to use another host port. To include the bundled Penpot 2.17.2 services, add `--profile penpot` to `docker compose up`.
+
+For Sentry or GlitchTip, see the optional settings in [`.env.example`](.env.example). To resolve browser stack traces, upload the JavaScript and source maps from `apps/web/dist/assets` to `~/assets` in the matching release. Compose uses `SENTRY_RELEASE` for the web build. When building with Vite directly, set `VITE_SENTRY_RELEASE` to the same value.
 
 ### Default ports
 

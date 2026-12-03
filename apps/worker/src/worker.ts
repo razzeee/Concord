@@ -1,3 +1,4 @@
+import { initReporting, flushReporting } from "@concord/reporting/node";
 import { startWorker } from "./service.js";
 import { createCommandRunnerClient } from "./commands.js";
 import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
@@ -5,6 +6,7 @@ import { createPenpotProvider } from "@concord/penpot";
 import { createPenpotDocumentStorage } from "./penpot-storage.js";
 import { createForgejoProvider, createRunnerApplicationSnapshotReader, createRunnerRepositoryDraftPublisher, createRunnerRepositoryResolver, createRunnerRepositorySnapshotReader } from "@concord/git";
 
+await initReporting("worker");
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
 const runnerUrl = process.env.RUNNER_URL;
@@ -41,6 +43,7 @@ const stopWorker = await startWorker(databaseUrl, Number(process.env.WORKER_PORT
 
 async function shutdown() {
   await stopWorker();
+  await flushReporting();
 }
 process.on("SIGTERM", () => void shutdown());
 process.on("SIGINT", () => void shutdown());

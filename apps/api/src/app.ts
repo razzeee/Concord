@@ -1,3 +1,4 @@
+import { reportException } from "@concord/reporting/node";
 import helmet from "@fastify/helmet";
 import { registerApiDocumentation } from "./openapi.js";
 import rateLimit from "@fastify/rate-limit";
@@ -155,6 +156,7 @@ async function createOwnedApp(options: AppOptions) {
       : databaseCode === "23505" ? 409
       : "statusCode" in knownError && typeof knownError.statusCode === "number" ? knownError.statusCode
       : 500;
+    if (status >= 500) reportException(error, { requestId: request.id });
     const code = "errorCode" in knownError && typeof knownError.errorCode === "string" ? knownError.errorCode
       : "validationContext" in knownError && knownError.validationContext === "querystring" && request.routeOptions.url === "/api/workspaces/:workspaceId/code" ? "invalid_code_filters"
       : status === 500 ? "internal_error"

@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { basename } from "node:path";
@@ -27,9 +27,10 @@ function highlightingAssets(): Plugin {
   };
 }
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [react(), tailwindcss(), highlightingAssets()],
   build: {
+    sourcemap: loadEnv(mode, process.cwd(), "VITE_").VITE_SENTRY_DSN ? "hidden" : false,
     rollupOptions: {
       output: {
         onlyExplicitManualChunks: true,
@@ -44,4 +45,4 @@ export default defineConfig({
   },
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: { proxy: { "/api": { target: "http://localhost:4100", changeOrigin: true }, "/health": { target: "http://localhost:4100" } } },
-});
+}));

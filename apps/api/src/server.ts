@@ -1,8 +1,10 @@
+import { initReporting, flushReporting } from "@concord/reporting/node";
 import { createApp } from "./app.js";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { createPenpotProvider } from "@concord/penpot";
 import { createForgejoProvider, createRunnerRepositoryDraftPreviewer, createRunnerRepositorySnapshotReader } from "@concord/git";
 
+await initReporting("api");
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
 
@@ -24,6 +26,7 @@ await app.listen({ host: "0.0.0.0", port: Number(process.env.API_PORT ?? 4100) }
 async function shutdown() {
   await app.close();
   commandArtifacts?.close();
+  await flushReporting();
 }
 process.on("SIGTERM", () => void shutdown());
 process.on("SIGINT", () => void shutdown());

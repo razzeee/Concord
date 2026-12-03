@@ -1,3 +1,4 @@
+import { reportException } from "@concord/reporting/node";
 import { openCommandStore } from "./command-store.js";
 import { type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
@@ -212,6 +213,7 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
             state.prepare("UPDATE preparation_actions SET result = ? WHERE id = ? AND result IS NULL").run(JSON.stringify(result), body.requestOperationId);
             return result;
           }
+          reportException(error, { requestId: request.id, operationId: body.executionOperationId });
           return reply.code(503).send({ error: { code: "command_operation_unavailable" } });
         } finally { await deliveryLock?.close(); }
       });
@@ -426,9 +428,10 @@ export async function registerCommandRoutes(app: FastifyInstance, root: string, 
           void work.finally(() => active.delete(body.requestOperationId)).catch(() => {});
         }
         try { return await active.get(body.requestOperationId); }
-        catch {
+        catch (error) {
           const terminal = state.prepare("SELECT result FROM operations WHERE id = ?").get(body.requestOperationId) as { result: string | null };
           if (terminal.result) return JSON.parse(terminal.result) as unknown;
+          reportException(error, { requestId: request.id, operationId: body.executionOperationId });
           return reply.code(503).send({ error: { code: "command_operation_unavailable" } });
         }
       });

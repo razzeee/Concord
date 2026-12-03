@@ -1,4 +1,5 @@
 import * as concord from "@/api/generated/concord";
+import { reactErrorOptions } from "@/lib/reporting";
 import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DeliveryRevision } from "./delivery-revisions";
 import { createRoot } from "react-dom/client";
@@ -2518,4 +2519,4 @@ function ModulePage() {
   </WorkspaceShell>;
 }
 
-createRoot(document.getElementById("root")!).render(<StrictMode><QueryClientProvider client={queryClient}><Toaster><RouterProvider router={router} /></Toaster></QueryClientProvider></StrictMode>);
+createRoot(document.getElementById("root")!, reactErrorOptions).render(<StrictMode><QueryClientProvider client={queryClient}><Toaster><RouterProvider router={router} /></Toaster></QueryClientProvider></StrictMode>);

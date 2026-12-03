@@ -7,6 +7,7 @@ import type { PgBoss } from "pg-boss";
 import { decryptRepositoryCredential } from "@concord/git";
 import type { PenpotProvider, PenpotSnapshot } from "@concord/penpot";
 import { createPenpotQueues } from "./queue-bootstrap.js";
+import { work } from "./work.js";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 export type PenpotDocumentStorage = {
@@ -68,7 +69,7 @@ export async function registerPenpotWorkers(boss: PgBoss, db: Database, options?
   await createPenpotQueues(boss);
   const retention = options?.storage.retention;
   if (retention) {
-    await boss.work("penpot-document-cleanup", async () => {
+    await work(boss, "penpot-document-cleanup", async () => {
       for await (const { key, etag } of retention.expired(new Date(Date.now() - 30 * 86400_000))) {
         const parts = key.split("/");
         if (parts.length !== 4 || parts[0] !== "penpot" || !idSchema.safeParse(parts[1]).success ||
@@ -87,16 +88,16 @@ export async function registerPenpotWorkers(boss: PgBoss, db: Database, options?
     });
     await boss.schedule("penpot-document-cleanup", "15 * * * *");
   }
-  await boss.work<PenpotSynchronizationJob>("penpot-synchronize", async (jobs) => {
+  await work<PenpotSynchronizationJob>(boss, "penpot-synchronize", async (jobs) => {
     for (const job of jobs) {
       if (!options) throw new SynchronizationError("penpot_unavailable");
       await processPenpotSynchronization(db, job.data, job.id, options);
     }
   });
-  await boss.work<{ deliveryId: string }>("penpot-webhook", async (jobs) => {
+  await work<{ deliveryId: string }>(boss, "penpot-webhook", async (jobs) => {
     for (const job of jobs) await processPenpotWebhookDelivery(db, job.data.deliveryId, job.id);
   });
-  await boss.work("penpot-poll", async () => { await reconcilePenpotSources(db); });
+  await work(boss, "penpot-poll", async () => { await reconcilePenpotSources(db); });
   await boss.schedule("penpot-poll", "* * * * *");
   await reconcilePenpotSources(db);
 }
