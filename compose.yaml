@@ -16,7 +16,7 @@ services:
       - postgres-data:/var/lib/postgresql/data
 
   forgejo:
-    image: codeberg.org/forgejo/forgejo:11.0.8
+    image: codeberg.org/forgejo/forgejo:17.0.2
     environment:
       FORGEJO__database__DB_TYPE: sqlite3
       FORGEJO__server__DOMAIN: forgejo
