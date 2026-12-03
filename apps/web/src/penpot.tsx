@@ -1,9 +1,10 @@
+import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { addPenpotSourceSchema, savePenpotConnectionSchema } from "@concord/contracts";
-import type { PenpotConnection, PenpotSource, PenpotSnapshotMetadata, UserPenpotAccountResponse, Workspace } from "@concord/contracts";
+import type { PenpotConnection, PenpotSource, Workspace } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -14,7 +15,6 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 
-type Request = <T>(path: string, init?: RequestInit) => Promise<T>;
 const statusLabels = { current: "Current", stale: "Stale", unavailable: "Unavailable", failed: "Failed" };
 
 function browserPenpotUrl(rawUrl: string): string {
@@ -30,9 +30,10 @@ function browserPenpotUrl(rawUrl: string): string {
   }
 }
 
-export function PenpotSettingsCard({ workspace, request }: { workspace: Workspace; request: Request }) {
-  const base = `/api/workspaces/${workspace.id}/penpot`;
-  const connection = useQuery({ queryKey: [base], queryFn: () => request<{ connection: PenpotConnection | null }>(base), refetchInterval: 10_000 });
+export function PenpotSettingsCard({ workspace }: { workspace: Workspace }) {
+  const connection = concord.useGetApiWorkspacesWorkspaceIdPenpot(workspace.id, { query: {
+    refetchInterval: 10_000,
+  } });
   const conn = connection.data?.connection ?? null;
   const statusTone = !conn
     ? "border-border bg-muted/70 text-muted-foreground"
@@ -76,7 +77,7 @@ export function PenpotSettingsCard({ workspace, request }: { workspace: Workspac
               <p className="text-sm text-muted-foreground">No Penpot connection yet. A workspace owner can connect an instance below.</p>
             )}
             {workspace.role === "owner" ? (
-              <ConnectionControls base={base} connection={conn} request={request} />
+              <ConnectionControls workspaceId={workspace.id} connection={conn} />
             ) : (
               <p className="text-xs text-muted-foreground">Only workspace owners can manage Penpot settings.</p>
             )}
@@ -87,31 +88,33 @@ export function PenpotSettingsCard({ workspace, request }: { workspace: Workspac
   );
 }
 
-export function PenpotArea({ workspace, request }: { workspace: Workspace; request: Request }) {
+export function PenpotArea({ workspace }: { workspace: Workspace }) {
   const client = useQueryClient();
-  const base = `/api/workspaces/${workspace.id}/penpot`;
   const [embedOpen, setEmbedOpen] = useState(true);
-  const connection = useQuery({ queryKey: [base], queryFn: () => request<{ connection: PenpotConnection | null }>(base), refetchInterval: 10_000 });
-  const sources = useQuery({ queryKey: [base, "sources"], queryFn: () => request<{ sources: PenpotSource[] }>(`${base}/sources`), refetchInterval: 10_000 });
-  const connectBuiltIn = useMutation({
-    mutationFn: () => request<{ connection: PenpotConnection }>(`${base}/built-in`, { method: "POST" }),
+  const connection = concord.useGetApiWorkspacesWorkspaceIdPenpot(workspace.id, { query: {
+    refetchInterval: 10_000,
+  } });
+  const sources = concord.useGetApiWorkspacesWorkspaceIdPenpotSources(workspace.id, { query: {
+    refetchInterval: 10_000,
+  } });
+  const connectBuiltIn = concord.usePostApiWorkspacesWorkspaceIdPenpotBuiltIn({ mutation: {
     onSuccess: async (res) => {
-      toast.add({ title: `Connected built-in Penpot as ${res.connection.account.name}` });
+      if (res.connection) toast.add({ title: `Connected built-in Penpot as ${res.connection.account.name}` });
       await Promise.all([
-        client.invalidateQueries({ queryKey: [base] }),
-        client.invalidateQueries({ queryKey: ["account", "penpot", workspace.id] }),
+        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspace.id) }),
+        client.invalidateQueries({ queryKey: concord.getGetApiAccountPenpotQueryKey({ workspaceId: workspace.id }) }),
       ]);
     },
     onError: (err) => {
       toast.add({ title: "Could not connect built-in Penpot", description: err instanceof Error ? err.message : "Check that Penpot is running." });
     },
-  });
+  } });
   const connected = connection.data?.connection ?? null;
   const primarySourceUrl = sources.data?.sources.find((s) => s.sourceUrl)?.sourceUrl ?? null;
   const externalUrl = connected ? browserPenpotUrl(primarySourceUrl ?? connected.baseUrl) : null;
 
   return <div className="flex min-w-0 flex-col gap-6 wrap-anywhere">
-    <UserPenpotCounterpartCard workspaceId={workspace.id} workspacePenpotUrl={connected?.baseUrl ?? null} request={request} />
+    <UserPenpotCounterpartCard workspaceId={workspace.id} workspacePenpotUrl={connected?.baseUrl ?? null} />
     {connection.isPending ? <p role="status">Loading Penpot workspace...</p> : null}
     {connection.isError ? <Failure title="Could not load Penpot connection" retry={() => void connection.refetch()} /> : null}
 
@@ -161,7 +164,7 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
         </EmptyHeader>
         {workspace.role === "owner" ? (
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <Button disabled={connectBuiltIn.isPending} onClick={() => connectBuiltIn.mutate()}>
+            <Button disabled={connectBuiltIn.isPending} onClick={() => connectBuiltIn.mutate({ workspaceId: workspace.id })}>
               {connectBuiltIn.isPending ? <Spinner data-icon="inline-start" /> : null}
               {connectBuiltIn.isPending ? "Connecting..." : "Connect built-in Penpot"}
             </Button>
@@ -188,7 +191,7 @@ export function PenpotArea({ workspace, request }: { workspace: Workspace; reque
       {sources.isPending ? <p role="status">Loading design sources...</p> : null}
       {sources.isError ? <Failure title="Could not load design sources" retry={() => void sources.refetch()} /> : null}
       {sources.data?.sources.length === 0 ? <Empty><EmptyHeader><EmptyTitle>No design sources</EmptyTitle><EmptyDescription>Add a Penpot file UUID under Connected sources to start importing snapshots.</EmptyDescription></EmptyHeader></Empty> : null}
-      {sources.data?.sources.map((source) => <Source key={source.id} base={base} source={source} owner={workspace.role === "owner"} request={request} />)}
+      {sources.data?.sources.map((source) => <Source key={source.id} workspaceId={workspace.id} source={source} owner={workspace.role === "owner"} />)}
     </section>
   </div>;
 }
@@ -200,18 +203,13 @@ function Failure({ title, retry }: { title: string; retry?: () => void }) {
 function UserPenpotCounterpartCard({
   workspaceId,
   workspacePenpotUrl,
-  request,
 }: {
   workspaceId: string;
   workspacePenpotUrl: string | null;
-  request: Request;
 }) {
   const client = useQueryClient();
-  const queryKey = ["account", "penpot", workspaceId] as const;
-  const accountQuery = useQuery({
-    queryKey,
-    queryFn: () => request<UserPenpotAccountResponse>(`/api/account/penpot?workspaceId=${workspaceId}`),
-  });
+  const queryKey = concord.getGetApiAccountPenpotQueryKey({ workspaceId });
+  const accountQuery = concord.useGetApiAccountPenpot({ workspaceId });
   const [showCredentials, setShowCredentials] = useState(false);
   const [credentials, setCredentials] = useState<{ email: string; password: string | null; baseUrl: string } | null>(null);
   const [showManual, setShowManual] = useState(false);
@@ -219,12 +217,7 @@ function UserPenpotCounterpartCard({
 
   const effectiveBaseUrl = workspacePenpotUrl ?? accountQuery.data?.account?.baseUrl ?? accountQuery.data?.defaultBaseUrl ?? "";
 
-  const provision = useMutation({
-    mutationFn: () =>
-      request<{ teamAccess: boolean; account: UserPenpotAccountResponse["account"]; credentials: { email: string; password: string; baseUrl: string } | null }>(
-        `/api/account/penpot/provision?workspaceId=${workspaceId}`,
-        { method: "POST", body: JSON.stringify(effectiveBaseUrl ? { baseUrl: effectiveBaseUrl } : {}) },
-      ),
+  const provision = concord.usePostApiAccountPenpotProvision({ mutation: {
     onSuccess: async (res) => {
       if (res.teamAccess) toast.add({ title: "Added to workspace Penpot team" });
       if (res.credentials) {
@@ -233,32 +226,22 @@ function UserPenpotCounterpartCard({
       }
       await client.invalidateQueries({ queryKey });
     },
-  });
+  } });
 
-  const revealCredentials = useMutation({
-    mutationFn: () =>
-      request<{ email: string; password: string | null; baseUrl: string }>("/api/account/penpot/credentials", {
-        method: "POST",
-        body: "{}",
-      }),
+  const revealCredentials = concord.usePostApiAccountPenpotCredentials({ mutation: {
     onSuccess: (res) => {
       setCredentials(res);
       setShowCredentials(true);
     },
-  });
+  } });
 
-  const connectToken = useMutation({
-    mutationFn: () =>
-      request("/api/account/penpot", {
-        method: "PUT",
-        body: JSON.stringify({ baseUrl: effectiveBaseUrl, token: manualToken.trim() }),
-      }),
+  const connectToken = concord.usePutApiAccountPenpot({ mutation: {
     onSuccess: async () => {
       setManualToken("");
       setShowManual(false);
       await client.invalidateQueries({ queryKey });
     },
-  });
+  } });
 
   const account = accountQuery.data?.account ?? null;
   const teamAccessPending = Boolean(workspacePenpotUrl) && provision.data?.teamAccess === false;
@@ -292,7 +275,7 @@ function UserPenpotCounterpartCard({
             <Button
               size="sm"
               disabled={provision.isPending || !effectiveBaseUrl}
-              onClick={() => provision.mutate()}
+              onClick={() => provision.mutate({ data: effectiveBaseUrl ? { baseUrl: effectiveBaseUrl } : {}, params: { workspaceId } })}
             >
               {provision.isPending ? <Spinner data-icon="inline-start" /> : null}
               {provision.isPending ? "Connecting..." : account?.status === "active" ? "Ensure workspace team access" : "Create my Penpot account"}
@@ -382,7 +365,7 @@ function UserPenpotCounterpartCard({
               className="flex flex-wrap items-end gap-3"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (manualToken.trim() && effectiveBaseUrl) connectToken.mutate();
+                if (manualToken.trim() && effectiveBaseUrl) connectToken.mutate({ data: { baseUrl: effectiveBaseUrl, token: manualToken.trim() } });
               }}
             >
               <Field className="min-w-60 flex-1">
@@ -406,7 +389,7 @@ function UserPenpotCounterpartCard({
   );
 }
 
-function ConnectionControls({ base, connection, request }: { base: string; connection: PenpotConnection | null; request: Request }) {
+function ConnectionControls({ workspaceId, connection }: { workspaceId: string; connection: PenpotConnection | null }) {
   const client = useQueryClient();
   const [baseUrl, setBaseUrl] = useState(connection?.baseUrl ?? "");
   const [token, setToken] = useState("");
@@ -426,25 +409,26 @@ function ConnectionControls({ base, connection, request }: { base: string; conne
     // Secrets bypass the query/mutation cache and live only in this workspace's mounted form.
     try {
       if (action === "built-in") {
-        const result = await request<{ connection: PenpotConnection }>(`${base}/built-in`, { method: "POST" });
+        const result = await concord.postApiWorkspacesWorkspaceIdPenpotBuiltIn(workspaceId);
+        if (!result.connection) throw new Error("Penpot did not return a connection.");
         setBaseUrl(result.connection.baseUrl);
         setToken("");
         setMessage(`Connected built-in Penpot as ${result.connection.account.name}.`);
         toast.add({ title: `Connected built-in Penpot as ${result.connection.account.name}` });
-        await client.invalidateQueries({ queryKey: [base] });
+        await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspaceId) });
       } else if (action === "test") {
-        const result = await request<{ account: { name: string } }>(`${base}/test`, { method: "POST", body: JSON.stringify(credentials.data) });
+        const result = await concord.postApiWorkspacesWorkspaceIdPenpotTest(workspaceId, credentials.data!);
         setMessage(`Connected as ${result.account.name}. Credentials have not been saved.`);
       } else if (action === "save") {
-        await request(base, { method: "PUT", body: JSON.stringify(credentials.data) });
+        await concord.putApiWorkspacesWorkspaceIdPenpot(workspaceId, credentials.data!);
         setToken(""); setMessage("Connection saved. Any previous callback URL is now invalid.");
-        await client.invalidateQueries({ queryKey: [base] });
+        await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspaceId) });
       } else if (action === "add") {
-        await request(`${base}/sources`, { method: "POST", body: JSON.stringify({ fileId }) });
+        await concord.postApiWorkspacesWorkspaceIdPenpotSources(workspaceId, { fileId });
         setFileId(""); setMessage("File added. Synchronization requested.");
-        await client.invalidateQueries({ queryKey: [base, "sources"] });
+        await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(workspaceId) });
       } else {
-        const result = await request<{ url: string }>(`${base}/webhook`, { method: "POST", cache: "no-store" });
+        const result = await concord.postApiWorkspacesWorkspaceIdPenpotWebhook(workspaceId, { cache: "no-store" });
         setCallback(result.url); setMessage("New callback URL generated. The previous URL is invalid.");
       }
     } catch (err) {
@@ -518,19 +502,17 @@ function ConnectionControls({ base, connection, request }: { base: string; conne
   </div>;
 }
 
-function Source({ base, source, owner, request }: { base: string; source: PenpotSource; owner: boolean; request: Request }) {
+function Source({ workspaceId, source, owner }: { workspaceId: string; source: PenpotSource; owner: boolean }) {
   const client = useQueryClient();
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState(false);
-  const [queued, setQueued] = useState(false);
-  const snapshots = useQuery({ queryKey: [base, "sources", source.id, "snapshots", source.currentSnapshotId], queryFn: () => request<{ snapshots: PenpotSnapshotMetadata[] }>(`${base}/sources/${source.id}/snapshots`), refetchInterval: 10_000 });
-  async function synchronize() {
-    setPending(true); setError(false); setQueued(false);
-    try {
-      await request(`${base}/sources/${source.id}/synchronize`, { method: "POST" });
-      setQueued(true);
-      await client.invalidateQueries({ queryKey: [base, "sources"] });
-    } catch { setError(true); } finally { setPending(false); }
+  const sync = concord.usePostApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSynchronize({
+    mutation: { onSuccess: () => client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(workspaceId) }) },
+  });
+  const snapshots = concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(workspaceId, source.id, { query: {
+    queryKey: [...concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshotsQueryKey(workspaceId, source.id), source.currentSnapshotId],
+    refetchInterval: 10_000,
+  } });
+  function synchronize() {
+    sync.mutate({ workspaceId, sourceId: source.id });
   }
   return <Card className="min-w-0 rounded-sm" aria-label={`Design source ${source.name}`}>
     <CardHeader><CardTitle><h3 className="text-base font-semibold tracking-tight">{source.name}</h3></CardTitle><CardDescription>{source.fileId}</CardDescription><div className="flex flex-wrap gap-3"><Badge variant={source.status === "current" ? "default" : source.status === "stale" ? "outline" : "destructive"}>{statusLabels[source.status]}</Badge></div></CardHeader>
@@ -538,9 +520,9 @@ function Source({ base, source, owner, request }: { base: string; source: Penpot
       {source.sourceUrl ? <SourceLink url={source.sourceUrl}>Open file in Penpot</SourceLink> : null}
       <p className="text-sm text-muted-foreground">{source.synchronizedAt ? `Last synchronized ${new Date(source.synchronizedAt).toLocaleString()}` : "Not yet synchronized"}</p>
       {source.errorCode ? <Alert variant="destructive"><AlertTitle>Synchronization needs attention</AlertTitle><AlertDescription>{source.errorCode.replaceAll("_", " ")}. Prior snapshots remain available.</AlertDescription></Alert> : null}
-      {owner ? <Button className="w-fit" variant="outline" disabled={pending} onClick={() => void synchronize()}>{pending ? "Requesting synchronization..." : source.status === "failed" || source.status === "unavailable" ? "Retry synchronization" : "Synchronize now"}</Button> : null}
-      {queued ? <p role="status">Synchronization requested. Source status refreshes automatically.</p> : null}
-      {error ? <Failure title="Could not request synchronization" retry={() => void synchronize()} /> : null}
+      {owner ? <Button className="w-fit" variant="outline" disabled={sync.isPending} onClick={synchronize}>{sync.isPending ? "Requesting synchronization..." : source.status === "failed" || source.status === "unavailable" ? "Retry synchronization" : "Synchronize now"}</Button> : null}
+      {sync.isSuccess ? <p role="status">Synchronization requested. Source status refreshes automatically.</p> : null}
+      {sync.isError ? <Failure title="Could not request synchronization" retry={synchronize} /> : null}
       <h4 className="text-sm font-semibold">Saved versions</h4>
       {snapshots.isPending ? <p role="status">Loading snapshots...</p> : null}
       {snapshots.isError ? <Failure title="Could not load snapshots" retry={() => void snapshots.refetch()} /> : null}

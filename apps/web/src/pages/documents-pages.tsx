@@ -1,5 +1,5 @@
+import * as concord from "@/api/generated/concord";
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   artifactRelationshipTypeSchema,
@@ -10,9 +10,6 @@ import {
   type ArtifactStatus,
   type ArtifactType,
   type Capability,
-  type ContextDraft,
-  type DraftArtifactInput,
-  type WorkspaceMember,
 } from "@concord/contracts";
 import {
   ArrowLeftIcon,
@@ -40,8 +37,7 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { api } from "@/lib/api-client";
-import { ErrorAlert, pagePad, pageTitle, sectionTitle, sessionQuery, SourceNotice, studioContainer, surfaceCard, workspaceFor, WorkspaceShell } from "@/lib/page-primitives";
+import { ErrorAlert, pagePad, pageTitle, sectionTitle, sessionOptions, SourceNotice, studioContainer, surfaceCard, useWorkspace, WorkspaceShell } from "@/lib/page-primitives";
 
 const artifactTypes = artifactTypeSchema.options;
 const artifactStatuses = artifactStatusSchema.options;
@@ -122,13 +118,11 @@ function slugify(value: string): string {
 }
 
 export function useWorkspaceMembersDirectory(workspaceId: string) {
-  const session = useQuery(sessionQuery());
-  const membersQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "members"],
-    queryFn: () => api<WorkspaceMember[]>(`/api/workspaces/${workspaceId}/members`),
+  const session = concord.useGetApiSession(sessionOptions);
+  const membersQuery = concord.useGetApiWorkspacesWorkspaceIdMembers(workspaceId, { query: {
     retry: false,
     staleTime: 60_000,
-  });
+  } });
 
   return useMemo(() => {
     const byEmail = new Map<string, { id: string; name: string; email: string; role?: string }>();
@@ -311,11 +305,9 @@ export function RelationshipPicker({
   value: Array<{ type: ArtifactRelationshipType; target: string }>;
   onChange: (next: Array<{ type: ArtifactRelationshipType; target: string }>) => void;
 }) {
-  const artifactsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "artifacts", "picker"],
-    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts`),
+  const artifactsQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, undefined, { query: {
     staleTime: 60_000,
-  });
+  } });
   const [relType, setRelType] = useState<ArtifactRelationshipType>("part-of");
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
   const [customTarget, setCustomTarget] = useState("");
@@ -423,20 +415,8 @@ export function DocumentsPage({
   search: DocumentsSearchParams;
 }) {
   const navigate = useNavigate();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  const artifacts = useQuery({
-    queryKey: ["workspaces", workspaceId, "artifacts", search],
-    queryFn: () => {
-      const query = new URLSearchParams();
-      if (search.q) query.set("q", search.q);
-      search.type.forEach((value) => query.append("type", value));
-      search.status.forEach((value) => query.append("status", value));
-      search.owner.forEach((value) => query.append("owner", value));
-      search.capability.forEach((value) => query.append("capability", value));
-      const suffix = query.size ? `?${query}` : "";
-      return api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts${suffix}`);
-    },
-  });
+  const { data: workspace } = useWorkspace(workspaceId);
+  const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { ...search, q: search.q || undefined });
 
   const canCreate = Boolean(workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use"));
   const activeTypeTab = search.type.length === 1 ? search.type[0]! : "all";
@@ -636,7 +616,7 @@ export function DocumentsPage({
 
 export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
   const navigate = useNavigate();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const { data: workspace } = useWorkspace(workspaceId);
   const { currentUserEmail } = useWorkspaceMembersDirectory(workspaceId);
 
   const [docType, setDocType] = useState<ArtifactType>("feature");
@@ -674,15 +654,10 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
     }
   };
 
-  const create = useMutation({
-    mutationFn: ({ path, artifact }: { path: string; artifact: DraftArtifactInput }) =>
-      api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts`, {
-        method: "POST",
-        body: JSON.stringify({ path, artifact }),
-      }),
+  const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({ mutation: {
     onSuccess: (draft) =>
       navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } }),
-  });
+  } });
 
   return (
     <WorkspaceShell workspace={workspace} active="artifacts" title="New document">
@@ -761,7 +736,7 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
           onSubmit={(event) => {
             event.preventDefault();
             if (!title.trim() || owners.length === 0) return;
-            create.mutate({
+            create.mutate({ workspaceId, data: {
               path: effectivePath,
               artifact: {
                 id: effectiveId,
@@ -773,7 +748,7 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                 relationships,
                 markdown,
               },
-            });
+            } });
           }}
         >
           <FieldGroup>

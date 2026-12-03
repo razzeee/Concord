@@ -1,5 +1,6 @@
+import * as concord from "@/api/generated/concord";
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { BookOpenIcon, GitPullRequestIcon, PenToolIcon, TerminalSquareIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -7,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { postApiAuthLogin } from "@/api/generated/concord";
 import { displayTitle, ErrorAlert, useDocumentTitle, Wordmark } from "@/lib/page-primitives";
 
 function WorkflowShowcase() {
@@ -75,15 +75,14 @@ export function LoginPage({ onApplyTheme }: { onApplyTheme: (preference: "system
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [message, setMessage] = useState("");
-  const login = useMutation({
-    mutationFn: (credentials: { email: string; password: string }) => postApiAuthLogin(credentials),
+  const login = concord.usePostApiAuthLogin({ mutation: {
     onSuccess: async (session) => {
       onApplyTheme(session.user.themePreference);
-      queryClient.setQueryData(["session"], session);
+      queryClient.setQueryData(concord.getGetApiSessionQueryKey(), session);
       await navigate({ to: "/" });
     },
     onError: (error) => setMessage(error.message),
-  });
+  } });
   return <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.25fr_minmax(380px,.75fr)]">
     <section className="flex flex-col justify-between gap-10 border-border bg-sidebar px-6 py-8 sm:px-10 lg:min-h-dvh lg:border-r lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-12">
       <Wordmark large />
@@ -99,7 +98,7 @@ export function LoginPage({ onApplyTheme }: { onApplyTheme: (preference: "system
       <p className="text-xs text-muted-foreground">Self-hosted collaborative workspace for product teams.</p>
     </section>
     <div className="flex items-center justify-center bg-background p-6 sm:p-10 lg:p-12"><Card className="w-full max-w-md bg-card">
-      <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); login.mutate({ email: String(data.get("email")), password: String(data.get("password")) }); }}>
+      <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); login.mutate({ data: { email: String(data.get("email")), password: String(data.get("password")) } }); }}>
         <CardHeader className="pb-6">
           <CardTitle><h2 className="font-heading text-[2rem] font-medium tracking-[-.02em]">Sign in</h2></CardTitle>
           <CardDescription>Use your Concord account to open your workspaces.</CardDescription>

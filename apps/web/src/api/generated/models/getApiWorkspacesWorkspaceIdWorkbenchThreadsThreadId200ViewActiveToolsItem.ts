@@ -5,4 +5,9 @@
  * OpenAPI spec version: 1.0
  */
 
-export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem = {[key: string]: unknown};
+export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem = {
+  id: string;
+  name: string;
+  status: string;
+  output?: string;
+};

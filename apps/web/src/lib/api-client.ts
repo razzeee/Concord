@@ -8,7 +8,9 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+export type ErrorType<_Response> = ApiError;
+
+export async function concordFetch<T>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
@@ -25,11 +27,4 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     );
   }
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
-}
-
-/**
- * Orval custom fetch mutator matching Concord's cookie-authenticated API conventions.
- */
-export function concordFetch<T>(url: string, options?: RequestInit): Promise<T> {
-  return api<T>(url, options);
 }

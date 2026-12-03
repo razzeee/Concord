@@ -1,8 +1,9 @@
+import * as concord from "@/api/generated/concord";
 import { useEffect } from "react";
-import type { ArtifactCollection, RepositoryConnection, Session, Workspace } from "@concord/contracts";
+import type { ArtifactCollection, RepositoryConnection, Workspace } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ApiError, api } from "@/lib/api-client";
+import { ApiError } from "@/lib/api-client";
 
 export const displayTitle = "text-3xl sm:text-4xl font-semibold tracking-tight leading-[1.1] text-balance";
 export const pageTitle = "text-[1.625rem] sm:text-[2rem] font-semibold tracking-[-0.025em] leading-[1.15]";
@@ -30,18 +31,12 @@ export const repositoryStatusCopy = {
 export const statusVariant = (status: RepositoryConnection["status"] | "empty") =>
   status === "unavailable" ? "destructive" : status === "current" ? "default" : "outline";
 
-export const sessionQuery = () => ({
-  queryKey: ["session"],
-  queryFn: () => api<Session>("/api/session"),
-  retry: false,
-});
+export const sessionOptions = { query: { retry: false } } as const;
 
-export function workspaceFor(workspaceId: string) {
-  return {
-    queryKey: ["workspaces"],
-    queryFn: () => api<Workspace[]>("/api/workspaces"),
-    select: (workspaces: Workspace[]) => workspaces.find((workspace) => workspace.id === workspaceId),
-  };
+export function useWorkspace(workspaceId: string) {
+  return concord.useGetApiWorkspaces({ query: {
+    select: (workspaces) => workspaces.find((workspace) => workspace.id === workspaceId),
+  } });
 }
 
 export function ErrorAlert({ message }: { message: string }) {

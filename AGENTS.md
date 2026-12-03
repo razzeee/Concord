@@ -35,6 +35,7 @@ Channel "measure twice, cut once" and YAGNI. Fight scope creep, and honor the de
 1. **Killing processes by pattern.** Never run `pkill -f`, `pgrep | kill`, or kill a PID matched by name or worktree string—your own agent process has this worktree path in its argv, and other dev servers may be running. Kill only a PID you captured at spawn, or confirm `/proc/<pid>/cwd` matches this worktree.
 2. **Stale workspace package builds.** `apps/*` consume compiled outputs from `packages/*` (`pnpm dev` builds `packages/*` first). After editing a package under `packages/`, rebuild it (`pnpm --filter @concord/<pkg> build` or `pnpm build`) before expecting running apps or scripts to reflect the change.
 3. **API contract drift.** When Fastify routes or Zod schemas in `apps/api` or `packages/contracts` change, regenerate the OpenAPI spec and Orval web client with `pnpm api:generate`. Never hand-edit generated files in `apps/web/src/api/`.
+   Use Orval's hooks for API queries and mutations in React. Use its query options in route loaders and its query keys for cache updates. Use the generated request functions for calls outside React Query, including requests that keep secrets out of the cache.
 4. **Hardcoding dev origins.** Vite proxies `/api` and `/health` to `http://localhost:4100` in dev, and Nginx proxies them in Compose. Keep web API calls relative so local dev and Compose deployments both work.
 
 ## Hit every surface

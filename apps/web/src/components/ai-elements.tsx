@@ -1,5 +1,5 @@
+import * as concord from "@/api/generated/concord";
 import * as React from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
   ArrowUpRightIcon,
@@ -36,7 +36,6 @@ import {
 } from "@/components/ui/trace";
 import { cn } from "@/lib/utils";
 
-type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 export type ProviderModelCatalog = {
   agentId: string;
@@ -54,12 +53,10 @@ export type SelectedModel = {
 /**
  * Shared hook to fetch discovered models for all connected providers in a workspace.
  */
-export function useWorkspaceModels(workspaceId: string, api: ApiFn) {
-  return useQuery({
-    queryKey: ["workspaces", workspaceId, "agents", "models"],
-    queryFn: () => api<ProviderModelCatalog[]>(`/api/workspaces/${workspaceId}/agents/models`),
+export function useWorkspaceModels(workspaceId: string) {
+  return concord.useGetApiWorkspacesWorkspaceIdAgentsModels(workspaceId, { query: {
     staleTime: 5 * 60_000,
-  });
+  } });
 }
 
 /**
@@ -68,7 +65,6 @@ export function useWorkspaceModels(workspaceId: string, api: ApiFn) {
  */
 export function WorkspaceModelPicker({
   workspaceId,
-  api,
   value,
   onChange,
   variant = "button",
@@ -76,14 +72,13 @@ export function WorkspaceModelPicker({
   allowedAgentIds,
 }: {
   workspaceId: string;
-  api: ApiFn;
   value: SelectedModel | null;
   onChange: (next: SelectedModel) => void;
   variant?: "composer" | "button";
   disabled?: boolean;
   allowedAgentIds?: string[];
 }) {
-  const catalogQuery = useWorkspaceModels(workspaceId, api);
+  const catalogQuery = useWorkspaceModels(workspaceId);
   const providers = (catalogQuery.data ?? []).filter(provider => !allowedAgentIds || allowedAgentIds.includes(provider.agentId));
 
   const resolved: SelectedModel | null = React.useMemo(() => {

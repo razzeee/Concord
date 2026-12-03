@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
+import * as concord from "@/api/generated/concord";
 import { commitShaSchema, type CommitStatus, type DeliveryIssue, type DeliveryPullRequests } from "@concord/contracts";
 import { Button } from "./components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./components/ui/card";
@@ -28,27 +29,33 @@ export function DeliveryRevision({ pr, delivery }: { pr: PullRequest; delivery?:
   </div>;
 }
 
-export function DeliveryIssues({ workspaceId, canEdit, data, api }: {
+export function DeliveryIssues({ workspaceId, canEdit, data }: {
   workspaceId: string; canEdit: boolean; data: DeliveryPullRequests;
-  api: <T>(path: string, init?: RequestInit) => Promise<T>;
 }) {
   const client = useQueryClient();
   const [issueUrl, setUrl] = useState("");
   const [revision, setRevision] = useState("");
   const delivery = data.delivery;
-  const base = `/api/workspaces/${workspaceId}/delivery/issue-links`;
-  const mutation = useMutation({
-    mutationFn: async (remove: string | null) => {
-      if (remove) return api(`${base}/${remove}`, { method: "DELETE" });
-      const value = revision.trim();
-      return api(base, { method: "POST", body: JSON.stringify({ ...delivery?.source, issueUrl: issueUrl.trim(),
-        target: commitShaSchema.safeParse(value).success ? { commit: value } : { tag: value } }) });
-    },
-    onSuccess: async (_, removed) => {
-      if (!removed) { setUrl(""); setRevision(""); }
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "pull-requests", "delivery"] });
-    },
+  const refresh = () => client.invalidateQueries({
+    queryKey: concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(workspaceId, { delivery: "true" }),
   });
+  const link = concord.usePostApiWorkspacesWorkspaceIdDeliveryIssueLinks({ mutation: {
+    onSuccess: () => {
+      setUrl("");
+      setRevision("");
+      return refresh();
+    },
+  } });
+  const unlink = concord.useDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId({ mutation: { onSuccess: refresh } });
+  const pending = link.isPending || unlink.isPending;
+  const error = link.error ?? unlink.error;
+  function submitLink() {
+    if (!delivery?.source) return;
+    unlink.reset();
+    const value = revision.trim();
+    link.mutate({ workspaceId, data: { ...delivery.source, issueUrl: issueUrl.trim(),
+      target: commitShaSchema.safeParse(value).success ? { commit: value } : { tag: value } } });
+  }
   if (!delivery) return null;
   return <Card>
     <CardHeader><CardTitle>Linked issues</CardTitle><CardDescription>Sentry and GlitchTip links stay with the commit they were reported against.</CardDescription></CardHeader>
@@ -58,19 +65,22 @@ export function DeliveryIssues({ workspaceId, canEdit, data, api }: {
           <div className="min-w-0"><IssueAnchor issue={issue} />
             <p className="break-all text-xs text-muted-foreground">{issue.repository} · {issue.tag && `${issue.tag} · `}<code title={issue.revision}>{issue.revision}</code></p>
           </div>
-          {canEdit && <Button variant="outline" size="sm" disabled={mutation.isPending} onClick={() => mutation.mutate(issue.id)}>Unlink</Button>}
+          {canEdit && <Button variant="outline" size="sm" disabled={pending} onClick={() => {
+            link.reset();
+            unlink.mutate({ workspaceId, linkId: issue.id });
+          }}>Unlink</Button>}
         </li>)}</ul> : <p className="text-sm text-muted-foreground">No issues linked.</p>}
-      {canEdit && delivery.source && <form onSubmit={event => { event.preventDefault(); mutation.mutate(null); }}>
+      {canEdit && delivery.source && <form onSubmit={event => { event.preventDefault(); submitLink(); }}>
         <FieldGroup>
           <Field><FieldLabel htmlFor="delivery-issue-url">Sentry or GlitchTip issue URL</FieldLabel>
             <Input required type="url" id="delivery-issue-url" placeholder="https://errors.example.org/issues/123/" value={issueUrl} onChange={event => setUrl(event.target.value)} /></Field>
           <Field><FieldLabel htmlFor="delivery-revision">Full commit SHA or release tag</FieldLabel>
             <Input required id="delivery-revision" list="delivery-pr-heads" value={revision} onChange={event => setRevision(event.target.value)} />
             <datalist id="delivery-pr-heads">{data.pullRequests.filter(pr => pr.headSha).map(pr => <option key={pr.number} value={pr.headSha!}>PR #{pr.number}: {pr.title}</option>)}</datalist></Field>
-          <Button className="self-start" type="submit" disabled={mutation.isPending}>Link issue</Button>
+          <Button className="self-start" type="submit" disabled={pending}>Link issue</Button>
         </FieldGroup>
       </form>}
-      {mutation.isError && <p role="alert" className="text-sm text-destructive">{mutation.error.message}</p>}
+      {error && <p role="alert" className="text-sm text-destructive">{error.message}</p>}
     </CardContent>
   </Card>;
 }

@@ -1,9 +1,8 @@
+import * as concord from "@/api/generated/concord";
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { SearchIcon } from "lucide-react";
-import type { ArtifactCollection, Capability, Workspace, WorkspaceAction } from "@concord/contracts";
-import type { InteractiveThreadSummary } from "@/interactive-workbench-view";
+import type { Capability, WorkspaceAction } from "@concord/contracts";
 import { Button } from "@/components/ui/button";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
@@ -24,21 +23,22 @@ const destinations: Array<{ label: string; path: string; capability?: Capability
   { label: "New story", path: "/modules/product#start-story", actions: ["product.use"] },
 ];
 
-export function CommandPalette({ api, openSettings }: { api: <T>(path: string) => Promise<T>; openSettings: () => void }) {
+export function CommandPalette({ openSettings }: { openSettings: () => void }) {
   const [open, setOpen] = useState(false);
   const { workspaceId } = useParams({ strict: false });
   const navigate = useNavigate();
   const base = `/workspaces/${workspaceId}`;
-  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces"), enabled: open });
+  const workspaces = concord.useGetApiWorkspaces({ query: {
+    enabled: open,
+  } });
   const workspace = workspaces.data?.find(w => w.id === workspaceId);
-  const stories = useQuery({
-    queryKey: ["workspaces", workspaceId, "palette", "stories"], queryFn: () => api<ArtifactCollection>(`/api${base}/artifacts?type=story`),
-    enabled: open && !!workspace?.capabilities.includes("product"),
-  });
-  const threads = useQuery({
-    queryKey: ["workspaces", workspaceId, "workbench", "threads"], queryFn: () => api<InteractiveThreadSummary[]>(`/api${base}/workbench/threads`),
+  const canListStories = !!workspace?.capabilities.includes("product");
+  const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId ?? "", { type: "story" }, { query: {
+    enabled: open && canListStories,
+  } });
+  const threads = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId ?? "", { query: {
     enabled: open && !!workspace,
-  });
+  } });
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -84,7 +84,7 @@ export function CommandPalette({ api, openSettings }: { api: <T>(path: string) =
               .map(({ label, path }) => item(label, base + path))}
           </CommandGroup>
         )}
-        {!!stories.data?.artifacts.length && <CommandGroup heading="Published stories">{stories.data.artifacts.map(story => item(story.title ?? story.path, `${base}/artifact?path=${encodeURIComponent(story.path)}`))}</CommandGroup>}
+        {canListStories && !!stories.data?.artifacts.length && <CommandGroup heading="Published stories">{stories.data.artifacts.map(story => item(story.title ?? story.path, `${base}/artifact?path=${encodeURIComponent(story.path)}`))}</CommandGroup>}
         {!!threads.data?.length && <CommandGroup heading="Workbench threads">{threads.data.filter(thread => thread.status === "active").map(thread => item(thread.title, `${base}/workbench?thread=${thread.id}`))}</CommandGroup>}
       </CommandList></Command>
     </CommandDialog>

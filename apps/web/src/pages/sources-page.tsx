@@ -1,5 +1,7 @@
+import { forgejoConnectionSchema } from "@concord/contracts";
+import * as concord from "@/api/generated/concord";
 import { lazy, useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckIcon,
   CopyIcon,
@@ -12,14 +14,10 @@ import {
   Trash2Icon,
 } from "lucide-react";
 import type {
-  CommandAccessPolicy,
-  ForgejoAccount,
   ForgejoConnection,
   ForgejoRepositorySummary,
   RepositoryConnection,
   RepositoryKind,
-  SaveForgejoConnection,
-  SaveRepositoryConnection,
   Workspace,
 } from "@concord/contracts";
 import { Button } from "@/components/ui/button";
@@ -31,22 +29,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import {
-  deleteApiWorkspacesWorkspaceIdRepositoriesKind,
-  getApiWorkspaces,
-  getApiWorkspacesWorkspaceIdCommandAccessPolicy,
-  getApiWorkspacesWorkspaceIdForgejo,
-  getApiWorkspacesWorkspaceIdForgejoRepositories,
-  getApiWorkspacesWorkspaceIdRepositories,
-  patchApiWorkspacesWorkspaceId,
-  postApiWorkspacesWorkspaceIdForgejoRepositories,
-  postApiWorkspacesWorkspaceIdForgejoTest,
-  postApiWorkspacesWorkspaceIdRepositoriesKindSynchronize,
-  putApiWorkspacesWorkspaceIdCommandAccessPolicy,
-  putApiWorkspacesWorkspaceIdForgejo,
-  putApiWorkspacesWorkspaceIdRepositoriesKind,
-} from "@/api/generated/concord";
-import { ApiError, api } from "@/lib/api-client";
+import { ApiError } from "@/lib/api-client";
 import {
   pagePad,
   pageTitle,
@@ -149,61 +132,44 @@ function SettingsSection({
 
 export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   const client = useQueryClient();
-  const workspaces = useQuery({
-    queryKey: ["workspaces"],
-    queryFn: ({ signal }) => getApiWorkspaces({ signal }) as Promise<Workspace[]>,
-  });
+  const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canManage = workspace?.actions.includes("repositories.manage") ?? false;
-  const repositories = useQuery({
-    queryKey: ["workspaces", workspaceId, "repositories"],
-    queryFn: ({ signal }) => getApiWorkspacesWorkspaceIdRepositories(workspaceId, { signal }) as Promise<RepositoryConnection[]>,
+  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId, { query: {
     refetchInterval: 2_000,
-  });
-  const forgejoKey = ["workspaces", workspaceId, "forgejo"] as const;
-  const forgejoRepositoriesKey = [...forgejoKey, "repositories"] as const;
-  const forgejo = useQuery({
-    queryKey: forgejoKey,
-    queryFn: ({ signal }) => getApiWorkspacesWorkspaceIdForgejo(workspaceId, { signal }) as Promise<ForgejoConnection>,
+  } });
+  const forgejoKey = concord.getGetApiWorkspacesWorkspaceIdForgejoQueryKey(workspaceId);
+  const forgejoRepositoriesKey = concord.getGetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryKey(workspaceId);
+  const forgejo = concord.useGetApiWorkspacesWorkspaceIdForgejo(workspaceId, { query: {
+    select: (connection) => forgejoConnectionSchema.parse(connection),
     retry: false,
-  });
-  const accessibleRepositories = useQuery({
-    queryKey: forgejoRepositoriesKey,
-    queryFn: ({ signal }) => getApiWorkspacesWorkspaceIdForgejoRepositories(workspaceId, { signal }) as Promise<ForgejoRepositorySummary[]>,
+  } });
+  const accessibleRepositories = concord.useGetApiWorkspacesWorkspaceIdForgejoRepositories(workspaceId, { query: {
     enabled: false,
-  });
-  const refresh = () => client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "repositories"] });
-  const save = useMutation({
-    mutationFn: ({ kind, input }: { kind: RepositoryKind; input: SaveRepositoryConnection }) =>
-      putApiWorkspacesWorkspaceIdRepositoriesKind(workspaceId, kind, input) as Promise<RepositoryConnection>,
+  } });
+  const refresh = () => client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryKey(workspaceId) });
+  const save = concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind({ mutation: {
     onSuccess: async () => {
       await refresh();
       toast.add({ title: "Repository connection updated" });
     },
-  });
-  const synchronize = useMutation({
-    mutationFn: (kind: RepositoryKind) =>
-      postApiWorkspacesWorkspaceIdRepositoriesKindSynchronize(workspaceId, kind) as Promise<RepositoryConnection>,
+  } });
+  const synchronize = concord.usePostApiWorkspacesWorkspaceIdRepositoriesKindSynchronize({ mutation: {
     onSuccess: async () => {
       await refresh();
       toast.add({ title: "Synchronization requested" });
     },
-  });
-  const remove = useMutation({
-    mutationFn: (kind: RepositoryKind) => deleteApiWorkspacesWorkspaceIdRepositoriesKind(workspaceId, kind),
+  } });
+  const remove = concord.useDeleteApiWorkspacesWorkspaceIdRepositoriesKind({ mutation: {
     onSuccess: async () => {
       await refresh();
       toast.add({ title: "Repository removed" });
     },
-  });
-  const testForgejo = useMutation({
-    mutationFn: (input: SaveForgejoConnection) =>
-      postApiWorkspacesWorkspaceIdForgejoTest(workspaceId, input) as Promise<ForgejoAccount>,
+  } });
+  const testForgejo = concord.usePostApiWorkspacesWorkspaceIdForgejoTest({ mutation: {
     onSettled: () => client.invalidateQueries({ queryKey: forgejoKey }),
-  });
-  const saveForgejo = useMutation({
-    mutationFn: (input: SaveForgejoConnection) =>
-      putApiWorkspacesWorkspaceIdForgejo(workspaceId, input) as Promise<ForgejoConnection>,
+  } });
+  const saveForgejo = concord.usePutApiWorkspacesWorkspaceIdForgejo({ mutation: {
     onSuccess: async () => {
       toast.add({ title: "Forgejo connection saved" });
       await Promise.all([
@@ -212,10 +178,8 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
         refresh(),
       ]);
     },
-  });
-  const connectForgejo = useMutation({
-    mutationFn: ({ kind, externalRepositoryId }: { kind: RepositoryKind; externalRepositoryId: number }) =>
-      postApiWorkspacesWorkspaceIdForgejoRepositories(workspaceId, { kind, externalRepositoryId }) as Promise<RepositoryConnection>,
+  } });
+  const connectForgejo = concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories({ mutation: {
     onSuccess: async () => {
       toast.add({ title: "Forgejo repository connected" });
       await Promise.all([
@@ -224,15 +188,13 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
         client.invalidateQueries({ queryKey: forgejoRepositoriesKey }),
       ]);
     },
-  });
-  const savePublicationMode = useMutation({
-    mutationFn: (contextPublicationMode: Workspace["contextPublicationMode"]) =>
-      patchApiWorkspacesWorkspaceId(workspaceId, { contextPublicationMode }) as Promise<Workspace>,
+  } });
+  const savePublicationMode = concord.usePatchApiWorkspacesWorkspaceId({ mutation: {
     onSuccess: async () => {
       toast.add({ title: "Publication policy saved" });
-      await client.invalidateQueries({ queryKey: ["workspaces"] });
+      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesQueryKey() });
     },
-  });
+  } });
 
   const error = repositories.error ?? save.error ?? synchronize.error ?? remove.error;
   const forgejoMissing = forgejo.error instanceof ApiError && forgejo.error.status === 404;
@@ -277,8 +239,8 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
           <div className="grid grid-cols-1 gap-5 xl:grid-cols-2">
             {repositoryKinds.map(({ kind, title, description }) => {
               const connection = repoList.find((item) => item.kind === kind);
-              const syncingThis = synchronize.isPending && synchronize.variables === kind;
-              const removingThis = remove.isPending && remove.variables === kind;
+              const syncingThis = synchronize.isPending && synchronize.variables?.kind === kind;
+              const removingThis = remove.isPending && remove.variables?.kind === kind;
               return (
                 <article
                   className="repository-card flex min-w-0 flex-col overflow-hidden rounded-lg border border-border bg-card"
@@ -364,6 +326,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                     {/* Connection Forms */}
                     {canManage && forgejo.data && connection?.provider?.connectionId !== forgejo.data.id ? (
                       <ForgejoRepositoryForm
+                        workspaceId={workspaceId}
                         kind={kind}
                         repositories={accessibleRepositories.data}
                         loading={accessibleRepositories.isFetching}
@@ -373,6 +336,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
 
                     {canManage ? (
                       <RepositoryForm
+                        workspaceId={workspaceId}
                         kind={kind}
                         connection={connection}
                         save={save}
@@ -388,7 +352,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         size="sm"
                         variant="outline"
                         disabled={synchronize.isPending}
-                        onClick={() => synchronize.mutate(kind)}
+                        onClick={() => synchronize.mutate({ workspaceId, kind })}
                       >
                         {syncingThis ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon className="size-3.5" />}
                         Synchronize
@@ -398,7 +362,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         variant="ghost"
                         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                         disabled={remove.isPending}
-                        onClick={() => remove.mutate(kind)}
+                        onClick={() => remove.mutate({ workspaceId, kind })}
                       >
                         {removingThis ? <Spinner data-icon="inline-start" /> : <Trash2Icon className="size-3.5" />}
                         Remove
@@ -413,6 +377,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
 
         {/* Section: Forgejo Host */}
         <ForgejoSection
+          workspaceId={workspaceId}
           connection={forgejo.data}
           managedRepositories={repoList.filter((repo) => repo.provider?.type === "forgejo")}
           loadError={!forgejoMissing ? forgejo.error : null}
@@ -429,6 +394,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
 
         {/* Section: Draft Publication Policy */}
         <PublicationPolicySection
+          workspaceId={workspaceId}
           workspace={workspace}
           forgejo={forgejo.data}
           contextRepository={repoList.find((item) => item.kind === "context")}
@@ -446,7 +412,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
             title="Design studio"
             description="Connect a Penpot instance to import design snapshots and receive update webhooks."
           >
-            <PenpotSettingsCard workspace={workspace} request={api} />
+            <PenpotSettingsCard workspace={workspace} />
           </SettingsSection>
         ) : null}
       </section>
@@ -455,6 +421,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
 }
 
 function ForgejoSection({
+  workspaceId,
   connection,
   managedRepositories,
   loadError,
@@ -465,13 +432,14 @@ function ForgejoSection({
   repositories,
   onLoadRepositories,
 }: {
+  workspaceId: string;
   connection: ForgejoConnection | undefined;
   managedRepositories: RepositoryConnection[];
   loadError: Error | null;
   canManage: boolean;
   loading: boolean;
-  test: ReturnType<typeof useMutation<ForgejoAccount, Error, SaveForgejoConnection>>;
-  save: ReturnType<typeof useMutation<ForgejoConnection, Error, SaveForgejoConnection>>;
+  test: ReturnType<typeof concord.usePostApiWorkspacesWorkspaceIdForgejoTest<ApiError>>;
+  save: ReturnType<typeof concord.usePutApiWorkspacesWorkspaceIdForgejo<ApiError>>;
   repositories: ReturnType<typeof useQuery<ForgejoRepositorySummary[], Error>>;
   onLoadRepositories: () => Promise<void>;
 }) {
@@ -562,8 +530,8 @@ function ForgejoSection({
                   const input = { baseUrl, token };
                   const submitter = (event.nativeEvent as SubmitEvent).submitter;
                   const action = submitter instanceof HTMLButtonElement ? submitter.value : "save";
-                  if (action === "test") test.mutate(input);
-                  else save.mutate(input, { onSuccess: () => setToken("") });
+                  if (action === "test") test.mutate({ workspaceId, data: input });
+                  else save.mutate({ workspaceId, data: input }, { onSuccess: () => setToken("") });
                 }}
               >
                 <FieldGroup>
@@ -637,15 +605,17 @@ function ForgejoSection({
 }
 
 function PublicationPolicySection({
+  workspaceId,
   workspace,
   forgejo,
   contextRepository,
   save,
 }: {
+  workspaceId: string;
   workspace: Workspace | undefined;
   forgejo: ForgejoConnection | undefined;
   contextRepository: RepositoryConnection | undefined;
-  save: ReturnType<typeof useMutation<Workspace, Error, Workspace["contextPublicationMode"]>>;
+  save: ReturnType<typeof concord.usePatchApiWorkspacesWorkspaceId<ApiError>>;
 }) {
   const reviewAvailable =
     forgejo?.status === "current" &&
@@ -680,7 +650,7 @@ function PublicationPolicySection({
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              save.mutate(String(new FormData(event.currentTarget).get("contextPublicationMode")) as Workspace["contextPublicationMode"]);
+              save.mutate({ workspaceId, data: { contextPublicationMode: String(new FormData(event.currentTarget).get("contextPublicationMode")) as Workspace["contextPublicationMode"] } });
             }}
             className="space-y-2.5"
           >
@@ -721,19 +691,14 @@ function PublicationPolicySection({
 
 function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
   const client = useQueryClient();
-  const key = ["workspaces", workspaceId, "command-access-policy"];
-  const policy = useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => getApiWorkspacesWorkspaceIdCommandAccessPolicy(workspaceId, { signal }) as Promise<CommandAccessPolicy>,
-  });
-  const save = useMutation({
-    mutationFn: (data: CommandAccessPolicy) =>
-      putApiWorkspacesWorkspaceIdCommandAccessPolicy(workspaceId, data) as Promise<CommandAccessPolicy>,
+  const key = concord.getGetApiWorkspacesWorkspaceIdCommandAccessPolicyQueryKey(workspaceId);
+  const policy = concord.useGetApiWorkspacesWorkspaceIdCommandAccessPolicy(workspaceId);
+  const save = concord.usePutApiWorkspacesWorkspaceIdCommandAccessPolicy({ mutation: {
     onSuccess: (data) => {
       client.setQueryData(key, data);
       toast.add({ title: "Command access policy saved" });
     },
-  });
+  } });
 
   const destCount = policy.data?.destinations.length ?? 0;
   const secretCount = policy.data?.secretNames.length ?? 0;
@@ -762,7 +727,7 @@ function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
                   .split("\n")
                   .map((line) => line.trim())
                   .filter(Boolean);
-              save.mutate({ destinations: lines("destinations"), secretNames: lines("secretNames") });
+              save.mutate({ workspaceId, data: { destinations: lines("destinations"), secretNames: lines("secretNames") } });
             }}
           >
             <FieldGroup>
@@ -810,15 +775,17 @@ function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
 }
 
 function ForgejoRepositoryForm({
+  workspaceId,
   kind,
   repositories,
   loading,
   connect,
 }: {
+  workspaceId: string;
   kind: RepositoryKind;
   repositories: ForgejoRepositorySummary[] | undefined;
   loading: boolean;
-  connect: ReturnType<typeof useMutation<RepositoryConnection, Error, { kind: RepositoryKind; externalRepositoryId: number }>>;
+  connect: ReturnType<typeof concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories<ApiError>>;
 }) {
   const [selectedRepositoryId, setSelectedRepositoryId] = useState("");
   const validSelectedRepositoryId = repositories?.some(
@@ -833,7 +800,7 @@ function ForgejoRepositoryForm({
       onSubmit={(event) => {
         event.preventDefault();
         if (!validSelectedRepositoryId) return;
-        connect.mutate({ kind, externalRepositoryId: Number(validSelectedRepositoryId) });
+        connect.mutate({ workspaceId, data: { kind, externalRepositoryId: Number(validSelectedRepositoryId) } });
       }}
     >
       <FieldGroup>
@@ -868,24 +835,26 @@ function ForgejoRepositoryForm({
             />
           </Field>
           <Button type="submit" size="sm" variant="outline" disabled={connect.isPending || !repositories?.length || !validSelectedRepositoryId}>
-            {connect.isPending && connect.variables?.kind === kind ? "Connecting..." : "Connect Forgejo repository"}
+            {connect.isPending && connect.variables?.data.kind === kind ? "Connecting..." : "Connect Forgejo repository"}
           </Button>
         </div>
-        {connect.isError && connect.variables?.kind === kind ? <RequestErrorAlert error={connect.error} /> : null}
+        {connect.isError && connect.variables?.data.kind === kind ? <RequestErrorAlert error={connect.error} /> : null}
       </FieldGroup>
     </form>
   );
 }
 
 function RepositoryForm({
+  workspaceId,
   kind,
   connection,
   save,
   separated = false,
 }: {
+  workspaceId: string;
   kind: RepositoryKind;
   connection: RepositoryConnection | undefined;
-  save: ReturnType<typeof useMutation<RepositoryConnection, Error, { kind: RepositoryKind; input: SaveRepositoryConnection }>>;
+  save: ReturnType<typeof concord.usePutApiWorkspacesWorkspaceIdRepositoriesKind<ApiError>>;
   separated?: boolean;
 }) {
   const [clearCredential, setClearCredential] = useState(false);
@@ -898,8 +867,9 @@ function RepositoryForm({
         const token = String(data.get("token") ?? "");
         const username = String(data.get("username") ?? "");
         save.mutate({
+          workspaceId,
           kind,
-          input: {
+          data: {
             url: String(data.get("url")),
             ref: String(data.get("ref")),
             credential: token ? { token, ...(username ? { username } : {}) } : undefined,

@@ -13290,20 +13290,90 @@
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "status": {
+                                "type": "string"
+                              },
+                              "output": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "name",
+                              "status"
+                            ],
+                            "additionalProperties": false
                           }
+                        },
+                        "runFailure": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "reason": {
+                                  "type": "string"
+                                },
+                                "detail": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "reason"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
                         },
                         "items": {
                           "type": "array",
                           "items": {
                             "type": "object",
-                            "propertyNames": {
-                              "type": "string"
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "user",
+                                  "assistant",
+                                  "tool_call",
+                                  "tool_result",
+                                  "system"
+                                ]
+                              },
+                              "text": {
+                                "type": "string"
+                              },
+                              "toolName": {
+                                "type": "string"
+                              },
+                              "toolCallId": {
+                                "type": "string"
+                              },
+                              "isError": {
+                                "type": "boolean"
+                              },
+                              "timestamp": {
+                                "type": "string"
+                              }
                             },
-                            "additionalProperties": {}
+                            "required": [
+                              "id",
+                              "kind",
+                              "text"
+                            ],
+                            "additionalProperties": false
                           }
                         }
                       },
@@ -13354,12 +13424,2026 @@
                         "headSha"
                       ],
                       "additionalProperties": {}
+                    },
+                    "commands": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "requestedDestination": {
+                            "type": "string",
+                            "maxLength": 255,
+                            "format": "uri"
+                          },
+                          "requestedSecretName": {
+                            "type": "string",
+                            "pattern": "^[A-Z][A-Z0-9_]{0,63}(?![\\s\\S])"
+                          },
+                          "capture": {
+                            "type": "object",
+                            "properties": {
+                              "threadId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "baseChecksum": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                              },
+                              "worktreeChecksum": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                              },
+                              "reviewDiffChecksum": {
+                                "type": "string",
+                                "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                              },
+                              "baseBytes": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 20971520
+                              },
+                              "worktreeBytes": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 20971520
+                              },
+                              "reviewDiff": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "threadId",
+                              "baseChecksum",
+                              "worktreeChecksum",
+                              "reviewDiffChecksum",
+                              "baseBytes",
+                              "worktreeBytes",
+                              "reviewDiff"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "id": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "requestedByUserId": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "generation": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "request": {
+                            "type": "object",
+                            "properties": {
+                              "version": {
+                                "type": "string",
+                                "enum": [
+                                  "command-request-v1"
+                                ]
+                              },
+                              "workspaceId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "analysisSessionId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "attemptId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "commandRequestId": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "generation": {
+                                "type": "integer",
+                                "exclusiveMinimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "command": {
+                                "type": "object",
+                                "properties": {
+                                  "executable": {
+                                    "type": "string",
+                                    "pattern": "^[a-z][a-z0-9._+-]{0,63}(?![\\s\\S])"
+                                  },
+                                  "arguments": {
+                                    "maxItems": 128,
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "workingDirectory": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "executable",
+                                  "arguments",
+                                  "workingDirectory"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "sources": {
+                                "minItems": 2,
+                                "maxItems": 2,
+                                "type": "array",
+                                "items": {
+                                  "oneOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "context",
+                                            "code"
+                                          ]
+                                        },
+                                        "availability": {
+                                          "type": "string",
+                                          "enum": [
+                                            "available"
+                                          ]
+                                        },
+                                        "connectionId": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "sourceGeneration": {
+                                          "type": "integer",
+                                          "exclusiveMinimum": 0,
+                                          "maximum": 9007199254740991
+                                        },
+                                        "snapshotId": {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        "revision": {
+                                          "type": "string",
+                                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\\s\\S])"
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "availability",
+                                        "connectionId",
+                                        "sourceGeneration",
+                                        "snapshotId",
+                                        "revision"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": [
+                                            "context",
+                                            "code"
+                                          ]
+                                        },
+                                        "availability": {
+                                          "type": "string",
+                                          "enum": [
+                                            "unavailable"
+                                          ]
+                                        },
+                                        "connectionId": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "format": "uuid",
+                                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "sourceGeneration": {
+                                          "anyOf": [
+                                            {
+                                              "type": "integer",
+                                              "exclusiveMinimum": 0,
+                                              "maximum": 9007199254740991
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "snapshotId": {
+                                          "type": "null"
+                                        },
+                                        "revision": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})(?![\\s\\S])"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "kind",
+                                        "availability",
+                                        "connectionId",
+                                        "sourceGeneration",
+                                        "snapshotId",
+                                        "revision"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                }
+                              },
+                              "network": {
+                                "type": "string",
+                                "enum": [
+                                  "none"
+                                ]
+                              },
+                              "secrets": {
+                                "minItems": 0,
+                                "maxItems": 0,
+                                "type": "array",
+                                "items": {
+                                  "not": {}
+                                }
+                              },
+                              "limits": {
+                                "type": "object",
+                                "properties": {
+                                  "profile": {
+                                    "type": "string",
+                                    "enum": [
+                                      "isolated-command-v1"
+                                    ]
+                                  },
+                                  "cpus": {
+                                    "type": "number",
+                                    "enum": [
+                                      1
+                                    ]
+                                  },
+                                  "memoryBytes": {
+                                    "type": "number",
+                                    "enum": [
+                                      536870912
+                                    ]
+                                  },
+                                  "processes": {
+                                    "type": "number",
+                                    "enum": [
+                                      128
+                                    ]
+                                  },
+                                  "workspaceBytes": {
+                                    "type": "number",
+                                    "enum": [
+                                      1073741824
+                                    ]
+                                  },
+                                  "wallTimeMs": {
+                                    "type": "number",
+                                    "enum": [
+                                      300000
+                                    ]
+                                  },
+                                  "stdoutBytes": {
+                                    "type": "number",
+                                    "enum": [
+                                      10485760
+                                    ]
+                                  },
+                                  "stderrBytes": {
+                                    "type": "number",
+                                    "enum": [
+                                      10485760
+                                    ]
+                                  },
+                                  "diffBytes": {
+                                    "type": "number",
+                                    "enum": [
+                                      20971520
+                                    ]
+                                  },
+                                  "changedFiles": {
+                                    "type": "number",
+                                    "enum": [
+                                      10000
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "profile",
+                                  "cpus",
+                                  "memoryBytes",
+                                  "processes",
+                                  "workspaceBytes",
+                                  "wallTimeMs",
+                                  "stdoutBytes",
+                                  "stderrBytes",
+                                  "diffBytes",
+                                  "changedFiles"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "resultContractVersion": {
+                                "type": "string",
+                                "enum": [
+                                  "command-result-v1"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "version",
+                              "workspaceId",
+                              "analysisSessionId",
+                              "attemptId",
+                              "commandRequestId",
+                              "generation",
+                              "command",
+                              "sources",
+                              "network",
+                              "secrets",
+                              "limits",
+                              "resultContractVersion"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "digest": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                          },
+                          "status": {
+                            "type": "string",
+                            "enum": [
+                              "policy_denied",
+                              "waiting_for_approval",
+                              "review_denied",
+                              "review_expired",
+                              "stale",
+                              "execution_queued",
+                              "running",
+                              "completed",
+                              "failed",
+                              "timed_out",
+                              "cancelled"
+                            ]
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "completedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string",
+                                "format": "date-time",
+                                "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "decision": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "format": "uuid",
+                                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                              },
+                              "policy": {
+                                "oneOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "outcome": {
+                                        "type": "string",
+                                        "enum": [
+                                          "allow"
+                                        ]
+                                      },
+                                      "policyVersion": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command-policy-v1"
+                                        ]
+                                      },
+                                      "ruleId": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command.git-read-only"
+                                        ]
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "read_only_git"
+                                        ]
+                                      },
+                                      "limits": {
+                                        "type": "object",
+                                        "properties": {
+                                          "profile": {
+                                            "type": "string",
+                                            "enum": [
+                                              "isolated-command-v1"
+                                            ]
+                                          },
+                                          "cpus": {
+                                            "type": "number",
+                                            "enum": [
+                                              1
+                                            ]
+                                          },
+                                          "memoryBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              536870912
+                                            ]
+                                          },
+                                          "processes": {
+                                            "type": "number",
+                                            "enum": [
+                                              128
+                                            ]
+                                          },
+                                          "workspaceBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              1073741824
+                                            ]
+                                          },
+                                          "wallTimeMs": {
+                                            "type": "number",
+                                            "enum": [
+                                              300000
+                                            ]
+                                          },
+                                          "stdoutBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "stderrBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "diffBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              20971520
+                                            ]
+                                          },
+                                          "changedFiles": {
+                                            "type": "number",
+                                            "enum": [
+                                              10000
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "profile",
+                                          "cpus",
+                                          "memoryBytes",
+                                          "processes",
+                                          "workspaceBytes",
+                                          "wallTimeMs",
+                                          "stdoutBytes",
+                                          "stderrBytes",
+                                          "diffBytes",
+                                          "changedFiles"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "outcome",
+                                      "policyVersion",
+                                      "ruleId",
+                                      "reason",
+                                      "limits"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "outcome": {
+                                        "type": "string",
+                                        "enum": [
+                                          "approval_required"
+                                        ]
+                                      },
+                                      "policyVersion": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command-policy-v1"
+                                        ]
+                                      },
+                                      "ruleId": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command.local-tool-review"
+                                        ]
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "local_tool_requires_review"
+                                        ]
+                                      },
+                                      "limits": {
+                                        "type": "object",
+                                        "properties": {
+                                          "profile": {
+                                            "type": "string",
+                                            "enum": [
+                                              "isolated-command-v1"
+                                            ]
+                                          },
+                                          "cpus": {
+                                            "type": "number",
+                                            "enum": [
+                                              1
+                                            ]
+                                          },
+                                          "memoryBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              536870912
+                                            ]
+                                          },
+                                          "processes": {
+                                            "type": "number",
+                                            "enum": [
+                                              128
+                                            ]
+                                          },
+                                          "workspaceBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              1073741824
+                                            ]
+                                          },
+                                          "wallTimeMs": {
+                                            "type": "number",
+                                            "enum": [
+                                              300000
+                                            ]
+                                          },
+                                          "stdoutBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "stderrBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "diffBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              20971520
+                                            ]
+                                          },
+                                          "changedFiles": {
+                                            "type": "number",
+                                            "enum": [
+                                              10000
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "profile",
+                                          "cpus",
+                                          "memoryBytes",
+                                          "processes",
+                                          "workspaceBytes",
+                                          "wallTimeMs",
+                                          "stdoutBytes",
+                                          "stderrBytes",
+                                          "diffBytes",
+                                          "changedFiles"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "outcome",
+                                      "policyVersion",
+                                      "ruleId",
+                                      "reason",
+                                      "limits"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "outcome": {
+                                        "type": "string",
+                                        "enum": [
+                                          "approval_required"
+                                        ]
+                                      },
+                                      "policyVersion": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command-policy-v1"
+                                        ]
+                                      },
+                                      "ruleId": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command.git-local-review"
+                                        ]
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "local_git_requires_review"
+                                        ]
+                                      },
+                                      "limits": {
+                                        "type": "object",
+                                        "properties": {
+                                          "profile": {
+                                            "type": "string",
+                                            "enum": [
+                                              "isolated-command-v1"
+                                            ]
+                                          },
+                                          "cpus": {
+                                            "type": "number",
+                                            "enum": [
+                                              1
+                                            ]
+                                          },
+                                          "memoryBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              536870912
+                                            ]
+                                          },
+                                          "processes": {
+                                            "type": "number",
+                                            "enum": [
+                                              128
+                                            ]
+                                          },
+                                          "workspaceBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              1073741824
+                                            ]
+                                          },
+                                          "wallTimeMs": {
+                                            "type": "number",
+                                            "enum": [
+                                              300000
+                                            ]
+                                          },
+                                          "stdoutBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "stderrBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "diffBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              20971520
+                                            ]
+                                          },
+                                          "changedFiles": {
+                                            "type": "number",
+                                            "enum": [
+                                              10000
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "profile",
+                                          "cpus",
+                                          "memoryBytes",
+                                          "processes",
+                                          "workspaceBytes",
+                                          "wallTimeMs",
+                                          "stdoutBytes",
+                                          "stderrBytes",
+                                          "diffBytes",
+                                          "changedFiles"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "outcome",
+                                      "policyVersion",
+                                      "ruleId",
+                                      "reason",
+                                      "limits"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "outcome": {
+                                        "type": "string",
+                                        "enum": [
+                                          "deny"
+                                        ]
+                                      },
+                                      "policyVersion": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command-policy-v1"
+                                        ]
+                                      },
+                                      "ruleId": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command.invalid"
+                                        ]
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "invalid_command_request"
+                                        ]
+                                      },
+                                      "limits": {
+                                        "type": "object",
+                                        "properties": {
+                                          "profile": {
+                                            "type": "string",
+                                            "enum": [
+                                              "isolated-command-v1"
+                                            ]
+                                          },
+                                          "cpus": {
+                                            "type": "number",
+                                            "enum": [
+                                              1
+                                            ]
+                                          },
+                                          "memoryBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              536870912
+                                            ]
+                                          },
+                                          "processes": {
+                                            "type": "number",
+                                            "enum": [
+                                              128
+                                            ]
+                                          },
+                                          "workspaceBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              1073741824
+                                            ]
+                                          },
+                                          "wallTimeMs": {
+                                            "type": "number",
+                                            "enum": [
+                                              300000
+                                            ]
+                                          },
+                                          "stdoutBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "stderrBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "diffBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              20971520
+                                            ]
+                                          },
+                                          "changedFiles": {
+                                            "type": "number",
+                                            "enum": [
+                                              10000
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "profile",
+                                          "cpus",
+                                          "memoryBytes",
+                                          "processes",
+                                          "workspaceBytes",
+                                          "wallTimeMs",
+                                          "stdoutBytes",
+                                          "stderrBytes",
+                                          "diffBytes",
+                                          "changedFiles"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "outcome",
+                                      "policyVersion",
+                                      "ruleId",
+                                      "reason",
+                                      "limits"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "outcome": {
+                                        "type": "string",
+                                        "enum": [
+                                          "deny"
+                                        ]
+                                      },
+                                      "policyVersion": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command-policy-v1"
+                                        ]
+                                      },
+                                      "ruleId": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command.executable-denied"
+                                        ]
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "executable_not_permitted"
+                                        ]
+                                      },
+                                      "limits": {
+                                        "type": "object",
+                                        "properties": {
+                                          "profile": {
+                                            "type": "string",
+                                            "enum": [
+                                              "isolated-command-v1"
+                                            ]
+                                          },
+                                          "cpus": {
+                                            "type": "number",
+                                            "enum": [
+                                              1
+                                            ]
+                                          },
+                                          "memoryBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              536870912
+                                            ]
+                                          },
+                                          "processes": {
+                                            "type": "number",
+                                            "enum": [
+                                              128
+                                            ]
+                                          },
+                                          "workspaceBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              1073741824
+                                            ]
+                                          },
+                                          "wallTimeMs": {
+                                            "type": "number",
+                                            "enum": [
+                                              300000
+                                            ]
+                                          },
+                                          "stdoutBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "stderrBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "diffBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              20971520
+                                            ]
+                                          },
+                                          "changedFiles": {
+                                            "type": "number",
+                                            "enum": [
+                                              10000
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "profile",
+                                          "cpus",
+                                          "memoryBytes",
+                                          "processes",
+                                          "workspaceBytes",
+                                          "wallTimeMs",
+                                          "stdoutBytes",
+                                          "stderrBytes",
+                                          "diffBytes",
+                                          "changedFiles"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "outcome",
+                                      "policyVersion",
+                                      "ruleId",
+                                      "reason",
+                                      "limits"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "outcome": {
+                                        "type": "string",
+                                        "enum": [
+                                          "deny"
+                                        ]
+                                      },
+                                      "policyVersion": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command-policy-v1"
+                                        ]
+                                      },
+                                      "ruleId": {
+                                        "type": "string",
+                                        "enum": [
+                                          "command.git-denied"
+                                        ]
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "git_form_not_permitted"
+                                        ]
+                                      },
+                                      "limits": {
+                                        "type": "object",
+                                        "properties": {
+                                          "profile": {
+                                            "type": "string",
+                                            "enum": [
+                                              "isolated-command-v1"
+                                            ]
+                                          },
+                                          "cpus": {
+                                            "type": "number",
+                                            "enum": [
+                                              1
+                                            ]
+                                          },
+                                          "memoryBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              536870912
+                                            ]
+                                          },
+                                          "processes": {
+                                            "type": "number",
+                                            "enum": [
+                                              128
+                                            ]
+                                          },
+                                          "workspaceBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              1073741824
+                                            ]
+                                          },
+                                          "wallTimeMs": {
+                                            "type": "number",
+                                            "enum": [
+                                              300000
+                                            ]
+                                          },
+                                          "stdoutBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "stderrBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              10485760
+                                            ]
+                                          },
+                                          "diffBytes": {
+                                            "type": "number",
+                                            "enum": [
+                                              20971520
+                                            ]
+                                          },
+                                          "changedFiles": {
+                                            "type": "number",
+                                            "enum": [
+                                              10000
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "profile",
+                                          "cpus",
+                                          "memoryBytes",
+                                          "processes",
+                                          "workspaceBytes",
+                                          "wallTimeMs",
+                                          "stdoutBytes",
+                                          "stderrBytes",
+                                          "diffBytes",
+                                          "changedFiles"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    },
+                                    "required": [
+                                      "outcome",
+                                      "policyVersion",
+                                      "ruleId",
+                                      "reason",
+                                      "limits"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                ]
+                              },
+                              "expiresAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "policy",
+                              "expiresAt"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "review": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "reviewerUserId": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "outcome": {
+                                    "type": "string",
+                                    "enum": [
+                                      "approved",
+                                      "denied"
+                                    ]
+                                  },
+                                  "note": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "decidedAt": {
+                                    "type": "string",
+                                    "format": "date-time",
+                                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "reviewerUserId",
+                                  "outcome",
+                                  "note",
+                                  "decidedAt"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "execution": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string",
+                                    "format": "uuid",
+                                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                  },
+                                  "state": {
+                                    "type": "string",
+                                    "enum": [
+                                      "queued",
+                                      "running",
+                                      "completed",
+                                      "failed",
+                                      "timed_out",
+                                      "cancelled"
+                                    ]
+                                  },
+                                  "stale": {
+                                    "type": "boolean"
+                                  },
+                                  "result": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "version": {
+                                            "type": "string",
+                                            "enum": [
+                                              "command-result-v1"
+                                            ]
+                                          },
+                                          "executionOperationId": {
+                                            "type": "string",
+                                            "format": "uuid",
+                                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                          },
+                                          "commandDigest": {
+                                            "type": "string",
+                                            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                                          },
+                                          "verificationDigest": {
+                                            "type": "string",
+                                            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                                          },
+                                          "state": {
+                                            "type": "string",
+                                            "enum": [
+                                              "completed",
+                                              "failed",
+                                              "timed_out",
+                                              "cancelled"
+                                            ]
+                                          },
+                                          "reason": {
+                                            "type": "string",
+                                            "enum": [
+                                              "process_exited",
+                                              "cancelled",
+                                              "wall_time_limit",
+                                              "memory_limit",
+                                              "process_limit",
+                                              "disk_limit",
+                                              "stdout_limit",
+                                              "stderr_limit",
+                                              "changed_file_limit",
+                                              "diff_limit",
+                                              "sandbox_setup_failed",
+                                              "collection_failed",
+                                              "object_upload_failed",
+                                              "cleanup_failed"
+                                            ]
+                                          },
+                                          "exitCode": {
+                                            "anyOf": [
+                                              {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 255
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "signal": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "maxLength": 32,
+                                                "pattern": "^SIG[A-Z0-9]+$"
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "limits": {
+                                            "type": "object",
+                                            "properties": {
+                                              "profile": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "isolated-command-v1"
+                                                ]
+                                              },
+                                              "cpus": {
+                                                "type": "number",
+                                                "enum": [
+                                                  1
+                                                ]
+                                              },
+                                              "memoryBytes": {
+                                                "type": "number",
+                                                "enum": [
+                                                  536870912
+                                                ]
+                                              },
+                                              "processes": {
+                                                "type": "number",
+                                                "enum": [
+                                                  128
+                                                ]
+                                              },
+                                              "workspaceBytes": {
+                                                "type": "number",
+                                                "enum": [
+                                                  1073741824
+                                                ]
+                                              },
+                                              "wallTimeMs": {
+                                                "type": "number",
+                                                "enum": [
+                                                  300000
+                                                ]
+                                              },
+                                              "stdoutBytes": {
+                                                "type": "number",
+                                                "enum": [
+                                                  10485760
+                                                ]
+                                              },
+                                              "stderrBytes": {
+                                                "type": "number",
+                                                "enum": [
+                                                  10485760
+                                                ]
+                                              },
+                                              "diffBytes": {
+                                                "type": "number",
+                                                "enum": [
+                                                  20971520
+                                                ]
+                                              },
+                                              "changedFiles": {
+                                                "type": "number",
+                                                "enum": [
+                                                  10000
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "profile",
+                                              "cpus",
+                                              "memoryBytes",
+                                              "processes",
+                                              "workspaceBytes",
+                                              "wallTimeMs",
+                                              "stdoutBytes",
+                                              "stderrBytes",
+                                              "diffBytes",
+                                              "changedFiles"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "runtime": {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "rootless-docker",
+                                                  "rootless-podman"
+                                                ]
+                                              },
+                                              "imageDigest": {
+                                                "type": "string",
+                                                "pattern": "^sha256:[0-9a-f]{64}$"
+                                              }
+                                            },
+                                            "required": [
+                                              "kind",
+                                              "imageDigest"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "stdout": {
+                                            "type": "object",
+                                            "properties": {
+                                              "head": {
+                                                "type": "string"
+                                              },
+                                              "tail": {
+                                                "type": "string"
+                                              },
+                                              "omittedBytes": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 9007199254740991
+                                              },
+                                              "artifact": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "bucket": {
+                                                        "type": "string",
+                                                        "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+                                                      },
+                                                      "key": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 4096
+                                                      },
+                                                      "bytes": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
+                                                      },
+                                                      "mediaType": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "application/octet-stream",
+                                                          "text/plain; charset=utf-8",
+                                                          "text/x-diff"
+                                                        ]
+                                                      },
+                                                      "checksum": {
+                                                        "type": "string",
+                                                        "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "bucket",
+                                                      "key",
+                                                      "bytes",
+                                                      "mediaType",
+                                                      "checksum"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "head",
+                                              "tail",
+                                              "omittedBytes",
+                                              "artifact"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "stderr": {
+                                            "type": "object",
+                                            "properties": {
+                                              "head": {
+                                                "type": "string"
+                                              },
+                                              "tail": {
+                                                "type": "string"
+                                              },
+                                              "omittedBytes": {
+                                                "type": "integer",
+                                                "minimum": 0,
+                                                "maximum": 9007199254740991
+                                              },
+                                              "artifact": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "bucket": {
+                                                        "type": "string",
+                                                        "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+                                                      },
+                                                      "key": {
+                                                        "type": "string",
+                                                        "minLength": 1,
+                                                        "maxLength": 4096
+                                                      },
+                                                      "bytes": {
+                                                        "type": "integer",
+                                                        "minimum": 0,
+                                                        "maximum": 9007199254740991
+                                                      },
+                                                      "mediaType": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "application/octet-stream",
+                                                          "text/plain; charset=utf-8",
+                                                          "text/x-diff"
+                                                        ]
+                                                      },
+                                                      "checksum": {
+                                                        "type": "string",
+                                                        "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "bucket",
+                                                      "key",
+                                                      "bytes",
+                                                      "mediaType",
+                                                      "checksum"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "null"
+                                                  }
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "head",
+                                              "tail",
+                                              "omittedBytes",
+                                              "artifact"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "diff": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "bucket": {
+                                                    "type": "string",
+                                                    "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"
+                                                  },
+                                                  "key": {
+                                                    "type": "string",
+                                                    "minLength": 1,
+                                                    "maxLength": 4096
+                                                  },
+                                                  "bytes": {
+                                                    "type": "integer",
+                                                    "minimum": 0,
+                                                    "maximum": 9007199254740991
+                                                  },
+                                                  "mediaType": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "application/octet-stream",
+                                                      "text/plain; charset=utf-8",
+                                                      "text/x-diff"
+                                                    ]
+                                                  },
+                                                  "checksum": {
+                                                    "type": "string",
+                                                    "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "bucket",
+                                                  "key",
+                                                  "bytes",
+                                                  "mediaType",
+                                                  "checksum"
+                                                ],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "outputWithheld": {
+                                            "type": "string",
+                                            "enum": [
+                                              "secret"
+                                            ]
+                                          },
+                                          "diffBytesLowerBound": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991
+                                          },
+                                          "changedFiles": {
+                                            "type": "object",
+                                            "properties": {
+                                              "complete": {
+                                                "type": "boolean"
+                                              },
+                                              "files": {
+                                                "maxItems": 10000,
+                                                "type": "array",
+                                                "items": {
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "path": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 4096
+                                                    },
+                                                    "previousPath": {
+                                                      "type": "string",
+                                                      "minLength": 1,
+                                                      "maxLength": 4096
+                                                    },
+                                                    "change": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "added",
+                                                        "modified",
+                                                        "deleted",
+                                                        "renamed",
+                                                        "mode_changed"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "path",
+                                                    "change"
+                                                  ],
+                                                  "additionalProperties": false
+                                                }
+                                              }
+                                            },
+                                            "required": [
+                                              "complete",
+                                              "files"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "cleanup": {
+                                            "type": "string",
+                                            "enum": [
+                                              "completed",
+                                              "failed"
+                                            ]
+                                          },
+                                          "sourceCleanup": {
+                                            "type": "string",
+                                            "enum": [
+                                              "pending",
+                                              "completed",
+                                              "failed"
+                                            ]
+                                          },
+                                          "startedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                          },
+                                          "completedAt": {
+                                            "type": "string",
+                                            "format": "date-time",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                          }
+                                        },
+                                        "required": [
+                                          "version",
+                                          "executionOperationId",
+                                          "commandDigest",
+                                          "verificationDigest",
+                                          "state",
+                                          "reason",
+                                          "exitCode",
+                                          "signal",
+                                          "limits",
+                                          "runtime",
+                                          "stdout",
+                                          "stderr",
+                                          "diff",
+                                          "changedFiles",
+                                          "cleanup",
+                                          "startedAt",
+                                          "completedAt"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "preparation": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "state": {
+                                            "type": "string",
+                                            "enum": [
+                                              "pending",
+                                              "preparing",
+                                              "prepared",
+                                              "failed"
+                                            ]
+                                          },
+                                          "reason": {
+                                            "anyOf": [
+                                              {
+                                                "type": "string",
+                                                "enum": [
+                                                  "source_unavailable",
+                                                  "source_provenance_invalid",
+                                                  "source_credentials_unavailable",
+                                                  "source_credentials_rejected",
+                                                  "source_verification_denied",
+                                                  "source_unsafe",
+                                                  "source_object_format_unsupported",
+                                                  "source_revision_unavailable",
+                                                  "source_capacity_exhausted",
+                                                  "source_deadline_exceeded",
+                                                  "source_attempts_exhausted",
+                                                  "source_transport_unavailable"
+                                                ]
+                                              },
+                                              {
+                                                "type": "null"
+                                              }
+                                            ]
+                                          },
+                                          "reconciliation": {
+                                            "type": "string",
+                                            "enum": [
+                                              "pending",
+                                              "completed"
+                                            ]
+                                          },
+                                          "sourceCleanup": {
+                                            "type": "string",
+                                            "enum": [
+                                              "pending",
+                                              "completed",
+                                              "failed"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "state",
+                                          "reason",
+                                          "reconciliation",
+                                          "sourceCleanup"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "state",
+                                  "stale",
+                                  "result"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "audit": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "integer",
+                                  "minimum": -9007199254740991,
+                                  "maximum": 9007199254740991
+                                },
+                                "action": {
+                                  "type": "string"
+                                },
+                                "actorId": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "outcome": {
+                                  "type": "string"
+                                },
+                                "createdAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                },
+                                "metadata": {
+                                  "type": "object",
+                                  "properties": {
+                                    "destination": {
+                                      "type": "string",
+                                      "maxLength": 255,
+                                      "format": "uri"
+                                    },
+                                    "secretName": {
+                                      "type": "string",
+                                      "pattern": "^[A-Z][A-Z0-9_]{0,63}(?![\\s\\S])"
+                                    },
+                                    "commandDigest": {
+                                      "type": "string",
+                                      "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                                    },
+                                    "operationId": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "policyDecisionId": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                    },
+                                    "reviewId": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string",
+                                          "format": "uuid",
+                                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "cancellationOperationId": {
+                                      "type": "string",
+                                      "format": "uuid",
+                                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                                    },
+                                    "code": {
+                                      "type": "string",
+                                      "maxLength": 128
+                                    },
+                                    "ruleId": {
+                                      "type": "string",
+                                      "maxLength": 128
+                                    },
+                                    "policyVersion": {
+                                      "type": "string",
+                                      "maxLength": 128
+                                    },
+                                    "reason": {
+                                      "type": "string",
+                                      "maxLength": 128
+                                    },
+                                    "state": {
+                                      "type": "string",
+                                      "maxLength": 32
+                                    },
+                                    "exitCode": {
+                                      "anyOf": [
+                                        {
+                                          "type": "integer",
+                                          "minimum": -9007199254740991,
+                                          "maximum": 9007199254740991
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "cleanup": {
+                                      "type": "string",
+                                      "enum": [
+                                        "pending",
+                                        "completed",
+                                        "failed"
+                                      ]
+                                    },
+                                    "stale": {
+                                      "type": "boolean"
+                                    },
+                                    "limits": {
+                                      "type": "object",
+                                      "properties": {
+                                        "profile": {
+                                          "type": "string",
+                                          "enum": [
+                                            "isolated-command-v1"
+                                          ]
+                                        },
+                                        "cpus": {
+                                          "type": "number",
+                                          "enum": [
+                                            1
+                                          ]
+                                        },
+                                        "memoryBytes": {
+                                          "type": "number",
+                                          "enum": [
+                                            536870912
+                                          ]
+                                        },
+                                        "processes": {
+                                          "type": "number",
+                                          "enum": [
+                                            128
+                                          ]
+                                        },
+                                        "workspaceBytes": {
+                                          "type": "number",
+                                          "enum": [
+                                            1073741824
+                                          ]
+                                        },
+                                        "wallTimeMs": {
+                                          "type": "number",
+                                          "enum": [
+                                            300000
+                                          ]
+                                        },
+                                        "stdoutBytes": {
+                                          "type": "number",
+                                          "enum": [
+                                            10485760
+                                          ]
+                                        },
+                                        "stderrBytes": {
+                                          "type": "number",
+                                          "enum": [
+                                            10485760
+                                          ]
+                                        },
+                                        "diffBytes": {
+                                          "type": "number",
+                                          "enum": [
+                                            20971520
+                                          ]
+                                        },
+                                        "changedFiles": {
+                                          "type": "number",
+                                          "enum": [
+                                            10000
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "profile",
+                                        "cpus",
+                                        "memoryBytes",
+                                        "processes",
+                                        "workspaceBytes",
+                                        "wallTimeMs",
+                                        "stdoutBytes",
+                                        "stderrBytes",
+                                        "diffBytes",
+                                        "changedFiles"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "generation": {
+                                      "type": "integer",
+                                      "exclusiveMinimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "checksums": {
+                                      "type": "array",
+                                      "items": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "sourceCleanup": {
+                                      "type": "string",
+                                      "enum": [
+                                        "pending",
+                                        "completed",
+                                        "failed"
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "action",
+                                "actorId",
+                                "outcome",
+                                "createdAt",
+                                "metadata"
+                              ],
+                              "additionalProperties": false
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "requestedByUserId",
+                          "generation",
+                          "request",
+                          "digest",
+                          "status",
+                          "createdAt",
+                          "completedAt",
+                          "decision",
+                          "review",
+                          "execution",
+                          "audit"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
                     "thread",
                     "view",
-                    "diff"
+                    "diff",
+                    "commands"
                   ],
                   "additionalProperties": false
                 }
