@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
+import { ReviewFindingsBar, type ReviewFindingFilter } from "@/components/review-findings-bar";
 import UnifiedDiffViewer from "@/components/unified-diff-viewer";
 import { RelativeTime } from "@/components/relative-time";
 import {
@@ -18,11 +19,7 @@ import {
   ArrowUpIcon,
   BookOpenIcon,
   BotIcon,
-  ChevronDownIcon,
-  ChevronLeftIcon,
   ChevronRightIcon,
-  EyeIcon,
-  EyeOffIcon,
   FileDiffIcon,
   FilePenIcon,
   FileTextIcon,
@@ -338,7 +335,7 @@ export function InteractiveWorkbenchPanel({
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const [split, setSplit] = useState(false);
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
-  const [findingFilter, setFindingFilter] = useState<"all" | "open" | "resolved">("all");
+  const [findingFilter, setFindingFilter] = useState<ReviewFindingFilter>("all");
   const [showInlineFindings, setShowInlineFindings] = useState(true);
   const [showReviewSummary, setShowReviewSummary] = useState(false);
   const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
@@ -1320,108 +1317,28 @@ export function InteractiveWorkbenchPanel({
             ) : null}
 
             {latestPrReview ? (
-              <div className="shrink-0 border-b bg-muted/35 px-5 py-2.5">
-                <div className="flex flex-wrap items-center justify-between gap-2.5">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                      <span
-                        className={cn("size-2 rounded-full", openReviewFindings > 0 ? "bg-destructive" : "bg-success")}
-                        aria-hidden="true"
-                      />
-                      {latestPrReview.mergeAdvice}
-                    </span>
-                    <div className="flex items-center gap-1">
-                      {(
-                        [
-                          { key: "all", label: `All (${allReviewFindings.length})` },
-                          { key: "open", label: `Open (${openReviewFindings})` },
-                          { key: "resolved", label: `Resolved (${resolvedReviewFindings})` },
-                        ] as const
-                      ).map((pill) => (
-                        <button
-                          key={pill.key}
-                          type="button"
-                          onClick={() => {
-                            setFindingFilter(pill.key);
-                            setActiveFindingId(null);
-                          }}
-                          className={cn(
-                            "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors tabular-nums",
-                            findingFilter === pill.key
-                              ? "border-foreground/20 bg-foreground text-background"
-                              : "border-border/80 bg-card text-muted-foreground hover:text-foreground",
-                          )}
-                        >
-                          {pill.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                    {filteredReviewFindings.length > 0 ? (
-                      <div className="inline-flex items-center rounded-md border border-border/80 bg-card p-0.5">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 w-6 p-0"
-                          onClick={() => stepReviewFinding(-1)}
-                          aria-label="Previous review finding"
-                        >
-                          <ChevronLeftIcon className="size-3.5" />
-                        </Button>
-                        <span className="px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-                          {activeFindingIndex === -1 ? 1 : activeFindingIndex + 1} / {filteredReviewFindings.length}
-                        </span>
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 w-6 p-0"
-                          onClick={() => stepReviewFinding(1)}
-                          aria-label="Next review finding"
-                        >
-                          <ChevronRightIcon className="size-3.5" />
-                        </Button>
-                      </div>
-                    ) : null}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                      aria-pressed={showInlineFindings}
-                      onClick={() => setShowInlineFindings((v) => !v)}
-                    >
-                      {showInlineFindings ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                      {showInlineFindings ? "Hide inline" : "Show inline"}
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                      aria-expanded={showReviewSummary}
-                      onClick={() => setShowReviewSummary((v) => !v)}
-                    >
-                      Summary
-                      <ChevronDownIcon className={cn("size-3.5 transition-transform", showReviewSummary && "rotate-180")} />
-                    </Button>
-                  </div>
-                </div>
-
-                {showReviewSummary ? (
-                  <div className="mt-2.5 flex flex-col gap-1.5 border-t border-border/70 pt-2.5 text-xs">
-                    <p className="max-w-[78ch] leading-relaxed text-foreground/85">{latestPrReview.summary}</p>
-                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted-foreground">
-                      <span>{latestPrReview.model}</span>
-                      {latestPrReview.verifierModel ? <span>verifier {latestPrReview.verifierModel}</span> : null}
-                      <RelativeTime iso={latestPrReview.createdAt} />
-                    </div>
-                  </div>
-                ) : null}
-              </div>
+              <ReviewFindingsBar
+                mergeAdvice={latestPrReview.mergeAdvice}
+                summary={latestPrReview.summary}
+                model={latestPrReview.model}
+                verifierModel={latestPrReview.verifierModel}
+                createdAt={latestPrReview.createdAt}
+                totalCount={allReviewFindings.length}
+                openCount={openReviewFindings}
+                resolvedCount={resolvedReviewFindings}
+                filteredCount={filteredReviewFindings.length}
+                activeIndex={activeFindingIndex}
+                filter={findingFilter}
+                showInline={showInlineFindings}
+                showSummary={showReviewSummary}
+                onFilterChange={(next) => {
+                  setFindingFilter(next);
+                  setActiveFindingId(null);
+                }}
+                onStep={stepReviewFinding}
+                onToggleInline={() => setShowInlineFindings((v) => !v)}
+                onToggleSummary={() => setShowReviewSummary((v) => !v)}
+              />
             ) : thread.pullRequestNumber ? (
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-5 py-2 text-xs text-muted-foreground">
                 <span>No AI code review on PR #{thread.pullRequestNumber} yet. Findings will appear inline in this diff.</span>

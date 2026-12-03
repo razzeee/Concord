@@ -176,6 +176,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /stories/:storyArtifactId/penpot-mockup": response(201, object({ boardId: string, boardName: string, fileId: string, pageId: string, sourceId: string, snapshotId: nullableString, linkId: nullableString, sourceUrl: string, shapeCount: number, board: jsonObject, generator: object({ mode: z.enum(["explicit", "ai", "wireframe"]), provider: optionalString, model: optionalString }) }), object({ instruction: optionalString, replaceBoardId: optionalString, sourceId: optionalString, agentProfileId: optionalString, board: jsonObject.optional() }).optional()),
   "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
   "GET /pull-requests": read(c.deliveryPullRequestsSchema, object({ delivery: z.literal("true").optional() })),
+  "GET /pull-requests/:number/diff": read(object({
+    pullRequestNumber: number,
+    diff: string,
+    changedFiles: z.array(object({ status: string, path: string, additions: number, deletions: number })),
+  })),
   "POST /delivery/issue-links": response(201, c.deliveryIssueSchema, c.createDeliveryIssueSchema),
   "DELETE /delivery/issue-links/:linkId": read(deleted),
   "POST /pull-requests/:number/merge": response(200, object({ merged: boolean, pullRequestNumber: number, mergeCommitSha: nullableString, contextUpdated: boolean, updatedStoryPath: nullableString }), object({ strategy: optionalString, deleteBranch: boolean.optional(), storyPath: optionalString }).optional()),

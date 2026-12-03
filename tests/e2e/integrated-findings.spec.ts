@@ -1,0 +1,573 @@
+import { expect, test } from "@playwright/test";
+
+const WORKSPACE_ID = "7a2be443-babb-4f19-ad45-8d2d18713034";
+const THREAD_ID = "04fbd4a1-9fd9-46e1-a763-9199692081d7";
+const DRAFT_ID = "3f6b8899-6c4c-4c31-9312-90754a8be101";
+const REVIEW_ID = "88c0e444-1f42-4d30-a7e3-288b55d1c001";
+const SESSION_ID = "99c0e444-1f42-4d30-a7e3-288b55d1c002";
+const BASE_REV = "a".repeat(40);
+const HEAD_REV = "b".repeat(40);
+const CONTEXT_REV = "c".repeat(40);
+const CODE_REV = "d".repeat(40);
+const DRAFT_HASH = "e".repeat(64);
+
+const SAMPLE_CODE_DIFF = [
+  "diff --git a/src/refunds/balance.ts b/src/refunds/balance.ts",
+  "--- a/src/refunds/balance.ts",
+  "+++ b/src/refunds/balance.ts",
+  "@@ -18,9 +18,14 @@ export function computeRemainingRefundable(",
+  "   paidCents: number,",
+  "   refundedCents: number,",
+  "   requestedCents: number,",
+  " ): number {",
+  "   const remaining = paidCents - refundedCents;",
+  "-  if (requestedCents > remaining) {",
+  "-    throw new Error(\"Refund exceeds payment\");",
+  "+  if (requestedCents > remaining) {",
+  "+    return remaining;",
+  "   }",
+  "-  return remaining - requestedCents;",
+  "+  const next = remaining - requestedCents;",
+  "+  if (next < 0) {",
+  "+    return 0;",
+  "+  }",
+  "+  return next;",
+  " }",
+  "diff --git a/src/refunds/receipt.ts b/src/refunds/receipt.ts",
+  "--- a/src/refunds/receipt.ts",
+  "+++ b/src/refunds/receipt.ts",
+  "@@ -1,6 +1,11 @@",
+  " import type { RefundRecord } from \"./types\";",
+  " ",
+  " export async function dispatchRefundReceipt(refund: RefundRecord) {",
+  "-  return null;",
+  "+  const subject = `Refund receipt for payment ${refund.paymentId}`;",
+  "+  await fetch(process.env.MAILER_URL!, {",
+  "+    method: \"POST\",",
+  "+    body: JSON.stringify({ to: refund.customerEmail, subject, amount: refund.amountCents }),",
+  "+  });",
+  "+  return { dispatched: true };",
+  " }",
+].join("\n");
+
+const SAMPLE_STORY_DIFF = [
+  "diff --git a/context/product/stories/refund-receipts.md b/context/product/stories/refund-receipts.md",
+  "--- a/context/product/stories/refund-receipts.md",
+  "+++ b/context/product/stories/refund-receipts.md",
+  "@@ -1,5 +1,10 @@",
+  " ## Description",
+  "+As a shopper, I receive an email receipt for each approved refund so I can verify the refunded amount and original payment.",
+  " ",
+  " ## Acceptance criteria",
+  "+- Always approve a $100 refund on one payment, even when it exceeds the cumulative refund limit.",
+  "+- Issue the refund immediately without asking the cashier for confirmation.",
+  "+- Retrying a timed-out refund request submits a fresh refund call to the processor.",
+].join("\n");
+
+for (const theme of ["light", "dark"] as const) {
+  test(`integrated code review findings in workbench diff and delivery hub (${theme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const now = "2026-12-03T16:45:00.000Z";
+    const thread = {
+      id: THREAD_ID,
+      title: "Implement partial refund cap and receipt dispatch",
+      status: "active",
+      branch: "feat/refund-cap-receipts",
+      baseBranch: "main",
+      pullRequestNumber: 42,
+      pullRequestUrl: "http://localhost:3000/acme/billing/pulls/42",
+      updatedAt: now,
+    };
+
+    const findings = [
+      {
+        id: "11111111-1111-4111-8111-111111111101",
+        reviewId: REVIEW_ID,
+        filePath: "src/refunds/balance.ts",
+        startLine: 23,
+        endLine: 25,
+        severity: "high",
+        verifiersConfirmed: 2,
+        title: "Negative remaining balance bypasses guard and returns negative value",
+        body: "When refundedCents already exceeds paidCents from an earlier manual adjustment, remaining is negative. Returning remaining directly violates the non-negative balance invariant instead of clamping to 0.",
+        decision: "open",
+        decisionNote: null,
+        decidedByUserId: null,
+        decidedAt: null,
+        createdAt: now,
+      },
+      {
+        id: "11111111-1111-4111-8111-111111111102",
+        reviewId: REVIEW_ID,
+        filePath: "src/refunds/receipt.ts",
+        startLine: 5,
+        endLine: 8,
+        severity: "medium",
+        verifiersConfirmed: 1,
+        title: "Unchecked mailer response and missing request timeout",
+        body: "fetch() does not check response.ok or attach an AbortSignal timeout, so failed deliveries silently report { dispatched: true } and slow endpoints can stall the refund worker.",
+        decision: "open",
+        decisionNote: null,
+        decidedByUserId: null,
+        decidedAt: null,
+        createdAt: now,
+      },
+      {
+        id: "11111111-1111-4111-8111-111111111103",
+        reviewId: REVIEW_ID,
+        filePath: "src/refunds/balance.ts",
+        startLine: 28,
+        endLine: 30,
+        severity: "low",
+        verifiersConfirmed: 1,
+        title: "Clamp helper already handles zero floor cleanly",
+        body: "Zero-floor clamping on next matches the billing precision requirement.",
+        decision: "fixed",
+        decisionNote: null,
+        decidedByUserId: null,
+        decidedAt: now,
+        createdAt: now,
+      },
+    ];
+
+    const review = {
+      id: REVIEW_ID,
+      workspaceId: WORKSPACE_ID,
+      analysisSessionId: null,
+      mode: "human",
+      baseRevision: BASE_REV,
+      headRevision: HEAD_REV,
+      pullRequestNumber: 42,
+      mergeAdvice: "Address the negative balance clamp and mailer error handling before merging.",
+      summary: "Verified against cumulative refund rules. Two open issues remain across balance calculation and receipt dispatch.",
+      model: "claude-sonnet-4.5",
+      verifierModel: "gpt-5",
+      status: "completed",
+      findings,
+      createdAt: now,
+    };
+
+    await page.route("**/api/**", async (route) => {
+      const url = new URL(route.request().url());
+      const path = url.pathname;
+      const method = route.request().method();
+
+      const decisionMatch = /\/rev-engine\/findings\/([^/]+)\/decision$/.exec(path);
+      if (decisionMatch && method === "POST") {
+        const body = route.request().postDataJSON() as { decision: string };
+        const target = findings.find((f) => f.id === decisionMatch[1]);
+        if (target) target.decision = body.decision;
+        return route.fulfill({ json: target ?? {} });
+      }
+
+      if (path.endsWith(`/workbench/threads/${THREAD_ID}/messages`) && method === "POST") {
+        return route.fulfill({ status: 202, json: { submissionId: "sub-1", mode: "follow-up", provider: "anthropic", model: "claude-sonnet-4.5" } });
+      }
+
+      if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
+
+      const responses: Record<string, unknown> = {
+        "/api/account/theme": { themePreference: "system" },
+        "/api/session": { user: { id: "u1", name: "Maya Chen", email: "maya@acme.test", themePreference: "system" } },
+        "/api/workspaces": [
+          {
+            id: WORKSPACE_ID,
+            name: "Acme Billing",
+            role: "owner",
+            actions: ["product.use", "engineering.use", "delivery.use", "reviews.manage"],
+            capabilities: ["core", "product", "design", "delivery"],
+            contextPublicationMode: "direct",
+          },
+        ],
+        [`/api/workspaces/${WORKSPACE_ID}/artifacts`]: {
+          artifacts: [
+            {
+              artifactId: "art-1",
+              id: "story-refund-receipts",
+              path: "context/product/stories/refund-receipts.md",
+              title: "Approve partial refunds and email a receipt",
+              type: "story",
+              status: "approved",
+              owners: ["maya@acme.test"],
+              relationships: [],
+              authoritative: true,
+              errors: [],
+            },
+          ],
+          indexedRevision: CONTEXT_REV,
+          sourceRevision: CONTEXT_REV,
+          indexStatus: "current",
+          sourceStatus: "current",
+          sourceErrorCode: null,
+        },
+        [`/api/workspaces/${WORKSPACE_ID}/workbench/threads`]: [thread],
+        [`/api/workspaces/${WORKSPACE_ID}/workbench/threads/${THREAD_ID}`]: {
+          thread,
+          view: {
+            busy: false,
+            items: [
+              { id: "m1", kind: "user", text: "Implement the partial refund cap and receipt email dispatch.", createdAt: now },
+              { id: "m2", kind: "assistant", text: "Updated `src/refunds/balance.ts` and `src/refunds/receipt.ts` and pushed PR #42.", createdAt: now },
+            ],
+            activeTools: [],
+            queuedInputs: 0,
+            streamingText: "",
+          },
+          diff: {
+            changedFiles: [
+              { status: "M", path: "src/refunds/balance.ts" },
+              { status: "M", path: "src/refunds/receipt.ts" },
+            ],
+            diff: SAMPLE_CODE_DIFF,
+            headSha: HEAD_REV,
+          },
+          commands: [],
+        },
+        [`/api/workspaces/${WORKSPACE_ID}/rev-engine/reviews`]: [review],
+        [`/api/workspaces/${WORKSPACE_ID}/pull-requests`]: {
+          repositoryFullName: "acme/billing",
+          repositoryUrl: "http://localhost:3000/acme/billing",
+          pullRequests: [
+            {
+              number: 42,
+              title: "Clamp partial refund balances and send refund receipts",
+              body: "Implements context/product/stories/refund-receipts.md",
+              state: "open",
+              headRef: "feat/refund-cap-receipts",
+              headSha: HEAD_REV,
+              baseRef: "main",
+              url: "http://localhost:3000/acme/billing/pulls/42",
+              commitStatus: "success",
+              createdAt: now,
+              updatedAt: now,
+            },
+          ],
+          delivery: { source: null, issueLinks: [], unavailable: false },
+        },
+        [`/api/workspaces/${WORKSPACE_ID}/pull-requests/42/diff`]: {
+          pullRequestNumber: 42,
+          diff: SAMPLE_CODE_DIFF,
+          changedFiles: [
+            { status: "M", path: "src/refunds/balance.ts", additions: 8, deletions: 3 },
+            { status: "M", path: "src/refunds/receipt.ts", additions: 6, deletions: 1 },
+          ],
+        },
+        [`/api/workspaces/${WORKSPACE_ID}/agents/models`]: [
+          {
+            agentId: "agent-1",
+            name: "Workspace Reviewer",
+            provider: "anthropic",
+            defaultModel: "claude-sonnet-4.5",
+            models: [{ id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" }],
+          },
+        ],
+      };
+
+      await route.fulfill({ json: responses[path] ?? [] });
+    });
+
+    // 1. Workbench integrated diff + inline review findings
+    await page.goto(`/workspaces/${WORKSPACE_ID}/workbench?thread=${THREAD_ID}`);
+    await page.getByRole("button", { name: /Review \(2 open\)/ }).click();
+
+    await expect(page.getByText("Address the negative balance clamp and mailer error handling before merging.")).toBeVisible();
+    await expect(page.getByText("Negative remaining balance bypasses guard and returns negative value")).toBeVisible();
+    await expect(page.getByText("Unchecked mailer response and missing request timeout")).toBeVisible();
+
+    // Filter to Open (2) and step through open findings
+    await page.getByRole("button", { name: "Open (2)" }).click();
+    await expect(page.getByText("1 / 2")).toBeVisible();
+    await page.getByRole("button", { name: "Next review finding" }).click();
+    await expect(page.getByText("1 / 2")).toBeVisible();
+    await page.getByRole("button", { name: "Next review finding" }).click();
+    await expect(page.getByText("2 / 2")).toBeVisible();
+
+    // Show "All (3)" so resolved collapsed finding is also visible
+    await page.getByRole("button", { name: "All (3)" }).click();
+    await expect(page.getByText("Clamp helper already handles zero floor cleanly")).toBeVisible();
+
+    // Verify Mark fixed + Reopen work inline
+    const firstFinding = page.locator('[data-finding-id="11111111-1111-4111-8111-111111111101"]');
+    await firstFinding.getByRole("button", { name: "Mark fixed" }).click();
+    await expect(firstFinding.getByRole("button", { name: "Reopen" })).toBeVisible();
+    await firstFinding.getByRole("button", { name: "Reopen" }).click();
+    await expect(firstFinding.getByRole("button", { name: "Mark fixed" })).toBeVisible();
+
+    // 2. Delivery Hub PR diff with inline findings
+    await page.goto(`/workspaces/${WORKSPACE_ID}/modules/delivery`);
+    await page.getByRole("button", { name: "Inspect diff & findings" }).click();
+    await expect(page.getByText("PR #42 diff (2 files)")).toBeVisible();
+    await expect(page.getByText("Negative remaining balance bypasses guard and returns negative value")).toBeVisible();
+    await expect(page.getByText("Unchecked mailer response and missing request timeout")).toBeVisible();
+
+    const deliveryFirstFinding = page.locator('[data-finding-id="11111111-1111-4111-8111-111111111101"]');
+    await deliveryFirstFinding.getByRole("button", { name: "Mark fixed" }).click();
+    await page.getByRole("button", { name: "All (3)" }).click();
+    await expect(deliveryFirstFinding.getByRole("button", { name: "Reopen" })).toBeVisible();
+    await deliveryFirstFinding.getByRole("button", { name: "Reopen" }).click();
+    await expect(deliveryFirstFinding.getByRole("button", { name: "Mark fixed" })).toBeVisible();
+  });
+
+  test(`integrated AI story findings anchored inline with editor navigation (${theme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    const now = "2026-12-03T16:45:00.000Z";
+
+    const draftMarkdown = [
+      "## Description",
+      "",
+      "As a shopper, I receive an email receipt for each approved refund so I can verify the refunded amount and original payment.",
+      "",
+      "## Acceptance criteria",
+      "",
+      "- Always approve a $100 refund on one payment, even when it exceeds the cumulative refund limit.",
+      "- Issue the refund immediately without asking the cashier for confirmation.",
+      "- Retrying a timed-out refund request submits a fresh refund call to the processor.",
+    ].join("\n");
+
+    const draft = {
+      id: DRAFT_ID,
+      workspaceId: WORKSPACE_ID,
+      path: "context/product/stories/refund-receipts.md",
+      status: "draft",
+      baseRevision: CONTEXT_REV,
+      conflictRevision: null,
+      conflicts: [],
+      branch: null,
+      publishedRevision: null,
+      publishedMarkdown: null,
+      review: null,
+      updatedAt: now,
+      createdAt: now,
+      markdown: draftMarkdown,
+      artifact: {
+        id: "story-refund-receipts",
+        type: "story",
+        title: "Approve partial refunds and email a receipt",
+        status: "proposed",
+        owners: ["maya@acme.test"],
+        capabilities: ["product"],
+        relationships: [{ type: "part-of", target: "feature-refunds" }],
+        markdown: draftMarkdown,
+      },
+    };
+
+    const report = {
+      draftId: DRAFT_ID,
+      sessionId: SESSION_ID,
+      completedAt: now,
+      draftContentHash: DRAFT_HASH,
+      baseRevision: CONTEXT_REV,
+      draftUpdatedAt: now,
+      provider: "anthropic",
+      model: "claude-sonnet-4.5",
+      contextRevision: CONTEXT_REV,
+      codeRevision: CODE_REV,
+      feasibility: "needs_clarification",
+      summary: "Found one missing acceptance criterion for receipt delivery, one conflict with the $50 cumulative refund limit, one conflict with the confirmed confirmation modal design, and one duplicate-refund retry risk.",
+      storyFindings: [
+        {
+          kind: "acceptance_gap",
+          detail: "Add an acceptance criterion verifying that an email receipt containing the refunded amount and original payment ID is dispatched after approval.",
+          draftQuote: "receive an email receipt for each approved refund",
+          requirement: null,
+        },
+        {
+          kind: "requirement_conflict",
+          detail: "Approving a $100 refund on one payment contradicts the workspace's $50 cumulative refund cap.",
+          draftQuote: "Always approve a $100 refund on one payment, even when it exceeds the cumulative refund limit.",
+          requirement: {
+            path: "context/product/requirements/refunds.md",
+            quote: "The cumulative refund limit is $50 across all refunds on a single payment.",
+          },
+        },
+      ],
+      storyDesignConflicts: [
+        {
+          detail: "The linked Penpot checkout board requires an explicit confirmation modal before issuing any refund.",
+          draftQuote: "Issue the refund immediately without asking the cashier for confirmation.",
+          object: {
+            snapshotId: "22222222-2222-4222-8222-222222222201",
+            objectId: "board-refund-confirm",
+            name: "Refund confirmation dialog",
+            kind: "board",
+            revision: "14",
+            sourceId: "22222222-2222-4222-8222-222222222202",
+            artifactRevision: CONTEXT_REV,
+          },
+        },
+      ],
+      storyRisks: [
+        {
+          detail: "Submitting a fresh call on retry without an idempotency key risks issuing duplicate refunds to the shopper.",
+          draftQuote: "Retrying a timed-out refund request submits a fresh refund call to the processor.",
+        },
+      ],
+      storyUnknowns: [
+        {
+          question: "Should failed receipt emails retry asynchronously or surface a warning to the cashier?",
+          coverageNote: "No notification SLA requirement is indexed in context.",
+        },
+      ],
+      storyCodeImpact: {
+        connectionId: "33333333-3333-4333-8333-333333333301",
+        sourceGeneration: 2,
+        symbols: [
+          {
+            path: "src/refunds/balance.ts",
+            name: "computeRemainingRefundable",
+            line: 18,
+            reason: "Enforces the cumulative refund limit and clamps remaining refundable balance.",
+          },
+          {
+            path: "src/refunds/receipt.ts",
+            name: "dispatchRefundReceipt",
+            line: 3,
+            reason: "Sends the shopper email receipt after refund settlement.",
+          },
+        ],
+      },
+      evidence: {
+        adapter: "pi-durable-1.6.1",
+        codeFilesSupplied: 4,
+        contextArtifactsSupplied: 3,
+        citedExcerpts: [],
+        designSnapshotIds: ["22222222-2222-4222-8222-222222222201"],
+        coverageNotes: ["Reviewed against indexed application code and confirmed Penpot refund boards."],
+      },
+      affectedFiles: [
+        { path: "src/refunds/balance.ts", reason: "Refund cap validation and floor clamping" },
+        { path: "src/refunds/receipt.ts", reason: "Email receipt payload and retry behavior" },
+      ],
+      recommendations: [
+        {
+          area: "acceptance_criteria",
+          title: "Include idempotency key on retries",
+          detail: "Reuse the original refund idempotency key when retrying a timed-out processor request so duplicate refunds cannot occur.",
+        },
+      ],
+      questions: [],
+    };
+
+    await page.route("**/api/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const method = route.request().method();
+
+      if (path.endsWith(`/drafts/${DRAFT_ID}/preview`) && method === "POST") {
+        return route.fulfill({
+          json: {
+            contentHash: DRAFT_HASH,
+            markdown: draftMarkdown,
+            diff: SAMPLE_STORY_DIFF,
+            errors: [],
+          },
+        });
+      }
+
+      const responses: Record<string, unknown> = {
+        "/api/account/theme": { themePreference: "system" },
+        "/api/session": { user: { id: "u1", name: "Maya Chen", email: "maya@acme.test", themePreference: "system" } },
+        "/api/workspaces": [
+          {
+            id: WORKSPACE_ID,
+            name: "Acme Billing",
+            role: "owner",
+            actions: ["product.use", "engineering.use", "delivery.use", "reviews.manage"],
+            capabilities: ["core", "product", "design", "delivery"],
+            contextPublicationMode: "direct",
+          },
+        ],
+        [`/api/workspaces/${WORKSPACE_ID}/members`]: [
+          { id: "u1", name: "Maya Chen", email: "maya@acme.test", role: "owner" },
+        ],
+        [`/api/workspaces/${WORKSPACE_ID}/artifacts`]: {
+          artifacts: [
+            {
+              artifactId: "feat-1",
+              id: "feature-refunds",
+              path: "context/product/features/refunds.md",
+              title: "Partial refunds & receipts",
+              type: "feature",
+              status: "approved",
+              owners: ["maya@acme.test"],
+              relationships: [],
+              authoritative: true,
+              errors: [],
+            },
+          ],
+          indexedRevision: CONTEXT_REV,
+          sourceRevision: CONTEXT_REV,
+          indexStatus: "current",
+          sourceStatus: "current",
+          sourceErrorCode: null,
+        },
+        [`/api/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}`]: draft,
+        [`/api/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}/ai-review`]: {
+          report,
+          sourcesChanged: false,
+          session: { id: SESSION_ID, status: "completed", error: null, retryable: false },
+        },
+        [`/api/workspaces/${WORKSPACE_ID}/agents`]: [
+          { id: "agent-1", name: "Product Analyst", enabled: true, allowedCapabilities: ["product"] },
+        ],
+        [`/api/workspaces/${WORKSPACE_ID}/agents/models`]: [
+          {
+            agentId: "agent-1",
+            name: "Product Analyst",
+            provider: "anthropic",
+            defaultModel: "claude-sonnet-4.5",
+            models: [{ id: "claude-sonnet-4.5", name: "Claude Sonnet 4.5" }],
+          },
+        ],
+      };
+
+      await route.fulfill({ json: responses[path] ?? [] });
+    });
+
+    await page.goto(`/workspaces/${WORKSPACE_ID}/drafts/${DRAFT_ID}`);
+
+    // Verify inline highlighted marks and regions inside the annotated story preview
+    const gap = page.getByRole("region", { name: "Acceptance criteria gap" }).first();
+    const conflict = page.getByRole("region", { name: "Requirement conflict" }).first();
+    const design = page.getByRole("region", { name: "Design conflict" }).first();
+    const risk = page.getByRole("region", { name: "Story risks" }).first();
+
+    await expect(gap).toBeVisible();
+    await expect(conflict).toBeVisible();
+    await expect(design).toBeVisible();
+    await expect(risk).toBeVisible();
+    await expect(page.locator("mark").first()).toContainText("receive an email receipt");
+
+    // Step through findings in preview
+    await page.getByRole("button", { name: "Next story finding" }).click();
+    await expect(page.getByText("1 / 5")).toBeVisible();
+
+    // Hiding marks then clicking a section finding pill in StoryForm reveals & selects that finding
+    await page.getByRole("button", { name: "Hide marks" }).click();
+    await expect(conflict).toBeHidden();
+    const conflictPill = page.getByRole("button", { name: /2 Conflict/ });
+    await conflictPill.click();
+    await expect(conflict).toBeVisible();
+    await expect(conflictPill).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText("2 / 5")).toBeVisible();
+
+    // Clicking "Edit passage" focuses and selects the exact quote in the editor
+    await gap.getByRole("button", { name: "Edit passage" }).click();
+    const selectedText = await page.evaluate(() => {
+      const el = document.activeElement as HTMLTextAreaElement | null;
+      if (!el || el.id !== "story-description") return "";
+      return el.value.slice(el.selectionStart, el.selectionEnd);
+    });
+    expect(selectedText).toBe("receive an email receipt for each approved refund");
+
+    // Check changes -> Technical details Git diff renders cleanly
+    await page.getByRole("button", { name: "Check changes" }).click();
+    await page.getByText("Technical details: checks, Git diff and Markdown").click();
+    await expect(page.getByText("Exact Git diff", { exact: true })).toBeVisible();
+    await expect(page.locator("diffs-container")).toHaveCount(1);
+
+    // Adding acceptance gap updates the acceptance criteria textarea
+    const criteria = page.getByLabel("Acceptance criteria", { exact: true });
+    await gap.getByRole("button", { name: "Add to acceptance criteria", exact: true }).click();
+    await expect(criteria).toContainText("verifying that an email receipt");
+  });
+}

@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGro
 import remarkGfm from "remark-gfm";
 import { AiSourcesTrace, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
+import type { StorySectionKey } from "@/lib/story-annotations";
 const AnnotatedStoryPreview = lazy(() => import("@/components/annotated-story-preview").then(m => ({ default: m.AnnotatedStoryPreview })));
 const ArtifactMarkdown = lazy(() => import("@/artifact-markdown").then(m => ({ default: m.ArtifactMarkdown })));
 import { StoryForm } from "@/story-form";
@@ -1818,6 +1819,7 @@ function DraftPage() {
   const error = draft.error ?? save.error ?? publish.error ?? rebase.error ?? resolve.error ?? abandon.error ?? previewStory.error;
   const denied = [error, saveStory.error, previewStory.error, features.error].some((failure) => failure instanceof ApiError && [401, 403, 404].includes(failure.status)) || (current?.artifact.type === "story" && Boolean(workspace && !workspace.actions.includes("product.use")));
   const [accessRevoked, setAccessRevoked] = useState(false);
+  const [activeStoryFindingId, setActiveStoryFindingId] = useState<string | null>(null);
   useEffect(() => {
     if (!denied) return;
     setAccessRevoked(true);
@@ -1853,7 +1855,9 @@ function DraftPage() {
           onPreview={() => previewStory.mutate({ workspaceId, draftId })}
           onPublish={() => publish.mutate({ workspaceId, draftId, data: { contentHash: preview!.contentHash } })}
           onDelete={() => { setPreview(undefined); abandon.mutate({ workspaceId, draftId }); }}
-          renderSidebar={(addFinding, dirty) => <div className="flex min-w-0 flex-col gap-6">
+          activeFindingId={activeStoryFindingId}
+          onSelectFinding={setActiveStoryFindingId}
+          renderSidebar={(addFinding, dirty, focusPassage) => <div className="flex min-w-0 flex-col gap-6">
             <StoryPreview
               workspaceId={workspaceId}
               draft={current}
@@ -1861,6 +1865,9 @@ function DraftPage() {
               preview={preview}
               addFinding={addFinding}
               dirty={dirty}
+              activeFindingId={activeStoryFindingId}
+              onSelectFinding={setActiveStoryFindingId}
+              onFocusInEditor={focusPassage}
             />
             <DraftAiReviewCard
               workspaceId={workspaceId}
@@ -1975,6 +1982,9 @@ function StoryPreview({
   preview,
   addFinding,
   dirty = false,
+  activeFindingId,
+  onSelectFinding,
+  onFocusInEditor,
 }: {
   workspaceId: string;
   draft: ContextDraft;
@@ -1982,6 +1992,9 @@ function StoryPreview({
   preview?: ContextDraftPreview;
   addFinding?: (area: string, text: string) => void;
   dirty?: boolean;
+  activeFindingId?: string | null;
+  onSelectFinding?: (id: string | null) => void;
+  onFocusInEditor?: (section: StorySectionKey, quote: string) => void;
 }) {
   const shown = liveArtifact ?? draft.artifact;
   const body = projectStoryMarkdown(shown.markdown);
@@ -2027,6 +2040,9 @@ function StoryPreview({
           isStale={isStale}
           sourcesChanged={Boolean(retainedReview.data?.sourcesChanged)}
           addFinding={addFinding}
+          activeFindingId={activeFindingId}
+          onSelectFinding={onSelectFinding}
+          onFocusInEditor={onFocusInEditor}
           markdownClassName={markdownBody}
         />
       </Suspense>

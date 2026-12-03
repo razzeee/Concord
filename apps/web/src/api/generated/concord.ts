@@ -75,6 +75,7 @@ import type {
   GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200,
   GetApiWorkspacesWorkspaceIdPrompts200Item,
   GetApiWorkspacesWorkspaceIdPullRequests200,
+  GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200,
   GetApiWorkspacesWorkspaceIdPullRequestsParams,
   GetApiWorkspacesWorkspaceIdRepositories200Item,
   GetApiWorkspacesWorkspaceIdRepositoriesKindRevisions200Item,
@@ -4266,6 +4267,108 @@ export function useGetApiWorkspacesWorkspaceIdPullRequests<TData = Awaited<Retur
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
   const queryOptions = getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(workspaceId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffUrl = (workspaceId: string,
+    number: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/pull-requests/${number}/diff`
+}
+
+export const getApiWorkspacesWorkspaceIdPullRequestsNumberDiff = async (workspaceId: string,
+    number: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdPullRequestsNumberDiff200>(getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffUrl(workspaceId,number),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryKey = (workspaceId: string,
+    number: string,) => {
+    return [
+    'api','workspaces',workspaceId,'pull-requests',number,'diff'
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(workspaceId: string,
+    number: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryKey(workspaceId,number);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>> = ({ signal }) => getApiWorkspacesWorkspaceIdPullRequestsNumberDiff(workspaceId,number, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined && number !== null && number !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>>
+export type GetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    number: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    number: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    number: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    number: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequestsNumberDiff>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdPullRequestsNumberDiffQueryOptions(workspaceId,number,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 

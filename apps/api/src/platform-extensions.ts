@@ -2455,6 +2455,23 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }
   });
 
+  app.get("/api/workspaces/:workspaceId/pull-requests/:number/diff", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    authorizeDelivery(ctx.access, false);
+    const prNumber = Number((request.params as { number: string }).number);
+    if (!Number.isInteger(prNumber) || prNumber <= 0) {
+      throw new DeliveryError(400, "invalid_pull_request", "Invalid pull request number");
+    }
+    const repository = await deliveryRepository(ctx.workspaceId);
+    if (!repository) {
+      throw new DeliveryError(404, "repository_not_connected", "No Forgejo application repository is connected.");
+    }
+    const { forge, fullName } = repository;
+    const token = decryptRepositoryCredential(forge.apiTokenEncrypted, options.encryptionKey).token;
+    return forgejoDelivery(forge.baseUrl, fullName, token).pullRequestDiff(prNumber);
+  });
+
   // ==================== 2F. STORY <-> PENPOT DESIGN LINKS ====================
 
   function authorizeDesignMapping(access: { role: Parameters<typeof decideWorkspaceAction>[0]; capabilities: Capability[] }, edit: boolean) {

@@ -1,17 +1,25 @@
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
+import { ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
-import { lazy } from "react";
 import { RelativeTime } from "@/components/relative-time";
 import { DeliveryIssues, DeliveryRevision } from "./delivery-revisions";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
 import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
 import { penpotReviewTarget, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type WorkspacePromptKey } from "@concord/contracts";
+import { ReviewFindingsBar, type ReviewFindingFilter } from "@/components/review-findings-bar";
 const InteractiveWorkbenchPanel = lazy(() => import("@/interactive-workbench-view").then(m => ({ default: m.InteractiveWorkbenchPanel })));
+const UnifiedDiffViewer = lazy(() => import("@/components/unified-diff-viewer"));
+import {
+  compareSeverity,
+  normalizeDiffPath,
+  summarizeFindingsByFile,
+  type DiffReviewFinding,
+  type ReviewFindingDecision,
+} from "@/lib/diff-annotations";
 import type {
   AgentSkill,
   AgentSkillUseCase,
@@ -29,11 +37,13 @@ import type {
 } from "@concord/contracts";
 import {
   ExternalLinkIcon,
+  FileDiffIcon,
   GitPullRequestIcon,
   HistoryIcon,
   LayersIcon,
   Link2Icon,
   RefreshCwIcon,
+  RotateCcwIcon,
   SparklesIcon,
   TerminalSquareIcon,
 } from "lucide-react";
@@ -1083,10 +1093,197 @@ export function StoryDesignLinksCard({
 
 // ==================== 7. DELIVERY HUB (PRS & ATTACHED CODE REVIEWS) ====================
 
+function DeliveryPrDiffPanel({
+  workspaceId,
+  prNumber,
+  review,
+  canEdit,
+  decisionPending,
+  onDecideFinding,
+}: {
+  workspaceId: string;
+  prNumber: number;
+  review: RevEngineReview | null;
+  canEdit: boolean;
+  decisionPending: boolean;
+  onDecideFinding: (findingId: string, decision: ReviewFindingDecision) => void;
+}) {
+  const [split, setSplit] = useState(false);
+  const [selectedFile, setSelectedFile] = useState<string | null>(null);
+  const [findingFilter, setFindingFilter] = useState<ReviewFindingFilter>("open");
+  const [showInlineFindings, setShowInlineFindings] = useState(true);
+  const [showReviewSummary, setShowReviewSummary] = useState(false);
+  const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
+
+  const diffQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff(workspaceId, String(prNumber));
+
+  const allFindings = useMemo<DiffReviewFinding[]>(() => {
+    if (!review) return [];
+    return [...review.findings].sort(
+      (a, b) =>
+        a.filePath.localeCompare(b.filePath) ||
+        a.startLine - b.startLine ||
+        compareSeverity(a.severity, b.severity),
+    );
+  }, [review]);
+
+  const openFindingsCount = useMemo(
+    () => allFindings.filter((f) => f.decision === "open").length,
+    [allFindings],
+  );
+  const resolvedFindingsCount = allFindings.length - openFindingsCount;
+
+  const effectiveFilter =
+    findingFilter === "open" && openFindingsCount === 0 && resolvedFindingsCount > 0
+      ? "all"
+      : findingFilter;
+
+  const filteredFindings = useMemo(() => {
+    if (effectiveFilter === "open") return allFindings.filter((f) => f.decision === "open");
+    if (effectiveFilter === "resolved") return allFindings.filter((f) => f.decision !== "open");
+    return allFindings;
+  }, [allFindings, effectiveFilter]);
+
+  const fileFindingCounts = useMemo(
+    () => summarizeFindingsByFile(allFindings),
+    [allFindings],
+  );
+
+  const activeFindingIndex = activeFindingId
+    ? filteredFindings.findIndex((f) => f.id === activeFindingId)
+    : -1;
+
+  const stepReviewFinding = (delta: number) => {
+    if (!filteredFindings.length) return;
+    if (!showInlineFindings) setShowInlineFindings(true);
+    const nextIdx =
+      activeFindingIndex === -1
+        ? delta > 0
+          ? 0
+          : filteredFindings.length - 1
+        : (activeFindingIndex + delta + filteredFindings.length) % filteredFindings.length;
+    const next = filteredFindings[nextIdx]!;
+    setActiveFindingId(next.id);
+    if (selectedFile && normalizeDiffPath(selectedFile) !== normalizeDiffPath(next.filePath)) {
+      const matchingFile = diffQuery.data?.changedFiles.find(
+        (file) => normalizeDiffPath(file.path) === normalizeDiffPath(next.filePath),
+      );
+      setSelectedFile(matchingFile?.path ?? null);
+    }
+  };
+
+  return (
+    <div className="overflow-hidden rounded-lg border bg-background">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-2 text-xs">
+        <span className="font-medium text-foreground">
+          PR #{prNumber} diff{diffQuery.data ? ` (${diffQuery.data.changedFiles.length} ${diffQuery.data.changedFiles.length === 1 ? "file" : "files"})` : ""}
+        </span>
+        <div className="flex items-center gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-6 px-2 text-xs"
+            aria-label="Side-by-side diff"
+            aria-pressed={split}
+            onClick={() => setSplit((v) => !v)}
+          >
+            {split ? "Split" : "Unified"}
+          </Button>
+          {selectedFile ? (
+            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setSelectedFile(null)}>
+              All files
+            </Button>
+          ) : null}
+          <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => void diffQuery.refetch()}>
+            <RefreshCwIcon data-icon="inline-start" />
+            Refresh
+          </Button>
+        </div>
+      </div>
+
+      {review ? (
+        <ReviewFindingsBar
+          mergeAdvice={review.mergeAdvice}
+          summary={review.summary}
+          model={review.model}
+          verifierModel={review.verifierModel}
+          createdAt={review.createdAt}
+          totalCount={allFindings.length}
+          openCount={openFindingsCount}
+          resolvedCount={resolvedFindingsCount}
+          filteredCount={filteredFindings.length}
+          activeIndex={activeFindingIndex}
+          filter={effectiveFilter}
+          showInline={showInlineFindings}
+          showSummary={showReviewSummary}
+          onFilterChange={(next) => {
+            setFindingFilter(next);
+            setActiveFindingId(null);
+          }}
+          onStep={stepReviewFinding}
+          onToggleInline={() => setShowInlineFindings((v) => !v)}
+          onToggleSummary={() => setShowReviewSummary((v) => !v)}
+          className="bg-muted/25 px-3.5"
+        />
+      ) : null}
+
+      {diffQuery.isPending ? (
+        <p role="status" className="px-4 py-8 text-center text-xs text-muted-foreground">
+          Loading pull request diff from Forgejo...
+        </p>
+      ) : diffQuery.isError ? (
+        <div className="p-4">
+          <Alert variant="destructive">
+            <AlertTitle>Could not load pull request diff</AlertTitle>
+            <AlertDescription>{diffQuery.error.message}</AlertDescription>
+          </Alert>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 overflow-hidden lg:grid-cols-[232px_minmax(0,1fr)]">
+          <div className="max-h-44 overflow-y-auto border-b p-3 lg:max-h-[70vh] lg:border-r lg:border-b-0">
+            {diffQuery.data.changedFiles.length > 0 ? (
+              <ChangedFilesTree
+                files={diffQuery.data.changedFiles}
+                selectedPath={selectedFile}
+                onSelect={setSelectedFile}
+                findingCounts={fileFindingCounts}
+              />
+            ) : (
+              <p className="px-2 py-4 text-xs text-muted-foreground">No file changes in this pull request.</p>
+            )}
+          </div>
+          <div className="max-h-[70vh] min-w-0 overflow-y-auto p-4">
+            {diffQuery.data.diff ? (
+              <Suspense fallback={<p role="status" className="py-8 text-center text-xs text-muted-foreground">Loading diff viewer...</p>}>
+                <UnifiedDiffViewer
+                  split={split}
+                  diff={diffQuery.data.diff}
+                  selectedFile={selectedFile}
+                  findings={filteredFindings}
+                  activeFindingId={activeFindingId}
+                  showFindings={showInlineFindings}
+                  canDecide={canEdit}
+                  deciding={decisionPending}
+                  onDecideFinding={onDecideFinding}
+                  onSelectFinding={setActiveFindingId}
+                />
+              </Suspense>
+            ) : (
+              <p className="py-12 text-center text-xs text-muted-foreground">No diff recorded yet.</p>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
   const client = useQueryClient();
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
+  const [expandedDiffPrs, setExpandedDiffPrs] = useState<Record<number, boolean>>({});
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
 
   const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { type: "story" }, { query: {
@@ -1097,8 +1294,10 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
   } });
   const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdRevEngineReviews(workspaceId);
   const reviewPrMutation = concord.usePostApiWorkspacesWorkspaceIdRevEngineRun({ mutation: {
-    onSuccess: async () => {
+    onSuccess: async (_data, variables) => {
       await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(workspaceId) });
+      const prNum = variables.data?.pullRequestNumber;
+      if (prNum) setExpandedDiffPrs((curr) => ({ ...curr, [prNum]: true }));
     },
     onSettled: () => setReviewingPr(null),
   } });
@@ -1165,9 +1364,10 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
   const groupedPrNumbers = new Set(prGroups.flatMap((g) => g.prs.map((p) => p.number)));
   const ungroupedPrs = prs.filter((pr) => !groupedPrNumbers.has(pr.number));
 
-  const renderReviewBlock = (review: RevEngineReview) => {
+  const renderReviewBlock = (review: RevEngineReview, prNumber?: number) => {
     const openCount = review.findings.filter((f) => f.decision === "open").length;
     const fixedCount = review.findings.filter((f) => f.decision === "fixed").length;
+    const diffExpanded = prNumber ? Boolean(expandedDiffPrs[prNumber]) : false;
     return (
       <div key={review.id} className="flex flex-col gap-2.5 rounded-md border bg-muted/30 p-3 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1178,14 +1378,28 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
             {fixedCount > 0 ? <Badge variant="outline">{fixedCount} fixed</Badge> : null}
             <span className="font-mono text-xs text-muted-foreground">{review.model}</span>
           </div>
-          <RelativeTime iso={review.createdAt} className="text-xs text-muted-foreground" />
+          <div className="flex items-center gap-2">
+            <RelativeTime iso={review.createdAt} className="text-xs text-muted-foreground" />
+            {prNumber && !diffExpanded && review.findings.length > 0 ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-6 px-2 text-xs"
+                onClick={() => setExpandedDiffPrs((curr) => ({ ...curr, [prNumber]: true }))}
+              >
+                <FileDiffIcon data-icon="inline-start" />
+                Review in diff
+              </Button>
+            ) : null}
+          </div>
         </div>
         <p className="font-medium leading-snug">{review.mergeAdvice}</p>
         <p className="text-xs leading-relaxed text-muted-foreground">{review.summary}</p>
-        {review.findings.length > 0 ? (
+        {review.findings.length > 0 && !diffExpanded ? (
           <details className="pt-1">
             <summary className="cursor-pointer text-xs font-medium text-primary hover:underline">
-              Show {review.findings.length} review {review.findings.length === 1 ? "finding" : "findings"}
+              Show {review.findings.length} review {review.findings.length === 1 ? "finding" : "findings"} as list
             </summary>
             <div className="mt-2.5 flex flex-col gap-2">
               {review.findings.map((finding) => (
@@ -1197,27 +1411,40 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
                     </div>
                     <div className="flex items-center gap-1.5">
                       <Badge variant="outline" className="capitalize">{finding.decision}</Badge>
-                      {finding.decision === "open" ? (
-                        <>
+                      {canEdit ? (
+                        finding.decision === "open" ? (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-xs"
+                              disabled={decideFindingMutation.isPending}
+                              onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "fixed" })}
+                            >
+                              Mark fixed
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 px-2 text-xs"
+                              disabled={decideFindingMutation.isPending}
+                              onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "dismissed" })}
+                            >
+                              Dismiss
+                            </Button>
+                          </>
+                        ) : (
                           <Button
                             size="sm"
                             variant="ghost"
-                            className="h-6 px-2 text-xs"
+                            className="h-6 gap-1 px-2 text-xs"
                             disabled={decideFindingMutation.isPending}
-                            onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "fixed" })}
+                            onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "open" })}
                           >
-                            Mark fixed
+                            <RotateCcwIcon className="size-3" />
+                            Reopen
                           </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            className="h-6 px-2 text-xs"
-                            disabled={decideFindingMutation.isPending}
-                            onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "dismissed" })}
-                          >
-                            Dismiss
-                          </Button>
-                        </>
+                        )
                       ) : null}
                     </div>
                   </div>
@@ -1237,6 +1464,8 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
   const renderPrRow = (pr: WorkspacePullRequest) => {
     const attached = reviewsByPr.get(pr.number) ?? [];
     const latestReview = attached[0] ?? null;
+    const openCount = latestReview ? latestReview.findings.filter((f) => f.decision === "open").length : 0;
+    const diffExpanded = Boolean(expandedDiffPrs[pr.number]);
     return (
       <div key={pr.number} className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1246,12 +1475,27 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
                 #{pr.number} {pr.title}
               </a>
               <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
+              {openCount > 0 ? (
+                <Badge variant="destructive" className="tabular-nums">
+                  {openCount} open {openCount === 1 ? "finding" : "findings"}
+                </Badge>
+              ) : null}
             </div>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
             <DeliveryRevision pr={pr} delivery={prsQuery.data?.delivery} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {pr.state === "open" ? (
+            <Button
+              type="button"
+              size="sm"
+              variant={diffExpanded ? "secondary" : "outline"}
+              aria-expanded={diffExpanded}
+              onClick={() => setExpandedDiffPrs((curr) => ({ ...curr, [pr.number]: !curr[pr.number] }))}
+            >
+              <FileDiffIcon data-icon="inline-start" />
+              {diffExpanded ? "Hide diff" : latestReview ? "Inspect diff & findings" : "Inspect diff"}
+            </Button>
+            {pr.state === "open" && canEdit ? (
               <>
                 <Button
                   size="sm"
@@ -1272,23 +1516,30 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
             ) : null}
           </div>
         </div>
-        {latestReview ? (
-          <div className="flex flex-col gap-2">
-            {renderReviewBlock(latestReview)}
-            {attached.length > 1 ? (
-              <details className="text-xs">
-                <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-                  {attached.length - 1} earlier {attached.length - 1 === 1 ? "review" : "reviews"}
-                </summary>
-                <div className="mt-2 flex flex-col gap-2">
-                  {attached.slice(1).map(renderReviewBlock)}
-                </div>
-              </details>
-            ) : null}
-          </div>
+        {diffExpanded ? (
+          <DeliveryPrDiffPanel
+            workspaceId={workspaceId}
+            prNumber={pr.number}
+            review={latestReview}
+            canEdit={canEdit}
+            decisionPending={decideFindingMutation.isPending}
+            onDecideFinding={(findingId, decision) => submitDecideFindingMutation({ findingId, decision })}
+          />
+        ) : latestReview ? (
+          renderReviewBlock(latestReview, pr.number)
         ) : (
           <p className="text-xs text-muted-foreground">No AI code review on this pull request yet.</p>
         )}
+        {attached.length > 1 ? (
+          <details className="text-xs">
+            <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+              {attached.length - 1} earlier {attached.length - 1 === 1 ? "review" : "reviews"}
+            </summary>
+            <div className="mt-2 flex flex-col gap-2">
+              {attached.slice(1).map((r) => renderReviewBlock(r))}
+            </div>
+          </details>
+        ) : null}
       </div>
     );
   };
@@ -1356,7 +1607,7 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
             <CardDescription>Reviews recorded outside an open pull request.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 pt-4">
-            {unattachedReviews.map(renderReviewBlock)}
+            {unattachedReviews.map((review) => renderReviewBlock(review))}
           </CardContent>
         </Card>
       ) : null}

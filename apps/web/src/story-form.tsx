@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import * as concord from "@/api/generated/concord";
+import { useMemo, useRef, useState } from "react";
 import { ChevronDownIcon, FileCode2Icon, LayoutListIcon, Trash2Icon } from "lucide-react";
 import type { ArtifactCollection, ContextDraft, ContextDraftPreview, DraftArtifactInput } from "@concord/contracts";
 import { artifactStatusSchema } from "@concord/contracts";
@@ -11,7 +12,68 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { RichCombobox } from "@/components/rich-combobox";
+import {
+  buildStoryInlineFindings,
+  findQuoteInText,
+  parseStoryBlocks,
+  type StoryInlineFinding,
+  type StorySectionKey,
+} from "@/lib/story-annotations";
 import { featureToRichOption, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
+
+function SectionFindingPills({
+  findings,
+  ordinalById,
+  activeFindingId,
+  onSelectFinding,
+}: {
+  findings: StoryInlineFinding[];
+  ordinalById: Map<string, number>;
+  activeFindingId?: string | null;
+  onSelectFinding?: (id: string) => void;
+}) {
+  if (findings.length === 0) return null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {findings.map((finding) => {
+        const isActive = activeFindingId === finding.id;
+        const tone =
+          finding.category === "requirement_conflict" || finding.category === "design_conflict"
+            ? "border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/15"
+            : finding.category === "risk"
+              ? "border-warning/35 bg-warning/10 text-warning hover:bg-warning/15"
+              : finding.category === "acceptance_gap"
+                ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/15"
+                : "border-border bg-secondary text-secondary-foreground hover:bg-accent";
+        const shortLabel =
+          finding.category === "acceptance_gap"
+            ? "Gap"
+            : finding.category === "requirement_conflict"
+              ? "Conflict"
+              : finding.category === "design_conflict"
+                ? "Design"
+                : finding.category === "risk"
+                  ? "Risk"
+                  : "Suggestion";
+        const ordinal = ordinalById.get(finding.id);
+        return (
+          <button
+            key={finding.id}
+            type="button"
+            aria-pressed={isActive}
+            onClick={() => onSelectFinding?.(finding.id)}
+            className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[0.68rem] font-medium transition-colors ${tone} ${isActive ? "ring-1 ring-current" : ""}`}
+          >
+            {ordinal !== undefined ? (
+              <span className="font-mono font-semibold tabular-nums">{ordinal}</span>
+            ) : null}
+            <span>{shortLabel}</span>
+          </button>
+        );
+      })}
+    </span>
+  );
+}
 
 export function StoryForm({
   workspaceId,
@@ -27,10 +89,16 @@ export function StoryForm({
   onPreview,
   onPublish,
   onDelete,
+  activeFindingId,
+  onSelectFinding,
   renderSidebar,
 }: {
   workspaceId: string;
-  renderSidebar: (addFinding: ((area: string, text: string) => void) | undefined, dirty: boolean) => React.ReactNode;
+  renderSidebar: (
+    addFinding: ((area: string, text: string) => void) | undefined,
+    dirty: boolean,
+    focusPassage: (section: StorySectionKey, quote: string) => void,
+  ) => React.ReactNode;
   publicationMode?: "direct" | "forgejo_review";
   draft: ContextDraft;
   features?: ArtifactCollection;
@@ -43,13 +111,63 @@ export function StoryForm({
   onPreview: () => void;
   onPublish: () => void;
   onDelete?: () => void;
+  activeFindingId?: string | null;
+  onSelectFinding?: (id: string) => void;
 }) {
+  const descriptionRef = useRef<HTMLTextAreaElement>(null);
+  const criteriaRef = useRef<HTMLTextAreaElement>(null);
   const [artifact, setArtifact] = useState(draft.artifact);
   const [bodyFields, setBodyFields] = useState(() => projectStoryMarkdown(draft.artifact.markdown));
   const [dirty, setDirty] = useState(false);
   const [repair, setRepair] = useState(false);
   const [showMeta, setShowMeta] = useState(false);
   const [localError, setLocalError] = useState<string>();
+
+  const aiReview = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(workspaceId, draft.id, {
+    query: { staleTime: 10_000 },
+  });
+  const descriptionBlocks = useMemo(() => parseStoryBlocks(bodyFields.description, "description"), [bodyFields.description]);
+  const criteriaBlocks = useMemo(() => parseStoryBlocks(bodyFields.acceptanceCriteria, "acceptance_criteria"), [bodyFields.acceptanceCriteria]);
+  const inlineFindings = useMemo(() => {
+    const report = aiReview.data?.report;
+    if (!report) return [];
+    return buildStoryInlineFindings(report, descriptionBlocks, criteriaBlocks);
+  }, [aiReview.data?.report, descriptionBlocks, criteriaBlocks]);
+  const ordinalById = useMemo(() => {
+    const map = new Map<string, number>();
+    inlineFindings.forEach((f, idx) => map.set(f.id, idx + 1));
+    return map;
+  }, [inlineFindings]);
+  const descriptionFindings = useMemo(
+    () => inlineFindings.filter((f) => f.targetSection === "description"),
+    [inlineFindings],
+  );
+  const criteriaFindings = useMemo(
+    () => inlineFindings.filter((f) => f.targetSection === "acceptance_criteria"),
+    [inlineFindings],
+  );
+
+  function focusPassage(section: StorySectionKey, quote: string) {
+    const isDescription = section === "description";
+    const targetRef = isDescription ? descriptionRef : criteriaRef;
+    const text = isDescription ? bodyFields.description : bodyFields.acceptanceCriteria;
+    const range = findQuoteInText(text, quote);
+    const applyFocus = () => {
+      const el = targetRef.current;
+      if (!el) return;
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+      el.focus();
+      if (range) {
+        el.setSelectionRange(range.start, range.end);
+      }
+    };
+    if (repair) {
+      setRepair(false);
+      requestAnimationFrame(applyFocus);
+    } else {
+      applyFocus();
+    }
+  }
 
   const projection = projectStoryMarkdown(artifact.markdown);
   const review = publicationMode === "forgejo_review";
@@ -297,8 +415,12 @@ export function StoryForm({
               ) : (
                 <>
                   <Field data-invalid={errors("description").length > 0}>
-                    <FieldLabel htmlFor="story-description">Description</FieldLabel>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <FieldLabel htmlFor="story-description">Description</FieldLabel>
+                      <SectionFindingPills findings={descriptionFindings} ordinalById={ordinalById} activeFindingId={activeFindingId} onSelectFinding={onSelectFinding} />
+                    </div>
                     <Textarea
+                      ref={descriptionRef}
                       id="story-description"
                       className="min-h-36 font-mono text-sm"
                       placeholder="Describe the user problem, context, and intended outcome..."
@@ -311,8 +433,12 @@ export function StoryForm({
                     <FieldError errors={errors("description")} />
                   </Field>
                   <Field data-invalid={errors("acceptanceCriteria").length > 0}>
-                    <FieldLabel htmlFor="story-criteria">Acceptance criteria</FieldLabel>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <FieldLabel htmlFor="story-criteria">Acceptance criteria</FieldLabel>
+                      <SectionFindingPills findings={criteriaFindings} ordinalById={ordinalById} activeFindingId={activeFindingId} onSelectFinding={onSelectFinding} />
+                    </div>
                     <Textarea
+                      ref={criteriaRef}
                       id="story-criteria"
                       className="min-h-36 font-mono text-sm"
                       placeholder="- Given ... when ... then ..."
@@ -407,7 +533,7 @@ export function StoryForm({
           </p>
         </div>
       </form>
-      {renderSidebar(pending || repair || localError || projection.errors.length ? undefined : addFinding, dirty)}
+      {renderSidebar(pending || repair || localError || projection.errors.length ? undefined : addFinding, dirty, focusPassage)}
     </>
   );
 }
