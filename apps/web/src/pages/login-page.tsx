@@ -4,7 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { BookOpenIcon, GitPullRequestIcon, PenToolIcon, TerminalSquareIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -74,7 +74,9 @@ export function LoginPage({ onApplyTheme }: { onApplyTheme: (preference: "system
   useDocumentTitle("Sign in");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const [message, setMessage] = useState("");
+  const { data: options } = concord.useGetApiAuthOptions();
+  const [message, setMessage] = useState(() => new URLSearchParams(window.location.search).get("oidc") === "failed"
+    ? "Single sign-on failed. Try again, use your password, or ask your administrator to check your account link." : "");
   const login = concord.usePostApiAuthLogin({ mutation: {
     onSuccess: async (session) => {
       onApplyTheme(session.user.themePreference);
@@ -110,7 +112,10 @@ export function LoginPage({ onApplyTheme }: { onApplyTheme: (preference: "system
             {message ? <ErrorAlert message={message} /> : null}
           </FieldGroup>
         </CardContent>
-        <CardFooter className="mt-6 border-t-0 bg-transparent"><Button type="submit" size="lg" className="w-full" disabled={login.isPending}>{login.isPending ? "Signing in..." : "Sign in"}</Button></CardFooter>
+        <CardFooter className="mt-6 flex-col gap-3 border-t-0 bg-transparent">
+          <Button type="submit" size="lg" className="w-full" disabled={login.isPending}>{login.isPending ? "Signing in..." : "Sign in"}</Button>
+          {options?.oidcEnabled && <a className={buttonVariants({ variant: "outline", size: "lg", className: "w-full" })} href="/api/auth/oidc/start">Sign in with single sign-on</a>}
+        </CardFooter>
       </form>
     </Card></div>
   </main>;

@@ -1,9 +1,13 @@
 import type { FastifyServerOptions } from "fastify";
 
 // Fastify accepts percent-encoded static path segments. Match their raw spelling too.
-const callbackPath = new RegExp([..."/api/webhooks/penpot"].map((character) => `(?:${character}|%${character.charCodeAt(0).toString(16)})`).join("") + "[^\\s\"'<>]*", "gi");
+function sensitivePath(path: string) {
+  return new RegExp([...path].map(character => `(?:${character}|%${character.charCodeAt(0).toString(16)})`).join("") + "[^\\s\"'<>]*", "gi");
+}
+const penpotCallback = sensitivePath("/api/webhooks/penpot");
+const oidcCallback = sensitivePath("/api/auth/oidc/callback");
 function redactCallback(value: string) {
-  return value.replace(callbackPath, "/api/webhooks/penpot/[redacted]");
+  return value.replace(penpotCallback, "/api/webhooks/penpot/[redacted]").replace(oidcCallback, "/api/auth/oidc/callback");
 }
 
 export function apiLogger(logger: FastifyServerOptions["logger"] = true): FastifyServerOptions["logger"] {

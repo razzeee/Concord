@@ -15,6 +15,7 @@ import { implementationPlanEvidence } from "./requirement-impact.js";
 import { analysisSessionJobSchema, createStoryDraftSchema, startImplementationPlanSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";
+import { cancelOidcLogin, registerOidcRoutes, type OidcOptions } from "./oidc.js";
 import { and, arrayContained, asc, desc, eq, gt, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
 import { auditEvents, piDurableOperations } from "@concord/database";
@@ -41,6 +42,7 @@ declare module "fastify" {
 }
 
 export type AppOptions = {
+  oidc?: OidcOptions;
   rateLimitEnabled?: boolean;
   databaseUrl: string;
   runnerVerificationToken?: string;
@@ -717,6 +719,15 @@ async function createOwnedApp(options: AppOptions) {
     return reply.code(202).send({ accepted: true });
   });
 
+  async function signIn(request: FastifyRequest, reply: FastifyReply, userId: string) {
+    const session = await db.transaction(async tx => {
+      await revokeSession(tx, request.cookies[sessionCookieName]);
+      return createSession(tx, userId);
+    });
+    reply.setCookie(sessionCookieName, session.token, { httpOnly: true, secure: options.cookieSecure, sameSite: "lax", path: "/", expires: session.expiresAt });
+  }
+
+  registerOidcRoutes(app, db, options, signIn);
   app.post("/api/auth/login", async (request, reply) => {
     const input = loginSchema.parse(request.body);
     const attemptKey = `${request.ip}:${input.email.toLowerCase()}`;
@@ -735,13 +746,13 @@ async function createOwnedApp(options: AppOptions) {
       return reply.code(401).send({ error: { code: "invalid_credentials", message: "Email or password is incorrect", requestId: request.id } });
     }
     await db.delete(loginAttempts).where(eq(loginAttempts.key, attemptKey));
-    await revokeSession(db, request.cookies[sessionCookieName]);
-    const session = await createSession(db, user.id);
-    reply.setCookie(sessionCookieName, session.token, { httpOnly: true, secure: options.cookieSecure, sameSite: "lax", path: "/", expires: session.expiresAt });
+    await cancelOidcLogin(db, request, reply);
+    await signIn(request, reply, user.id);
     return { user: { id: user.id, email: user.email, name: user.name, isAdministrator: user.isAdministrator, themePreference: user.themePreference, avatarUrl: user.avatarDataUrl ?? null } };
   });
 
   app.post("/api/auth/logout", async (request, reply) => {
+    await cancelOidcLogin(db, request, reply);
     await revokeSession(db, request.cookies[sessionCookieName]);
     reply.clearCookie(sessionCookieName, { path: "/" });
     return reply.code(204).send();

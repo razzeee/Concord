@@ -1,5 +1,6 @@
 import { initReporting, flushReporting } from "@concord/reporting/node";
 import { createApp } from "./app.js";
+import { readOidcOptions } from "./oidc.js";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { createPenpotProvider } from "@concord/penpot";
 import { createForgejoProvider, createRunnerRepositoryDraftPreviewer, createRunnerRepositorySnapshotReader } from "@concord/git";
@@ -19,7 +20,7 @@ const repositorySnapshotReader = createRunnerRepositorySnapshotReader(process.en
 const repositoryDraftPreviewer = createRunnerRepositoryDraftPreviewer(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
 const commandArtifacts = createCommandArtifactStore();
 const allowDeterministicFallback = process.env.CONCORD_ALLOW_DETERMINISTIC_ADAPTER === "true";
-const app = await createApp({ databaseUrl, runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN, commandArtifacts, webOrigin, publicApiUrl, provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL), allowDeterministicFallback, cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer, forgejoProviderFactory: createForgejoProvider, penpotProviderFactory: createPenpotProvider });
+const app = await createApp({ databaseUrl, oidc: readOidcOptions(process.env), runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN, commandArtifacts, webOrigin, publicApiUrl, provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL), allowDeterministicFallback, cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer, forgejoProviderFactory: createForgejoProvider, penpotProviderFactory: createPenpotProvider });
 
 await app.listen({ host: "0.0.0.0", port: Number(process.env.API_PORT ?? 4100) });
 
