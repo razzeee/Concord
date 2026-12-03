@@ -2,7 +2,7 @@
 
 Date: 2026-09-08. Approval recorded: 2026-09-09.
 
-Status: The preinstalled-package software path has passed independent review and final software verification on 2026-09-14. Verified empty package transactions are enabled. Nonempty package installation requires the specific native-RPM/DNF-bookkeeping decision; stock DNF replay does not meet the locking contract. Fedora recipes and end-to-end privileged apply remain unqualified. The current code/test checklist and qualification boundaries are maintained in [runner host operations](../../runner-host.md#latest-five-p1-findings). This is not completion of the full host-qualification and package-installation scope.
+Status: The preinstalled-package software path has passed independent review and final software verification on 2026-09-14. Verified empty package transactions are enabled. Nonempty package installation requires the specific native-RPM/DNF-bookkeeping decision; stock DNF replay does not meet the locking contract. Fedora recipes and end-to-end privileged apply remain unqualified. The current code/test checklist and qualification boundaries are maintained in [runner host operations](https://github.com/razzeee/Concord/blob/e08a239f7415afefaec96303ceec2bb3c2f03829/docs/runner-host.md#latest-five-p1-findings). This is not completion of the full host-qualification and package-installation scope.
 
 Design: [automatic pilot setup](../specs/2026-09-08-automatic-concord-setup-design.md). Preserve its runtime, source, activation and recovery contracts. No host changes, privileged inspections, package refreshes or enforcement probes were performed to write this plan.
 
