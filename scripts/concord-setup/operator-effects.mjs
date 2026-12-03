@@ -3,10 +3,6 @@ import { createDockerSession } from './docker-session.mjs';
 import { createProviderExecutor } from './providers.mjs';
 import { digest } from './plan.mjs';
 import { createMaintenanceController } from './maintenance-controller.mjs';
-import { open } from 'node:fs/promises';
-import { constants } from 'node:fs';
-import { dockerLaunchEngine } from './docker-launch.mjs';
-import { launchOwnedActor } from './owned-launch.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const HASH = /^[a-f0-9]{64}$/;
@@ -133,7 +129,7 @@ export function createLocalEffects(rawContext, rootRpc, dependencies = {}) {
     const writers = observation.inventory;
     const infrastructure = context.receipts?.['stage:infrastructure']?.receipt?.volumes?.volumes ?? [];
     const stores = context.receipts?.['stage:stores']?.receipt ?? {};
-    const volumes = ['postgres-data', 'minio-data', 'forgejo-data'].map(name => {
+    const volumes = ['postgres-data', 'forgejo-data'].map(name => {
       const found = infrastructure.filter(value => value.name === name);
       if (found.length !== 1 || found[0].id !== `${context.plan.deployment.project}_${name}` || found[0].labels?.['concord.installation'] !== context.installationId) throw Error('operator_volume_receipt_missing');
       return { name, receipt: digest(found[0]) };
@@ -182,7 +178,7 @@ export function createLocalEffects(rawContext, rootRpc, dependencies = {}) {
     if (stage === 'images') return getDocker().verifyImages(receipt);
     if (stage === 'infrastructure') { await getDocker().verifyInfrastructure(); await getDocker().startInfrastructure(); return getDocker().verifyInfrastructure(); }
     if (stage === 'secrets') {
-      for (const name of ['database-admin', 'database', 'minio_admin_user', 'minio_admin_password', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport']) await root('read-secret', { name });
+      for (const name of ['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport']) await root('read-secret', { name });
       return { verified: true };
     }
     if (stage === 'ready') {
@@ -239,56 +235,6 @@ export function createLocalEffects(rawContext, rootRpc, dependencies = {}) {
   };
 
   return async function request(kind, data = {}) {
-    if(kind==='fixture-storage') {
-      const {fixtureId,action}=data,storage=context.receipts.fixtureStorage;
-      if(!UUID.test(fixtureId??'')||fixtureId!==context.fixtureId||!['ensure','revoke'].includes(action)||!storage||storage.requestPath!==`${context.deploymentDir}/fixtures/${fixtureId}/provider.json`||!HASH.test(storage.policyDigest))throw Error('fixture_storage_context_invalid');
-      if(action==='revoke'&&context.receipts.fixtureReclaimed!==true)throw Error('fixture_storage_cleanup_unverified');
-      const effects=Object.values(context.effects??{}).map(effect=>effect.receipt);
-      const resultKey=`fixture-storage:${fixtureId}:${action}`,launchKey=`fixture-storage-launch:${fixtureId}:${action}`;
-      const prior=effects.find(receipt=>receipt?.kind==='fixture-storage'&&receipt.fixtureId===fixtureId&&receipt.phase===(action==='ensure'?'issued':'revoked'));
-      const revoked=effects.find(receipt=>receipt?.kind==='fixture-storage'&&receipt.fixtureId===fixtureId&&receipt.phase==='revoked');
-      if(action==='ensure'&&revoked)return revoked;
-      const previousReceipt=effects.find(receipt=>receipt?.kind==='fixture-storage-launch'&&receipt.fixtureId===fixtureId&&receipt.action===action);
-      let previous=previousReceipt?.state,attempt=previousReceipt?.attempt??0;
-      if(!Number.isSafeInteger(attempt)||attempt<0)throw Error('fixture_storage_attempt_invalid');
-      const operator=context.plan.host.operator, image=context.receipts['stage:images'].receipt.loaded.worker.id;
-      const reportRoot=`/var/lib/concord/acceptance/${fixtureId}/reports`;
-      const name=()=>`concord-storage-${action}-${fixtureId}-${attempt}`;
-      const args=['--host',context.plan.deployment.docker.endpoint,'create','--name',name(),'--user',`${operator.uid}:${operator.gid}`,'--restart','no','--log-driver','none','--pull','never','--label',`concord.installation=${context.installationId}`,'--label',`concord.fixture.role=storage-${action}`,'--label',`concord.acceptance.fixture=${fixtureId}`,'--security-opt','no-new-privileges','--cap-drop','ALL','--read-only','--network','concord-pilot_default','--tmpfs','/tmp:rw,nosuid,nodev','--mount',`type=bind,src=${storage.requestPath},dst=/run/concord/fixture-storage.json,readonly`,'--mount',`type=bind,src=${reportRoot},dst=${reportRoot}`,image,'node','scripts/concord-setup/fixture-storage.mjs',action];
-      const environment={PATH:'/usr/bin:/bin',LANG:'C'};
-      const makeEngine=()=>dockerLaunchEngine(args,environment,async args=>({code:0,stdout:await getDocker().raw(args)}));
-      let engine=await makeEngine();
-      const record=async state=>{
-        const receipt={kind:'fixture-storage-launch',fixtureId,action,attempt,state};
-        await root('effect',{key:launchKey,phase:'verified',receipt});context.effects??={};context.effects[launchKey]={phase:'verified',receipt};
-      };
-      const remove=async identity=>{
-        const actor=await engine.find(name());
-        if(!actor)return;
-        await engine.verify(actor);if(digest(actor.identity)!==digest(identity)||actor.phase!=='exited')throw Error('fixture_storage_actor_changed');
-        await getDocker().raw(['--host',context.plan.deployment.docker.endpoint,'container','rm',identity.id]);
-      };
-      if(prior){if(!previous)throw Error('fixture_storage_launch_missing');await remove(previous.identity);return prior;}
-      if(previous?.identity) {
-        const actor=await engine.find(name());
-        if(actor){await engine.verify(actor);if(digest(actor.identity)!==digest(previous.identity))throw Error('fixture_storage_actor_changed');}
-        if(previous.phase==='failed'||actor?.phase==='exited'&&actor.row.State.ExitCode!==0) {
-          previous={...previous,phase:'failed'};await record(previous);
-          await root('effect',{key:`${launchKey}:failed:${attempt}`,phase:'verified',receipt:{kind:'fixture-storage-failed-attempt',fixtureId,action,attempt,identity:previous.identity}});
-          await remove(previous.identity);attempt++;previous=undefined;args[4]=name();engine=await makeEngine();
-        }
-      }
-      const launched=await launchOwnedActor({name:name(),fixtureId,action,sourceHash:context.sourceHash,image:engine.image,configurationDigest:engine.configurationDigest},previous,engine,record);
-      const status=await getDocker().raw(['--host',context.plan.deployment.docker.endpoint,'wait',launched.actor.identity.id]);
-      const actor=await engine.inspect(launched.actor.identity.id);await engine.verify(actor);
-      if(actor.phase!=='exited'||digest(actor.identity)!==digest(launched.state.identity)||actor.startedAt!==launched.state.startedAt)throw Error('fixture_storage_actor_changed');
-      if(String(status).trim()!=='0'||actor.row.State.ExitCode!==0||actor.row.State.OOMKilled){await launched.save({phase:'failed'});throw Error('fixture_storage_process_failed');}
-      const file=await open(`${reportRoot}/storage-${action}.json`,constants.O_RDONLY|constants.O_NOFOLLOW);
-      let result;try{const info=await file.stat();if(!info.isFile()||info.uid!==operator.uid||info.nlink!==1||info.mode&0o077||info.size>4096)throw Error('fixture_storage_result_untrusted');result=JSON.parse(await file.readFile('utf8'));}finally{await file.close();}
-      if(result.version!=='concord-fixture-storage-v1'||result.fixtureId!==fixtureId||result.policyDigest!==storage.policyDigest||result.phase!==(action==='ensure'?'issued':'revoked'))throw Error('fixture_storage_result_changed');
-      const receipt={kind:'fixture-storage',...result};await root('effect',{key:resultKey,phase:'verified',receipt});context.effects[resultKey]={phase:'verified',receipt};
-      await remove(actor.identity);return receipt;
-    }
     if (kind === 'maintenance') return getMaintenance()(data);
     if(kind==='resume-browser-transport')return getDocker().resumeTransport();
     if (kind === 'browser-transport') {
@@ -310,7 +256,7 @@ export function createLocalEffects(rawContext, rootRpc, dependencies = {}) {
     if (kind === 'record-services') return root('artifact', { name: 'service-control.json', content: JSON.stringify(await getDocker().serviceConfiguration(context.sourceHash)), secret: false });
     if (kind === 'upstream-images') {
       const images = {};
-      for (const role of ['postgres', 'minio', 'forgejo', 'mc']) {
+      for (const role of ['postgres', 'forgejo']) {
         const reference = context.plan.qualification.images[role];
         images[role] = await localEffect(`upstream-image:${role}`, () => getDocker().pullQualifiedImage(reference,role));
       }
@@ -321,7 +267,7 @@ export function createLocalEffects(rawContext, rootRpc, dependencies = {}) {
       if (data.provider !== 'forgejo' || data.operation !== 'managed-repository' || !UUID.test(data.workspaceId ?? '') || typeof data.marker !== 'string') throw Error('operator_provider_request_invalid');
       return application({ action: 'managed-repository', repositoryName: `concord-${data.workspaceId.slice(0, 8)}-context`, workspaceId: data.workspaceId, marker: data.marker });
     }
-    if (kind === 'provider-bootstrap') return { postgres: await getProvider().postgres(), minio: await getProvider().minio(), forgejo: await getProvider().forgejo() };
+    if (kind === 'provider-bootstrap') return { postgres: await getProvider().postgres(), forgejo: await getProvider().forgejo() };
     if (kind === 'runtime') return runtime(data);
     if (kind === 'runner-ready') return getDocker().verifyRunner();
     if (kind === 'verify-stage') return verifyStage(data);

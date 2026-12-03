@@ -258,7 +258,7 @@ describe.skipIf(!url)("Penpot worker durability", () => {
   });
 
   test("object storage failure never publishes a dangling document reference", async () => {
-    options.storage.put = vi.fn(async () => { throw new Error("S3 credentials must not escape"); });
+    options.storage.put = vi.fn(async () => { throw new Error("Internal storage details must not escape"); });
     await expect(processPenpotSynchronization(database.db, job(), "storage-failure", options)).rejects.toThrow(/^penpot_storage_unavailable$/);
     expect(await database.db.select().from(penpotSnapshots)).toHaveLength(0);
     expect((await database.db.select().from(penpotSources))[0]).toMatchObject({ status: "unavailable", errorCode: "penpot_storage_unavailable", currentSnapshotId: null });

@@ -9,7 +9,7 @@ import { bytesDigest, digest, buildSourceHash } from './plan.mjs';
 import { recordQuery } from './qualification-candidate.mjs';
 import {openPath} from './qualification-files.mjs';
 
-export const imageRoles=['postgres','minio','forgejo','node','nginx','rust','mc','playwright'];
+export const imageRoles=['postgres','forgejo','node','nginx','rust','playwright'];
 export const providerPaths=['/usr/bin/podman','/usr/bin/crun','/usr/bin/newuidmap','/usr/bin/newgidmap','/usr/sbin/mkfs.xfs','/usr/sbin/xfs_io','/usr/bin/mount','/usr/sbin/useradd','/usr/bin/systemctl','/usr/sbin/semanage','/usr/bin/node','/usr/bin/python3','/usr/bin/docker'];
 export const rpmdbHash=packages=>digest(packages.map(p=>`${p.name}\t${p.nevra}`).sort());
 export function exactKeys(v, keys) {

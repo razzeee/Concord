@@ -80,7 +80,7 @@ function validate(q){
   keys(q,['version','release','architecture','podman','crun','sourceHash','buildBytes','applicationBytes','packages','images','selinuxPolicyDigest','writeBudgets','provenance','evidence']);
   requireFact(q.version==='concord-fedora-qualification-v1'&&q.podman==='5.8.4'&&q.crun==='1.28');text(q.release);text(q.architecture);hash(q.sourceHash);hash(q.selinuxPolicyDigest);
   requireFact(Array.isArray(q.packages)&&q.packages.length>0);for(const p of q.packages){keys(p,['name','nevra','sha256','repository','signer']);for(const k of ['name','nevra','repository','signer'])text(p[k]);hash(p.sha256);}
-  keys(q.images,['postgres','minio','forgejo','node','nginx','rust','mc','playwright']);requireFact(Object.values(q.images).every(x=>typeof x==='string'&&/^\S+@sha256:[a-f0-9]{64}$/.test(x)));
+  keys(q.images,['postgres','forgejo','node','nginx','rust','playwright']);requireFact(Object.values(q.images).every(x=>typeof x==='string'&&/^\S+@sha256:[a-f0-9]{64}$/.test(x)));
   for(const b of Object.values(q.writeBudgets)){keys(b,['role','bytes']);integer(b.bytes);requireFact(b.bytes>0&&['build','application'].includes(b.role));}
   provenance(q);
   const e=q.evidence;

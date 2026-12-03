@@ -1703,7 +1703,7 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
   try {
   await boss.start();
   await createWorkerQueues(boss);
-  const outputRetention = createObjectRetention(process.env, process.env.S3_COMMAND_BUCKET ?? process.env.S3_BUCKET, "workspaces/");
+  const outputRetention = createObjectRetention(process.env, "workspaces/");
   if (outputRetention) {
     await boss.work("command-output-cleanup", async () => {
       for await (const { key, etag } of outputRetention.expired(new Date(Date.now() - 30 * 86400_000))) {

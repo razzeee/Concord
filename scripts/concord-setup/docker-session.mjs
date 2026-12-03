@@ -190,7 +190,7 @@ export function createDockerSession(rawInput, dependencies = {}) {
       if (!/^[a-f0-9]{64}$/.test(sourceHash)) throw Error('docker_source_identity_invalid');
       const info = await this.info();
       const rows = await this.inspect(await this.listOwned());
-      if (rows.some(row => !['postgres', 'minio', 'forgejo', 'api', 'worker', 'runner', 'web', 'command-transport'].includes(row.Config.Labels['com.docker.compose.service']))) throw Error('docker_unreclaimed_oneshot');
+      if (rows.some(row => !['postgres', 'forgejo', 'api', 'worker', 'runner', 'web', 'command-transport'].includes(row.Config.Labels['com.docker.compose.service']))) throw Error('docker_unreclaimed_oneshot');
       return { version: 'concord-service-control-v1', endpoint: input.endpoint, daemonId: info.ID, sourceHash, installationId: input.installationId, containers: rows.map(row => ({ id: row.Id, image: row.Image, user: row.Config.User, service: row.Config.Labels['com.docker.compose.service'], configurationHash: containerConfiguration(row) })) };
     },
     async listOwned() {
@@ -214,11 +214,11 @@ export function createDockerSession(rawInput, dependencies = {}) {
     },
     async createInfrastructure() {
       await this.assertProjectOwnership();
-      await compose(['create', '--no-recreate', '--no-build', '--pull', 'never', '--no-deps', 'postgres', 'minio', 'forgejo']);
+      await compose(['create', '--no-recreate', '--no-build', '--pull', 'never', '--no-deps', 'postgres', 'forgejo']);
       const rows = await this.inspect(await this.listOwned());
-      const services = rows.filter(row => ['postgres', 'minio', 'forgejo'].includes(row.Config.Labels['com.docker.compose.service']));
-      if (services.length !== 3 || new Set(services.map(row => row.Config.Labels['com.docker.compose.service'])).size !== 3) throw Error('docker_infrastructure_ownership_invalid');
-      const volumes = await Promise.all(['postgres-data', 'minio-data', 'forgejo-data'].map(async name => {
+      const services = rows.filter(row => ['postgres', 'forgejo'].includes(row.Config.Labels['com.docker.compose.service']));
+      if (services.length !== 2 || new Set(services.map(row => row.Config.Labels['com.docker.compose.service'])).size !== 2) throw Error('docker_infrastructure_ownership_invalid');
+      const volumes = await Promise.all(['postgres-data', 'forgejo-data'].map(async name => {
         const rows = await json(['--host', input.endpoint, 'volume', 'inspect', `${input.project}_${name}`]);
         if (!Array.isArray(rows) || rows.length !== 1 || rows[0].Name !== `${input.project}_${name}` || rows[0].Labels?.['concord.installation'] !== input.installationId) throw Error('docker_volume_ownership_invalid');
         return { name, id: rows[0].Name, driver: rows[0].Driver, mountpoint: rows[0].Mountpoint, labels: rows[0].Labels };
@@ -228,7 +228,7 @@ export function createDockerSession(rawInput, dependencies = {}) {
       return { containers: services.map(row => ({ id: row.Id, service: row.Config.Labels['com.docker.compose.service'], image: row.Image })), volumes, network: { name: networks[0].Name, id: networks[0].Id, driver: networks[0].Driver } };
     },
     async startInfrastructure() {
-      const roles=['postgres','minio','forgejo'];await this.startServices(roles);
+      const roles=['postgres','forgejo'];await this.startServices(roles);
       for(let attempt=0;attempt<240;attempt++) {
         await emergency();const rows=await this.inspect(await this.listOwned());
         if(rows.filter(row=>roles.includes(row.Config.Labels['com.docker.compose.service'])).every(row=>row.State.Running&&row.State.Health?.Status==='healthy'))return rows;
@@ -353,7 +353,7 @@ export function createDockerSession(rawInput, dependencies = {}) {
     },
     async pullQualifiedImage(reference, role) {
       if (!imageReference(reference)) throw Error('docker_image_reference_invalid');
-      if(!['postgres','minio','forgejo','mc'].includes(role)||!dependencies.reserve||!dependencies.complete)throw Error('docker_space_reservation_required');
+      if(!['postgres','forgejo'].includes(role)||!dependencies.reserve||!dependencies.complete)throw Error('docker_space_reservation_required');
       await dependencies.reserve(`docker-pull:${role}`);
       await call(['--host', input.endpoint, 'image', 'pull', reference], { timeout: 900000 });
       const rows = await json(['--host', input.endpoint, 'image', 'inspect', reference]);
@@ -416,21 +416,21 @@ export function createDockerSession(rawInput, dependencies = {}) {
     async verifyInfrastructure() {
       const rows = await this.inspect(await this.listOwned());
       const services = new Set(rows.map(row => row.Config.Labels['com.docker.compose.service']));
-      if (!['postgres', 'minio', 'forgejo'].every(service => services.has(service))) throw Error('docker_infrastructure_missing');
-      const volumes = await Promise.all(['postgres-data', 'minio-data', 'forgejo-data'].map(async name => {
+      if (!['postgres', 'forgejo'].every(service => services.has(service))) throw Error('docker_infrastructure_missing');
+      const volumes = await Promise.all(['postgres-data', 'forgejo-data'].map(async name => {
         const found = await json(['--host', input.endpoint, 'volume', 'inspect', `${input.project}_${name}`]);
         if (!Array.isArray(found) || found.length !== 1 || found[0].Labels?.['concord.installation'] !== input.installationId) throw Error('docker_volume_ownership_invalid');
         return name;
       }));
       const networks = await json(['--host', input.endpoint, 'network', 'inspect', `${input.project}_default`]);
       if (!Array.isArray(networks) || networks.length !== 1 || networks[0].Labels?.['com.docker.compose.project'] !== input.project) throw Error('docker_network_ownership_invalid');
-      return { verified: true, services: ['forgejo', 'minio', 'postgres'], volumes, network: networks[0].Name };
+      return { verified: true, services: ['forgejo', 'postgres'], volumes, network: networks[0].Name };
     },
     async assertProjectOwnership() {
       const ids = await this.listOwned();
       if (ids.length) await this.inspect(ids);
       const volumes = (await call(['--host', input.endpoint, 'volume', 'ls', '--format', '{{.Name}}'])).trim().split('\n');
-      for (const role of ['postgres-data', 'minio-data', 'forgejo-data']) {
+      for (const role of ['postgres-data', 'forgejo-data']) {
         const name = `${input.project}_${role}`;
         if (!volumes.includes(name)) continue;
         const rows = await json(['--host', input.endpoint, 'volume', 'inspect', name]);

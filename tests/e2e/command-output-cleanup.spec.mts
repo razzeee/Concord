@@ -1,13 +1,14 @@
+import { mkdir, readFile, writeFile, utimes } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
-import { createServer, request as forward } from "node:http";
 
 for (const stream of ["stdout", "stderr"] as const) test(`expired ${stream} cleanup preserves the retained session download`, async ({ page }) => {
   const workspaceId = process.env.OUTPUT_CLEANUP_WORKSPACE;
   const url = process.env.OUTPUT_CLEANUP_DATABASE;
-  const backend = process.env.OUTPUT_CLEANUP_MINIO;
-  test.skip(!workspaceId || !backend || !url || url !== process.env.DATABASE_URL, "Requires a disposable worker, database and MinIO bucket");
+  const root = process.env.CONCORD_ARTIFACT_DIR!;
+  test.skip(!root || !workspaceId || !url || url !== process.env.DATABASE_URL, "Requires a disposable worker, database and artifact directory");
   test.setTimeout(90_000);
   const req = createRequire(`${process.cwd()}/apps/worker/package.json`);
   const d = await import(req.resolve("@concord/database"));
@@ -15,44 +16,11 @@ for (const stream of ["stdout", "stderr"] as const) test(`expired ${stream} clea
   const { recordCommandRequest } = await import(req.resolve("@concord/commands"));
   const { prepareCommandExecution, finishCommandExecution } = await import(req.resolve("@concord/commands/execution"));
   const { PgBoss } = req("pg-boss");
-  const { S3Client, CreateBucketCommand, PutObjectCommand, GetObjectCommand } = req("@aws-sdk/client-s3");
-  const store = new S3Client({ endpoint: backend, region: "us-east-1", forcePathStyle: true, credentials: {
-    accessKeyId: process.env.S3_ACCESS_KEY_ID, secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
-  } });
-  const bucket = process.env.S3_COMMAND_BUCKET!;
   const database = d.createDatabase(url);
   const boss = new PgBoss({ connectionString: url, migrate: false, supervise: false, schedule: false });
-  const aged = new Set<string>();
-  const listed = new Set<string>();
-  const deletions: string[] = [];
-  const proxy = createServer((request, reply) => {
-    const path = new URL(request.url!, backend);
-    if (request.method === "DELETE") deletions.push(path.pathname);
-    const upstream = forward(path, { headers: request.headers, method: request.method }, async response => {
-      if (path.searchParams.has("list-type") && response.statusCode === 200) {
-        const chunks = [];
-        for await (const chunk of response) chunks.push(chunk);
-        const xml = Buffer.concat(chunks).toString().replace(/<Contents>[\s\S]*?<\/Contents>/g, entry => {
-          const key = /<Key>(.*?)<\/Key>/.exec(entry)?.[1];
-          if (!key || !aged.has(key)) return entry;
-          listed.add(key);
-          return entry.replace(/<LastModified>.*?<\/LastModified>/, "<LastModified>2000-01-01T00:00:00.000Z</LastModified>");
-        });
-        reply.writeHead(200, { "content-type": "application/xml" }).end(xml);
-      } else {
-        reply.writeHead(response.statusCode!, response.headers);
-        response.pipe(reply);
-      }
-    });
-    upstream.on("error", () => reply.destroy());
-    request.pipe(upstream);
-  });
   const hash = (bytes: Buffer | string) => createHash("sha256").update(bytes).digest("hex");
   try {
-    await new Promise<void>((resolve, reject) => proxy.once("error", reject).listen(Number(new URL(process.env.S3_ENDPOINT!).port), "127.0.0.1", resolve));
     await boss.start();
-    try { await store.send(new CreateBucketCommand({ Bucket: bucket })); }
-    catch (error) { if (!(error instanceof Error && error.name === "BucketAlreadyOwnedByYou")) throw error; }
     await page.goto("/login");
     await page.getByLabel("Email").fill(process.env.FEATURE_REVIEW_EMAIL!);
     await page.getByLabel("Password").fill(process.env.FEATURE_REVIEW_PASSWORD!);
@@ -80,20 +48,19 @@ for (const stream of ["stdout", "stderr"] as const) test(`expired ${stream} clea
       return job;
     };
     for (const object of [key, orphan]) {
-      await store.send(new PutObjectCommand({ Bucket: bucket, Key: object, Body: bytes }));
-      aged.add(object);
+      const file = join(root, object);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, bytes);
+      await utimes(file, 0, 0);
     }
     const at = new Date().toISOString();
-    const artifact = { bucket, key, bytes: bytes.length, checksum: hash(bytes), mediaType: "application/octet-stream" };
+    const artifact = { bucket: "local", key, bytes: bytes.length, checksum: hash(bytes), mediaType: "application/octet-stream" };
     if (stream === "stderr") {
       const { rows } = await database.pool.query("select state,result from command_executions where id=$1", [body.executionId]);
       expect(rows).toEqual([{ state: "running", result: null }]);
       await cleanup();
-      expect(listed).toEqual(aged);
-      expect(deletions).toEqual([`/${bucket}/${orphan}`]);
-      const pending = await store.send(new GetObjectCommand({ Bucket: bucket, Key: key }));
-      expect(Buffer.from(await pending.Body.transformToByteArray())).toEqual(bytes);
-      listed.clear();
+      await expect(readFile(join(root, orphan))).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(join(root, key))).toEqual(bytes);
     }
     // A partial terminal receipt makes the collected stream downloadable.
     expect(await finishCommandExecution(database.db, dispatch.payload, { version: "command-result-v1", executionOperationId: body.executionOperationId,
@@ -103,9 +70,7 @@ for (const stream of ["stdout", "stderr"] as const) test(`expired ${stream} clea
       stderr: { head: "", tail: "", omittedBytes: 0, artifact: stream === "stderr" ? artifact : null }, diff: null,
       changedFiles: { complete: false, files: [] }, cleanup: "completed", sourceCleanup: "completed", startedAt: at, completedAt: at })).toBe(true);
     const job = await cleanup();
-    expect(listed).toEqual(stream === "stderr" ? new Set([key]) : aged);
-    expect(deletions).toEqual([`/${bucket}/${orphan}`]);
-    await expect(store.send(new GetObjectCommand({ Bucket: bucket, Key: orphan }))).rejects.toMatchObject({ $metadata: { httpStatusCode: 404 } });
+    await expect(readFile(join(root, orphan))).rejects.toMatchObject({ code: "ENOENT" });
     await page.goto(`/workspaces/${workspaceId}/sessions/${session.id}`);
     const link = page.getByRole("link", { name: `Download complete ${stream}` });
     await expect(link).toBeVisible();
@@ -117,10 +82,7 @@ for (const stream of ["stdout", "stderr"] as const) test(`expired ${stream} clea
     expect(recorded).toMatchObject({ key, checksum: hash(actual), bytes: actual.length });
     console.info(`Retained ${stream}`, { session: session.id, job, checksum: recorded.checksum, bytes: actual.length });
   } finally {
-    proxy.closeAllConnections();
-    await new Promise<void>(resolve => proxy.close(() => resolve()));
     await database.pool.end();
     await boss.stop();
-    store.destroy();
   }
 });

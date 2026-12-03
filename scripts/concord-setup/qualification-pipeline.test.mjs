@@ -15,7 +15,7 @@ import {evidenceFixture,outputFixture} from './qualification-fixture.mjs';
 import {decodedResult} from './qualification.mjs';
 
 function fixture(){
-  const images=Object.fromEntries(['postgres','minio','forgejo','node','nginx','rust','mc','playwright'].map(k=>[k,`${k}@sha256:${'a'.repeat(64)}`]));
+  const images=Object.fromEntries(['postgres','forgejo','node','nginx','rust','playwright'].map(k=>[k,`${k}@sha256:${'a'.repeat(64)}`]));
   const writeBudgets=Object.fromEntries(Object.entries(requiredWriteSteps(images)).map(([k,role])=>[k,{role,bytes:100}]));
   const inputs={version:'concord-qualification-inputs-v1',images,repositories:[{id:'fedora',repomd:'/cache/repomd.xml',primary:'/cache/primary.xml',payloads:['/cache/podman.rpm']}],writeBudgets,marginBytes:10};
   const source={root:'/source',dirty:false,manifest:[{path:'Dockerfile',sha256:'a'.repeat(64),bytes:1,mode:420}],helperDigest:'b'.repeat(64)};

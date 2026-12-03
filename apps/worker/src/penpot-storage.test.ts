@@ -1,34 +1,33 @@
-import { createServer } from "node:http";
-import { once } from "node:events";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "vitest";
 import { createPenpotDocumentStorage } from "./penpot-storage.js";
 
-test("missing Penpot storage configuration does not prevent unrelated worker startup", async () => {
-  const storage = await createPenpotDocumentStorage({});
-  await expect(storage.put("penpot/test.json", "{}")).rejects.toThrow("Penpot object storage is not configured");
+test("concurrent imports retain one complete document and leave no temporary files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-documents-"));
+  try {
+    const storage = await createPenpotDocumentStorage({ CONCORD_ARTIFACT_DIR: root });
+    const key = "penpot/test.json";
+    await Promise.all([storage.put(key, "first"), storage.put(key, "second")]);
+    const retained = await readFile(join(root, key), "utf8");
+    expect(["first", "second"]).toContain(retained);
+    await storage.put(key, "replacement");
+    expect(await readFile(join(root, key), "utf8")).toBe(retained);
+    expect(await readdir(join(root, "penpot"))).toEqual(["test.json"]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
-test("a stalled storage endpoint is contacted only by a job and fails within a bounded attempt", async () => {
-  let requests = 0;
-  const server = createServer((_request, _reply) => { requests++; });
-  server.listen(0, "127.0.0.1");
-  await once(server, "listening");
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("Missing test server address");
+test("an unusable artifact directory fails at write time", async () => {
+  const root = await mkdtemp(join(tmpdir(), "concord-documents-"));
   try {
-    const storage = await createPenpotDocumentStorage({
-      S3_ENDPOINT: `http://127.0.0.1:${address.port}`,
-      S3_BUCKET: "test-snapshots",
-      S3_ACCESS_KEY_ID: "test-access-key",
-      S3_SECRET_ACCESS_KEY: "test-secret-key",
-    });
-    expect(requests).toBe(0);
-    const startedAt = Date.now();
+    const file = join(root, "file");
+    await writeFile(file, "");
+    const storage = await createPenpotDocumentStorage({ CONCORD_ARTIFACT_DIR: file });
     await expect(storage.put("penpot/test.json", "{}")).rejects.toThrow("Penpot snapshot document could not be stored");
-    expect(Date.now() - startedAt).toBeLessThan(35_000);
-    expect(requests).toBeGreaterThan(0);
   } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve) => server.close(() => resolve()));
+    await rm(root, { recursive: true, force: true });
   }
-}, 40_000);
+});

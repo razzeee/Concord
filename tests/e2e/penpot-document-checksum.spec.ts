@@ -1,3 +1,5 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { selectComboboxOption } from "./combobox";
 import { createHash } from "node:crypto";
@@ -7,16 +9,12 @@ import { createRequire } from "node:module";
 test("a same-length Penpot document replacement is excluded from the next provider request", async ({ page }) => {
   const workspace = process.env.CHECKSUM_WORKSPACE;
   const database = process.env.CHECKSUM_DISPOSABLE_DATABASE;
-  test.skip(!workspace || !database || database !== process.env.DATABASE_URL,
-    "Requires a disposable MinIO bucket, a pinned board and a real model behind the fixture listener");
+  const root = process.env.CONCORD_ARTIFACT_DIR!;
+  test.skip(!root || !workspace || !database || database !== process.env.DATABASE_URL,
+    "Requires a disposable artifact directory, a pinned board and a real model behind the fixture listener");
   test.setTimeout(320_000);
   const { Pool } = createRequire(`${process.cwd()}/packages/database/package.json`)("pg");
-  const { S3Client, CreateBucketCommand, PutObjectCommand, GetObjectCommand } = createRequire(`${process.cwd()}/apps/worker/package.json`)("@aws-sdk/client-s3");
   const db = new Pool({ connectionString: database });
-  const store = new S3Client({ endpoint: process.env.S3_ENDPOINT, region: "us-east-1", forcePathStyle: true, credentials: {
-    accessKeyId: process.env.S3_ACCESS_KEY_ID, secretAccessKey: process.env.S3_SECRET_ACCESS_KEY,
-  } });
-  const bucket = process.env.S3_BUCKET!;
   const snapshot = process.env.PI_TASK_SNAPSHOT!;
   const board = process.env.PI_TASK_BOARD!;
   const frame = (name: string) => Buffer.from(JSON.stringify({ data: { pagesIndex: { page: { objects: { [board]: { type: "frame", name } } } } } }));
@@ -58,8 +56,9 @@ test("a same-length Penpot document replacement is excluded from the next provid
   }
   try {
     await new Promise<void>((resolve, reject) => gateway.once("error", reject).listen(Number(process.env.CHECKSUM_PROXY_PORT), "127.0.0.1", resolve));
-    await store.send(new CreateBucketCommand({ Bucket: bucket }));
-    await store.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: valid }));
+    const file = join(root, key);
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, valid);
     const pin = await db.query("update penpot_snapshots set document_key=$1,document_bytes=$2,document_checksum=$3 where id=$4 returning id",
       [key, valid.length, hash(valid), snapshot]);
     expect(pin.rowCount).toBe(1);
@@ -74,8 +73,8 @@ test("a same-length Penpot document replacement is excluded from the next provid
     for (const input of prompts) expect(input).toContain(validName);
     const baselineRequests = prompts.length;
     expect(original.request.instruction).toContain(validName);
-    await store.send(new PutObjectCommand({ Bucket: bucket, Key: key, Body: changed }));
-    const stored = await (await store.send(new GetObjectCommand({ Bucket: bucket, Key: key }))).Body.transformToByteArray();
+    await writeFile(file, changed);
+    const stored = await readFile(file);
     expect(stored.length).toBe(valid.length);
     expect(hash(stored)).toBe(hash(changed));
     expect(hash(stored)).not.toBe(hash(valid));
@@ -92,7 +91,6 @@ test("a same-length Penpot document replacement is excluded from the next provid
     expect(await checkpoint(first)).toEqual(original);
     console.info("Same-length replacement", { first, second, snapshot, bytes: stored.length, expected: hash(valid), observed: hash(stored) });
   } finally {
-    store.destroy();
     await db.end();
     gateway.closeAllConnections();
     await new Promise<void>(resolve => gateway.close(() => resolve()));

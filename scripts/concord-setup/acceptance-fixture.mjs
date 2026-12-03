@@ -31,7 +31,6 @@ export async function prepareAcceptanceFixture(context, request) {
   context.identities ??= {};
   context.identities.fixtureId = fixtureId;
   context.receipts.fixturePath = published.fixturePath;
-  context.receipts.fixtureStorage = published.storage;
   context.receipts.scope = fixture.scopes;
   context.receipts.operations = operations;
   context.receipts.physical = {
@@ -40,6 +39,7 @@ export async function prepareAcceptanceFixture(context, request) {
     fixtureRoot: allocation.fixtureRoot, fixtureFile: published.physicalFixturePath,
     reportPath: `${allocation.fixtureRoot}/physical-report.json`, cleanupReceipt: `${allocation.fixtureRoot}/physical-cleanup.json`,
     environment: {
+      CONCORD_ARTIFACT_DIR: `${allocation.fixtureRoot}/artifacts`,
       RUNNER_CHECKOUT_ROOT: '/srv/concord-runner', RUNNER_SOURCE_ROOT: '/srv/concord-runner/command-sources',
       RUNNER_WORKSPACE_ROOT: '/srv/concord-workspaces', RUNNER_POOL_CONFIG: '/etc/concord/runner-pool.json',
       RUNNER_ROOTLESS_SOCKET: `/run/user/${uid}/podman/podman.sock`, RUNNER_ISOLATION_POOL_ID: fixture.poolId,
@@ -47,7 +47,6 @@ export async function prepareAcceptanceFixture(context, request) {
       RUNNER_COMMAND_IMAGE: images.images?.commandImage,
     },
     mounts: [
-      { source: `${context.deploymentDir}/fixtures/${fixtureId}/physical-service.json`, target: '/run/concord/service.json', readonly: true },
       { source: '/srv/concord-runner', target: '/srv/concord-runner', readonly: false },
       { source: '/srv/concord-runner/command-sources', target: '/srv/concord-runner/command-sources', readonly: false },
       { source: '/srv/concord-workspaces', target: '/srv/concord-workspaces', readonly: false },

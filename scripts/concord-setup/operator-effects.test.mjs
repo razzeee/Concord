@@ -98,38 +98,6 @@ test('Forgejo provider captures the real random password and raw scoped token on
   assert.equal(parseForgejoPassword("random password 'value'") , 'value');
 });
 
-test('MinIO policy files stay in the temporary non-root tool workspace', async () => {
-  const input = context();
-  input.plan.qualification.images.mc = image;
-  const stored = new Map();
-  stored.set('minio_admin_user', 'admin');
-  stored.set('minio_admin_password', 'password');
-  const mounts = [];
-  const executor = createProviderExecutor(input, {
-    temporaryRoot: '/tmp',
-    docker: {
-      execService: async () => '',
-      runTool: async (_image, args, _input, values) => {
-        mounts.push(...values);
-        return args.includes('admin') ? JSON.stringify({ accessKey: 'access', secretKey: 'secret' }) : '';
-      },
-    },
-    request: async (kind, data) => {
-      if (kind === 'read-secret') {
-        if (!stored.has(data.name)) throw Error('secret_missing');
-        return stored.get(data.name);
-      }
-      stored.set(data.name, data.value);
-      return { name: data.name };
-    },
-    application: async () => ({}),
-  });
-  await executor.minio();
-  assert.ok(mounts.some(mount => mount.destination === '/run/concord/minio-policy.json'));
-  assert.ok(mounts.some(mount => mount.destination === '/run/concord/minio-results-policy.json'));
-  assert.ok(mounts.every(mount => mount.source.startsWith('/tmp/concord-minio-')));
-});
-
 test('activation uses the runtime-finalized inventory digest without changing its serialization contract', async () => {
   const input = context(), artifacts = [];
   input.commandImage = image;

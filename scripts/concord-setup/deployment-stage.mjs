@@ -83,8 +83,8 @@ function randomSecret() { return randomBytes(32).toString('base64url'); }
 
 async function secretsStage(context, request) {
   const values = {};
-  const names = ['database-admin', 'database', 'minio_admin_user', 'minio_admin_password', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport'];
-  for (const name of names) values[name] = await existingSecret(request, name, name === 'minio_admin_user' ? () => `concord-${randomBytes(12).toString('hex')}` : randomSecret);
+  const names = ['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport'];
+  for (const name of names) values[name] = await existingSecret(request, name, randomSecret);
   // The signing key has a separate encoding contract from the other values.
   if (Buffer.from(values.runner_signing, 'base64').length !== 32 && Buffer.from(values.runner_signing, 'base64url').length !== 32) throw Error('deployment_signing_key_invalid');
   return { names, generated: names.length };
@@ -101,11 +101,11 @@ function dbUrl() { return 'postgres://concord_app@postgres:5432/concord'; }
 
 async function publishServiceConfigurations(context, request, values) {
   const configs = {
-    api: { DATABASE_URL: dbUrl(), PGPASSWORD: values.database, REPOSITORY_ENCRYPTION_KEY: values.repository_encryption, RUNNER_TOKEN: values.runner_bearer, RUNNER_VERIFICATION_TOKEN: values.runner_verification, S3_ACCESS_KEY_ID: values.snapshot_access, S3_SECRET_ACCESS_KEY: values.snapshot_secret },
-     worker: { DATABASE_URL: dbUrl(), PGPASSWORD: values.database, REPOSITORY_ENCRYPTION_KEY: values.repository_encryption, RUNNER_TOKEN: values.runner_bearer, RUNNER_SIGNING_KEY: values.runner_signing, RUNNER_VERIFICATION_TOKEN: values.runner_verification, PROVISIONING_FORGEJO_TOKEN: values.forgejo_provider, S3_ACCESS_KEY_ID: values.snapshot_access, S3_SECRET_ACCESS_KEY: values.snapshot_secret },
-     runner: { RUNNER_TOKEN: values.runner_bearer, RUNNER_SIGNING_KEY: values.runner_signing, RUNNER_VERIFICATION_TOKEN: values.runner_verification, S3_ACCESS_KEY_ID: values.result_access, S3_SECRET_ACCESS_KEY: values.result_secret },
+    api: { DATABASE_URL: dbUrl(), PGPASSWORD: values.database, REPOSITORY_ENCRYPTION_KEY: values.repository_encryption, RUNNER_TOKEN: values.runner_bearer, RUNNER_VERIFICATION_TOKEN: values.runner_verification },
+     worker: { DATABASE_URL: dbUrl(), PGPASSWORD: values.database, REPOSITORY_ENCRYPTION_KEY: values.repository_encryption, RUNNER_TOKEN: values.runner_bearer, RUNNER_SIGNING_KEY: values.runner_signing, RUNNER_VERIFICATION_TOKEN: values.runner_verification, PROVISIONING_FORGEJO_TOKEN: values.forgejo_provider },
+     runner: { RUNNER_TOKEN: values.runner_bearer, RUNNER_SIGNING_KEY: values.runner_signing, RUNNER_VERIFICATION_TOKEN: values.runner_verification },
      'command-transport': { ACCEPTANCE_PROXY_TOKEN: values.transport },
-     'pilot-tool': { DATABASE_URL: dbUrl(), DATABASE_ADMIN_URL: 'postgres://concord_install@postgres:5432/concord', PGPASSWORD: values.database, DATABASE_ADMIN_PASSWORD: values.database_admin, PILOT_ADMIN_PASSWORD: values.administrator, PILOT_REVIEWER_PASSWORD: values.reviewer, PROVISIONING_FORGEJO_URL: 'http://forgejo:3000', PROVISIONING_FORGEJO_TOKEN: values.forgejo_provider, S3_ACCESS_KEY_ID: values.snapshot_access, S3_SECRET_ACCESS_KEY: values.snapshot_secret },
+     'pilot-tool': { DATABASE_URL: dbUrl(), DATABASE_ADMIN_URL: 'postgres://concord_install@postgres:5432/concord', PGPASSWORD: values.database, DATABASE_ADMIN_PASSWORD: values.database_admin, PILOT_ADMIN_PASSWORD: values.administrator, PILOT_REVIEWER_PASSWORD: values.reviewer, PROVISIONING_FORGEJO_URL: 'http://forgejo:3000', PROVISIONING_FORGEJO_TOKEN: values.forgejo_provider },
   };
   const published = [];
   for (const [role, serviceValues] of Object.entries(configs)) {
@@ -119,7 +119,7 @@ async function publishServiceConfigurations(context, request, values) {
 export function imagesFromBuild(context, built, loaded) {
   built = built?.archives ?? built;
   const qualification = context.plan.qualification?.images ?? {};
-  const result = { postgres: qualification.postgres, minio: qualification.minio, forgejo: qualification.forgejo };
+  const result = { postgres: qualification.postgres, forgejo: qualification.forgejo };
   for (const role of ['api', 'worker', 'runner', 'web']) {
     const image = loaded?.[role] ?? built?.[role];
     if (image?.reference) result[role] = image.reference;
@@ -171,12 +171,10 @@ async function imagesStage(context, request) {
 
 async function infrastructureStage(context, request) {
   const docker = dockerFor(context, request);
-  const secretNames = ['database-admin', 'database', 'minio_admin_user', 'minio_admin_password', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport'];
+  const secretNames = ['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport'];
   const values = Object.fromEntries(await Promise.all(secretNames.map(async name => [name, await existingSecret(request, name, randomSecret)])));
   values.database_admin = values['database-admin'];
   await request('secret', { name: 'services/database-admin', value: values.database_admin });
-  await request('secret', { name: 'services/minio-admin-user', value: values.minio_admin_user });
-  await request('secret', { name: 'services/minio-admin-password', value: values.minio_admin_password });
   for (const [name, consumer] of [['forgejo_secret_key', 'forgejo-secret-key'], ['forgejo_internal', 'forgejo-internal'], ['forgejo_jwt', 'forgejo-jwt']]) {
     await request('secret', { name: `services/${consumer}`, value: await requiredSecret(request, name) });
   }
@@ -185,7 +183,7 @@ async function infrastructureStage(context, request) {
   const volumes = await docker.createInfrastructure();
   await docker.startInfrastructure();
    const providers = await request('provider-bootstrap', {});
-  for (const name of ['snapshot_access', 'snapshot_secret', 'result_access', 'result_secret', 'forgejo_admin', 'forgejo_provider']) values[name] = await requiredSecret(request, name);
+  for (const name of ['forgejo_admin', 'forgejo_provider']) values[name] = await requiredSecret(request, name);
   const services = await publishServiceConfigurations(context, request, values);
   return { volumes, services, providers };
 }
@@ -253,7 +251,6 @@ async function onboardingStage(context, request) {
 
 async function retainedAcceptance(context, request, kind) {
   if (!context.verifyOnly) await prepareAcceptanceFixture(context, request);
-  if(!context.verifyOnly&&kind==='physical_acceptance')context.receipts.fixtureStorageStatus=await request('fixture-storage',{fixtureId:context.fixtureId,action:'ensure'});
   const { runRetainedAcceptance } = await import('./retained-acceptance.mjs');
   const retainedRpc = async (operation, data) => {
     if (operation === 'launch') {
@@ -273,8 +270,6 @@ async function retainedAcceptance(context, request, kind) {
     if (operation === 'reclaim') {
       const result=await request('fixture-reclaim',data);
       if(result.state!=='verified')throw Error('fixture_cleanup_unverified');
-      context.receipts.fixtureReclaimed=true;
-      await request('fixture-storage',{fixtureId:data.fixtureId,action:'revoke'});
       return result;
     }
     if (operation === 'prepare-browser') return request('browser-transport', data);

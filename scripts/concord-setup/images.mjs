@@ -14,7 +14,7 @@ export function requiredWriteSteps(images) {
     ['builder-metadata','build'],['import:command','build'],
     ...[...new Set([...['node','nginx','rust','playwright'].map(role=>images?.[role]),...supervisorBases])].map(image=>[`base:${image}`,'build']),
     ...['api','worker','runner','web','command','browser'].flatMap(role=>['build','export','copy'].map(operation=>[`${operation}:${role}`,'build'])),
-    ...['postgres','minio','forgejo','mc'].map(role=>[`docker-pull:${role}`,'application']),
+    ...['postgres','forgejo'].map(role=>[`docker-pull:${role}`,'application']),
     ...['api','worker','runner','web','browser'].map(role=>[`docker-load:${role}`,'application']),
     ['application-data','application'],
   ]);

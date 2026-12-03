@@ -86,7 +86,7 @@ The strict input JSON has these fields:
 | Field | Required value |
 | --- | --- |
 | `version` | `concord-qualification-inputs-v1` |
-| `images` | Exact local `repository@sha256:...` references for `postgres`, `minio`, `forgejo`, `node`, `nginx`, `rust`, `mc`, `playwright`. Tags refuse. |
+| `images` | Exact local `repository@sha256:...` references for `postgres`, `forgejo`, `node`, `nginx`, `rust`, `playwright`. Tags refuse. |
 | `repositories` | Nonempty array of `{id, repomd, primary, payloads}`. Paths are absolute **guest** paths. `payloads` lists existing RPM files. No directories or paths become execution authority. |
 | `writeBudgets` | Every key from `images.mjs::requiredWriteSteps(images)`, with its existing `build` or `application` role and an explicit positive `bytes` ceiling. |
 | `marginBytes` | An explicit positive uncertainty margin, smaller than every step ceiling. |

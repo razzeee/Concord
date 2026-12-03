@@ -5,8 +5,8 @@ import {serviceTask,containerConfiguration} from './pilot-service.mjs';
 
 test('cold local inspection does not execute PostgreSQL; owned infrastructure starts before live inspection',async()=>{
   const id='11111111-1111-4111-8111-111111111111',image=`sha256:${'a'.repeat(64)}`;
-  const roles=['postgres','minio','forgejo','api','worker','runner','web','command-transport'];
-  const rows=roles.map((service,index)=>({Id:String(index+1).repeat(64),Created:'2026-09-14T00:00:00Z',Image:image,Config:{User:service==='postgres'?'70:70':'1000:1000',Labels:{'concord.installation':id,'com.docker.compose.project':'concord-pilot','com.docker.compose.service':service,'com.docker.compose.oneoff':'False'},Cmd:[],Entrypoint:[],Env:[]},HostConfig:{Privileged:false,RestartPolicy:{Name:'no'}},Mounts:['postgres','minio','forgejo'].includes(service)?[{Type:'volume',Name:`concord-pilot_${service}-data`,Destination:service==='postgres'?'/var/lib/postgresql/data':'/data',RW:true}]:[],State:{Running:false,Pid:0,Status:'created',StartedAt:'0001-01-01T00:00:00Z',FinishedAt:'0001-01-01T00:00:00Z'},RestartCount:0}));
+  const roles=['postgres','forgejo','api','worker','runner','web','command-transport'];
+  const rows=roles.map((service,index)=>({Id:String(index+1).repeat(64),Created:'2026-09-14T00:00:00Z',Image:image,Config:{User:service==='postgres'?'70:70':'1000:1000',Labels:{'concord.installation':id,'com.docker.compose.project':'concord-pilot','com.docker.compose.service':service,'com.docker.compose.oneoff':'False'},Cmd:[],Entrypoint:[],Env:[]},HostConfig:{Privileged:false,RestartPolicy:{Name:'no'}},Mounts:['postgres','forgejo'].includes(service)?[{Type:'volume',Name:`concord-pilot_${service}-data`,Destination:service==='postgres'?'/var/lib/postgresql/data':'/data',RW:true}]:['api','worker','runner'].includes(service)?[{Type:'bind',Source:'/var/lib/concord/app-data/artifacts',Destination:'/var/lib/concord-artifacts',RW:true}]:[],State:{Running:false,Pid:0,Status:'created',StartedAt:'0001-01-01T00:00:00Z',FinishedAt:'0001-01-01T00:00:00Z'},RestartCount:0}));
   const input={installationId:id,sourceHash:'b'.repeat(64),planHash:'c'.repeat(64),endpoint:'unix:///fixture',daemonId:'owned',context:'default',images:Object.fromEntries(roles.map(role=>[role,image])),databaseChecks:false};
   let databaseCalls=0;const started=[];
   const run=(_program,args)=>{
@@ -22,7 +22,7 @@ test('cold local inspection does not execute PostgreSQL; owned infrastructure st
   const local=await inspectDocker(input,{run});assert.equal(databaseCalls,0);
   assert.equal(local.control.containers[0].configurationHash,containerConfiguration(rows[0]));
   const result=await serviceTask(local.control,'start_infrastructure',{run:async args=>run('/usr/bin/docker',args),emergency:async()=>0});
-  assert.equal(result.infrastructureReady,true);assert.deepEqual(started,['postgres','minio','forgejo']);assert.equal(databaseCalls,0);
+  assert.equal(result.infrastructureReady,true);assert.deepEqual(started,['postgres','forgejo']);assert.equal(databaseCalls,0);
   await assert.rejects(inspectDocker({...input,databaseChecks:true},{run}),/live_database_identity_check/);
   assert.equal(databaseCalls,1);
 });

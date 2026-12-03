@@ -9,12 +9,8 @@ services:
       RUNNER_SOURCE_ROOT: ${RUNNER_SOURCE_ROOT:?Set daemon-visible command sources}
       RUNNER_CHECKOUT_ROOT: ${RUNNER_CHECKOUT_ROOT:?Set administrator-owned runtime storage location}
       RUNNER_COMMAND_IMAGE: ${RUNNER_COMMAND_IMAGE:?Set preinstalled image by digest}
-      S3_ENDPOINT: http://minio:9000
-      S3_COMMAND_BUCKET: ${S3_COMMAND_BUCKET:-concord-command-results}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-concord}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-replace-with-a-long-random-value}
-      S3_REGION: ${S3_REGION:-us-east-1}
     volumes: !override
+      - artifact-data:/var/lib/concord-artifacts
       # A file bind retains the old socket inode after Podman socket replacement.
       # Recreate only runner using docs/runner-host.md#daemon-socket-replacement.
       # Never widen this mount to /run/user/<uid>, which exposes other services.

@@ -2,7 +2,6 @@ import { constants } from 'node:fs';
 import { open, readFile, stat, lstat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { loadServiceSecrets } from './service-config.mjs';
 import {assertEmergencyOpen} from './emergency-gate.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -58,9 +57,8 @@ export async function waitAndExec({ directory, name, node = process.execPath, ar
   const publication = assertOwnerPublication(await (dependencies.publication ?? waitForRootPublication)(directory, name), identity);
   if (publication.installationId !== environment.CONCORD_INSTALLATION_ID || name !== `physical-${publication.fixtureId}.json`) throw Error('physical_owner_lineage_changed');
   await (dependencies.emergency??(()=>assertEmergencyOpen('/etc/concord/deployments/concord-pilot/maintenance/emergency',environment.CONCORD_INSTALLATION_ID)))();
-  const secrets = await (dependencies.secrets ?? loadServiceSecrets)('physical');
   if (typeof node !== 'string' || !node.startsWith('/') || !Array.isArray(args) || args.some(value => typeof value !== 'string' || value.includes('\u0000'))) throw Error('physical_exec_input_invalid');
-  process.execve(node, [node, ...args], { ...environment, ...secrets.values, CONCORD_PHYSICAL_ACCEPTANCE: '1' });
+  process.execve(node, [node, ...args], { ...environment, CONCORD_PHYSICAL_ACCEPTANCE: '1' });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

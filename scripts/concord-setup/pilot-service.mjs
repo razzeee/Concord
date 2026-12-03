@@ -52,7 +52,7 @@ export async function serviceTask(configuration,action,dependencies={}){
   });
   const services=configuration.containers.map(value=>value.service);
   if(configuration.containers.some(value=>typeof value.user!=='string'||!/^[1-9][0-9]*:[1-9][0-9]*$/.test(value.user)))throw Error('pilot_service_user_invalid');
-  if(!['postgres','minio','forgejo','api','worker','runner','web'].every(role=>services.includes(role))||new Set(services).size!==services.length||services.some(role=>!['postgres','minio','forgejo','api','worker','runner','web','command-transport'].includes(role)))throw Error('pilot_service_set_invalid');
+  if(!['postgres','forgejo','api','worker','runner','web'].every(role=>services.includes(role))||new Set(services).size!==services.length||services.some(role=>!['postgres','forgejo','api','worker','runner','web','command-transport'].includes(role)))throw Error('pilot_service_set_invalid');
   if(new Set(expectedIds).size!==expectedIds.length||expectedIds.some(id=>!/^[a-f0-9]{64}$/.test(id)))throw Error('pilot_container_ids_invalid');
   const projectIds=(await run([...prefix,'container','ls','--all','--no-trunc','--filter','label=com.docker.compose.project=concord-pilot','--format','{{.ID}}'])).trim().split('\n').filter(Boolean).sort();
   if(action==='stop' ? expectedIds.some(id=>!projectIds.includes(id)) : JSON.stringify(projectIds)!==JSON.stringify(expectedIds))throw Error('pilot_project_ownership_changed');
@@ -68,7 +68,7 @@ export async function serviceTask(configuration,action,dependencies={}){
   const directory='/etc/concord/deployments/concord-pilot',snapshot=`/usr/local/libexec/concord-setup/${configuration.sourceHash}`;
   const compose=[...prefix,'compose','--project-name','concord-pilot','--env-file',`${directory}/pilot.env`,'--project-directory',snapshot,'-f',`${snapshot}/compose.yaml`,'-f',`${snapshot}/compose.runner-rootless.yaml`,'-f',`${directory}/pilot.override.yaml`];
   if(action==='start_infrastructure') {
-    const roles=['postgres','minio','forgejo'];
+    const roles=['postgres','forgejo'];
     const ids=configuration.containers.filter(row=>roles.includes(row.service)).map(row=>row.id);
     await checkedStart([...prefix,'container','start',...ids],ids);
     for(let attempt=0;attempt<120;attempt++) {
@@ -90,7 +90,7 @@ export async function serviceTask(configuration,action,dependencies={}){
       if(!ready.ready)throw Error('pilot_ingress_not_closed');
       return ready;
     }
-    if(rows.filter(row=>['postgres','minio','forgejo'].includes(row.Config.Labels['com.docker.compose.service'])).some(row=>!row.State.Running||row.State.Health?.Status!=='healthy'))throw Error('pilot_infrastructure_not_ready');
+    if(rows.filter(row=>['postgres','forgejo'].includes(row.Config.Labels['com.docker.compose.service'])).some(row=>!row.State.Running||row.State.Health?.Status!=='healthy'))throw Error('pilot_infrastructure_not_ready');
     await checkedStart([...compose,'up','-d','--no-deps','--no-recreate','--no-build','--pull','never','runner'],configuration.containers.filter(row=>row.service==='runner').map(row=>row.id));
     const runner=configuration.containers.find(row=>row.service==='runner');if(!runner)throw Error('pilot_runner_missing');
     let ready=false;
