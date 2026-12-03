@@ -6,6 +6,9 @@ import {
   configure,
   createRegistry,
   defineExtension,
+  defineSignal,
+  type SignalResult,
+  type TaskId,
   defineTool,
   Harness,
   hook,
@@ -22,7 +25,7 @@ import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { CodingTools, createCodingTools, createReadTool, createWriteTool, createEditTool, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { arr, obj, str } from "@earendil-works/pi-schema";
-import { commandSchema, type Command } from "@concord/contracts";
+import { commandSchema, matchesQuestions, pendingQuestionSchema, questionParametersSchema, questionResponseSchema, type Command, type PendingQuestion, type QuestionResponse } from "@concord/contracts";
 import { createConfiguredModelsWithStore, registerConfiguredModel, type ConfiguredModel } from "./pi-durable.js";
 
 export interface RepoDiscoveredSkill {
@@ -121,7 +124,7 @@ export function createConcordSubagentExtension(): Extension {
             if (existing !== undefined) return existing.id;
             const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
             await configure(tx, created.id, {
-              extensions: { remove: [Subagent] },
+              extensions: { remove: [Subagent, questionExtension] },
               maxTurns: 15,
             });
             return created.id;
@@ -200,6 +203,7 @@ export interface NormalizedTranscriptItem {
 }
 
 export interface InteractiveThreadView {
+  pendingQuestions: PendingQuestion[];
   busy: boolean;
   streamingText: string;
   activeTools: Array<{ id: string; name: string; status: string; output?: string }>;
@@ -314,10 +318,15 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
   const streamingText = partial ? extractModelText(partial.content ?? partial) : "";
 
   const activeTools: Array<{ id: string; name: string; status: string; output?: string }> = [];
+  const pendingQuestions: PendingQuestion[] = [];
   const rawTools = (live.tools ?? {}) as Record<string, Record<string, unknown>>;
   if (rawTools && typeof rawTools === "object") {
     for (const [tid, t] of Object.entries(rawTools)) {
       if (!t || typeof t !== "object") continue;
+      if (t.name === "question" && t.status === "sleeping") {
+        const pending = pendingQuestionSchema.safeParse(t.details);
+        if (pending.success) pendingQuestions.push(pending.data);
+      }
       activeTools.push({
         id: tid,
         name: String(t.name ?? t.toolName ?? "tool"),
@@ -341,6 +350,7 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
     busy: Boolean(run),
     streamingText,
     activeTools,
+    pendingQuestions,
     queuedInputs: queuedList.length,
     runFailure,
     items,
@@ -348,6 +358,7 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
 }
 
 export interface InteractiveSessionHandle {
+  respond(taskId: string, response: QuestionResponse): Promise<SignalResult>;
   conversation: Conversation;
   submit(content: string, mode?: "steer" | "follow-up", actorId?: string): Promise<{ submissionId: string }>;
   setModel(next: ConfiguredModel): Promise<void>;
@@ -358,6 +369,25 @@ export interface InteractiveSessionHandle {
   subscribe(onUpdate: (view: InteractiveThreadView) => void): Promise<() => Promise<void>>;
   close(): Promise<void>;
 }
+
+const questionSignal = defineSignal({ name: "concord.question-response", version: 1, schema: questionResponseSchema.toJSONSchema() });
+const questionExtension = defineExtension({
+  name: "concord-question",
+  tools: [defineTool({
+    name: "question",
+    callers: ["model"],
+    description: "Pause and ask the user to choose options or provide a custom answer before continuing.",
+    parameters: questionParametersSchema.toJSONSchema(),
+    replay: "safe",
+    async execute(args, api, context) {
+      const { questions } = questionParametersSchema.parse(args);
+      const response = await api.readSignal(questionSignal, "response", context);
+      if (response?.kind === "value") return { output: [{ type: "text", text: JSON.stringify(response.value) }] };
+      await api.details({ questions, taskId: String(api.taskId), createdAt: new Date(api.now()).toISOString() }, context);
+      return { kind: "sleep", signals: [questionSignal.key("response")] };
+    },
+  })],
+});
 
 export function createWorktreeExecutionEnv(cwd: string): ExecutionEnv {
   return new NodeExecutionEnv({ cwd });
@@ -399,6 +429,7 @@ export async function openInteractivePiSession(config: ConfiguredModel & {
   if (images) registry.install(createFitImagesExtension(images));
   registry.install(createCodemodeExtension({ sandbox }));
   registry.install(createConcordGuardExtension());
+  registry.install(questionExtension);
   registry.install(createConcordSubagentExtension());
   registry.install(createConcordSkillsExtension({
     reviewedCommands: Boolean(requestCommand),
@@ -436,8 +467,25 @@ export async function openInteractivePiSession(config: ConfiguredModel & {
   }
   harness.resume();
 
+  async function snapshot() {
+    const watch = await conversation.watch(BACKGROUND_CONTEXT);
+    try {
+      return normalizeConversationView(watch.value);
+    } finally {
+      await watch.stop();
+    }
+  }
+
   return {
     conversation,
+    async respond(taskId, response) {
+      if (!/^[1-9]\d*$/.test(taskId) || !Number.isSafeInteger(Number(taskId))) return "not_found";
+      const id = Number(taskId) as TaskId;
+      const pending = (await snapshot()).pendingQuestions.find(p => p.taskId === taskId);
+      if (!pending) return (await storage.task(id, BACKGROUND_CONTEXT)) ? "closed" : "not_found";
+      if (!matchesQuestions(pending.questions, response)) return "invalid";
+      return harness.signal(id, questionSignal, "response", response, BACKGROUND_CONTEXT);
+    },
     async submit(content: string, mode: "steer" | "follow-up" = "follow-up", actorId?: string) {
       const sub = await conversation.submit(
         { type: "input", content, ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
@@ -464,14 +512,7 @@ export async function openInteractivePiSession(config: ConfiguredModel & {
       const taskId = await conversation.compact(instructions, BACKGROUND_CONTEXT);
       return { taskId: String(taskId) };
     },
-    async snapshot() {
-      const watch = await conversation.watch(BACKGROUND_CONTEXT);
-      try {
-        return normalizeConversationView(watch.value);
-      } finally {
-        await watch.stop();
-      }
-    },
+    snapshot,
     async subscribe(onUpdate: (view: InteractiveThreadView) => void) {
       const watch = await conversation.watch(BACKGROUND_CONTEXT);
       onUpdate(normalizeConversationView(watch.value));

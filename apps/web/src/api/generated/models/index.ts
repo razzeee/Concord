@@ -480,6 +480,9 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItemQuestionsItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItemQuestionsItemOptionsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure';
 export * from './getHealthLive200';
 export * from './getHealthLive200Service';
@@ -946,6 +949,8 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBod
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond200';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespondBody';
 export * from './putApiAccountPenpot200';
 export * from './putApiAccountPenpot200Account';
 export * from './putApiAccountPenpot200AccountStatus';

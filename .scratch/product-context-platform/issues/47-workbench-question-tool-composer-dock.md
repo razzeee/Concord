@@ -1,6 +1,6 @@
 # 47. Add a Workbench question tool docked above the composer
 
-Status: ready-for-agent
+Status: completed
 
 ## Problem
 

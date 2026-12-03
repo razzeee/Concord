@@ -2,8 +2,14 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import * as workbench from "./interactive-workbench.js";
+import { openInteractivePiSession } from "@concord/agents/interactive";
+import { interactiveThreads } from "@concord/database";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { and, eq } from "drizzle-orm";
 import { analysisSessions, contextIndexRuns, indexedContextArtifacts, penpotConnections, penpotSources, penpotSnapshots, proposalReviewInputs } from "@concord/database";
 import { contextDrafts, createDatabase, forgejoConnections, migrateDatabase, recordProfileUsage, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
@@ -64,6 +70,38 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     await database.db.delete(users).where(eq(users.email, engineerEmail));
     await database.db.delete(users).where(eq(users.email, productEmail));
     await database.pool.end();
+  });
+
+  test("question responses require engineering access and reject duplicate or closed tasks", async () => {
+    const [owner] = await database.db.select().from(users).where(eq(users.email, ownerEmail));
+    const [engineer] = await database.db.select().from(users).where(eq(users.email, engineerEmail));
+    const [profile] = await database.db.insert(workspaceAgentProfiles).values({ workspaceId: otherWorkspaceId,
+      scope: "workspace_bot", name: "Questions", provider: "local", model: "test", createdByUserId: owner!.id }).returning();
+    const dir = await mkdtemp(join(tmpdir(), "workbench-question-"));
+    const session = await openInteractivePiSession({ storageDir: dir, worktreeDir: dir, model: "fixture", provider: "fixture" });
+    const open = vi.spyOn(workbench, "getOrOpenInteractiveSession").mockResolvedValue(session);
+    try {
+      const [thread] = await database.db.insert(interactiveThreads).values({ workspaceId: otherWorkspaceId,
+        agentProfileId: profile!.id, createdByUserId: owner!.id, title: "Questions", branch: "main", worktreePath: dir, storagePath: dir }).returning();
+      const url = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread!.id}/questions/7/respond`;
+      const post = (cookie: string, payload: object) => app.inject({ method: "POST", url, headers: { cookie }, payload });
+      await database.db.insert(workspaceMemberships).values({ workspaceId: otherWorkspaceId, userId: engineer!.id, role: "viewer" });
+      for (const payload of [{ kind: "dismissed" }, { kind: "answered", answers: [{ id: "color", values: ["blue"] }] }]) {
+        expect((await post(engineerCookie, payload)).statusCode).toBe(403);
+      }
+      expect(open).not.toHaveBeenCalled();
+      const respond = vi.spyOn(session, "respond");
+      for (const result of ["duplicate", "closed"] as const) {
+        respond.mockResolvedValueOnce(result);
+        expect((await post(ownerCookie, { kind: "dismissed" })).statusCode).toBe(409);
+      }
+    } finally {
+      open.mockRestore();
+      await session.close();
+      await rm(dir, { recursive: true, force: true });
+      await database.db.delete(workspaceAgentProfiles).where(eq(workspaceAgentProfiles.id, profile!.id));
+      await database.db.delete(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, otherWorkspaceId), eq(workspaceMemberships.userId, engineer!.id)));
+    }
   });
 
   test("reports CI for the current PR head when Delivery is enabled", async () => {
