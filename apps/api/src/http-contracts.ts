@@ -20,8 +20,6 @@ const deleted = object({ deleted: z.literal(true) });
 const repeatedText = z.union([string, z.array(string)]).optional();
 const designObject = object({ penpotSourceId: string, penpotObjectId: string, objectKind: string, objectName: string, sourceUrl: string });
 const designLink = designObject.extend({ id: string, storyArtifactId: string, artifactRevision: nullableString, pinnedSnapshotId: nullableString });
-const pullRequest = object({ number, title: string, body: string, state: string, headRef: string, headSha: nullableString,
-  baseRef: string, url: string, createdAt: string, updatedAt: string });
 const view = z.looseObject({ busy: boolean, streamingText: string, queuedInputs: number, activeTools: z.array(jsonObject), items: z.array(jsonObject) });
 const diff = z.looseObject({ changedFiles: z.array(object({ status: string, path: string })), diff: string, headSha: nullableString });
 const eventCursor = z.looseObject({ "last-event-id": optionalString });
@@ -164,7 +162,9 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "POST /stories/:storyArtifactId/design-links": response(201, designLink.extend({ workspaceId: string, createdByUserId: string.nullable(), createdAt: z.date(), updatedAt: z.date() }), object({ penpotSourceId: z.string().uuid(), penpotObjectId: string, snapshotId: z.string().uuid(), artifactRevision: z.string().regex(/^[0-9a-f]{40,64}$/) })),
   "POST /stories/:storyArtifactId/penpot-mockup": response(201, object({ boardId: string, boardName: string, fileId: string, pageId: string, sourceId: string, snapshotId: nullableString, linkId: nullableString, sourceUrl: string, shapeCount: number, board: jsonObject, generator: object({ mode: z.enum(["explicit", "ai", "wireframe"]), provider: optionalString, model: optionalString }) }), object({ instruction: optionalString, replaceBoardId: optionalString, sourceId: optionalString, agentProfileId: optionalString, board: jsonObject.optional() }).optional()),
   "DELETE /stories/:storyArtifactId/design-links/:linkId": read(deleted),
-  "GET /pull-requests": read(object({ repositoryFullName: nullableString, repositoryUrl: nullableString, pullRequests: z.array(pullRequest) })),
+  "GET /pull-requests": read(c.deliveryPullRequestsSchema, object({ delivery: z.literal("true").optional() })),
+  "POST /delivery/issue-links": response(201, c.deliveryIssueSchema, c.createDeliveryIssueSchema),
+  "DELETE /delivery/issue-links/:linkId": read(deleted),
   "POST /pull-requests/:number/merge": response(200, object({ merged: boolean, pullRequestNumber: number, mergeCommitSha: nullableString, contextUpdated: boolean, updatedStoryPath: nullableString }), object({ strategy: optionalString, deleteBranch: boolean.optional(), storyPath: optionalString }).optional()),
   "GET /activity": read(z.array(object({ id: number, action: string, targetType: string, targetId: nullableString, outcome: string, metadata: jsonObject, createdAt: string, actor }))),
   "GET /workbench/threads": read(z.array(threadDetail)),

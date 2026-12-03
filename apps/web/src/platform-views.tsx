@@ -6,6 +6,7 @@ import { WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elemen
 import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
 import { lazy } from "react";
 import { RelativeTime } from "@/components/relative-time";
+import { DeliveryIssues, DeliveryRevision } from "./delivery-revisions";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
 import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
 import { penpotReviewTarget, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type PenpotReviewObject, type WorkspacePrompt, type WorkspacePromptKey } from "@concord/contracts";
@@ -19,6 +20,7 @@ import type {
   CreateAgentSkill,
   CreatedMcpToken,
   DiscoveredAgentModels,
+  DeliveryPullRequests,
   FeatureReviewPreflight,
   QueuedDraftReview,
   RetainedDraftReview,
@@ -163,24 +165,7 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
     </CardContent></Card>;
 }
 
-type WorkspacePullRequest = {
-  number: number;
-  title: string;
-  body: string;
-  state: string;
-  headRef: string;
-  headSha: string | null;
-  baseRef: string;
-  url: string;
-  createdAt: string;
-  updatedAt: string;
-};
-
-type WorkspacePullRequestList = {
-  repositoryFullName: string | null;
-  repositoryUrl: string | null;
-  pullRequests: WorkspacePullRequest[];
-};
+type WorkspacePullRequest = DeliveryPullRequests["pullRequests"][number];
 
 function browserForgejoUrl(url: string): string {
   return url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`);
@@ -547,7 +532,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
   });
   const prsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "pull-requests"],
-    queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
+    queryFn: () => api<DeliveryPullRequests>(`/api/workspaces/${workspaceId}/pull-requests`),
   });
   const promptsQuery = useQuery({
     queryKey: ["workspaces", workspaceId, "prompts"],
@@ -1153,7 +1138,7 @@ export function StoryDesignLinksCard({
 
 // ==================== 7. DELIVERY HUB (PRS & ATTACHED CODE REVIEWS) ====================
 
-export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
+export function DeliveryHubView({ workspaceId, canEdit, api }: { workspaceId: string; canEdit: boolean; api: ApiFn }) {
   const client = useQueryClient();
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
@@ -1165,8 +1150,8 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
     retry: false,
   });
   const prsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "pull-requests"],
-    queryFn: () => api<WorkspacePullRequestList>(`/api/workspaces/${workspaceId}/pull-requests`),
+    queryKey: ["workspaces", workspaceId, "pull-requests", "delivery"],
+    queryFn: () => api<DeliveryPullRequests>(`/api/workspaces/${workspaceId}/pull-requests?delivery=true`),
     refetchInterval: 15_000,
   });
   const reviewsQuery = useQuery({
@@ -1221,7 +1206,7 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
     },
     onSettled: () => setMergingPr(null),
   });
-  const prs = prsQuery.data?.pullRequests ?? [];
+  const prs = prsQuery.isError ? [] : prsQuery.data?.pullRequests ?? [];
   const reviews = reviewsQuery.data ?? [];
   const stories = storiesQuery.data?.artifacts ?? [];
 
@@ -1334,6 +1319,7 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
               <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
             </div>
             <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
+            <DeliveryRevision pr={pr} delivery={prsQuery.data?.delivery} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {pr.state === "open" ? (
@@ -1427,10 +1413,13 @@ export function DeliveryHubView({ workspaceId, api }: { workspaceId: string; api
               {ungroupedPrs.map(renderPrRow)}
             </div>
           ) : null}
-          {prs.length === 0 ? <p className="text-sm text-muted-foreground">No pull requests yet. Open a story and start coding in a worktree.</p> : null}
+          {prsQuery.isError || prsQuery.data?.delivery?.unavailable ? <p role="alert">Could not load pull requests from Forgejo.</p>
+            : prsQuery.isPending ? <p role="status">Loading pull requests...</p>
+            : prs.length === 0 ? <p className="text-sm text-muted-foreground">No pull requests yet. Open a story and start coding in a worktree.</p> : null}
         </CardContent>
       </Card>
 
+      {prsQuery.data && !prsQuery.isError && <DeliveryIssues data={prsQuery.data} workspaceId={workspaceId} canEdit={canEdit} api={api} />}
       {unattachedReviews.length > 0 ? (
         <Card>
           <CardHeader className="border-b pb-4">

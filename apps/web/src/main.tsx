@@ -1,4 +1,6 @@
 import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DeliveryRevision } from "./delivery-revisions";
+import type { DeliveryPullRequests } from "@concord/contracts";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useRouterState } from "@tanstack/react-router";
@@ -308,7 +310,7 @@ const moduleRoute = createRoute({
       prefetch([base], base);
       prefetch([base, "sources"], `${base}/sources`);
     } else if (module === "delivery") {
-      prefetch(["workspaces", workspaceId, "pull-requests"], `/api/workspaces/${workspaceId}/pull-requests`);
+      prefetch(["workspaces", workspaceId, "pull-requests", "delivery"], `/api/workspaces/${workspaceId}/pull-requests?delivery=true`);
     }
   },
   component: ModulePage,
@@ -1092,10 +1094,12 @@ function ArtifactPage() {
     enabled: isStoryOrFeature,
     retry: false,
   });
+  const showDelivery = workspace?.capabilities.includes("delivery");
   const storyPrsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "pull-requests"],
-    queryFn: () => api<{ pullRequests: Array<{ number: number; title: string; body: string; state: string; headRef: string; url: string }> }>(`/api/workspaces/${workspaceId}/pull-requests`),
+    queryKey: ["workspaces", workspaceId, "pull-requests", ...(showDelivery ? ["delivery"] : [])],
+    queryFn: () => api<DeliveryPullRequests>(`/api/workspaces/${workspaceId}/pull-requests${showDelivery ? "?delivery=true" : ""}`),
     enabled: isStoryOrFeature,
+    refetchInterval: showDelivery ? 30_000 : false,
     retry: false,
   });
   const storyValidationSessions = (storySessionsQuery.data?.sessions ?? []).filter(
@@ -1106,11 +1110,11 @@ function ArtifactPage() {
     (t) => (artifact?.id && t.storyArtifactId === artifact.id) || t.storyPath === artifact?.path,
   );
   const activeStoryThread = storyThreads.find((t) => t.status === "active");
-  const storyPrs = (storyPrsQuery.data?.pullRequests ?? []).filter(
+  const storyPrs = (storyPrsQuery.isError ? [] : storyPrsQuery.data?.pullRequests ?? []).filter(
     (pr) => (artifact?.path && pr.body.includes(artifact.path)) || (artifact?.id && pr.headRef.toLowerCase().includes(artifact.id.slice(0, 16).toLowerCase())),
   );
   const openStoryPr = storyPrs.find((pr) => pr.state === "open");
-  const mergedStoryPr = storyPrs.find((pr) => pr.state === "closed" || pr.state === "merged");
+  const mergedStoryPr = storyPrs.find((pr) => pr.state === "merged");
   const hasCompletedValidation = storyValidationSessions.some((s) => s.status === "completed");
 
   const lifecycle = mergedStoryPr
@@ -1367,7 +1371,10 @@ function ArtifactPage() {
                   </div>
                 ) : null}
 
-                {(activeStoryThread || openStoryPr || mergedStoryPr) ? (
+                {showDelivery && (storyPrsQuery.isError || storyPrsQuery.data?.delivery?.unavailable) && (
+                  <p role="status">Forgejo pull requests are unavailable.</p>
+                )}
+                {(activeStoryThread || openStoryPr || mergedStoryPr || (showDelivery && storyPrs.length > 0)) ? (
                   <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
                     <span className="text-muted-foreground">Delivery</span>
                     {activeStoryThread ? (
@@ -1396,6 +1403,10 @@ function ArtifactPage() {
                         <span className="truncate">PR #{mergedStoryPr.number} merged</span>
                       </span>
                     ) : null}
+                    {showDelivery && storyPrs.map(pr => <div key={pr.number}>
+                      <span className="text-xs">PR #{pr.number}</span>
+                      <DeliveryRevision pr={pr} delivery={storyPrsQuery.data?.delivery} />
+                    </div>)}
                   </div>
                 ) : null}
 
@@ -2512,7 +2523,7 @@ function ModulePage() {
       ) : module === "design" ? (
         <PenpotArea key={`${workspaceId}-${workspace?.role}`} workspace={workspace!} request={api} />
       ) : (
-        <DeliveryHubView workspaceId={workspaceId} api={api} />
+        <DeliveryHubView key={workspaceId} workspaceId={workspaceId} canEdit={Boolean(workspace?.actions.includes("delivery.use"))} api={api} />
       )}
     </section>
   </WorkspaceShell>;

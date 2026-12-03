@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus';
 
 export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   number: number;
@@ -17,4 +18,6 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   url: string;
   createdAt: string;
   updatedAt: string;
+  mergeSha?: string | null;
+  commitStatus?: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus;
 };

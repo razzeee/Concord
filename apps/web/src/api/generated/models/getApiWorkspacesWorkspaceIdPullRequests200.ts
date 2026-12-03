@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdPullRequests200Delivery } from './getApiWorkspacesWorkspaceIdPullRequests200Delivery';
 import type { GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem } from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem';
 
 export type GetApiWorkspacesWorkspaceIdPullRequests200 = {
@@ -12,4 +13,5 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200 = {
   /** @nullable */
   repositoryUrl: string | null;
   pullRequests: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem[];
+  delivery?: GetApiWorkspacesWorkspaceIdPullRequests200Delivery;
 };
