@@ -72,36 +72,24 @@ services:
       retries: 60
     volumes:
       - concord-db:/var/lib/postgresql/data
-  minio:
-    image: minio/minio:RELEASE.2025-04-22T22-12-26Z
-    command: server /data
-    environment:
-      MINIO_ROOT_USER: concord-acceptance
-      MINIO_ROOT_PASSWORD: disposable-acceptance-secret
-    volumes:
-      - objects:/data
   receiver:
     image: node:24-bookworm
     working_dir: /workspace
     command: sleep infinity
     volumes:
       - runner-workspace:/workspace
+      - artifact-data:/var/lib/concord-artifacts
     environment:
       DATABASE_URL: postgres://concord:disposable@concord-postgres:5432/concord_acceptance
+      CONCORD_ARTIFACT_DIR: /var/lib/concord-artifacts
       PENPOT_TEST_URL: http://penpot-frontend:8080
-      S3_ENDPOINT: http://minio:9000
-      S3_BUCKET: penpot-acceptance
-      S3_ACCESS_KEY_ID: concord-acceptance
-      S3_SECRET_ACCESS_KEY: disposable-acceptance-secret
     depends_on:
       concord-postgres:
         condition: service_healthy
-      minio:
-        condition: service_started
 
 volumes:
   runner-workspace:
   penpot-db:
   penpot-assets:
   concord-db:
-  objects:
+  artifact-data:

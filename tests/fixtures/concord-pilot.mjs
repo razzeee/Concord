@@ -16,7 +16,9 @@ export function fixtureBucketPrefixes(operations,workspaces) {
 }
 
 export function parsePilotFixture(value) {
-  const keys = ['version', 'installationId', 'planHash', 'poolId', 'fixtureId', 'origin', 'databaseIdentity', 'imagesHash', 'configHash', 'credentials', 'workspaces', 'repositories', 'operations', 'bucketPrefixes', 'sharedProbeKey', 'transport', 'cleanup'];
+  const keys = ['version', 'installationId', 'planHash', 'poolId', 'fixtureId', 'origin', 'databaseIdentity', 'imagesHash', 'configHash', 'credentials', 'workspaces', 'repositories', 'operations', 'transport', 'cleanup'];
+  const legacyStorage = value?.bucketPrefixes !== undefined || value?.sharedProbeKey !== undefined;
+  if (legacyStorage) keys.push('bucketPrefixes', 'sharedProbeKey');
   if (value?.scopes !== undefined) keys.push('scopes');
   if (!exact(value, keys) || value.version !== 'concord-pilot-fixture-v1' || ![value.installationId, value.poolId, value.fixtureId].every(uuid) || ![value.planHash, value.imagesHash, value.configHash].every(hash) || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(value.origin)) throw Error('pilot_fixture_invalid');
   if (!exact(value.databaseIdentity, ['database', 'oid', 'systemIdentifier']) || !value.databaseIdentity.database || !/^\d+$/.test(value.databaseIdentity.oid) || !/^\d+$/.test(value.databaseIdentity.systemIdentifier)) throw Error('pilot_database_identity_invalid');
@@ -32,8 +34,10 @@ export function parsePilotFixture(value) {
     }
     if (value.scopes.browser.desktop.operationId === value.scopes.browser.narrow.operationId || value.scopes.browser.desktop.workspaceId === value.scopes.browser.narrow.workspaceId) throw Error('pilot_browser_scope_invalid');
   }
-  if (!Array.isArray(value.bucketPrefixes) || JSON.stringify(value.bucketPrefixes)!==JSON.stringify(fixtureBucketPrefixes(value.scopes?.physical?.operationIds??[],value.workspaces))) throw Error('pilot_bucket_scope_invalid');
-  if(value.sharedProbeKey!==`runtime-probes/${value.poolId}`)throw Error('pilot_probe_scope_invalid');
+  if (legacyStorage) {
+    if (!Array.isArray(value.bucketPrefixes) || JSON.stringify(value.bucketPrefixes)!==JSON.stringify(fixtureBucketPrefixes(value.scopes?.physical?.operationIds??[],value.workspaces))) throw Error('pilot_bucket_scope_invalid');
+    if (value.sharedProbeKey !== `runtime-probes/${value.poolId}`) throw Error('pilot_probe_scope_invalid');
+  }
   if (!exact(value.transport, ['origin', 'operationIds']) || !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(value.transport.origin) || !Array.isArray(value.transport.operationIds) || value.transport.operationIds.some(id => !value.operations.includes(id))) throw Error('pilot_transport_scope_invalid');
   if (!Array.isArray(value.cleanup) || value.cleanup.some(row => !exact(row, ['operationId', 'workspace', 'source']) || !value.operations.includes(row.operationId) || !['pending', 'completed', 'quarantined'].includes(row.workspace) || !['pending', 'completed', 'quarantined'].includes(row.source))) throw Error('pilot_cleanup_invalid');
   return value;

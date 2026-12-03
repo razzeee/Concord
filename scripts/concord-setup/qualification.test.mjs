@@ -9,7 +9,7 @@ import { readCachedMetadata, recordQuery } from './qualification-candidate.mjs';
 import {bytesDigest} from './plan.mjs';
 
 function fixture() {
-  const recipe = {version:'concord-fedora-qualification-v1',release:'44',architecture:'x64',podman:'5.8.4',crun:'1.28',sourceHash:'b'.repeat(64),buildBytes:2,applicationBytes:2,packages:[],images:Object.fromEntries(['postgres','minio','forgejo','node','nginx','rust','mc','playwright'].map(k=>[k,`${k}@sha256:${'c'.repeat(64)}`])),selinuxPolicyDigest:'c'.repeat(64),writeBudgets:{'build:api':{role:'build',bytes:2}},evidence:null};
+  const recipe = {version:'concord-fedora-qualification-v1',release:'44',architecture:'x64',podman:'5.8.4',crun:'1.28',sourceHash:'b'.repeat(64),buildBytes:2,applicationBytes:2,packages:[],images:Object.fromEntries(['postgres','forgejo','node','nginx','rust','playwright'].map(k=>[k,`${k}@sha256:${'c'.repeat(64)}`])),selinuxPolicyDigest:'c'.repeat(64),writeBudgets:{'build:api':{role:'build',bytes:2}},evidence:null};
   recipe.evidence = evidenceFixture(recipe);
   return recipe;
 }

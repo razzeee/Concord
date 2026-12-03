@@ -18,7 +18,7 @@ async function* walkFiles(dir: string): AsyncGenerator<string> {
   }
 }
 
-export function createObjectRetention(env: NodeJS.ProcessEnv, _bucket: string | undefined, prefix: string) {
+export function createObjectRetention(env: NodeJS.ProcessEnv, prefix: string) {
   const rootDir = resolve((env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim());
   const cleanPrefix = prefix.replace(/^\/+|\/+$/g, "");
   const startDir = cleanPrefix ? resolve(rootDir, cleanPrefix) : rootDir;

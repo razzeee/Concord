@@ -1,6 +1,6 @@
 # Penpot live acceptance
 
-Issue 20's disposable qualification runs real Penpot **2.17.2**, Concord's built API and exported worker handlers, PostgreSQL, and MinIO. No fixture provider participates in this path. It does not use the normal application compose stack.
+Issue 20's disposable qualification runs real Penpot **2.17.2**, Concord's built API and exported worker handlers, PostgreSQL, and a local artifact volume. No fixture provider participates in this path. It does not use the normal application compose stack.
 
 ## Run
 
@@ -29,7 +29,7 @@ docker compose -p concord-penpot-acceptance -f compose.penpot-test.yaml ps
 bash scripts/penpot-acceptance.sh down
 ```
 
-Retaining the deployment leaves Penpot, the databases, Redis, MinIO, and an idle Node runner. The test closes the Concord API listener when it finishes. Rerun the shell entry point, not the JavaScript file, to start another acceptance run with clean databases.
+Retaining the deployment leaves Penpot, the databases, Redis, and an idle Node runner. The test closes the Concord API listener when it finishes. Rerun the shell entry point, not the JavaScript file, to start another acceptance run with clean databases.
 
 ## Isolation and configuration
 
@@ -76,16 +76,20 @@ The inspected tag resolved to source commit `1d2c37e52c733f74017d90b0fd1ae2d074a
 - Requires native Java HEAD validation and a native `penpot/` POST user agent. Wrong callback secrets return 401 for both methods. Successful native deliveries return 204 and leave Penpot's webhook error count at zero. Penpot accepts only 200 and 204, not 202.
 - Verifies that native POST bytes are durably stored with their SHA-256 checksum, mark the source stale, and create outbox work. Reposting the identical bytes twice returns 204 without another delivery or job. Processing the same delivery twice queues exactly one synchronization job.
 - Calls the exported production synchronization handler with the persisted outbox payload and job ID. The real provider imports current and saved revisions. No fake provider or substituted document is used.
-- Uses `createPenpotDocumentStorage` against real MinIO. Reads back imported objects and checks document byte counts and SHA-256 checksums. Attempts to overwrite an existing key with different content, then confirms the original bytes remain unchanged.
+- Uses `createPenpotDocumentStorage` against the local artifact directory. Reads back imported objects and checks document byte counts and SHA-256 checksums. Attempts to overwrite an existing key with different content, then confirms the original bytes remain unchanged.
 - Disables the native hook and changes Penpot again, then marks the source poll-due in the isolated database and calls the production reconciliation handler. This checks recovery when the notification is missed without waiting for the normal polling interval.
-- Creates then deletes a real empty MinIO bucket and directs import writes to it. The first two attempts reject with `penpot_storage_unavailable`; the third reaches `failed`. All three retain the prior current snapshot and original evidence checksums. Owner-requested retry through the API then imports the new revision into working MinIO storage and returns to `current`.
+- Directs import writes beneath an existing regular file to force a filesystem error. The first two attempts reject with `penpot_storage_unavailable`; the third reaches `failed`. All three retain the prior current snapshot and original evidence checksums. Owner-requested retry through the API then imports the new revision into the working artifact directory and returns to `current`.
 - Checks production logs for the absence of the PAT and callback bearer secret, and audit rows for the absence of the callback secret.
 
 The callback URL is a bearer credential, not a signed payload. Native Penpot supplies neither a signature nor a stable delivery-ID header. Concord authenticates the URL and deduplicates exact payload bytes; polling and revision-aware imports reconcile notifications with different payloads.
 
 This runner qualifies the API, durable outbox records, provider, exported worker handlers and real object storage together. It intentionally invokes worker handlers directly to control retry attempts. It does **not** claim to test pg-boss dispatch timing, process-crash recovery, the normal compose stack, browser UI, or every database-fixture test case. Those remain separate suites.
 
-## Recorded evidence
+## Local artifact storage verification
+
+On 2026-12-03 the disposable stack ran on rootless Podman with a local artifact volume. Two imported snapshots matched their recorded sizes and SHA-256 checksums, and a duplicate write preserved the original bytes. A native webhook arrived after 128036 ms. All three failed filesystem writes retained the prior snapshot, and an owner retry imported the new revision.
+
+## Recorded evidence (before local artifact storage)
 
 On 2026-09-06 UTC, two consecutive fresh-deployment runs completed successfully after correcting the runner's SQL column name and explicitly activating the Penpot webhook. The second run also enabled and verified production log redaction and consumed persisted outbox payloads.
 

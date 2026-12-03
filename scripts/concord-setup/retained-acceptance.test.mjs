@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runRetainedAcceptance } from './retained-acceptance.mjs';
 import { readProcessIdentity } from './physical-entrypoint.mjs';
-import { fixtureBucketPrefixes } from '../../tests/fixtures/concord-pilot.mjs';
 
 const ids = {
   installation: '11111111-1111-4111-8111-111111111111',
@@ -23,9 +22,8 @@ function pilotFixture() {
     version: 'concord-pilot-fixture-v1', installationId: ids.installation, planHash: 'b'.repeat(64), poolId: ids.installation, fixtureId: ids.fixture, origin: 'http://127.0.0.1:14180',
     databaseIdentity: { database: 'concord', oid: '1', systemIdentifier: '2' }, imagesHash: 'c'.repeat(64), configHash: 'd'.repeat(64),
     credentials: { administrator: '/etc/concord/deployments/concord-pilot/administrator', reviewer: '/etc/concord/deployments/concord-pilot/reviewer', transport: '/etc/concord/deployments/concord-pilot/transport' },
-    workspaces: [ids.desktopWorkspace, ids.narrowWorkspace], repositories: [], operations: [ids.physical, ids.desktop, ids.narrow], bucketPrefixes: fixtureBucketPrefixes([ids.physical],[ids.desktopWorkspace,ids.narrowWorkspace]),
+    workspaces: [ids.desktopWorkspace, ids.narrowWorkspace], repositories: [], operations: [ids.physical, ids.desktop, ids.narrow],
     transport: { origin: 'http://127.0.0.1:14103', operationIds: [ids.physical, ids.desktop, ids.narrow] }, cleanup: [],
-    sharedProbeKey:`runtime-probes/${ids.installation}`,
     scopes: { physical: { operationIds: [ids.physical] }, browser: { desktop: { operationId: ids.desktop, workspaceId: ids.desktopWorkspace }, narrow: { operationId: ids.narrow, workspaceId: ids.narrowWorkspace } } },
   };
 }

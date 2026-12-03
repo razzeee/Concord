@@ -18,7 +18,7 @@ test('secret stage generates each value once and resumes from the verified stage
   const input = context();
   const first = await executeStage(input, 'secrets', rpc);
   assert.equal(first.stage, 'secrets');
-  assert.equal(calls.filter(([kind]) => kind === 'secret').length, 11);
+  assert.equal(calls.filter(([kind]) => kind === 'secret').length, 9);
   const count = calls.length;
   const second = await executeStage(input, 'secrets', rpc);
   assert.deepEqual(second.receipt, first.receipt);
@@ -66,7 +66,7 @@ test('a new acceptance invocation cannot reuse the installation acceptance recei
 test('deployment resolves the command digest from the native archive receipt envelope', () => {
   const command = `localhost/concord-pilot/command@sha256:${'c'.repeat(64)}`;
   const input = context();
-  input.plan.qualification = { images: Object.fromEntries(['postgres', 'minio', 'forgejo'].map(role => [role, `${role}@sha256:${'d'.repeat(64)}`])) };
+  input.plan.qualification = { images: Object.fromEntries(['postgres', 'forgejo'].map(role => [role, `${role}@sha256:${'d'.repeat(64)}`])) };
   const built = { version: 'concord-image-receipt-v1', archives: { command: { reference: command } } };
   const loaded = Object.fromEntries(['api', 'worker', 'runner', 'web'].map(role => [role, { reference: `sha256:${'e'.repeat(64)}` }]));
   assert.equal(imagesFromBuild(input, built, loaded).commandImage, command);

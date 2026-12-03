@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { requiredWriteSteps } from './images.mjs';
-import { evidenceFixture } from './qualification-fixture.mjs';
+import { artifactStorageFixture, evidenceFixture } from './qualification-fixture.mjs';
 import assert from 'node:assert/strict';
 import { planInstallation, digest, validatePlan, reserveStorage, chooseAccount } from './plan.mjs';
 
@@ -45,7 +45,7 @@ test('primary GIDs in passwd reserve IDs even without a group record', () => {
 
 test('qualified observations yield an exact plan; package changes and capacity conflicts refuse it', () => {
   const source = { commit: 'a'.repeat(40), manifest: [{ path: 'Dockerfile', bytes: 1, mode: 420, sha256: 'b'.repeat(64) }], helperDigest: 'c'.repeat(64), dirty: false };
-   const recipe = { version: 'concord-fedora-qualification-v1', release: 'test-release', architecture: 'x64', podman: '5.8.4', crun: '1.28', sourceHash: digest(source.manifest), buildBytes: 10737418240, applicationBytes: 10737418240, packages: [{ name: 'podman', nevra: 'podman-5.8.4-1.x86_64', sha256: 'd'.repeat(64), repository: 'qualified', signer: 'qualified-key' }], images: Object.fromEntries(['postgres','minio','forgejo','node','nginx','rust','mc'].map(k => [k, `${k}@sha256:${'e'.repeat(64)}`])), evidence: Object.fromEntries(['packages','storage','selinux','oci','boot'].map(k => [k, 'f'.repeat(64)])) };
+   const recipe = { version: 'concord-fedora-qualification-v1', release: 'test-release', architecture: 'x64', podman: '5.8.4', crun: '1.28', sourceHash: digest(source.manifest), buildBytes: 10737418240, applicationBytes: 10737418240, packages: [{ name: 'podman', nevra: 'podman-5.8.4-1.x86_64', sha256: 'd'.repeat(64), repository: 'qualified', signer: 'qualified-key' }], images: Object.fromEntries(['postgres','forgejo','node','nginx','rust'].map(k => [k, `${k}@sha256:${'e'.repeat(64)}`])), evidence: Object.fromEntries(['packages','storage','selinux','oci','boot'].map(k => [k, 'f'.repeat(64)])) };
   const filesystem = { filesystem: 'test-fs', available: 107374182400 };
   recipe.images.playwright = `playwright@sha256:${'e'.repeat(64)}`;
   recipe.writeBudgets=Object.fromEntries(Object.entries(requiredWriteSteps(recipe.images)).map(([key,role])=>[key,{role,bytes:2}]));
@@ -57,6 +57,7 @@ test('qualified observations yield an exact plan; package changes and capacity c
   recipe.packages[0].signer='abcd';
   recipe.evidence = evidenceFixture(recipe);
   const facts = { operator:{uid:1000,gid:1000,groups:[1000],home:'/home/operator',name:'operator'}, os: 'fedora', release: 'test-release', architecture: 'x64', cpus: 2, systemd: true, cgroupV2: true, selinux: 'Enforcing', docker: { id: 'test-daemon', endpoint: 'unix:///var/run/docker.sock', context: 'test', root: '/var/lib/docker', compose: '2.24.4' }, accounts: { users: [], groups: [], subuids: [], subgids: [] }, packages: [], packageTransactionDigest: digest(recipe.packages), privilegedInspection: { fixture: true }, filesystems: { backing: filesystem, source: filesystem, build: filesystem, application: filesystem }, occupiedPorts: [], reserved: [] };
+  Object.assign(facts, artifactStorageFixture());
   facts.privilegedInspection.selinuxPolicyDigest = recipe.selinuxPolicyDigest;
   facts.kernel = recipe.evidence.host.kernel;
   const plan = planInstallation(facts, { recipes: [recipe] }, source);
@@ -70,6 +71,21 @@ test('qualified observations yield an exact plan; package changes and capacity c
   assert.deepEqual(installed.packages, []);
   assert.deepEqual(installed.blockers, []);
   assert.equal(installed.executable, true);
+  assert.ok(planInstallation({ ...installedFacts, applicationFilesystemId: 'deca' }, { recipes: [recipe] }, source).blockers.includes('artifact_filesystem_unverified'));
+  const { owner, acl } = facts.artifactDirectory;
+  const invalidDirectories = [
+    null, { owner: 2222, acl }, { owner, acl: ['user::rwx'] },
+    { owner, acl: acl.map(entry => entry.replace('other::---', 'other::rwx')) },
+    { owner, acl: [...acl, 'user:2222:rwx'] },
+    { owner, acl: [...acl, 'default:group:2222:rwx'] },
+    { owner, acl: acl.filter(entry => entry !== 'default:user:999:rwx') },
+    { owner, acl: acl.map(entry => entry.replace('mask::rwx', 'mask::r-x')) },
+  ];
+  for (const artifactDirectory of invalidDirectories) {
+    const blocked = planInstallation({ ...installedFacts, artifactDirectory }, { recipes: [recipe] }, source);
+    assert.ok(blocked.blockers.includes('artifact_directory_acl_required'));
+    assert.equal(blocked.executable, false);
+  }
   assert.ok(planInstallation({ ...facts, packages: [{ name: 'podman', nevra: 'other-version' }] }, { recipes: [recipe] }, source).blockers.includes('package_replacement_forbidden'));
   assert.ok(planInstallation({ ...facts, packageTransactionDigest: '0'.repeat(64) }, { recipes: [recipe] }, source).blockers.includes('package_installation_decision_required'));
   assert.throws(() => validatePlan({ ...plan, operations: [{ id: 'shell', sequence: 0 }] }), /plan_content/);

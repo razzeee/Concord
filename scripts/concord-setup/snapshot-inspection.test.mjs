@@ -13,7 +13,7 @@ test('installed inspection runs with source scripts only, without checkout dist 
     const image = `localhost/test@sha256:${'a'.repeat(64)}`;
     const result = spawnSync(process.execPath, [join(root,'scripts/concord-setup/trusted-inspection.mjs')], {
       cwd:root, env:{PATH:'/usr/bin:/bin'}, encoding:'utf8',
-      input:JSON.stringify({kind:'render',deployment:{installationId:id,poolId:id,sourceStoreId:id,serviceUid:1001,serviceGid:1001,commandImage:image,images:Object.fromEntries(['api','worker','runner','web','postgres','minio','forgejo'].map(role=>[role,image]))}}),
+      input:JSON.stringify({kind:'render',deployment:{installationId:id,poolId:id,sourceStoreId:id,serviceUid:1001,serviceGid:1001,commandImage:image,images:Object.fromEntries(['api','worker','runner','web','postgres','forgejo'].map(role=>[role,image]))}}),
     });
     assert.equal(result.status,0,result.stderr);
     const output = JSON.parse(result.stdout);

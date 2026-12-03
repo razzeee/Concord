@@ -22,7 +22,7 @@ async function scope() {
 test('a monitor using a stale manifest stops remaining verified actors and replacement cannot reopen',{timeout:10000},async()=>{
   const {root,gate,check}=await scope();
   const child=spawn('/bin/sleep',['30']);const exited=once(child,'exit');
-  const rows=['postgres','minio','forgejo','api','worker','runner','web','command-transport'].map((service,index)=>({Id:String(index+1).repeat(64),Image:`sha256:${'a'.repeat(64)}`,Config:{User:'1000:1000',Cmd:['fixed'],Entrypoint:[],Env:[],Labels:{'com.docker.compose.project':'concord-pilot','com.docker.compose.service':service,'concord.installation':id}},HostConfig:{Privileged:false,RestartPolicy:{Name:'no'}},Mounts:[],State:{Running:service==='api',Pid:service==='api'?child.pid:0,Status:service==='api'?'running':'created'}}));
+  const rows=['postgres','forgejo','api','worker','runner','web','command-transport'].map((service,index)=>({Id:String(index+1).repeat(64),Image:`sha256:${'a'.repeat(64)}`,Config:{User:'1000:1000',Cmd:['fixed'],Entrypoint:[],Env:[],Labels:{'com.docker.compose.project':'concord-pilot','com.docker.compose.service':service,'concord.installation':id}},HostConfig:{Privileged:false,RestartPolicy:{Name:'no'}},Mounts:[],State:{Running:service==='api',Pid:service==='api'?child.pid:0,Status:service==='api'?'running':'created'}}));
   const control=()=>({version:'concord-service-control-v1',installationId:id,sourceHash:'b'.repeat(64),endpoint:'unix:///fixture',daemonId:'owned',containers:rows.map(row=>({id:row.Id,image:row.Image,user:row.Config.User,service:row.Config.Labels['com.docker.compose.service'],configurationHash:containerConfiguration(row)}))});
   const old=structuredClone(control()),events=[];let monitorResult,starts=0;
   const run=async args=>{
@@ -38,7 +38,7 @@ test('a monitor using a stale manifest stops remaining verified actors and repla
     }
     if(args.includes('start')){starts++;throw Error('must_not_start');}
     if(args.includes('compose')&&args.includes('create')) {
-      assert.equal(JSON.parse(await readFile(join(root,'intent.json'),'utf8')).containers.length,8);
+      assert.equal(JSON.parse(await readFile(join(root,'intent.json'),'utf8')).containers.length,rows.length);
       events.push('create');
       rows.find(row=>row.Config.Labels['com.docker.compose.service']==='worker').Id='c'.repeat(64);
       rows.find(row=>row.Config.Labels['com.docker.compose.service']==='command-transport').Id='d'.repeat(64);
@@ -57,7 +57,7 @@ test('a monitor using a stale manifest stops remaining verified actors and repla
   try {
     await assert.rejects(session.configureTransport(),/emergency_stop_active/);
     assert.deepEqual(events,['intent','create','monitor','publish']);
-    assert.equal(monitorResult.missing.length,2);assert.equal(monitorResult.stopped.length,6);
+    assert.equal(monitorResult.missing.length,2);assert.equal(monitorResult.stopped.length,rows.length-2);
     assert.equal(monitorResult.ok,false);assert.notEqual(child.signalCode,null);
     await assert.rejects(session.startServices(['worker','command-transport']),/emergency_stop_active/);
     const maintenance=createMaintenanceController({installationId:id,poolId:id},{emergency:check,application:async()=>{throw Error('normal_state_must_not_be_opened');},docker:session,publish:async()=>{throw Error('must_not_publish_normal');}});

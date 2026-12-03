@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": { "build": "tsc -p tsconfig.json", "check": "tsc -p tsconfig.json --noEmit", "dev": "tsx watch src/worker.ts", "start": "node dist/worker.js", "test": "vitest run --no-file-parallelism" },
-  "dependencies": { "@aws-sdk/client-s3": "^3.0.0", "@concord/penpot": "workspace:*", "@concord/agents": "workspace:*", "@concord/audit": "workspace:*", "@concord/auth": "workspace:*", "@concord/commands": "workspace:*", "@concord/contracts": "workspace:*", "@concord/context": "workspace:*", "@concord/database": "workspace:*", "@concord/git": "workspace:*", "@concord/index": "workspace:*", "@concord/policy": "workspace:*", "drizzle-orm": "^0.44.5", "fastify": "^5.6.0", "pg-boss": "^12.8.0" },
+  "dependencies": { "@concord/penpot": "workspace:*", "@concord/agents": "workspace:*", "@concord/audit": "workspace:*", "@concord/auth": "workspace:*", "@concord/commands": "workspace:*", "@concord/contracts": "workspace:*", "@concord/context": "workspace:*", "@concord/database": "workspace:*", "@concord/git": "workspace:*", "@concord/index": "workspace:*", "@concord/policy": "workspace:*", "drizzle-orm": "^0.44.5", "fastify": "^5.6.0", "pg-boss": "^12.8.0" },
   "devDependencies": { "tsx": "^4.20.5", "typescript": "^5.9.2", "vitest": "^3.2.4" }
 }

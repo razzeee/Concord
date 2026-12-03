@@ -40,7 +40,7 @@ docker compose --env-file .env.local -p concord-demo up -d --build
 ```
 
 Data lives in `concord-demo_postgres-data`, `concord-demo_forgejo-data`,
-`concord-demo_minio-data`, and `concord-demo_runner-cache`. The stop command
+`concord-demo_artifact-data`, and `concord-demo_runner-cache`. The stop command
 preserves these volumes. Keep `.env.local` with them because it contains the
 repository encryption key.
 
@@ -51,8 +51,6 @@ All published ports bind to loopback:
 | Web | http://localhost:4180 |
 | API | http://127.0.0.1:14100 |
 | Forgejo | http://127.0.0.1:13000 |
-| MinIO API | http://127.0.0.1:19000 |
-| MinIO console | http://127.0.0.1:19001 |
 | PostgreSQL | `127.0.0.1:15432` |
 
 ## Verified workflow and current limit

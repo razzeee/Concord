@@ -35,29 +35,20 @@ cleanup() {
 trap cleanup EXIT
 
 docker compose down --volumes --remove-orphans
+docker compose run --rm --build --no-deps artifact-permissions
 docker compose up --wait forgejo
 source scripts/forgejo-acceptance-bootstrap.sh
 export PROVISIONING_FORGEJO_URL="$FORGEJO_INTERNAL_URL"
 export PROVISIONING_FORGEJO_TOKEN="$FORGEJO_TEST_TOKEN"
 docker compose up --build --wait
 running_services="$(docker compose ps --status running --services)"
-for service in postgres minio forgejo api worker runner web; do
+for service in postgres forgejo api worker runner web; do
   case $'\n'"$running_services"$'\n' in
     *$'\n'"$service"$'\n'*) ;;
     *) printf 'Expected Compose service %s to be running\n' "$service" >&2; exit 1 ;;
   esac
 done
 
-docker compose exec -T runner node --input-type=module -e '
-  import { createRequire } from "node:module";
-  const require = createRequire(new URL("./packages/commands/package.json", import.meta.url));
-  const { S3Client, CreateBucketCommand, HeadBucketCommand } = require("@aws-sdk/client-s3");
-  const client = new S3Client({endpoint:process.env.S3_ENDPOINT,region:process.env.S3_REGION,forcePathStyle:true,credentials:{accessKeyId:process.env.S3_ACCESS_KEY_ID,secretAccessKey:process.env.S3_SECRET_ACCESS_KEY}});
-  const Bucket=process.env.S3_COMMAND_BUCKET;
-  try { await client.send(new HeadBucketCommand({Bucket})); }
-  catch(error) { if(error.$metadata?.httpStatusCode!==404) throw error; await client.send(new CreateBucketCommand({Bucket})); }
-  finally { client.destroy(); }
-'
 docker compose exec -T -e RUNNER_ISOLATION_POOL_ID="$RUNNER_ISOLATION_POOL_ID" runner node node_modules/vitest/vitest.mjs run tests/isolation/command-runtime.test.ts --maxWorkers=1 --no-file-parallelism
 
 docker compose exec -T api node --input-type=module -e '

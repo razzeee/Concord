@@ -1,5 +1,24 @@
 # Selected only by scripts/acceptance.sh. Production adapters are unchanged.
 services:
+  artifact-permissions:
+    profiles: [setup]
+    build:
+      context: .
+      target: acceptance-artifact-permissions
+    network_mode: none
+    cap_drop: [ALL]
+    volumes:
+      - artifact-data:/var/lib/concord-artifacts
+    environment:
+      RUNNER_SERVICE_UID: ${RUNNER_SERVICE_UID:?Set dedicated runner UID}
+    working_dir: /var/lib/concord-artifacts
+    command:
+      - sh
+      - -ec
+      - |
+        setfacl -m "u:$$RUNNER_SERVICE_UID:rwx,g::---,o::---,d:u::rwx,d:u:1000:rwx,d:u:$$RUNNER_SERVICE_UID:rwx,d:g::---,d:o::---" .
+        # An empty volume can be repopulated with image permissions on its next mount.
+        mkdir -p runtime-probes
   command-transport:
     build:
       context: .

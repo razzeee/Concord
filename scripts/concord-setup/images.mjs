@@ -4,6 +4,8 @@ import { open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
 
+export const imageRoles = Object.freeze(['postgres','forgejo','node','nginx','rust','playwright']);
+
 export const supervisorBases = [
   'rust:1-alpine@sha256:a10e64dd139b7387337c7fbe8aca31b959b57b2fd4c8ae20a02cf1d6ea424dce',
   'node:24-alpine@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf',
@@ -14,7 +16,7 @@ export function requiredWriteSteps(images) {
     ['builder-metadata','build'],['import:command','build'],
     ...[...new Set([...['node','nginx','rust','playwright'].map(role=>images?.[role]),...supervisorBases])].map(image=>[`base:${image}`,'build']),
     ...['api','worker','runner','web','command','browser'].flatMap(role=>['build','export','copy'].map(operation=>[`${operation}:${role}`,'build'])),
-    ...['postgres','minio','forgejo','mc'].map(role=>[`docker-pull:${role}`,'application']),
+    ...['postgres','forgejo'].map(role=>[`docker-pull:${role}`,'application']),
     ...['api','worker','runner','web','browser'].map(role=>[`docker-load:${role}`,'application']),
     ['application-data','application'],
   ]);

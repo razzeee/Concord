@@ -5,10 +5,9 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { digest } from './plan.mjs';
+import { artifactDirectory, digest, infrastructureVolumes } from './plan.mjs';
 import { containerConfiguration } from './pilot-service.mjs';
 import { renderDeployment } from './compose.mjs';
-import { providerPolicyFiles } from './providers.mjs';
 import { checkPodmanServiceConfiguration } from '../check-command-runtime-config.mjs';
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
@@ -155,17 +154,21 @@ export async function inspectDocker(input, dependencies = {}) {
   const assessorImage = (input.assessors?.length||input.assessor) ? JSON.parse(docker(['image','inspect',input.images.runner]))[0] : null;
   const census = projectCensus(rows,input,assessorImage);
   const writers = [], inventory = [], containers = [];
-  for (const role of ['postgres','minio','forgejo','api','worker','runner','web','command-transport']) {
+  for (const role of ['postgres','forgejo','api','worker','runner','web','command-transport']) {
     const matches = rows.filter(row=>row.Config?.Labels?.['com.docker.compose.service']===role && row.Config.Labels['com.docker.compose.oneoff'] !== 'True');
     if (matches.length!==1) throw Error('inspection_service_set_changed');
     const row=matches[0];
     const expected=input.images[role==='command-transport'?'runner':role];
     const [image]=JSON.parse(docker(['image','inspect',expected]));
     if (row.Config.Labels['concord.installation']!==input.installationId || row.Image!==image?.Id || row.HostConfig.Privileged || row.HostConfig.RestartPolicy.Name!=='no') throw Error('inspection_container_changed');
-    if (['postgres','minio','forgejo'].includes(role)) {
-      const destination = { postgres:'/var/lib/postgresql/data', minio:'/data', forgejo:'/data' }[role];
+    if (['postgres','forgejo'].includes(role)) {
+      const destination = { postgres:'/var/lib/postgresql/data', forgejo:'/data' }[role];
       const mounts = row.Mounts.filter(mount => mount.Destination === destination);
       if (mounts.length !== 1 || mounts[0].Type !== 'volume' || mounts[0].Name !== `concord-pilot_${role}-data` || !mounts[0].RW) throw Error('inspection_database_mount_changed');
+    }
+    if (['api','worker','runner'].includes(role)) {
+      const mounts = row.Mounts.filter(mount => mount.Destination === '/var/lib/concord-artifacts');
+      if (mounts.length !== 1 || mounts[0].Type !== 'bind' || mounts[0].Source !== artifactDirectory || !mounts[0].RW) throw Error('inspection_artifact_mount_changed');
     }
     containers.push({id:row.Id,image:row.Image,user:row.Config.User,service:role,configurationHash:containerConfiguration(row)});
     if (['api','worker','runner','web','command-transport'].includes(role)) {
@@ -174,7 +177,7 @@ export async function inspectDocker(input, dependencies = {}) {
     }
   }
   inventory.sort((a,b)=>a.id.localeCompare(b.id)); writers.sort((a,b)=>a.id.localeCompare(b.id));
-  const volumes = ['postgres-data','minio-data','forgejo-data'].map(name => {
+  const volumes = infrastructureVolumes.map(name => {
     const [volume]=JSON.parse(docker(['volume','inspect',`concord-pilot_${name}`]));
     if (volume?.Labels?.['concord.installation']!==input.installationId || volume.Driver!=='local' || volume.Options?.device!==`/var/lib/concord/app-data/${name.replace('-data','')}`) throw Error('inspection_volume_changed');
     return {name,id:volume.Name,driver:volume.Driver,mountpoint:volume.Mountpoint,labels:volume.Labels};
@@ -188,7 +191,7 @@ export async function inspectDocker(input, dependencies = {}) {
 }
 
 export function projectCensus(rows,input,image) {
-  const standard = ['postgres','minio','forgejo','api','worker','runner','web','command-transport'];
+  const standard = ['postgres','forgejo','api','worker','runner','web','command-transport'];
   if (!Array.isArray(rows) || !rows.length || rows.length > 128 || new Set(rows.map(row=>row.Id)).size !== rows.length) throw Error('inspection_project_census_invalid');
   let activeAssessors = 0;
   return rows.map(row => {
@@ -258,7 +261,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   try {
     const chunks=[];let size=0;for await(const chunk of process.stdin){size+=chunk.length;if(size>1048576)throw Error('inspection_input_too_large');chunks.push(chunk);}
     const input=JSON.parse(Buffer.concat(chunks).toString());
-    const value=input.kind==='runtime'?await inspectRuntime(input):input.kind==='docker'?await inspectDocker(input):input.kind==='retire-assessors'?await retireAssessors(input):input.kind==='render'?renderDeployment(input.deployment):input.kind==='transport'?renderTransport(input.fixtureId):input.kind==='policies'?providerPolicyFiles():undefined;
+    const value=input.kind==='runtime'?await inspectRuntime(input):input.kind==='docker'?await inspectDocker(input):input.kind==='retire-assessors'?await retireAssessors(input):input.kind==='render'?renderDeployment(input.deployment):input.kind==='transport'?renderTransport(input.fixtureId):undefined;
     if(!value)throw Error('inspection_kind_invalid');
     process.stdout.write(JSON.stringify(value)+'\n');
   } catch { console.error('trusted_inspection_failed');process.exitCode=3; }

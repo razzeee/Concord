@@ -12,7 +12,6 @@
     "test": "vitest run --no-file-parallelism"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.0.0",
     "@concord/agents": "workspace:*",
     "@concord/audit": "workspace:*",
     "@concord/auth": "workspace:*",

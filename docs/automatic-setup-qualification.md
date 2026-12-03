@@ -63,6 +63,7 @@ The image must already contain:
 - The approved Podman 5.8.4/crun 1.28 stack, Node 24, Python 3, existing Docker/Compose, systemd, enforcing SELinux and required host tools.
 - A non-root `concord-qualifier` operator with access to that guest's existing Docker endpoint. Its UID/GID/groups are discovered and bound in the execution plan.
 - Readable cached repomd/primary metadata and signed RPM payloads for the installed provider/dependency closure, including the running kernel. Unknown providers, unreadable caches, invalid signatures, changed metadata or missing exact payloads refuse qualification.
+- An empty, writable `/var/lib/concord/app-data/artifacts` on the Docker data filesystem, with the [pilot artifact directory ACLs](runner-host.md#command-service-configuration).
 - The immutable application/base images selected by the input file in the existing local Docker store.
 - This source's `scripts/concord-setup/qualification-guest-init.py`, installed as the root-owned `/usr/local/libexec/concord-qualification/guest-init.py`, and `concord-qualification-guest.service` installed and enabled. These files form the image's fixed bootstrap. They are supplied in the repository; preparing the image is not performed on the development host by a qualification command.
 
@@ -86,7 +87,7 @@ The strict input JSON has these fields:
 | Field | Required value |
 | --- | --- |
 | `version` | `concord-qualification-inputs-v1` |
-| `images` | Exact local `repository@sha256:...` references for `postgres`, `minio`, `forgejo`, `node`, `nginx`, `rust`, `mc`, `playwright`. Tags refuse. |
+| `images` | Exact local `repository@sha256:...` references for `postgres`, `forgejo`, `node`, `nginx`, `rust`, `playwright`. Tags refuse. |
 | `repositories` | Nonempty array of `{id, repomd, primary, payloads}`. Paths are absolute **guest** paths. `payloads` lists existing RPM files. No directories or paths become execution authority. |
 | `writeBudgets` | Every key from `images.mjs::requiredWriteSteps(images)`, with its existing `build` or `application` role and an explicit positive `bytes` ceiling. |
 | `marginBytes` | An explicit positive uncertainty margin, smaller than every step ceiling. |

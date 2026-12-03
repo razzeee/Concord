@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { requiredWriteSteps } from './images.mjs';
+import { imageRoles, requiredWriteSteps } from './images.mjs';
 import { validateQualificationEvidence } from './qualification.mjs';
 
 export const canonical = value => {
@@ -17,7 +17,25 @@ export const bytesDigest = value => createHash('sha256').update(value).digest('h
 export const buildSourceHash = manifest => digest(manifest.filter(entry => entry.path !== 'scripts/concord-setup/qualified-fedora.json'));
 export const paths = Object.freeze({ backing: '/var/lib/concord/workspaces.xfs', workspace: '/srv/concord-workspaces', runtime: '/srv/concord-runner', source: '/srv/concord-runner/command-sources', sourceStore: '/var/lib/concord/source-store', home: '/var/lib/concord/runner-home', config: '/etc/concord', deployment: '/etc/concord/deployments/concord-pilot', journal: '/var/lib/concord/install/concord-pilot' });
 export const operationIds = Object.freeze(['revalidate', 'packages', 'account', 'storage', 'mounts', 'configuration', 'images', 'secrets', 'infrastructure', 'stores', 'bootstrap', 'finalize_pool', 'quiesce', 'activate', 'preflight', 'ready', 'physical_acceptance', 'onboarding', 'browser_acceptance']);
-export const secretNames = Object.freeze(['database-admin', 'database', 'minio_admin_user', 'minio_admin_password', 'snapshot_access', 'snapshot_secret', 'snapshot_credentials', 'result_access', 'result_secret', 'result_credentials', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'forgejo_admin', 'forgejo_provider', 'forgejo_secret_key', 'forgejo_internal', 'forgejo_jwt', 'administrator', 'reviewer', 'transport']);
+export const setupSecretNames = Object.freeze(['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport']);
+export const secretNames = Object.freeze([...setupSecretNames, 'forgejo_admin', 'forgejo_provider', 'forgejo_secret_key', 'forgejo_internal', 'forgejo_jwt']);
+export const infrastructureVolumes = Object.freeze(['postgres-data', 'forgejo-data']);
+export const artifactDirectory = '/var/lib/concord/app-data/artifacts';
+
+function hasSharedArtifactAccess(directory, runnerUid) {
+  if (!Array.isArray(directory?.acl)) return false;
+  const writers = [1000, runnerUid];
+  if (![0, ...writers].includes(directory.owner)) return false;
+  const required = ['user::rwx', 'group::---', 'mask::rwx', 'other::---',
+    'default:user::rwx', 'default:group::---', 'default:mask::rwx', 'default:other::---'];
+  for (const uid of writers) {
+    if (uid !== directory.owner) required.push(`user:${uid}:rwx`);
+    required.push(`default:user:${uid}:rwx`);
+  }
+  const allowed = new Set(required);
+  if (writers.includes(directory.owner)) allowed.add(`user:${directory.owner}:rwx`);
+  return required.every(entry => directory.acl.includes(entry)) && directory.acl.every(entry => allowed.has(entry));
+}
 
 export function reserveStorage(reservations) {
   const filesystems = new Map();
@@ -73,7 +91,7 @@ function qualifiedRecipe(facts, recipes, source) {
   const required=requiredWriteSteps(recipe.images);
   if(Object.keys(required).length!==Object.keys(recipe.writeBudgets).length||Object.entries(required).some(([key,role])=>recipe.writeBudgets[key]?.role!==role))return null;
   if (!Array.isArray(recipe.packages) || !recipe.packages.length || recipe.packages.some(p => !/^[a-zA-Z0-9_.+:-]+$/.test(p.nevra ?? '') || !/^[a-f0-9]{64}$/.test(p.sha256 ?? '') || !p.repository || !p.signer)) return null;
-  if (!recipe.images || !['postgres', 'minio', 'forgejo', 'node', 'nginx', 'rust', 'mc', 'playwright'].every(k => /^\S+@sha256:[a-f0-9]{64}$/.test(recipe.images[k] ?? ''))) return null;
+  if (!recipe.images || !imageRoles.every(k => /^\S+@sha256:[a-f0-9]{64}$/.test(recipe.images[k] ?? ''))) return null;
   return recipe;
 }
 
@@ -100,6 +118,8 @@ export function deriveInstallation(facts, recipe, source) {
   if (facts.occupiedPorts?.some(p => [14180, 13000, 14103].includes(p))) blockers.push('port_conflict');
   let account = null;
   try { account = chooseAccount(facts.accounts); } catch (error) { blockers.push(error.message === 'account_conflict' ? error.message : 'account_allocation_unverified'); }
+  if (account && !hasSharedArtifactAccess(facts.artifactDirectory, account.uid)) blockers.push('artifact_directory_acl_required');
+  if (!facts.applicationFilesystemId || facts.artifactDirectory?.filesystemId !== facts.applicationFilesystemId) blockers.push('artifact_filesystem_unverified');
   const packages = recipe ? recipe.packages.filter(p => !(facts.packages ?? []).some(v => v.name === p.name && v.nevra === p.nevra)) : [];
   if (packages.some(p => facts.packages?.some(v => v.name === p.name))) blockers.push('package_replacement_forbidden');
   if (packages.length) blockers.push('package_installation_decision_required');

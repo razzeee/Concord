@@ -391,6 +391,9 @@ def main():
     data = read(FIRMWARE + 'bundle/raw', 128 * 1024 * 1024)
     if hashlib.sha256(data).hexdigest() != LAUNCH['bundleDigest']:
         raise ValueError('qualification_bundle_digest')
+    with os.scandir('/var/lib/concord/app-data/artifacts') as artifacts:
+        if next(artifacts, None) is not None:
+            raise ValueError('qualification_artifact_directory_not_empty')
     source = install_bundle(LAUNCH, json.loads(data), OPERATOR)
     prepared = agent('prepare', {'source': source, 'inputs': LAUNCH['inputs']})
     inspection = native({'operation': 'inspect', 'sequence': 0, 'plan_hash': prepared['planHash'], 'plan': prepared['plan']})

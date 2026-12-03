@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 export CONTAINER_ENGINE=${CONTAINER_ENGINE:-docker}
 engine=$CONTAINER_ENGINE
-image=${RECOVERY_IMAGE:-postgres:17-alpine}
+image=${RECOVERY_IMAGE:-postgres:17}
 dir=$(mktemp -d)
 src="concord_recovery_${RANDOM}_$$"
 dst="${src}_restored"
@@ -137,6 +137,10 @@ if "${backup[@]}"; then echo "Live database accepted" >&2; exit 1; fi
 for volume in "${volumes[@]:1}"; do
   "$engine" run --rm -v "${src}_$volume:/data" "$image" sh -c 'echo "$1" > /data/fixture; chmod 640 /data/fixture; ln -s fixture /data/link' sh "$volume"
 done
+mkdir "$dir/acl-fixture"
+setfacl -m 'u:1234:rwx,d:u:1000:rwx,d:u:1234:rwx,d:g::---,d:o::---' "$dir/acl-fixture"
+tar --acls --numeric-owner --owner=1000 --group=1000 -C "$dir/acl-fixture" -cpf - . |
+  "$engine" run -i --rm -v "${src}_artifact-data:/data" --entrypoint tar "$image" --acls --numeric-owner -C /data -xpf -
 "${backup[@]}"
 if grep -aFq -- "$(cat "$dir/source.env")" "$dir/bundle/"*; then echo "Deployment key exposed in backup" >&2; exit 1; fi
 cp "$dir/bundle/artifact-data.tar.gpg" "$dir/original"
@@ -145,6 +149,10 @@ if "${restore[@]}"; then echo "Damaged volume accepted" >&2; exit 1; fi
 mv "$dir/original" "$dir/bundle/artifact-data.tar.gpg"
 "${restore[@]}"
 cmp "$dir/source.env" "$dir/restored.env"
+"$engine" run --rm --user 1234:1234 -v "${dst}_artifact-data:/data" "$image" sh -ec \
+  'umask 077; mkdir /data/acl-probe; echo runner > /data/acl-probe/result'
+"$engine" run --rm --user 1000:1000 -v "${dst}_artifact-data:/data" "$image" sh -ec \
+  'grep -qx runner /data/acl-probe/result; echo app >> /data/acl-probe/result'
 start_db "$dst"
 [[ $(evidence "$dst") == "$before" ]]
 "$engine" cp "$dst:/artifacts" "$dir/restored-artifacts"

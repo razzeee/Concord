@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID, createHash } from "node:crypto";
-import { createRequire } from "node:module";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { Writable } from "node:stream";
@@ -11,8 +12,6 @@ import { createPenpotProvider } from "../packages/penpot/dist/index.js";
 import { processPenpotSynchronization, processPenpotWebhookDelivery, reconcilePenpotSources } from "../apps/worker/dist/penpot.js";
 import { createPenpotDocumentStorage } from "../apps/worker/dist/penpot-storage.js";
 
-const require = createRequire(new URL("../apps/worker/package.json", import.meta.url));
-const { S3Client, GetObjectCommand, DeleteBucketCommand, CreateBucketCommand, DeleteObjectCommand } = require("@aws-sdk/client-s3");
 const base = process.env.PENPOT_TEST_URL;
 assert.equal(base, "http://penpot-frontend:8080", "Run inside the disposable compose receiver");
 assert.equal(new URL(process.env.DATABASE_URL).hostname, "concord-postgres");
@@ -127,17 +126,16 @@ try {
   assert.equal((await sourceRow()).status, "current");
   const evidence = await rows("select * from penpot_snapshots where source_id=$1", [source.id]);
   assert(evidence.length >= 2);
-  const s3 = new S3Client({ endpoint: process.env.S3_ENDPOINT, region: "us-east-1", forcePathStyle: true, credentials: { accessKeyId: process.env.S3_ACCESS_KEY_ID, secretAccessKey: process.env.S3_SECRET_ACCESS_KEY } });
   for (const snapshot of evidence) {
-    const object = await s3.send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: snapshot.document_key }));
-    const content = await object.Body.transformToString();
+    const path = join(process.env.CONCORD_ARTIFACT_DIR, snapshot.document_key);
+    const content = await readFile(path);
     assert.equal(createHash("sha256").update(content).digest("hex"), snapshot.document_checksum);
     assert.equal(Buffer.byteLength(content), snapshot.document_bytes);
-    await storage.put(snapshot.document_key, "must not overwrite retained object");
-    const retained = await s3.send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: snapshot.document_key }));
-    assert.equal(await retained.Body.transformToString(), content);
+    await storage.put(snapshot.document_key, content.toString("utf8"));
+    await assert.rejects(storage.put(snapshot.document_key, "must not overwrite retained object"));
+    assert.deepEqual(await readFile(path), content);
   }
-  console.log("PASS real worker import and MinIO checksum/bytes/conditional-write qualification", { snapshots: evidence.length });
+  console.log("PASS real worker import and local artifact checksum/bytes/conditional-write qualification", { snapshots: evidence.length });
 
   const changedAt = Date.now();
   await update([{ type: "mod-page", id: pageId, name: "Native delayed update" }]);
@@ -159,17 +157,12 @@ try {
   assert.equal((await rpc("get-webhooks", { teamId: profile.defaultTeamId })).find(item => item.id === hook.id).errorCount, 0);
   console.log("PASS native delayed POST, durable intake, duplicate POST/job idempotency", { delayMs: Date.now() - changedAt });
 
-  // A real missing MinIO bucket forces the worker's storage failure and retry path.
   await rpc("update-webhook", { id: hook.id, uri: callback, mtype: "application/json", isActive: false });
   await update([{ type: "mod-page", id: pageId, name: "Polling recovery update" }]);
   await pool.query("update penpot_sources set next_poll_at=now() where id=$1", [source.id]);
   await reconcilePenpotSources(db);
   const prior = (await sourceRow()).current_snapshot_id;
-  const failureBucket = "penpot-acceptance-failure";
-  const failingStorage = await createPenpotDocumentStorage({ ...process.env, S3_BUCKET: failureBucket });
-  await failingStorage.put("probe.json", "{}");
-  await s3.send(new DeleteObjectCommand({ Bucket: failureBucket, Key: "probe.json" }));
-  await s3.send(new DeleteBucketCommand({ Bucket: failureBucket }));
+  const failingStorage = await createPenpotDocumentStorage({ CONCORD_ARTIFACT_DIR: join(process.env.CONCORD_ARTIFACT_DIR, evidence[0].document_key) });
   for (let attempt = 1; attempt <= 3; attempt++) {
     if (attempt < 3) await assert.rejects(synchronize({ ...workerOptions, storage: failingStorage }), { code: "penpot_storage_unavailable" });
     else await synchronize({ ...workerOptions, storage: failingStorage });
@@ -178,7 +171,6 @@ try {
   }
   assert.equal((await sourceRow()).status, "failed");
   for (const old of evidence) assert.equal((await rows("select document_checksum from penpot_snapshots where id=$1", [old.id]))[0].document_checksum, old.document_checksum);
-  await s3.send(new CreateBucketCommand({ Bucket: failureBucket }));
   await api("POST", `${path}/sources/${source.id}/synchronize`, undefined, 202);
   await synchronize();
   assert.equal((await sourceRow()).status, "current");
@@ -190,7 +182,6 @@ try {
   assert(!logs.includes(token), "PAT leaked in production logs");
   assert(!JSON.stringify(await rows("select * from audit_events")).includes(callbackSecret));
   console.log("PASS callback/PAT log redaction and credential-free audit events");
-  s3.destroy();
   console.log("PASS disposable live Penpot 2.17.2 acceptance");
 } finally {
   await app.close();
