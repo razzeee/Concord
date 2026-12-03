@@ -1,3 +1,5 @@
+import { reportException } from "@concord/reporting/node";
+import { work } from "./work.js";
 import Fastify from "fastify";
 import { createObjectRetention } from "./object-retention.js";
 import { expireCommandReview, recordCommandRequest } from "@concord/commands";
@@ -1705,7 +1707,7 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
   await createWorkerQueues(boss);
   const outputRetention = createObjectRetention(process.env, "workspaces/");
   if (outputRetention) {
-    await boss.work("command-output-cleanup", async () => {
+    await work(boss, "command-output-cleanup", async () => {
       for await (const { key, etag } of outputRetention.expired(new Date(Date.now() - 30 * 86400_000))) {
         const path = /^workspaces\/([^/]+)\/sessions\/([^/]+)\/commands\/([^/]+)\/executions\/([^/]+)\/(?:stdout|stderr|diff)$/.exec(key);
         if (!path || !path.slice(1).every(id => idSchema.safeParse(id).success)) continue;
@@ -1717,7 +1719,7 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
     });
     await boss.schedule("command-output-cleanup", "30 * * * *");
   }
-  await boss.work("analysis-dispatch-cleanup", async () => {
+  await work(boss, "analysis-dispatch-cleanup", async () => {
     // A dispatched envelope is still needed for retry or restart as long as
     // its session exists, even when the operation is no longer current.
     await db.execute(sql`
@@ -1734,7 +1736,7 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
     `);
   });
   await boss.schedule("analysis-dispatch-cleanup", "0 * * * *");
-  await boss.work("workspace-event-cleanup", async () => {
+  await work(boss, "workspace-event-cleanup", async () => {
     // The workspace feed is separate from analysis_session_events (session
     // replay). Keyed feed entries are durable worker idempotency receipts.
     await db.execute(sql`
@@ -1749,26 +1751,26 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
     `);
   });
   await boss.schedule("workspace-event-cleanup", "45 * * * *");
-  await boss.work("command-source-reconcile", async (jobs) => {
+  await work(boss, "command-source-reconcile", async (jobs) => {
     if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
     for (const job of jobs) await processCommandSourceReconciliation(db, job.data, repositoryOptions.commandRunner);
   });
-  await boss.work("analysis-command-resume", async (jobs) => {
+  await work(boss, "analysis-command-resume", async (jobs) => {
     for (const job of jobs) await processCommandContinuation(db, job.data, job.id, repositoryOptions?.analysisAdapter ?? createDeterministicCommandAnalysisAdapter());
   });
-  await boss.work("command-execute", async (jobs) => {
+  await work(boss, "command-execute", async (jobs) => {
     if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
     for (const job of jobs) await processCommandExecution(db, job.data, repositoryOptions.commandRunner, repositoryOptions.encryptionKey);
   });
-  await boss.work("command-cancel", async (jobs) => {
+  await work(boss, "command-cancel", async (jobs) => {
     if (!repositoryOptions?.commandRunner) throw new Error("command_runner_unavailable");
     for (const job of jobs) await processCommandCancellation(db, job.data, repositoryOptions.commandRunner);
   });
-  await boss.work("command-review-expire", async (jobs) => {
+  await work(boss, "command-review-expire", async (jobs) => {
     for (const job of jobs) await expireCommandReview(db, commandReviewExpiryJobSchema.parse(job.data));
   });
   await registerPenpotWorkers(boss, db, repositoryOptions?.penpot);
-  await boss.work<WorkspaceJob>("workspace-created", async (jobs) => {
+  await work<WorkspaceJob>(boss, "workspace-created", async (jobs) => {
     const job = jobs[0];
     if (job) await processWorkspaceCreated(db, job.data, job.id, repositoryOptions?.provisioning && repositoryOptions.forgejoProviderFactory ? {
       ...repositoryOptions.provisioning,
@@ -1776,49 +1778,49 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
       providerFactory: repositoryOptions.forgejoProviderFactory,
     } : undefined);
   });
-  await boss.work<RepositorySynchronizationJob>("repository-synchronize", async (jobs) => {
+  await work<RepositorySynchronizationJob>(boss, "repository-synchronize", async (jobs) => {
     const job = jobs[0];
     if (job) {
       if (!repositoryOptions) throw new Error("Repository worker configuration is required");
       await processRepositorySynchronization(db, job.data, job.id, repositoryOptions.resolver, repositoryOptions.encryptionKey);
     }
   });
-  await boss.work<ContextDraftPublicationJob>("context-draft-publish", async (jobs) => {
+  await work<ContextDraftPublicationJob>(boss, "context-draft-publish", async (jobs) => {
     const job = jobs[0];
     if (job) {
       if (!repositoryOptions?.snapshotReader || !repositoryOptions.draftPublisher) throw new Error("Draft publication worker configuration is required");
       await processContextDraftPublication(db, job.data, job.id, repositoryOptions.snapshotReader, repositoryOptions.draftPublisher, repositoryOptions.encryptionKey);
     }
   });
-  await boss.work<ContextReviewOpeningJob>("context-review-open", async (jobs) => {
+  await work<ContextReviewOpeningJob>(boss, "context-review-open", async (jobs) => {
     const job = jobs[0];
     if (job) {
       if (!repositoryOptions?.forgejoProviderFactory) throw new Error("Forgejo review worker configuration is required");
       await processContextReviewOpening(db, job.data, job.id, repositoryOptions.forgejoProviderFactory, repositoryOptions.encryptionKey);
     }
   });
-  await boss.work<ContextReindexJob>("context-reindex", async (jobs) => {
+  await work<ContextReindexJob>(boss, "context-reindex", async (jobs) => {
     const job = jobs[0];
     if (job) {
       if (!repositoryOptions?.snapshotReader) throw new Error("Context indexing worker configuration is required");
       await processContextIndex(db, job.data, job.id, repositoryOptions.snapshotReader, repositoryOptions.encryptionKey);
     }
   });
-  await boss.work<ApplicationReindexJob>("application-reindex", async (jobs) => {
+  await work<ApplicationReindexJob>(boss, "application-reindex", async (jobs) => {
     const job = jobs[0];
     if (job) {
       if (!repositoryOptions?.applicationSnapshotReader) throw new Error("Application indexing worker configuration is required");
       await processApplicationIndex(db, job.data, job.id, repositoryOptions.applicationSnapshotReader, repositoryOptions.encryptionKey);
     }
   });
-  await boss.work<ForgejoWebhookJob>("forgejo-webhook", async (jobs) => {
+  await work<ForgejoWebhookJob>(boss, "forgejo-webhook", async (jobs) => {
     const job = jobs[0];
     if (job) {
       if (!repositoryOptions) throw new Error("Repository worker configuration is required");
       await processForgejoWebhookDelivery(db, job.data, job.id, repositoryOptions.resolver, repositoryOptions.encryptionKey, repositoryOptions.snapshotReader);
     }
   });
-  await boss.work<AnalysisSessionJob>("analysis-session", async (jobs) => {
+  await work<AnalysisSessionJob>(boss, "analysis-session", async (jobs) => {
     const job = jobs[0];
     if (!job) return;
     // A redelivery must not reconcile a running checkpoint while its original
@@ -1861,7 +1863,11 @@ async function startOwnedWorker(databaseUrl: string, port: number, repositoryOpt
       await dispatchOutbox(db, boss, await repositoryOptions?.commandRunner?.available() ?? false, await repositoryOptions?.commandRunner?.workbenchAvailable?.().catch(() => false) ?? false);
     })()
       .then(() => { dispatchError = undefined; })
-      .catch((error) => { dispatchError = error; console.error(error); })
+      .catch((error) => {
+        if (!dispatchError) reportException(error);
+        dispatchError = error;
+        console.error(error);
+      })
       .finally(() => { dispatching = undefined; });
   }, 1000);
 

@@ -1,3 +1,4 @@
+import { reportException } from "@concord/reporting/node";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -438,7 +439,7 @@ async function readApplicationSnapshot(root: string, url: string, revision: stri
 
 export async function createRunnerApp(options: RunnerAppOptions) {
   if (options.token.length < 24) throw new Error("Runner token must contain at least 24 characters");
-  const app = Fastify({ logger: options.logger ?? true });
+  const app = Fastify({ logger: options.logger ?? true, genReqId: () => crypto.randomUUID() });
   app.addHook("onRequest", async (request, reply) => {
     const authorization = request.headers.authorization;
     const supplied = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
@@ -449,6 +450,7 @@ export async function createRunnerApp(options: RunnerAppOptions) {
     const errorName = error instanceof Error ? error.name : "UnknownError";
     const code = error instanceof RepositoryError ? error.code : errorName === "ZodError" ? "invalid_request" : "internal_error";
     const status = error instanceof RepositoryError ? error.code === "stale_base" || error.code === "publication_conflict" ? 409 : 422 : errorName === "ZodError" ? 400 : 500;
+    if (status >= 500) reportException(error, { requestId: request.id });
     reply.code(status).send({ error: { code, message: code === "revision_not_found" ? "The recorded revision is unavailable" : code === "repository_unavailable" ? "Repository access could not be verified" : "The request could not be completed", requestId: request.id } });
   });
   app.get("/health", async () => ({ status: "ok", service: "runner" }));

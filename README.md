@@ -52,6 +52,26 @@ Open `http://localhost:4180` once the stack is healthy. Set `WEB_PORT` and a mat
 | AgentsView | `8090` | `AGENTSVIEW_PORT` |
 | Penpot with `--profile penpot` | `9090` | `PENPOT_PORT` |
 
+## Exception reporting
+
+Reporting is off by default. To send exceptions to Sentry or GlitchTip, set
+`SENTRY_DSN` on the API, worker and runner, or set `VITE_SENTRY_DSN` when
+building the web app. Use a public project DSN for the browser. Set
+`SENTRY_RELEASE` to the deployed Git revision. Compose passes this value into
+the web build; for a standalone Vite build set `VITE_SENTRY_RELEASE` too.
+
+Events include Concord code locations and the request, job or command operation
+ID when available. They omit raw messages, request URLs, headers, bodies,
+breadcrumbs, source excerpts and user details. The SDKs do not collect replay
+or performance traces. Browser requests still expose the client IP to the
+receiver; disable IP storage on the receiving project if required.
+
+For readable production browser stacks, upload the matching JavaScript and
+hidden source maps from `apps/web/dist/assets` under `~/assets` for that
+release using your receiver's release artifact tooling. The web image keeps
+these files in `/usr/share/nginx/html/assets` and blocks public map requests.
+For other static hosting, exclude `.map` files from the public deployment.
+
 ## Automatic workspace sources
 
 Concord can create private Forgejo repositories and webhooks for new workspaces.

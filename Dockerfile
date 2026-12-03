@@ -36,17 +36,17 @@ USER root
 RUN apk add --no-cache git && mkdir -p /var/lib/concord-worktrees/agentsview-pi && chown -R 1000:1000 /var/lib/concord-worktrees
 USER 1000:1000
 EXPOSE 4100
-CMD ["sh", "-c", "node packages/database/dist/migrate.js && node apps/api/dist/server.js"]
+CMD ["sh", "-c", "node packages/database/dist/migrate.js && node --enable-source-maps apps/api/dist/server.js"]
 
 FROM runtime AS worker
-CMD ["node", "apps/worker/dist/worker.js"]
+CMD ["node", "--enable-source-maps", "apps/worker/dist/worker.js"]
 
 FROM runtime AS runner
 USER root
 RUN apk add --no-cache git util-linux && mkdir -p /var/lib/concord-runner && chown node:node /var/lib/concord-runner
 USER node
 EXPOSE 4102
-CMD ["node", "apps/runner/dist/server.js"]
+CMD ["node", "--enable-source-maps", "apps/runner/dist/server.js"]
 
 FROM ${PLAYWRIGHT_IMAGE} AS browser
 WORKDIR /app

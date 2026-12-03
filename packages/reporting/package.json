@@ -1,0 +1,20 @@
+{
+  "name": "@concord/reporting",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./event": "./dist/event.js",
+    "./node": "./dist/node.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@sentry/core": "11.23.0",
+    "@sentry/node": "11.23.0"
+  },
+  "devDependencies": { "typescript": "^5.9.2", "vitest": "^3.2.4" }
+}

@@ -1,3 +1,4 @@
+import { initReporting, reportException } from "@concord/reporting/node";
 import { createRunnerApp } from "./app.js";
 import { commandSigningKeys } from "@concord/commands/protocol";
 import { commandVerificationOutcomeSchema } from "@concord/contracts";
@@ -6,12 +7,14 @@ import { createCommandSources } from "./command-sources.js";
 import { createHostCommandRuntime, unavailableCommandRuntime } from "./command-host-runtime.js";
 import { createEngineGuard } from "./command-engine-state.js";
 
+await initReporting("runner");
 const token = process.env.RUNNER_TOKEN;
 if (!token) throw new Error("RUNNER_TOKEN is required");
 const checkoutRoot = process.env.RUNNER_CHECKOUT_ROOT ?? "/tmp/concord-runner";
 const trustedHttpOrigins = process.env.RUNNER_TRUSTED_REPOSITORY_HTTP_ORIGINS?.split(",").filter(Boolean);
 const sources = await createCommandSources(join(checkoutRoot, "command-sources"), { trustedHttpOrigins });
-const hostRuntime = await createHostCommandRuntime({ root: checkoutRoot, sources }).catch(() => {
+const hostRuntime = await createHostCommandRuntime({ root: checkoutRoot, sources }).catch(error => {
+  reportException(error);
   console.warn("command_runtime_configuration_unavailable");
   return { ...unavailableCommandRuntime, close: async () => {} };
 });

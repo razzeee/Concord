@@ -8,7 +8,7 @@
     "check": "tsc -p tsconfig.json --noEmit",
     "dev": "tsx watch src/server.ts",
     "openapi:export": "tsx src/export-openapi.ts",
-    "start": "node dist/server.js",
+    "start": "node --enable-source-maps dist/server.js",
     "test": "vitest run --no-file-parallelism"
   },
   "dependencies": {
@@ -23,6 +23,7 @@
     "@concord/index": "workspace:*",
     "@concord/penpot": "workspace:*",
     "@concord/policy": "workspace:*",
+    "@concord/reporting": "workspace:*",
     "@fastify/cookie": "^11.0.2",
     "@fastify/cors": "^11.1.0",
     "@fastify/helmet": "^13.2.0",

@@ -3,6 +3,7 @@ export class ApiError extends Error {
     message: string,
     public code: string | undefined,
     public status: number,
+    public requestId?: string,
   ) {
     super(message);
   }
@@ -18,12 +19,13 @@ export async function concordFetch<T>(path: string, init?: RequestInit): Promise
   const response = await fetch(path, { ...init, credentials: "include", headers });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
-      error?: { code?: string; message?: string };
+      error?: { code?: string; message?: string; requestId?: string };
     } | null;
     throw new ApiError(
       body?.error?.message ?? `Request failed with status ${response.status}`,
       body?.error?.code,
       response.status,
+      body?.error?.requestId,
     );
   }
   return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
