@@ -85,10 +85,13 @@ test("native attach half-closes stdin and retains fragmented binary stdout after
   let received = Buffer.alloc(0);
   server.on("upgrade", (request, socket, head) => {
     expect(request.url).toBe("/v5.8.4/libpod/exec/session/start");
+    const requestChunks: Buffer[] = [];
+    request.on("data", (bytes: Buffer) => { requestChunks.push(bytes); });
     socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n");
     received = head;
     socket.on("data", (bytes) => { received = Buffer.concat([received, bytes]); });
     socket.on("end", () => {
+      received = Buffer.concat([...requestChunks, received]);
       const header = Buffer.from([1, 0, 0, 0, 0, 0, 0, 3]);
       socket.write(header.subarray(0, 3));
       socket.write(header.subarray(3));

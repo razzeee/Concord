@@ -1,4 +1,4 @@
-ARG NODE_IMAGE=node:24-alpine
+ARG NODE_IMAGE=node:26-alpine
 ARG PLAYWRIGHT_IMAGE=scratch
 ARG PNPM_VERSION=10.33.2
 FROM ${NODE_IMAGE} AS acceptance-artifact-permissions
