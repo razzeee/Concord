@@ -11,7 +11,7 @@ import { validateInputs, resolveInstalled, resolveCandidate, openRegular, rpmdbH
 import { validateLaunch, qemuArguments, runGuestProtocol, launchVm, shutdownVm,processIdentity } from './qualification-launch.mjs';
 import { planGuest } from './qualification-guest-plan.mjs';
 import { reviewRecipe } from './qualification-review.mjs';
-import {evidenceFixture,outputFixture} from './qualification-fixture.mjs';
+import {artifactStorageFixture,evidenceFixture,outputFixture} from './qualification-fixture.mjs';
 import {decodedResult} from './qualification.mjs';
 
 function fixture(){
@@ -21,8 +21,7 @@ function fixture(){
   const source={root:'/source',dirty:false,manifest:[{path:'Dockerfile',sha256:'a'.repeat(64),bytes:1,mode:420}],helperDigest:'b'.repeat(64)};
   const packages=[{name:'podman',nevra:'podman-5.8.4-1.x86_64'}], fs={filesystem:'fixture-fs',available:1024**4};
   const facts={os:'fedora',release:'44',architecture:'x64',kernel:'fixture-kernel',memoryBytes:8192,cpus:2,systemd:true,cgroupV2:true,selinux:'Enforcing',machineId:'fixture-machine',bootId:'fixture-boot',operator:{uid:1000,gid:1000,name:'concord-qualifier',home:'/home/concord-qualifier',groups:[1000]},docker:{id:'fixture-daemon',endpoint:'unix:///run/docker.sock',compose:'2.24.4',root:'/var/lib/docker'},accounts:{users:[],groups:[],subuids:[],subgids:[]},packages,privilegedInspection:{selinuxPolicyDigest:'c'.repeat(64)},filesystems:{backing:fs,source:fs,build:fs,application:fs},blockers:[]};
-  facts.applicationFilesystemId = 'c0ffee';
-  facts.artifactDirectory = { filesystemId: facts.applicationFilesystemId, owner: 1000, acl: ['group::---', 'other::---', 'default:group::---', 'default:other::---', 'user::rwx', 'user:999:rwx', 'mask::rwx', 'default:user::rwx', 'default:user:1000:rwx', 'default:user:999:rwx', 'default:mask::rwx'] };
+  Object.assign(facts, artifactStorageFixture());
   const totals=role=>Object.values(writeBudgets).filter(b=>b.role===role).reduce((n,b)=>n+b.bytes,0);
   const candidate={version:'concord-qualified-input-candidate-v1',sourceHash:digest(source.manifest),inputsHash:digest(inputs),rpmdbHash:digest(packages),repositories:[],observations:[],recipe:{version:'concord-fedora-qualification-v1',release:'44',architecture:'x64',podman:'5.8.4',crun:'1.28',sourceHash:digest(source.manifest),buildBytes:totals('build'),applicationBytes:totals('application'),writeBudgets,images,packages:packages.map(p=>({...p,sha256:'d'.repeat(64),repository:'fedora',signer:'abc'})),selinuxPolicyDigest:'c'.repeat(64),evidence:null},executable:false};
   candidate.rpmdbHash=rpmdbHash(packages);

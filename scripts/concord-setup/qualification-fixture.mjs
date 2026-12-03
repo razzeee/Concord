@@ -1,5 +1,14 @@
 import {bytesDigest,digest,operationIds} from './plan.mjs';
 import {executionPhases,applicationIntervals,qualificationInputHash} from './qualification.mjs';
+export function artifactStorageFixture() {
+  const filesystemId = '058c3fb3-73bb-4306-8ca1-7ac43a3077a1';
+  const acl = [
+    'user::rwx', 'user:999:rwx', 'group::---', 'mask::rwx', 'other::---',
+    'default:user::rwx', 'default:user:1000:rwx', 'default:user:999:rwx',
+    'default:group::---', 'default:mask::rwx', 'default:other::---',
+  ];
+  return { applicationFilesystemId: filesystemId, artifactDirectory: { filesystemId, owner: 1000, acl } };
+}
 export function outputFixture(value,framed=true){const body=Buffer.from(JSON.stringify(value)),header=Buffer.alloc(4);header.writeUInt32BE(body.length);const bytes=framed?Buffer.concat([header,body]):body;return {base64:bytes.toString('base64'),bytes:bytes.length,sha256:bytesDigest(bytes),limitBytes:1048576,truncated:false};}
 export function evidenceFixture(q){
   // Synthetic captured records, never a production recipe or execution result.
