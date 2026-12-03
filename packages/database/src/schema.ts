@@ -279,6 +279,20 @@ export const repositoryConnections = pgTable("repository_connections", {
   check("repository_connection_pending_source_generation_positive", sql`${table.pendingSourceGeneration} is null or ${table.pendingSourceGeneration} > 0`),
 ]);
 
+export const deliveryIssueLinks = pgTable("delivery_issue_links", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  workspaceId: uuid("workspace_id").notNull(),
+  connectionId: uuid("connection_id").notNull(),
+  sourceGeneration: integer("source_generation").notNull(),
+  repository: text("repository").notNull(),
+  revision: text("revision").notNull(),
+  tag: text("tag"),
+  issueUrl: text("issue_url").notNull(),
+}, table => [
+  foreignKey({ columns: [table.workspaceId, table.connectionId], foreignColumns: [repositoryConnections.workspaceId, repositoryConnections.id] }).onDelete("cascade"),
+  uniqueIndex("delivery_issue_revision_unique").on(table.workspaceId, table.connectionId, table.sourceGeneration, table.revision, table.issueUrl),
+]);
+
 export const workspaceProvisioning = pgTable("workspace_provisioning", {
   workspaceId: uuid("workspace_id").primaryKey().references(() => workspaces.id, { onDelete: "cascade" }),
   operationId: uuid("operation_id").notNull().unique(),

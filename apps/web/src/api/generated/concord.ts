@@ -25,6 +25,7 @@ import type {
 
 import type {
   ApiError,
+  DeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId200,
   DeleteApiWorkspacesWorkspaceIdPromptsPromptKey200,
   DeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId200,
   GetApiAccountPenpot200,
@@ -69,6 +70,7 @@ import type {
   GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200,
   GetApiWorkspacesWorkspaceIdPrompts200Item,
   GetApiWorkspacesWorkspaceIdPullRequests200,
+  GetApiWorkspacesWorkspaceIdPullRequestsParams,
   GetApiWorkspacesWorkspaceIdRepositories200Item,
   GetApiWorkspacesWorkspaceIdRepositoriesKindRevisions200Item,
   GetApiWorkspacesWorkspaceIdRevEngineReviews200Item,
@@ -142,6 +144,8 @@ import type {
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRestartBody,
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry202,
   PostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetryBody,
+  PostApiWorkspacesWorkspaceIdDeliveryIssueLinks201,
+  PostApiWorkspacesWorkspaceIdDeliveryIssueLinksBody,
   PostApiWorkspacesWorkspaceIdDrafts201,
   PostApiWorkspacesWorkspaceIdDraftsBody,
   PostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon200,
@@ -4579,17 +4583,229 @@ export function usePostApiWorkspacesWorkspaceIdStoriesDelete<TData = Awaited<Ret
 
 
 
-export const getGetApiWorkspacesWorkspaceIdPullRequestsUrl = (workspaceId: string,) => {
+export const getPostApiWorkspacesWorkspaceIdDeliveryIssueLinksUrl = (workspaceId: string,) => {
 
 
 
 
-  return `/api/workspaces/${workspaceId}/pull-requests`
+  return `/api/workspaces/${workspaceId}/delivery/issue-links`
 }
 
-export const getApiWorkspacesWorkspaceIdPullRequests = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdPullRequests200> => {
+export const postApiWorkspacesWorkspaceIdDeliveryIssueLinks = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody: PostApiWorkspacesWorkspaceIdDeliveryIssueLinksBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdDeliveryIssueLinks201> => {
 
-  return concordFetch<GetApiWorkspacesWorkspaceIdPullRequests200>(getGetApiWorkspacesWorkspaceIdPullRequestsUrl(workspaceId),
+  return concordFetch<PostApiWorkspacesWorkspaceIdDeliveryIssueLinks201>(getPostApiWorkspacesWorkspaceIdDeliveryIssueLinksUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdDeliveryIssueLinksQueryKey = (workspaceId: string,
+    postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody?: PostApiWorkspacesWorkspaceIdDeliveryIssueLinksBody,) => {
+    return [
+    'POST', `/api/workspaces/${workspaceId}/delivery/issue-links`, postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody
+    ] as const;
+    }
+
+
+export const getPostApiWorkspacesWorkspaceIdDeliveryIssueLinksQueryOptions = <TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError = ApiError>(workspaceId: string,
+    postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody: PostApiWorkspacesWorkspaceIdDeliveryIssueLinksBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getPostApiWorkspacesWorkspaceIdDeliveryIssueLinksQueryKey(workspaceId,postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>> = ({ signal }) => postApiWorkspacesWorkspaceIdDeliveryIssueLinks(workspaceId,postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type PostApiWorkspacesWorkspaceIdDeliveryIssueLinksQueryResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>>
+export type PostApiWorkspacesWorkspaceIdDeliveryIssueLinksQueryError = ApiError
+
+
+export function usePostApiWorkspacesWorkspaceIdDeliveryIssueLinks<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody: PostApiWorkspacesWorkspaceIdDeliveryIssueLinksBody, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>,
+          TError,
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdDeliveryIssueLinks<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody: PostApiWorkspacesWorkspaceIdDeliveryIssueLinksBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>,
+          TError,
+          Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdDeliveryIssueLinks<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody: PostApiWorkspacesWorkspaceIdDeliveryIssueLinksBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function usePostApiWorkspacesWorkspaceIdDeliveryIssueLinks<TData = Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError = ApiError>(
+ workspaceId: string,
+    postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody: PostApiWorkspacesWorkspaceIdDeliveryIssueLinksBody, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdDeliveryIssueLinks>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getPostApiWorkspacesWorkspaceIdDeliveryIssueLinksQueryOptions(workspaceId,postApiWorkspacesWorkspaceIdDeliveryIssueLinksBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkIdUrl = (workspaceId: string,
+    linkId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/delivery/issue-links/${linkId}`
+}
+
+export const deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId = async (workspaceId: string,
+    linkId: string, options?: Parameters<typeof concordFetch>[1]): Promise<DeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId200> => {
+
+  return concordFetch<DeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId200>(getDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkIdUrl(workspaceId,linkId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkIdQueryKey = (workspaceId: string,
+    linkId: string,) => {
+    return [
+    'DELETE', `/api/workspaces/${workspaceId}/delivery/issue-links/${linkId}`
+    ] as const;
+    }
+
+
+export const getDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkIdQueryOptions = <TData = Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError = ApiError>(workspaceId: string,
+    linkId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkIdQueryKey(workspaceId,linkId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>> = ({ signal }) => deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId(workspaceId,linkId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined && linkId !== null && linkId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type DeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkIdQueryResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>>
+export type DeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkIdQueryError = ApiError
+
+
+export function useDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId<TData = Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError = ApiError>(
+ workspaceId: string,
+    linkId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>,
+          TError,
+          Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId<TData = Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError = ApiError>(
+ workspaceId: string,
+    linkId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>,
+          TError,
+          Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId<TData = Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError = ApiError>(
+ workspaceId: string,
+    linkId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId<TData = Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError = ApiError>(
+ workspaceId: string,
+    linkId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkId>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getDeleteApiWorkspacesWorkspaceIdDeliveryIssueLinksLinkIdQueryOptions(workspaceId,linkId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdPullRequestsUrl = (workspaceId: string,
+    params?: GetApiWorkspacesWorkspaceIdPullRequestsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/workspaces/${workspaceId}/pull-requests?${stringifiedParams}` : `/api/workspaces/${workspaceId}/pull-requests`
+}
+
+export const getApiWorkspacesWorkspaceIdPullRequests = async (workspaceId: string,
+    params?: GetApiWorkspacesWorkspaceIdPullRequestsParams, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdPullRequests200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdPullRequests200>(getGetApiWorkspacesWorkspaceIdPullRequestsUrl(workspaceId,params),
   {
     ...options,
     method: 'GET'
@@ -4619,9 +4835,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequests>>, GetApiWorkspacesWorkspaceIdPullRequestsMutationVariables> = (props) => {
-          const {workspaceId} = props ?? {};
+          const {workspaceId,params} = props ?? {};
 
-          return  getApiWorkspacesWorkspaceIdPullRequests(workspaceId,requestOptions)
+          return  getApiWorkspacesWorkspaceIdPullRequests(workspaceId,params,requestOptions)
         }
 
 
@@ -4634,7 +4850,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type GetApiWorkspacesWorkspaceIdPullRequestsMutationResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequests>>>
 
     export type GetApiWorkspacesWorkspaceIdPullRequestsMutationError = ApiError
-    export type GetApiWorkspacesWorkspaceIdPullRequestsMutationVariables = {workspaceId: string}
+    export type GetApiWorkspacesWorkspaceIdPullRequestsMutationVariables = {workspaceId: string;params?: GetApiWorkspacesWorkspaceIdPullRequestsParams}
 
     export const useGetApiWorkspacesWorkspaceIdPullRequests = <TError = ApiError,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdPullRequests>>, TError,GetApiWorkspacesWorkspaceIdPullRequestsMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
