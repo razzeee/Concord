@@ -34,17 +34,6 @@ test("distinguishes a missing head, a failed request and a partial page of succe
   expect(await forge.commitStatus(head)).toBe("unknown");
 });
 
-test("resolves a full commit or release tag only when Forgejo returns the requested identity", async () => {
-  const fetch = vi.fn()
-    .mockResolvedValueOnce(Response.json({ sha: head }))
-    .mockResolvedValueOnce(Response.json({ sha: "c".repeat(40) }))
-    .mockResolvedValueOnce(Response.json({ name: "v2", commit: { sha: head } }));
-  vi.stubGlobal("fetch", fetch);
-  expect(await forge.resolveTarget({ commit: head })).toBe(head);
-  expect(fetch.mock.calls[0]?.[0]).toBe(`https://forge.example/api/v1/repos/team/app/git/commits/${head}`);
-  await expect(forge.resolveTarget({ commit: head })).rejects.toMatchObject({ statusCode: 502 });
-  await expect(forge.resolveTarget({ tag: "v1" })).rejects.toMatchObject({ statusCode: 502 });
-});
 
 test("loads pull request diff and normalized changed files with bounded diff size", async () => {
   const fetch = vi.fn()

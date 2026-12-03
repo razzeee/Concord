@@ -26,6 +26,7 @@ import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Textarea } from "@/components/ui/textarea";
 import { CommandReceiptCard } from "@/command-receipts";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { artifactNavigationSearch } from "@/lib/artifact-navigation";
@@ -65,27 +66,50 @@ function TimelineRevision({ time, title, description, code, muted = false }: { t
   );
 }
 
+function deriveTaskReference(instruction: string): string {
+  const slug = instruction
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48);
+  return slug ? `task-${slug}` : `task-${crypto.randomUUID().slice(0, 8)}`;
+}
+
 export function SessionsPage({ workspaceId }: { workspaceId: string }) {
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const client = useQueryClient();
   const [selectedCapabilities, setSelectedCapabilities] = useState<Capability[]>([]);
   const [originKind, setOriginKind] = useState<"task" | "artifact">("task");
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string>("");
+  const [referenceError, setReferenceError] = useState<string | null>(null);
   const [agentProfileId, setAgentProfileId] = useState<string>("");
   const [showWorkbenchCommands, setShowWorkbenchCommands] = useState(false);
   const optionalCapabilities = workspace?.capabilities.filter((capability) => capability !== "core") ?? [];
   useEffect(() => setSelectedCapabilities(optionalCapabilities), [workspaceId, workspace?.capabilities]);
+  const canStart = workspace?.actions.includes("engineering.use") ?? false;
   const sessionsKey = concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId);
   const sessions = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId);
   const agentProfiles = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
+  const artifactsQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, undefined, {
+    query: { enabled: canStart && originKind === "artifact", retry: false },
+  });
   const enabledAgents = (agentProfiles.data ?? []).filter((a) => a.enabled);
+  const artifactOptions: RichComboboxOption[] = (artifactsQuery.data?.artifacts ?? [])
+    .filter((artifact): artifact is typeof artifact & { id: string } => Boolean(artifact.id))
+    .map((artifact) => ({
+      value: artifact.id,
+      label: artifact.title ?? artifact.id,
+      badge: artifact.type ?? undefined,
+      subtitle: artifact.id,
+      keywords: [artifact.id, artifact.title, artifact.path, artifact.type].filter(Boolean).join(" "),
+    }));
   const start = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessions({ mutation: {
     onSuccess: async ({ session }) => {
       await client.invalidateQueries({ queryKey: sessionsKey });
       await navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } });
     },
   } });
-  const canStart = workspace?.actions.includes("engineering.use") ?? false;
   const allSessions = sessions.data?.sessions ?? [];
   const isWorkbenchCommandSession = (session: AnalysisSession) =>
     session.origin.kind === "task" && session.origin.taskId.startsWith("workbench:");
@@ -108,23 +132,86 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
                 onSubmit={(event) => {
                   event.preventDefault();
                   const data = new FormData(event.currentTarget);
-                  const reference = String(data.get("originReference"));
-                  const origin = originKind === "task" ? { kind: "task" as const, taskId: reference } : { kind: "artifact" as const, artifactId: reference };
-                  start.mutate({ workspaceId, data: { origin, instruction: String(data.get("instruction")), capabilities: ["core", ...selectedCapabilities], ...(agentProfileId ? { agentProfileId } : {}) } });
+                  const instruction = String(data.get("instruction")).trim();
+                  if (originKind === "artifact") {
+                    if (!selectedArtifactId) {
+                      setReferenceError("Choose an indexed artifact to analyze.");
+                      return;
+                    }
+                    setReferenceError(null);
+                    start.mutate({
+                      workspaceId,
+                      data: {
+                        origin: { kind: "artifact", artifactId: selectedArtifactId },
+                        instruction,
+                        capabilities: ["core", ...selectedCapabilities],
+                        ...(agentProfileId ? { agentProfileId } : {}),
+                      },
+                    });
+                    return;
+                  }
+                  setReferenceError(null);
+                  const rawRef = String(data.get("originReference") ?? "").trim();
+                  const taskId = rawRef || deriveTaskReference(instruction);
+                  start.mutate({
+                    workspaceId,
+                    data: {
+                      origin: { kind: "task", taskId },
+                      instruction,
+                      capabilities: ["core", ...selectedCapabilities],
+                      ...(agentProfileId ? { agentProfileId } : {}),
+                    },
+                  });
                 }}
               >
                 <FieldGroup>
                   <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-[180px_minmax(0,1fr)]">
                     <Field>
                       <FieldLabel htmlFor="analysis-origin-kind">Origin type</FieldLabel>
-                      <NativeSelect id="analysis-origin-kind" value={originKind} onChange={(event) => setOriginKind(event.target.value as "task" | "artifact")}>
+                      <NativeSelect
+                        id="analysis-origin-kind"
+                        value={originKind}
+                        onChange={(event) => {
+                          setOriginKind(event.target.value as "task" | "artifact");
+                          setReferenceError(null);
+                        }}
+                      >
                         <NativeSelectOption value="task">Task</NativeSelectOption>
                         <NativeSelectOption value="artifact">Artifact</NativeSelectOption>
                       </NativeSelect>
                     </Field>
                     <Field>
-                      <FieldLabel htmlFor="analysis-origin-reference">{originKind === "task" ? "Task reference" : "Artifact reference"}</FieldLabel>
-                      <Input id="analysis-origin-reference" name="originReference" placeholder={originKind === "task" ? "task-13" : "feature-checkout"} required maxLength={255} />
+                      <FieldLabel htmlFor="analysis-origin-reference">
+                        {originKind === "task" ? "Task reference (optional)" : "Artifact"}
+                      </FieldLabel>
+                      {originKind === "task" ? (
+                        <Input
+                          id="analysis-origin-reference"
+                          name="originReference"
+                          placeholder="Optional — e.g. task-13 or JIRA-42"
+                          maxLength={255}
+                        />
+                      ) : (
+                        <RichCombobox
+                          id="analysis-origin-reference"
+                          value={selectedArtifactId}
+                          onValueChange={(value) => {
+                            setSelectedArtifactId(value);
+                            setReferenceError(null);
+                          }}
+                          options={artifactOptions}
+                          compact
+                          popupLabel="Choose an artifact"
+                          searchLabel="Search artifacts"
+                          listLabel="Workspace artifacts"
+                          placeholder={artifactsQuery.isPending ? "Loading artifacts…" : "Choose an indexed artifact…"}
+                          searchPlaceholder="Search by title, ID, or path…"
+                          emptyText="No indexed artifacts found."
+                          aria-invalid={Boolean(referenceError)}
+                          className="w-full"
+                        />
+                      )}
+                      {referenceError ? <p role="alert" className="text-xs text-destructive">{referenceError}</p> : null}
                     </Field>
                   </FieldGroup>
                   <Field>
@@ -158,7 +245,15 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
                   </Field>
                   <Field>
                     <FieldLabel htmlFor="analysis-instruction">Instruction</FieldLabel>
-                    <Input id="analysis-instruction" name="instruction" placeholder="Review the pinned sources" required maxLength={20_000} />
+                    <Textarea
+                      id="analysis-instruction"
+                      name="instruction"
+                      rows={6}
+                      className="min-h-32"
+                      placeholder="Describe what to investigate or validate against the pinned sources"
+                      required
+                      maxLength={20_000}
+                    />
                   </Field>
                   <FieldSet className="border p-4">
                     <FieldLegend>Enabled capabilities</FieldLegend>

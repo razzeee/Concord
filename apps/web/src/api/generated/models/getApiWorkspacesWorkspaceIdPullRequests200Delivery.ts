@@ -4,11 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { GetApiWorkspacesWorkspaceIdPullRequests200DeliveryIssueLinksItem } from './getApiWorkspacesWorkspaceIdPullRequests200DeliveryIssueLinksItem';
-import type { GetApiWorkspacesWorkspaceIdPullRequests200DeliverySource } from './getApiWorkspacesWorkspaceIdPullRequests200DeliverySource';
 
 export type GetApiWorkspacesWorkspaceIdPullRequests200Delivery = {
-  source: GetApiWorkspacesWorkspaceIdPullRequests200DeliverySource;
-  issueLinks: GetApiWorkspacesWorkspaceIdPullRequests200DeliveryIssueLinksItem[];
   unavailable: boolean;
 };

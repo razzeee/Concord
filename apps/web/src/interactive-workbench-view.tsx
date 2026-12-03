@@ -19,6 +19,8 @@ import {
   ArrowUpIcon,
   BookOpenIcon,
   BotIcon,
+  CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   FileDiffIcon,
   FilePenIcon,
@@ -27,17 +29,24 @@ import {
   GitMergeIcon,
   GitPullRequestIcon,
   PlayIcon,
+  PlusIcon,
   RefreshCwIcon,
+  Settings2Icon,
   SquareIcon,
   TerminalIcon,
   WrenchIcon,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   CodeBlock,
   CodeBlockActions,
@@ -82,7 +91,9 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { AiPromptSuggestions, ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
+import { CommandReceiptCard } from "@/command-receipts";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
+import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
 import { cn } from "@/lib/utils";
 
 
@@ -272,26 +283,51 @@ export function InteractiveWorkbenchPanel({
     refetchInterval: 10_000,
   } });
 
+  const account = concord.useGetApiSession(sessionOptions);
+  const { data: workspace } = useWorkspace(workspaceId);
+  const sessionsKey = concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId);
   const sessionsQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { query: {
     refetchInterval: 10_000,
   } });
 
   const threads = threadsQuery.data ?? [];
   const analysisSessions = sessionsQuery.data?.sessions ?? [];
+  const isWorkbenchCommandSession = (s: (typeof analysisSessions)[number]) =>
+    s.origin.kind === "task" && s.origin.taskId.startsWith("workbench:");
+  const railSessions = analysisSessions.filter((s) => !isWorkbenchCommandSession(s));
   const effectiveSelection = selection
-    ?? (threads[0] ? { kind: "thread" as const, id: threads[0].id } : analysisSessions[0] ? { kind: "analysis" as const, id: analysisSessions[0].id } : null);
+    ?? (threads[0] ? { kind: "thread" as const, id: threads[0].id } : railSessions[0] ? { kind: "analysis" as const, id: railSessions[0].id } : null);
   const activeId = effectiveSelection?.kind === "thread" ? effectiveSelection.id : null;
   const activeAnalysisId = effectiveSelection?.kind === "analysis" ? effectiveSelection.id : null;
+
+  const [commandsOpen, setCommandsOpen] = useState(true);
+  const [expandedCommandId, setExpandedCommandId] = useState<string | null>(null);
+  const [commandActionId, setCommandActionId] = useState<string | null>(null);
 
   const detailKey = concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(workspaceId, activeId ?? "");
   const detailQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(workspaceId, activeId ?? "", { query: {
     enabled: Boolean(activeId),
-    refetchInterval: (q) => (q.state.data?.view.busy ? 3_000 : false),
+    refetchInterval: (q) => (
+      q.state.data?.view.busy
+      || q.state.data?.commands?.some((c) => c.status === "waiting_for_approval" || c.status === "execution_queued")
+        ? 3_000
+        : false
+    ),
   } });
 
+  const analysisDetailKey = concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(workspaceId, activeAnalysisId ?? "");
   const analysisDetailQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(workspaceId, activeAnalysisId ?? "", { query: {
     enabled: Boolean(activeAnalysisId),
+    refetchInterval: (q) => (["queued", "running", "waiting_for_approval"].includes(q.state.data?.session.status ?? "") ? 3_000 : false),
   } });
+
+  const refreshAnalysis = () => Promise.all([
+    client.invalidateQueries({ queryKey: analysisDetailKey }),
+    client.invalidateQueries({ queryKey: detailKey }),
+    client.invalidateQueries({ queryKey: sessionsKey }),
+  ]);
+  const approveCommand = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove({ mutation: { onSettled: () => void refreshAnalysis() } });
+  const denyCommand = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDeny({ mutation: { onSettled: () => void refreshAnalysis() } });
 
   useEffect(() => {
     if (initialThreadId) setSelection({ kind: "thread", id: initialThreadId });
@@ -481,20 +517,48 @@ export function InteractiveWorkbenchPanel({
         } });
   }
 
+  const [settledOpen, setSettledOpen] = useState(false);
+
   const stories = storiesQuery.data?.artifacts ?? [];
-  const storyGroups = stories.map((story) => {
-    const storyThreads = threads.filter(
-      (t) => (story.id && t.storyArtifactId === story.id) || t.storyPath === story.path,
-    );
-    const storySessions = analysisSessions.filter(
-      (s) => s.origin.kind === "artifact" && story.id && s.origin.artifactId === story.id,
-    );
-    return { story, threads: storyThreads, sessions: storySessions };
-  });
-  const groupedThreadIds = new Set(storyGroups.flatMap((g) => g.threads.map((t) => t.id)));
-  const groupedSessionIds = new Set(storyGroups.flatMap((g) => g.sessions.map((s) => s.id)));
-  const ungroupedThreads = threads.filter((t) => !groupedThreadIds.has(t.id));
-  const ungroupedSessions = analysisSessions.filter((s) => !groupedSessionIds.has(s.id));
+  const isWorkingThread = (t: (typeof threads)[number]) => t.status === "active";
+  const isWorkingSession = (s: (typeof analysisSessions)[number]) =>
+    s.status === "queued" || s.status === "running" || s.status === "waiting_for_approval";
+  const formatBranchLabel = (branch: string) => branch.replace(/^concord\/(?:impl-)?/, "");
+  const formatAnalysisLabel = (s: (typeof analysisSessions)[number]) => splitInstruction(s.instruction).headline;
+
+  const bucketByStory = (
+    bucketThreads: typeof threads,
+    bucketSessions: typeof analysisSessions,
+  ) => {
+    const groups = stories
+      .map((story) => {
+        const storyThreads = bucketThreads.filter(
+          (t) => (story.id && t.storyArtifactId === story.id) || t.storyPath === story.path,
+        );
+        const storySessions = bucketSessions.filter(
+          (s) => s.origin.kind === "artifact" && story.id && s.origin.artifactId === story.id,
+        );
+        return { story, threads: storyThreads, sessions: storySessions };
+      })
+      .filter((g) => g.threads.length > 0 || g.sessions.length > 0);
+    const groupedThreadIds = new Set(groups.flatMap((g) => g.threads.map((t) => t.id)));
+    const groupedSessionIds = new Set(groups.flatMap((g) => g.sessions.map((s) => s.id)));
+    return {
+      groups,
+      otherThreads: bucketThreads.filter((t) => !groupedThreadIds.has(t.id)),
+      otherSessions: bucketSessions.filter((s) => !groupedSessionIds.has(s.id)),
+    };
+  };
+
+  const workingThreads = threads.filter(isWorkingThread);
+  const workingSessions = railSessions.filter(isWorkingSession);
+  const settledThreads = threads.filter((t) => !isWorkingThread(t));
+  const settledSessions = railSessions.filter((s) => !isWorkingSession(s));
+  const workingBucket = bucketByStory(workingThreads, workingSessions);
+  const settledBucket = bucketByStory(settledThreads, settledSessions);
+  const workingCount = workingThreads.length + workingSessions.length;
+  const settledCount = settledThreads.length + settledSessions.length;
+  const startableStories = stories.filter((s): s is typeof s & { id: string } => Boolean(s.id));
 
   const sendMessage = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages({ mutation: {
     onSuccess: async () => {
@@ -569,161 +633,239 @@ export function InteractiveWorkbenchPanel({
 
   const assistantProse = "prose-sm max-w-none text-sm leading-relaxed text-foreground [&>:first-child]:mt-0 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-sm [&_h3]:font-medium [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[.8em] [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-primary [&_a]:underline";
 
-  return (
-    <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
-      {/* Left rail: work grouped by story */}
-      <aside className="flex min-w-0 flex-col gap-4" aria-label="Stories and threads">
-        {startForStory.isError ? (
-          <Alert variant="destructive">
-            <AlertDescription>{startForStory.error.message}</AlertDescription>
-          </Alert>
+  const renderThreadRow = (t: (typeof threads)[number], showTitle: boolean) => {
+    const selected = activeId === t.id;
+    const isBusy = selected && Boolean(view?.busy);
+    const label = showTitle ? t.title : formatBranchLabel(t.branch);
+    return (
+      <button
+        key={t.id}
+        type="button"
+        onClick={() => setSelection({ kind: "thread", id: t.id })}
+        title={`${t.title} (${t.branch})`}
+        className={cn(
+          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+          selected
+            ? "bg-accent font-medium text-accent-foreground"
+            : "text-foreground/85 hover:bg-muted/70",
+        )}
+      >
+        {isBusy ? (
+          <Spinner className="size-3 shrink-0 text-primary" />
+        ) : t.status === "merged" ? (
+          <GitMergeIcon className="size-3 shrink-0 text-muted-foreground" />
+        ) : t.status === "archived" ? (
+          <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+        ) : (
+          <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+        )}
+        <span className={cn("min-w-0 flex-1 truncate", !showTitle && "font-mono text-[11.5px]")}>
+          {label}
+        </span>
+        {t.pullRequestNumber ? (
+          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">#{t.pullRequestNumber}</span>
         ) : null}
+        <RelativeTime iso={t.updatedAt} className="shrink-0 text-[11px] text-muted-foreground tabular-nums" />
+      </button>
+    );
+  };
 
-        {storyGroups.map(({ story, threads: sThreads, sessions: sSessions }) => (
-          <div key={story.path} className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2 px-1">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <BookOpenIcon className="size-3.5 shrink-0 text-primary" />
-                <span className="truncate text-xs font-semibold text-foreground" title={story.title ?? story.path}>
-                  {story.title ?? story.path}
-                </span>
-              </div>
-              {canEdit && story.id ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-[.7rem]"
-                  disabled={startForStory.isPending}
-                  onClick={() => submitStartForStory({ id: story.id!, path: story.path, title: story.title ?? story.path })}
-                >
-                  {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
-                  Code
-                </Button>
-              ) : null}
+  const renderAnalysisRow = (s: (typeof analysisSessions)[number]) => {
+    const selected = activeAnalysisId === s.id;
+    const isCmd = isWorkbenchCommandSession(s);
+    const label = formatAnalysisLabel(s);
+    return (
+      <button
+        key={s.id}
+        type="button"
+        onClick={() => setSelection({ kind: "analysis", id: s.id })}
+        title={splitInstruction(s.instruction).headline}
+        className={cn(
+          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+          selected
+            ? "bg-accent font-medium text-accent-foreground"
+            : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+        )}
+      >
+        {s.status === "running" || s.status === "queued" ? (
+          <Spinner className="size-3 shrink-0 text-primary" />
+        ) : s.status === "waiting_for_approval" ? (
+          <span className="size-1.5 shrink-0 rounded-full bg-warning" />
+        ) : s.status === "failed" ? (
+          <span className="size-1.5 shrink-0 rounded-full bg-destructive" />
+        ) : isCmd ? (
+          <TerminalIcon className="size-3 shrink-0 text-muted-foreground/75" />
+        ) : (
+          <CheckIcon className="size-3 shrink-0 text-muted-foreground/75" />
+        )}
+        <span className={cn("min-w-0 flex-1 truncate", isCmd && "font-mono text-[11.5px]")}>{label}</span>
+        {s.status === "failed" ? (
+          <span className="shrink-0 text-[10px] text-destructive">Failed</span>
+        ) : s.status === "waiting_for_approval" ? (
+          <span className="shrink-0 text-[10px] text-warning">Approval</span>
+        ) : s.status === "queued" ? (
+          <span className="shrink-0 text-[10px] text-muted-foreground">Queued</span>
+        ) : null}
+      </button>
+    );
+  };
+
+  const renderBucket = (bucket: ReturnType<typeof bucketByStory>) => (
+    <div className="flex flex-col gap-1.5 pt-1">
+      {bucket.groups.map(({ story, threads: sThreads, sessions: sSessions }) => (
+        <div key={story.path} className="flex flex-col gap-0.5">
+          <div className="group/story flex items-center justify-between gap-1 px-2 pt-1 pb-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <BookOpenIcon className="size-3 shrink-0 text-muted-foreground/80" />
+              <span className="truncate text-[11px] font-medium text-muted-foreground" title={story.title ?? story.path}>
+                {story.title ?? story.path}
+              </span>
             </div>
-
-            {sThreads.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSelection({ kind: "thread", id: t.id })}
-                className={cn(
-                  "w-full rounded-md border p-2.5 text-left transition-colors",
-                  activeId === t.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-                )}
+            {canEdit && story.id ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                disabled={startForStory.isPending}
+                onClick={() => submitStartForStory({ id: story.id!, path: story.path, title: story.title ?? story.path })}
               >
-                <div className="flex items-center justify-between gap-2">
-                  {renderThreadStatus(t.status, activeId === t.id && Boolean(view?.busy))}
-                  <RelativeTime iso={t.updatedAt} className="text-xs text-muted-foreground" />
-                  {t.pullRequestNumber ? (
-                    <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
-                  ) : null}
-                </div>
-                <p className="mt-1.5 truncate font-mono text-[.68rem] text-muted-foreground">{t.branch}</p>
-                {t.createdBy ? (
-                  <div className="mt-2 flex items-center gap-1.5 text-[.68rem] text-muted-foreground">
-                    <Avatar className="size-4">
-                      <AvatarFallback className="bg-primary/10 text-[.55rem] font-semibold text-primary">
-                        {t.createdBy.name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                    <span className="truncate">{t.createdBy.name}</span>
-                  </div>
-                ) : null}
-              </button>
-            ))}
-
-            {sSessions.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setSelection({ kind: "analysis", id: s.id })}
-                className={cn(
-                  "w-full rounded-md border p-2.5 text-left transition-colors",
-                  activeAnalysisId === s.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <Badge variant="outline">Analysis</Badge>
-                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="text-[.65rem] capitalize">
-                    {s.status.replaceAll("_", " ")}
-                  </Badge>
-                </div>
-                <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{splitInstruction(s.instruction).headline}</p>
-              </button>
-            ))}
-
-            {sThreads.length === 0 && sSessions.length === 0 ? (
-              <p className="rounded-md border border-dashed px-2.5 py-2 text-xs text-muted-foreground">
-                No agent runs yet.
-              </p>
+                {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon className="size-2.5" />}
+                Code
+              </Button>
             ) : null}
           </div>
-        ))}
+          {sThreads.map((t) => renderThreadRow(t, false))}
+          {sSessions.map(renderAnalysisRow)}
+        </div>
+      ))}
 
-        {ungroupedThreads.length > 0 || ungroupedSessions.length > 0 ? (
-          <div className="flex flex-col gap-2 border-t pt-3">
-            <span className="px-1 text-xs font-medium text-muted-foreground">Other sessions</span>
-            {ungroupedThreads.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSelection({ kind: "thread", id: t.id })}
-                className={cn(
-                  "w-full rounded-md border p-2.5 text-left transition-colors",
-                  activeId === t.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  {renderThreadStatus(t.status, activeId === t.id && Boolean(view?.busy))}
-                  <RelativeTime iso={t.updatedAt} className="text-xs text-muted-foreground" />
-                  {t.pullRequestNumber ? (
-                    <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
+      {bucket.otherThreads.length > 0 || bucket.otherSessions.length > 0 ? (
+        <div className="flex flex-col gap-0.5">
+          {bucket.groups.length > 0 ? (
+            <span className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground/80">Other</span>
+          ) : null}
+          {bucket.otherThreads.map((t) => renderThreadRow(t, true))}
+          {bucket.otherSessions.map(renderAnalysisRow)}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div className="grid min-h-[540px] flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[260px_minmax(0,1fr)] lg:overflow-hidden">
+      {/* Left rail: edge-to-edge collapsible Working / Settled sessions */}
+      <aside className="flex min-w-0 flex-col border-b bg-card/30 lg:overflow-hidden lg:border-r lg:border-b-0" aria-label="Stories and threads">
+        <div className="flex shrink-0 items-center justify-between gap-1 border-b px-2.5 py-2">
+          <span className="text-xs font-semibold tracking-tight text-foreground">Workbench</span>
+          <div className="flex items-center gap-0.5">
+            {canEdit && startableStories.length > 0 ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      className="text-muted-foreground hover:text-foreground"
+                      aria-label="Start coding thread for a story"
+                      title="Start coding thread for a story"
+                      disabled={startForStory.isPending}
+                    />
+                  }
+                >
+                  {startForStory.isPending ? <Spinner /> : <PlusIcon className="size-3.5" />}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="max-h-72 w-64 overflow-y-auto">
+                  {startableStories.map((story) => (
+                    <DropdownMenuItem
+                      key={story.id}
+                      onClick={() => submitStartForStory({ id: story.id, path: story.path, title: story.title ?? story.path })}
+                    >
+                      <BookOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{story.title ?? story.path}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            <Link
+              to="/workspaces/$workspaceId/agents"
+              params={{ workspaceId }}
+              title="Configure agents"
+              aria-label="Configure agents"
+              className={cn(buttonVariants({ size: "icon-xs", variant: "ghost" }), "text-muted-foreground hover:text-foreground")}
+            >
+              <Settings2Icon className="size-3.5" />
+            </Link>
+          </div>
+        </div>
+
+        <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-1.5">
+          {startForStory.isError ? (
+            <Alert variant="destructive" className="mb-1">
+              <AlertDescription>{startForStory.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          {workingCount > 0 ? renderBucket(workingBucket) : null}
+
+          {settledCount > 0 ? (
+            <Collapsible open={settledOpen} onOpenChange={setSettledOpen} className={cn(workingCount > 0 && "mt-1 border-t pt-1.5")}>
+              <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
+                <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", settledOpen && "rotate-90")} />
+                <span className="flex-1 text-left">Settled</span>
+                <span className="font-mono text-[11px] tabular-nums">{settledCount}</span>
+              </CollapsibleTrigger>
+              <CollapsibleContent>{renderBucket(settledBucket)}</CollapsibleContent>
+            </Collapsible>
+          ) : null}
+
+          {workingCount === 0 && settledCount === 0 && stories.length > 0 ? (
+            <div className="flex flex-col gap-0.5 pt-1">
+              <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">Stories</span>
+              {stories.map((story) => (
+                <div key={story.path} className="flex items-center justify-between gap-1 rounded-md px-2 py-1 hover:bg-muted/60">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <BookOpenIcon className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="truncate text-xs text-foreground" title={story.title ?? story.path}>
+                      {story.title ?? story.path}
+                    </span>
+                  </div>
+                  {canEdit && story.id ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 shrink-0 px-1.5 text-[11px]"
+                      disabled={startForStory.isPending}
+                      onClick={() => submitStartForStory({ id: story.id!, path: story.path, title: story.title ?? story.path })}
+                    >
+                      {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon className="size-2.5" />}
+                      Code
+                    </Button>
                   ) : null}
                 </div>
-                <p className="mt-1.5 line-clamp-2 text-xs font-medium">{t.title}</p>
-                <p className="mt-0.5 truncate font-mono text-[.65rem] text-muted-foreground">{t.branch}</p>
-              </button>
-            ))}
-            {ungroupedSessions.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setSelection({ kind: "analysis", id: s.id })}
-                className={cn(
-                  "w-full rounded-md border p-2.5 text-left transition-colors",
-                  activeAnalysisId === s.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <Badge variant="outline">Analysis</Badge>
-                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="text-[.65rem] capitalize">
-                    {s.status.replaceAll("_", " ")}
-                  </Badge>
-                </div>
-                <p className="mt-1.5 line-clamp-2 text-xs font-medium">{splitInstruction(s.instruction).headline}</p>
-              </button>
-            ))}
-          </div>
-        ) : null}
+              ))}
+            </div>
+          ) : null}
 
-        {storyGroups.length === 0 && ungroupedThreads.length === 0 && ungroupedSessions.length === 0 ? (
-          <Empty className="border">
-            <EmptyHeader>
-              <EmptyTitle>No stories yet</EmptyTitle>
-              <EmptyDescription>Write a story first, then start coding from it here.</EmptyDescription>
-            </EmptyHeader>
-            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className={buttonVariants({ size: "sm" })}>
-              Go to Stories
-            </Link>
-          </Empty>
-        ) : null}
+          {stories.length === 0 && workingCount === 0 && settledCount === 0 ? (
+            <Empty className="px-3 py-8">
+              <EmptyHeader>
+                <EmptyTitle>No stories yet</EmptyTitle>
+                <EmptyDescription>Write a story first, then start coding from it here.</EmptyDescription>
+              </EmptyHeader>
+              <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className={buttonVariants({ size: "sm" })}>
+                Go to Stories
+              </Link>
+            </Empty>
+          ) : null}
+        </div>
       </aside>
 
-      {/* Center pane: T3 Code-style open canvas + docked composer */}
-      <div className="min-w-0">
+      {/* Center pane: flush open canvas + docked composer */}
+      <div className="flex min-h-0 min-w-0 flex-col bg-background">
         {thread ? (
-          <div className="flex h-[calc(100dvh-11.5rem)] min-h-[600px] flex-col overflow-hidden rounded-lg border bg-background">
+          <div className="flex min-h-[540px] flex-1 flex-col overflow-hidden bg-background lg:min-h-0">
             {/* Compact top bar */}
             <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-2.5">
               <div className="flex min-w-0 flex-col gap-0.5">
@@ -821,30 +963,147 @@ export function InteractiveWorkbenchPanel({
                 </div>
               ) : null}
 
-              {detailQuery.data?.commands && detailQuery.data.commands.length > 0 ? (
-                <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/20 px-4 py-2.5">
-                  {detailQuery.data.commands.map((cmd) => (
-                    <div key={cmd.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-xs">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                        <code className="truncate font-mono text-foreground">
-                          {[cmd.request.command.executable, ...cmd.request.command.arguments].join(" ")}
-                        </code>
-                        <Badge variant={cmd.status === "waiting_for_approval" ? "default" : cmd.status === "failed" || cmd.status === "policy_denied" || cmd.status === "review_denied" ? "destructive" : "secondary"} className="capitalize">
-                          {cmd.status.replaceAll("_", " ")}
-                        </Badge>
+              {detailQuery.data?.commands && detailQuery.data.commands.length > 0 ? (() => {
+                const commands = detailQuery.data.commands;
+                const pendingApprovalCount = commands.filter((c) => c.status === "waiting_for_approval").length;
+                return (
+                  <div className="shrink-0 border-b bg-muted/20">
+                    <button
+                      type="button"
+                      onClick={() => setCommandsOpen((open) => !open)}
+                      aria-expanded={commandsOpen}
+                      className="flex w-full items-center justify-between gap-2 px-4 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
+                    >
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", commandsOpen && "rotate-90")} />
+                        <TerminalIcon className="size-3.5 shrink-0" />
+                        <span>
+                          Commands ({commands.length})
+                          {pendingApprovalCount > 0 ? ` · ${pendingApprovalCount} awaiting approval` : ""}
+                        </span>
+                      </span>
+                      <span className="text-[11px]">{commandsOpen ? "Hide" : "Show"}</span>
+                    </button>
+                    {commandsOpen ? (
+                      <div className={cn("flex flex-col gap-1.5 overflow-y-auto px-4 pb-2.5", expandedCommandId ? "max-h-[55vh]" : "max-h-36")}>
+                        {commands.map((cmd) => {
+                          const expanded = expandedCommandId === cmd.id;
+                          const canReviewCmd = Boolean(
+                            account.data && (
+                              workspace?.actions.includes("reviews.manage")
+                              || (!cmd.requestedDestination && !cmd.requestedSecretName && account.data.user.id === cmd.requestedByUserId && workspace?.actions.includes("engineering.use"))
+                            ),
+                          );
+                          const isExpired = cmd.decision.expiresAt !== null && Date.now() >= Date.parse(cmd.decision.expiresAt);
+                          const quickReviewable = canReviewCmd && cmd.status === "waiting_for_approval" && !cmd.review && !isExpired;
+                          const isBusyCmd = commandActionId === cmd.id;
+                          const runDecision = async (action: "approve" | "deny", note = "") => {
+                            setCommandActionId(cmd.id);
+                            try {
+                              return await (action === "approve" ? approveCommand : denyCommand).mutateAsync({
+                                workspaceId,
+                                sessionId: cmd.request.analysisSessionId,
+                                commandId: cmd.id,
+                                data: {
+                                  note,
+                                  expectedDigest: cmd.digest,
+                                  expectedDestination: cmd.requestedDestination,
+                                  expectedSecretName: cmd.requestedSecretName,
+                                },
+                              });
+                            } finally {
+                              setCommandActionId(null);
+                            }
+                          };
+
+                          return (
+                            <div key={cmd.id} className="overflow-hidden rounded-md border bg-card text-xs">
+                              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedCommandId(expanded ? null : cmd.id)}
+                                  aria-expanded={expanded}
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                                >
+                                  <ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
+                                  <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                                  <code className="truncate font-mono text-foreground">
+                                    {[cmd.request.command.executable, ...cmd.request.command.arguments].join(" ")}
+                                  </code>
+                                  <Badge variant={cmd.status === "waiting_for_approval" ? "default" : cmd.status === "failed" || cmd.status === "policy_denied" || cmd.status === "review_denied" ? "destructive" : "secondary"} className="h-5 shrink-0 px-1.5 text-[10px] capitalize">
+                                    {cmd.status.replaceAll("_", " ")}
+                                  </Badge>
+                                </button>
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                  {quickReviewable ? (
+                                    <>
+                                      <Button
+                                        size="sm"
+                                        className="h-6 px-2 text-xs"
+                                        disabled={isBusyCmd}
+                                        onClick={() => void runDecision("approve").catch((err) => toast.add({ type: "error", title: "Approval failed", description: err instanceof Error ? err.message : "Could not approve command" }))}
+                                      >
+                                        {isBusyCmd ? <Spinner data-icon="inline-start" /> : null}
+                                        Approve
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-6 px-2 text-xs"
+                                        disabled={isBusyCmd}
+                                        onClick={() => void runDecision("deny").catch((err) => toast.add({ type: "error", title: "Denial failed", description: err instanceof Error ? err.message : "Could not deny command" }))}
+                                      >
+                                        Deny
+                                      </Button>
+                                    </>
+                                  ) : null}
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
+                                    onClick={() => setExpandedCommandId(expanded ? null : cmd.id)}
+                                  >
+                                    {expanded ? "Hide info" : "Info"}
+                                  </Button>
+                                </div>
+                              </div>
+                              {expanded ? (
+                                <div className="border-t bg-background/60 p-3">
+                                  <CommandReceiptCard
+                                    receipt={cmd}
+                                    userId={account.data?.user.id ?? ""}
+                                    canReview={canReviewCmd}
+                                    stale={false}
+                                    cancelled={false}
+                                    onReview={(_commandId, action, note) => runDecision(action, note)}
+                                    onAccessRequest={async (scope) => {
+                                      if ("destination" in scope) {
+                                        await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination(workspaceId, cmd.request.analysisSessionId, cmd.id, { ...scope, expectedDigest: cmd.digest });
+                                      } else {
+                                        await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret(workspaceId, cmd.request.analysisSessionId, cmd.id, { ...scope, expectedDigest: cmd.digest });
+                                      }
+                                      await refreshAnalysis();
+                                    }}
+                                  />
+                                  <div className="mt-2 flex justify-end">
+                                    <Link
+                                      to="/workspaces/$workspaceId/sessions/$sessionId"
+                                      params={{ workspaceId, sessionId: cmd.request.analysisSessionId }}
+                                      className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                                    >
+                                      Open full session
+                                    </Link>
+                                  </div>
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
                       </div>
-                      <Link
-                        to="/workspaces/$workspaceId/sessions/$sessionId"
-                        params={{ workspaceId, sessionId: cmd.request.analysisSessionId }}
-                        className={buttonVariants({ size: "sm", variant: cmd.status === "waiting_for_approval" ? "default" : "outline" })}
-                      >
-                        {cmd.status === "waiting_for_approval" ? "Review & approve" : "View receipt"}
-                      </Link>
-                    </div>
-                  ))}
-                </div>
-              ) : null}
+                    ) : null}
+                  </div>
+                );
+              })() : null}
 
               <div className="min-h-0 flex-1">
                 <MessageScrollerProvider autoScroll>
@@ -1133,22 +1392,33 @@ export function InteractiveWorkbenchPanel({
         ) : activeAnalysisId && analysisDetailQuery.data ? (() => {
           const s = analysisDetailQuery.data.session;
           const findings = analysisDetailQuery.data.findings;
+          const commands = analysisDetailQuery.data.commands ?? [];
           const { headline, details } = splitInstruction(s.instruction);
           return (
-            <Card className="flex h-[700px] flex-col">
-              <CardHeader className="shrink-0 border-b pb-4">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <Badge variant="outline">Analysis session</Badge>
-                  <span className="font-mono">{s.executionProvenance.model}</span>
+            <div className="flex min-h-[540px] flex-1 flex-col overflow-hidden bg-background lg:min-h-0">
+              <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-2.5">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <Badge variant="outline" className="h-5 px-1.5 text-[.65rem]">Analysis</Badge>
+                    <span className="font-mono text-[11px]">{s.executionProvenance.model}</span>
+                  </div>
+                  <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{headline}</h2>
                 </div>
-                <CardTitle className="text-lg font-semibold tracking-tight">{headline}</CardTitle>
-                <CardAction className="flex flex-wrap items-center gap-2">
-                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="capitalize">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="h-5 px-1.5 text-[.65rem] capitalize">
                     {s.status.replaceAll("_", " ")}
                   </Badge>
+                  <Link
+                    to="/workspaces/$workspaceId/sessions/$sessionId"
+                    params={{ workspaceId, sessionId: s.id }}
+                    className={cn(buttonVariants({ size: "sm", variant: "ghost" }), "h-7 px-2 text-xs")}
+                  >
+                    Full session
+                  </Link>
                   {canEdit ? (
                     <Button
                       size="sm"
+                      className="h-7 px-2.5 text-xs"
                       disabled={continueAnalysis.isPending}
                       onClick={() => submitContinueAnalysis({ sessionId: s.id })}
                     >
@@ -1156,14 +1426,14 @@ export function InteractiveWorkbenchPanel({
                       {continueAnalysis.isPending ? "Starting worktree..." : "Continue in worktree"}
                     </Button>
                   ) : null}
-                </CardAction>
-              </CardHeader>
-              <CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-4">
+                </div>
+              </header>
+              <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4">
                 <div className="min-h-0 flex-1">
                   <MessageScrollerProvider autoScroll>
                     <MessageScroller>
                       <MessageScrollerViewport className="pr-2">
-                        <MessageScrollerContent className="gap-4 pb-4">
+                        <MessageScrollerContent className="mx-auto max-w-3xl gap-4 pb-4">
                           <MessageScrollerItem messageId={`${s.id}-prompt`} scrollAnchor>
                             <Message align="end">
                               <MessageContent>
@@ -1176,6 +1446,41 @@ export function InteractiveWorkbenchPanel({
                               </MessageContent>
                             </Message>
                           </MessageScrollerItem>
+                          {commands.map((receipt) => (
+                            <MessageScrollerItem key={receipt.id} messageId={`command-${receipt.id}`}>
+                              <CommandReceiptCard
+                                receipt={receipt}
+                                userId={account.data?.user.id ?? ""}
+                                canReview={Boolean(
+                                  account.data && (
+                                    workspace?.actions.includes("reviews.manage")
+                                    || (!receipt.requestedDestination && !receipt.requestedSecretName && account.data.user.id === receipt.requestedByUserId && workspace?.actions.includes("engineering.use"))
+                                  ),
+                                )}
+                                stale={s.stale}
+                                cancelled={Boolean(s.cancellation)}
+                                onReview={(commandId, action, note) => (action === "approve" ? approveCommand : denyCommand).mutateAsync({
+                                  workspaceId,
+                                  sessionId: s.id,
+                                  commandId,
+                                  data: {
+                                    note,
+                                    expectedDigest: receipt.digest,
+                                    expectedDestination: receipt.requestedDestination,
+                                    expectedSecretName: receipt.requestedSecretName,
+                                  },
+                                })}
+                                onAccessRequest={async (scope) => {
+                                  if ("destination" in scope) {
+                                    await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination(workspaceId, s.id, receipt.id, { ...scope, expectedDigest: receipt.digest });
+                                  } else {
+                                    await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret(workspaceId, s.id, receipt.id, { ...scope, expectedDigest: receipt.digest });
+                                  }
+                                  await refreshAnalysis();
+                                }}
+                              />
+                            </MessageScrollerItem>
+                          ))}
                           {findings.map((f) => (
                             <MessageScrollerItem key={f.id} messageId={f.id}>
                               <Message align="start">
@@ -1198,10 +1503,10 @@ export function InteractiveWorkbenchPanel({
                 </div>
 
                 {canEdit ? (
-                  <div className="shrink-0">
+                  <div className="mx-auto w-full max-w-3xl shrink-0">
                     <InputGroup>
                       <InputGroupTextarea
-                        rows={3}
+                        rows={2}
                         placeholder="Continue this analysis session directly in an interactive git worktree..."
                         value={composer}
                         onChange={(e) => setComposer(e.target.value)}
@@ -1232,11 +1537,11 @@ export function InteractiveWorkbenchPanel({
                     ) : null}
                   </div>
                 ) : null}
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           );
         })() : (
-          <Empty className="border py-20">
+          <Empty className="flex-1 py-20">
             <EmptyHeader>
               <EmptyTitle>Workbench</EmptyTitle>
               <EmptyDescription>

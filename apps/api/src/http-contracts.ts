@@ -181,8 +181,6 @@ export const workspaceContracts: Record<string, HttpContract> = {
     diff: string,
     changedFiles: z.array(object({ status: string, path: string, additions: number, deletions: number })),
   })),
-  "POST /delivery/issue-links": response(201, c.deliveryIssueSchema, c.createDeliveryIssueSchema),
-  "DELETE /delivery/issue-links/:linkId": read(deleted),
   "POST /pull-requests/:number/merge": response(200, object({ merged: boolean, pullRequestNumber: number, mergeCommitSha: nullableString, contextUpdated: boolean, updatedStoryPath: nullableString }), object({ strategy: optionalString, deleteBranch: boolean.optional(), storyPath: optionalString }).optional()),
   "GET /activity": read(z.array(object({ id: number, action: string, targetType: string, targetId: nullableString, outcome: string, metadata: jsonObject, createdAt: string, actor }))),
   "GET /workbench/threads": read(z.array(threadDetail)),

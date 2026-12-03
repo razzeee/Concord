@@ -51,3 +51,77 @@ for (const theme of ["light", "dark"] as const) test(`open a thread from global 
   await layout.click();
   await expect(layout).toHaveAttribute("aria-pressed", "false");
 });
+
+test("workbench rail keeps active sessions open at the top and collapses settled sessions", async ({ page }) => {
+  const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
+  const now = new Date().toISOString();
+  const activeThread = {
+    id: "11111111-1111-4111-8111-111111111111",
+    title: "Implement: Show rubix cube",
+    status: "active",
+    branch: "concord/impl-show-rubix",
+    baseBranch: "main",
+    storyArtifactId: "story-cube",
+    storyPath: "context/product/stories/cube.md",
+    updatedAt: now,
+  };
+  const mergedThread = {
+    id: "22222222-2222-4222-8222-222222222222",
+    title: "Implement: Show rubix cube",
+    status: "merged",
+    branch: "concord/impl-show-rubix-v1",
+    baseBranch: "main",
+    storyArtifactId: "story-cube",
+    storyPath: "context/product/stories/cube.md",
+    pullRequestNumber: 1,
+    updatedAt: now,
+  };
+  const pendingCmd = {
+    id: "33333333-3333-4333-8333-333333333333",
+    status: "waiting_for_approval",
+    origin: { kind: "task", taskId: "workbench:cmd-1" },
+    instruction: "Workbench command: node --test",
+    executionProvenance: { model: "gpt-6.2" },
+    updatedAt: now,
+  };
+  const completedAnalysis = {
+    id: "44444444-4444-4444-8444-444444444444",
+    status: "completed",
+    origin: { kind: "artifact", artifactId: "story-cube" },
+    instruction: "Validate feasibility of cube story",
+    executionProvenance: { model: "gpt-6.2" },
+    updatedAt: now,
+  };
+
+  await page.route(url => url.pathname.startsWith("/api/"), async route => {
+    const path = new URL(route.request().url()).pathname;
+    const responses: Record<string, unknown> = {
+      "/api/account/theme": { themePreference: "system" },
+      "/api/session": { user: { name: "Engineer", email: "eng@example.com", themePreference: "system" } },
+      "/api/workspaces": [{ id: workspaceId, name: "Rubix", role: "engineer", actions: ["engineering.use"], capabilities: ["core", "product", "delivery"] }],
+      [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [{ id: "story-cube", path: "context/product/stories/cube.md", title: "Show rubix cube" }] },
+      [`/api/workspaces/${workspaceId}/workbench/threads`]: [activeThread, mergedThread],
+      [`/api/workspaces/${workspaceId}/analysis-sessions`]: { sessions: [pendingCmd, completedAnalysis] },
+      [`/api/workspaces/${workspaceId}/workbench/threads/${activeThread.id}`]: {
+        thread: activeThread,
+        view: { busy: false, items: [], activeTools: [], queuedInputs: 0 },
+        diff: { changedFiles: [], diff: "" },
+      },
+    };
+    if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
+    await route.fulfill({ json: responses[path] ?? [] });
+  });
+
+  await page.goto(`/workspaces/${workspaceId}/workbench`);
+  const rail = page.getByRole("complementary", { name: "Stories and threads" });
+  await expect(rail.getByRole("button", { name: /Working/ })).toHaveCount(0);
+  await expect(rail.getByRole("button", { name: /Settled/ })).toHaveAttribute("aria-expanded", "false");
+  await expect(rail.getByText("show-rubix")).toBeVisible();
+  await expect(rail.getByText("show-rubix-v1")).toBeHidden();
+  await expect(rail.getByText(/node --test/)).toHaveCount(0);
+
+  await rail.getByRole("button", { name: /Settled/ }).click();
+  await expect(rail.getByText("show-rubix-v1")).toBeVisible();
+  await expect(rail.getByText("Validate feasibility of cube story")).toBeVisible();
+  await expect(rail.getByText(/node --test/)).toHaveCount(0);
+});
