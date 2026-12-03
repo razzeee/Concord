@@ -6,6 +6,7 @@ import {assertEmergencyOpen,guardedStart} from './emergency-gate.mjs';
 import {request as httpRequest} from 'node:http';
 import {digest as canonicalDigest, infrastructureVolumes} from './plan.mjs';
 
+const infrastructureServices = ['postgres', 'forgejo'];
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const digest = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
 const imageReference = value => typeof value === 'string' && /^[-a-z0-9./:_]+@sha256:[a-f0-9]{64}$/.test(value);
@@ -214,10 +215,10 @@ export function createDockerSession(rawInput, dependencies = {}) {
     },
     async createInfrastructure() {
       await this.assertProjectOwnership();
-      await compose(['create', '--no-recreate', '--no-build', '--pull', 'never', '--no-deps', 'postgres', 'forgejo']);
+      await compose(['create', '--no-recreate', '--no-build', '--pull', 'never', '--no-deps', ...infrastructureServices]);
       const rows = await this.inspect(await this.listOwned());
-      const services = rows.filter(row => ['postgres', 'forgejo'].includes(row.Config.Labels['com.docker.compose.service']));
-      if (services.length !== 2 || new Set(services.map(row => row.Config.Labels['com.docker.compose.service'])).size !== 2) throw Error('docker_infrastructure_ownership_invalid');
+      const services = rows.filter(row => infrastructureServices.includes(row.Config.Labels['com.docker.compose.service']));
+      if (services.length !== infrastructureServices.length || new Set(services.map(row => row.Config.Labels['com.docker.compose.service'])).size !== infrastructureServices.length) throw Error('docker_infrastructure_ownership_invalid');
       const volumes = await Promise.all(infrastructureVolumes.map(async name => {
         const rows = await json(['--host', input.endpoint, 'volume', 'inspect', `${input.project}_${name}`]);
         if (!Array.isArray(rows) || rows.length !== 1 || rows[0].Name !== `${input.project}_${name}` || rows[0].Labels?.['concord.installation'] !== input.installationId) throw Error('docker_volume_ownership_invalid');
@@ -228,10 +229,10 @@ export function createDockerSession(rawInput, dependencies = {}) {
       return { containers: services.map(row => ({ id: row.Id, service: row.Config.Labels['com.docker.compose.service'], image: row.Image })), volumes, network: { name: networks[0].Name, id: networks[0].Id, driver: networks[0].Driver } };
     },
     async startInfrastructure() {
-      const roles=['postgres','forgejo'];await this.startServices(roles);
+      await this.startServices(infrastructureServices);
       for(let attempt=0;attempt<240;attempt++) {
         await emergency();const rows=await this.inspect(await this.listOwned());
-        if(rows.filter(row=>roles.includes(row.Config.Labels['com.docker.compose.service'])).every(row=>row.State.Running&&row.State.Health?.Status==='healthy'))return rows;
+        if (infrastructureServices.every(role => rows.some(row => row.Config.Labels['com.docker.compose.service'] === role && row.State.Running && row.State.Health?.Status === 'healthy'))) return rows;
         await new Promise(resolve=>setTimeout(resolve,500));
       }
       throw Error('docker_infrastructure_not_ready');

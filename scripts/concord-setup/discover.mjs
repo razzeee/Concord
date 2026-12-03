@@ -1,7 +1,7 @@
 import { readFile, lstat, realpath } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { availableParallelism, arch, homedir, release as kernelRelease } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { artifactDirectory, bytesDigest, paths } from './plan.mjs';
 import {openPath,readBounded} from './qualification-files.mjs';
 
@@ -48,6 +48,19 @@ export async function discoverHost(dependencies = {}) {
   facts.artifactDirectory = await optional('artifact_directory', async () => {
     const info = await (dependencies.stat ?? lstat)(artifactDirectory);
     if (!info.isDirectory() || await (dependencies.realpath ?? realpath)(artifactDirectory) !== artifactDirectory) throw Error();
+    const mount = JSON.parse(command('/usr/bin/findmnt', ['--json', '--output', 'FSTYPE,VFS-OPTIONS', '--target', artifactDirectory])).filesystems;
+    if (mount.length !== 1 || !mount[0]['vfs-options'].split(',').includes('rw')) throw Error('artifact_mount_not_writable');
+    if (mount[0].fstype === 'btrfs') {
+      let path = artifactDirectory;
+      let current = info;
+      while (current.ino !== 256) {
+        if (dirname(path) === path) throw Error('artifact_subvolume_unverified');
+        path = dirname(path);
+        current = await (dependencies.stat ?? lstat)(path);
+        if (current.dev !== info.dev) throw Error('artifact_subvolume_unverified');
+      }
+      if (command('/usr/bin/btrfs', ['property', 'get', '-ts', path, 'ro']).trim() !== 'ro=false') throw Error('artifact_subvolume_not_writable');
+    }
     const acl = command('/usr/bin/getfacl', ['-cEn', '--', artifactDirectory]);
     return { filesystemId: filesystemId(artifactDirectory), owner: info.uid, acl: acl.trim().split('\n') };
   });

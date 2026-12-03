@@ -63,7 +63,7 @@ The image must already contain:
 - The approved Podman 5.8.4/crun 1.28 stack, Node 24, Python 3, existing Docker/Compose, systemd, enforcing SELinux and required host tools.
 - A non-root `concord-qualifier` operator with access to that guest's existing Docker endpoint. Its UID/GID/groups are discovered and bound in the execution plan.
 - Readable cached repomd/primary metadata and signed RPM payloads for the installed provider/dependency closure, including the running kernel. Unknown providers, unreadable caches, invalid signatures, changed metadata or missing exact payloads refuse qualification.
-- An empty `/var/lib/concord/app-data/artifacts` on the Docker data filesystem, with the [pilot artifact directory ACLs](runner-host.md#command-service-configuration).
+- An empty, writable `/var/lib/concord/app-data/artifacts` on the Docker data filesystem, with the [pilot artifact directory ACLs](runner-host.md#command-service-configuration).
 - The immutable application/base images selected by the input file in the existing local Docker store.
 - This source's `scripts/concord-setup/qualification-guest-init.py`, installed as the root-owned `/usr/local/libexec/concord-qualification/guest-init.py`, and `concord-qualification-guest.service` installed and enabled. These files form the image's fixed bootstrap. They are supplied in the repository; preparing the image is not performed on the development host by a qualification command.
 

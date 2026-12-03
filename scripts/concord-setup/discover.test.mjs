@@ -5,11 +5,16 @@ import { artifactDirectory } from './plan.mjs';
 
 test('artifact discovery identifies the backing filesystem rather than the Btrfs subvolume', async () => {
   const uuid = '058c3fb3-73bb-4306-8ca1-7ac43a3077a1';
-  const facts = await discoverHost({
-    stat: async () => ({ uid: 1000, isDirectory: () => true }),
+  const discover = (mountOptions, subvolumeProperty) => discoverHost({
+    stat: async path => ({ uid: 1000, dev: 42, ino: path === '/var' ? 256 : 1234, isDirectory: () => true }),
     realpath: async path => path,
     read: async () => '',
     run: (program, args) => {
+      if (program === '/usr/bin/btrfs') {
+        assert.deepEqual(args, ['property', 'get', '-ts', '/var', 'ro']);
+        return subvolumeProperty;
+      }
+      if (program === '/usr/bin/findmnt' && args.includes('--json')) return JSON.stringify({ filesystems: [{ fstype: 'btrfs', 'vfs-options': mountOptions }] });
       if (program === '/usr/bin/findmnt') {
         assert.deepEqual(args, ['--noheadings', '--output', 'UUID', '--target', artifactDirectory]);
         return uuid;
@@ -18,7 +23,9 @@ test('artifact discovery identifies the backing filesystem rather than the Btrfs
       return '';
     },
   });
-  assert.equal(facts.artifactDirectory?.filesystemId, uuid);
+  assert.equal((await discover('rw,relatime', 'ro=false')).artifactDirectory?.filesystemId, uuid);
+  assert.equal((await discover('ro,relatime', 'ro=false')).artifactDirectory, null);
+  assert.equal((await discover('rw,relatime', 'ro=true')).artifactDirectory, null);
 });
 
 test('discovery never contacts an inactive daemon or runs provisioning/probes', async () => {
