@@ -1,12 +1,44 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, cpSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { lstat, open, readdir, readFile, realpath } from "node:fs/promises";
+import { lstat, mkdtemp, rm, writeFile, open, readdir, readFile, realpath } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { WorkbenchGuest, inspectWorkbenchCapture, pinnedGitMetadata, type GuestIdentity } from "@concord/agents/workbench-guest";
 import { basename, dirname, join, resolve } from "node:path";
 import { idSchema } from "@concord/contracts";
 import { promisify } from "node:util";
 import { openInteractivePiSession, type InteractiveSessionHandle, type InteractiveThreadView } from "@concord/agents/interactive";
 
 const execFileAsync = promisify(execFile);
+
+type GuestThread = { worktreePath: string; baseRevision: string | null; guest: GuestIdentity | null };
+const baseFile = (path: string) => `${path}.base.tar`;
+
+export async function createThreadGuest(worktreePath: string, revision: string, image: string, forkFiles?: Buffer) {
+  const base = await pinnedGitMetadata(worktreePath, revision);
+  await writeFile(baseFile(worktreePath), base, { mode: 0o600, flag: "wx" });
+  const guest = await WorkbenchGuest.create(image);
+  try {
+    if (forkFiles) await guest.restore(forkFiles);
+    else {
+      await guest.restore(base);
+      await guest.run(["git", "checkout-index", "--all"]);
+      await guest.run(["rm", "-rf", ".git"]);
+    }
+    return guest.identity;
+  } catch (error) { await guest.remove(); throw error; }
+  finally { guest.connection.close(); }
+}
+
+export async function frozenThreadInput(thread: GuestThread) {
+  if (!thread.guest) throw Error("The thread has no isolated workspace");
+  const guest = await WorkbenchGuest.reopen(thread.guest);
+  try {
+    const base = await readFile(baseFile(thread.worktreePath));
+    const files = await guest.capture();
+    const changes = await inspectWorkbenchCapture(thread.guest.image, base, files);
+    return { ...changes, base, files };
+  } finally { guest.connection.close(); }
+}
 
 function resolveWorktreeRoot(): string {
   const configured = process.env.CONCORD_WORKTREE_ROOT || "/var/lib/concord-worktrees";
@@ -185,9 +217,30 @@ export async function commitAndPushWorktree(input: {
   worktreePath: string;
   branch: string;
   commitMessage: string;
+  frozen?: { baseRevision: string; diff: string };
   username: string;
   token: string;
 }): Promise<{ committed: boolean; headSha: string }> {
+  if (input.frozen) {
+    const cwd = input.worktreePath;
+    const temp = await mkdtemp(join(tmpdir(), "concord-publish-"));
+    try {
+      const git = async (args: string[]) => (await execFileAsync("git", args, { cwd, env: { ...process.env, GIT_INDEX_FILE: join(temp, "index"), GIT_TERMINAL_PROMPT: "0" } })).stdout.trim();
+      await git(["read-tree", input.frozen.baseRevision]);
+      if (input.frozen.diff) {
+        const patch = join(temp, "changes");
+        await writeFile(patch, input.frozen.diff);
+        await git(["apply", "--binary", "--cached", patch]);
+      }
+      const tree = await git(["write-tree"]);
+      const parent = await git(["rev-parse", "HEAD"]);
+      const committed = tree !== await git(["rev-parse", `${parent}^{tree}`]);
+      const headSha = committed ? await git(["commit-tree", tree, "-p", parent, "-m", input.commitMessage]) : parent;
+      if (committed) await git(["update-ref", `refs/heads/${input.branch}`, headSha, parent]);
+      await runGit(["push", "origin", `${headSha}:refs/heads/${input.branch}`], { cwd, auth: { username: input.username, token: input.token } });
+      return { committed, headSha };
+    } finally { await rm(temp, { recursive: true, force: true }); }
+  }
   const statusOut = await runGit(["status", "--porcelain"], { cwd: input.worktreePath });
   let committed = false;
   if (statusOut.trim().length > 0) {
@@ -287,6 +340,7 @@ export async function removeSessionWorktree(workspaceId: string, worktreePath: s
   if (existsSync(worktreePath)) {
     rmSync(worktreePath, { recursive: true, force: true });
   }
+  await rm(baseFile(worktreePath), { force: true });
 }
 
 const activeHandles = new Map<string, Promise<InteractiveSessionHandle>>();

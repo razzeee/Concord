@@ -1,3 +1,4 @@
+import { WorkbenchGuest } from "@concord/agents/workbench-guest";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
 import { and, arrayContained, asc, desc, eq, ilike, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
@@ -79,7 +80,7 @@ import { bulkImportWorkspaceSkills, discoverUpstreamSkills } from "./skills-bulk
 import { getWorkspacePrompt, listWorkspacePrompts, resetWorkspacePrompt, saveWorkspacePrompt } from "./workspace-prompts.js";
 import { readAiUsage } from "./ai-usage.js";
 import {
-  captureWorktreeArchive,
+  captureWorktreeArchive, createThreadGuest, frozenThreadInput,
   closeInteractiveSession,
   commitAndPushWorktree,
   createSessionWorktree,
@@ -2797,6 +2798,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     // 4. Clean up any associated interactive thread & worktree
     if (matchingThread) {
       await closeInteractiveSession(matchingThread.id);
+      if (matchingThread.guest) await WorkbenchGuest.removeIdentity(matchingThread.guest);
       await removeSessionWorktree(ctx.workspaceId, matchingThread.worktreePath).catch(() => {});
       await db.update(interactiveThreads)
         .set({ status: "merged", updatedAt: new Date() })
@@ -2826,6 +2828,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   });
 
   // ==================== 2H. INTERACTIVE PI DURABLE WORKBENCH (WORKTREES + LIVE STREAMING + STEERING) ====================
+
+  function captureThread(thread: typeof interactiveThreads.$inferSelect) {
+    return db.transaction(async tx => {
+      await tx.select({ id: interactiveThreads.id }).from(interactiveThreads).where(eq(interactiveThreads.id, thread.id)).for("update");
+      return frozenThreadInput(thread);
+    });
+  }
 
   async function resolveInteractiveContext(workspaceId: string, userId: string, thread: typeof interactiveThreads.$inferSelect) {
     const [profile] = await db.select().from(workspaceAgentProfiles)
@@ -2877,7 +2886,10 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const requestCommand = commandArtifacts && thread.baseRevision
       ? async (cmd: { executable: string; arguments: string[]; workingDirectory: string }, taskId: string, actorId?: string) => {
           const requesterId = actorId && idSchema.safeParse(actorId).success ? actorId : thread.createdByUserId;
-          const { base, worktree, reviewDiff } = await captureWorktreeArchive(thread.worktreePath, thread.baseBranch);
+          if (thread.guest && !idSchema.safeParse(actorId).success) throw Error("Missing Workbench command requester");
+          const { base, worktree, reviewDiff } = thread.guest
+            ? await captureThread(thread).then(({ base, files, diff }) => ({ base, worktree: files, reviewDiff: diff }))
+            : await captureWorktreeArchive(thread.worktreePath, thread.baseBranch);
           const sessionInfo = await db.transaction(async (tx) => {
             const contextPin = await options.pinnedAnalysisSource(workspaceId, "context", tx);
             const codePin = await options.pinnedAnalysisSource(workspaceId, "code", tx);
@@ -2999,6 +3011,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       workspaceSkills: skills.map((s) => ({ name: s.name, description: s.description, instructions: s.instructions })),
     };
 
+    if (thread.guest) {
+      if (!requestCommand) throw new ExtensionHttpError(503, "workbench_capture_unavailable", "Command capture is unavailable");
+      const guest = await WorkbenchGuest.reopen(thread.guest).catch(() => {
+        throw new ExtensionHttpError(503, "workbench_guest_unavailable", "The original Workbench guest is unavailable");
+      });
+      return { ...baseConfig, env: guest.env, closeEnvironment: () => guest.connection.close(), requestCommand };
+    }
     if (requestCommand) {
       return {
         ...baseConfig,
@@ -3185,6 +3204,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       branch,
       baseBranch,
       baseRevision,
+      guest: process.env.CONCORD_WORKBENCH_IMAGE ? await createThreadGuest(worktreePath, baseRevision, process.env.CONCORD_WORKBENCH_IMAGE) : null,
       worktreePath,
       storagePath,
       status: "active",
@@ -3228,7 +3248,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
     const [view, diff, [profileRow], linkedCommandSessions] = await Promise.all([
       handle.snapshot(),
-      readWorktreeDiff(thread.worktreePath, thread.baseBranch, thread.baseRevision),
+      thread.guest ? captureThread(thread).then(({ diff, changedFiles }) => ({ diff, changedFiles, headSha: thread.baseRevision }))
+        : readWorktreeDiff(thread.worktreePath, thread.baseBranch, thread.baseRevision),
       db.select({ provider: workspaceAgentProfiles.provider, model: workspaceAgentProfiles.model })
         .from(workspaceAgentProfiles)
         .where(eq(workspaceAgentProfiles.id, thread.agentProfileId))
@@ -3480,6 +3501,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       branch: newBranch,
       baseBranch: parent.baseBranch,
       baseRevision: parent.baseRevision,
+      guest: parent.guest ? await createThreadGuest(worktreePath, parent.baseRevision!, parent.guest.image, (await captureThread(parent)).files) : null,
       worktreePath,
       storagePath,
       status: "active",
@@ -3579,6 +3601,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       branch,
       baseBranch,
       baseRevision,
+      guest: process.env.CONCORD_WORKBENCH_IMAGE ? await createThreadGuest(worktreePath, baseRevision, process.env.CONCORD_WORKBENCH_IMAGE) : null,
       worktreePath,
       storagePath,
       status: "active",
@@ -3593,7 +3616,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     ].join("\n\n");
 
     const handle = await getOrOpenInteractiveSession(created!.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!));
-    await handle.submit(initialPrompt, "follow-up");
+    await handle.submit(initialPrompt, "follow-up", ctx.user.id);
 
     return reply.code(201).send({
       id: created!.id,
@@ -3666,6 +3689,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       worktreePath: thread.worktreePath,
       branch: thread.branch,
       commitMessage,
+      frozen: thread.guest ? { baseRevision: thread.baseRevision!, diff: (await captureThread(thread)).diff } : undefined,
       username: forgejo.accountUsername || "concord-provider",
       token: forgejoToken,
     });

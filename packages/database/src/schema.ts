@@ -46,6 +46,11 @@ export const oidcLoginAttempts = pgTable("oidc_login_attempts", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 }, (table) => [index("oidc_login_attempts_expiry").on(table.expiresAt)]);
 
+export const piRunnerInstallations = pgTable("pi_runner_installations", {
+  singleton: integer("singleton").primaryKey().default(1),
+  activationId: uuid("activation_id").notNull(),
+}, table => [check("pi_runner_singleton", sql`${table.singleton} = 1`)]);
+
 export const pilotInstallations = pgTable("pilot_installations", {
   singleton: integer("singleton").primaryKey().default(1),
   id: uuid("id").notNull().unique(),
@@ -1110,6 +1115,7 @@ export const interactiveThreads = pgTable("interactive_threads", {
   baseBranch: text("base_branch").notNull().default("main"),
   baseRevision: text("base_revision"),
   worktreePath: text("worktree_path").notNull(),
+  guest: jsonb("guest").$type<{ container: string; volume: string; image: string }>(),
   storagePath: text("storage_path").notNull(),
   pullRequestNumber: integer("pull_request_number"),
   pullRequestUrl: text("pull_request_url"),

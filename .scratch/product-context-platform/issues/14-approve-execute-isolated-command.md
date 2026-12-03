@@ -6,7 +6,7 @@
 
 **Status:** ready-for-agent
 
-**Next step:** Move the Workbench conversation from the local `NodeExecutionEnv` into its pinned remote sandbox. The [Workbench session setup](../../../apps/api/src/platform-extensions.ts) already offers `request_command` when artifact storage and a base revision are available, captures the uncommitted worktree, and binds the request to that capture. Reuse that path and verify it through the remote conversation. The unchecked criteria below apply to the replacement backend; the historical host provisioning work does not block starting this cutover.
+**Next step:** Verify cancellation and interrupted-launch recovery through the real Workbench and reviewer controls on the replacement backend. The first approved-content milestone passed on a disposable rootless installation; the remaining cutover and dedicated-host qualification criteria are still open.
 
 - [ ] Policy classifies a requested command as allowed, denied, or approval-required before the runner receives it.
 - [ ] A reviewer can approve or deny an approval-required command, and stale or reused approval records are rejected.
@@ -28,6 +28,8 @@ Use Pi for file and process transport and the sandbox backend for isolation and 
 Read-only story validation can proceed separately using pinned evidence with no shell or write tools.
 
 ## Comments
+
+2026-12-03: The desktop and narrow [reviewed execution test](../../../tests/e2e/workbench-reviewed-execution.spec.ts) passed with the normal API, worker, runner and web services, a disposable PostgreSQL database and a scripted model. After the author changed `note.txt` from `reviewed` to `later`, a second account approved the original diff. The reloaded receipt showed exit 0 and `reviewed`; `result.txt` appeared only in the command result, and the live diff still contained `later`. The run used local artifact storage and real rootless Pi guests with bounded tmpfs workspaces. This is workflow evidence, not dedicated-host qualification.
 
 2026-12-01: Wired production Workbench `request_command` in `apps/api/src/platform-extensions.ts` (`resolveInteractiveContext`) and `apps/api/src/interactive-workbench.ts` (`captureWorktreeArchive`). When `commandArtifacts` and `thread.baseRevision` are configured, Workbench threads replace direct `bash` with `request_command`, freezing the pinned base commit + editable worktree + review diff into MinIO (`retainWorkbenchCapture`), recording policy-evaluated `command_requests` (`recordCommandRequest`) with prompting-user attribution, returning `commands` on `GET /workbench/threads/:threadId`, and surfacing approval/receipt links inline in `InteractiveWorkbenchPanel`. `captureWorktreeArchive` unit test, `pnpm check`, `pnpm build`, `pnpm test:runner-host` (37/37), `pnpm test:command-supervisor` (15/15), `@concord/runner` (107/107), `@concord/agents` (29/29), and `@concord/api` unit tests (8/8) passed. Full `RemoteExecutionEnv` production guest cutover, in-flight cancellation/recovery, and reference-host isolation qualification remain open.
 

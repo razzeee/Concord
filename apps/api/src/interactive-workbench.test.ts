@@ -3,7 +3,57 @@ import { mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, vi } from "vitest";
-import { captureWorktreeArchive, createSessionWorktree, forkSessionWorktree, readWorktreeDiff, removeExpiredWorktrees } from "./interactive-workbench.js";
+import { WorkbenchGuest } from "@concord/agents/workbench-guest";
+import { createThreadGuest, frozenThreadInput, commitAndPushWorktree, captureWorktreeArchive, createSessionWorktree, forkSessionWorktree, readWorktreeDiff, removeExpiredWorktrees } from "./interactive-workbench.js";
+
+test.skipIf(!process.env.CONCORD_WORKBENCH_IMAGE)("reopens, forks and publishes the isolated files from the pinned commit", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "concord-isolated-worktree-"));
+  const image = process.env.CONCORD_WORKBENCH_IMAGE!;
+  const guests: WorkbenchGuest[] = [];
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+  vi.stubEnv("CONCORD_WORKTREE_ROOT", join(directory, "threads"));
+  try {
+    git(directory, "init", "-q", "-b", "main", "upstream");
+    const repo = join(directory, "upstream");
+    await writeFile(join(repo, "story"), "pinned\n");
+    git(repo, "add", ".");
+    git(repo, "-c", "user.name=Fixture", "-c", "user.email=test@example.org", "commit", "-qm", "Base");
+    const input = { workspaceId: "workspace", threadId: "thread", branch: "proposal", baseBranch: "main", username: "test", token: "unused", repoCloneUrl: repo };
+    const thread = await createSessionWorktree(input);
+    const identity = await createThreadGuest(thread.worktreePath, thread.baseRevision, image);
+    const guest = await WorkbenchGuest.reopen(identity);
+    guests.push(guest);
+    await guest.run(["sed", "-i", "s/pinned/reviewed/", "story"]);
+    const frozen = await frozenThreadInput({ ...thread, guest: identity });
+    expect(frozen.diff).toContain("+reviewed");
+    expect(frozen.changedFiles).toEqual([{ path: "story", status: "M" }]);
+    expect(await readFile(join(thread.worktreePath, "story"), "utf8")).toEqual("pinned\n");
+    await guest.run(["sed", "-i", "s/reviewed/later/", "story"]);
+    const execution = await WorkbenchGuest.forExecution(image, frozen.base, thread.baseRevision);
+    guests.push(execution);
+    await execution.restore(frozen.files);
+    expect(await execution.run(["cat", "/inputs/code/story"])).toBe("pinned\n");
+    expect(await execution.run(["cat", "story"])).toBe("reviewed\n");
+    expect(await guest.run(["cat", "story"])).toBe("later\n");
+    await expect(execution.run(["touch", "/inputs/code/probe"])).rejects.toThrow();
+    for (const path of [thread.worktreePath, "/var/run/docker.sock", `/run/user/${process.getuid?.()}/podman/podman.sock`]) {
+      await execution.run(["test", "!", "-e", path]);
+    }
+    expect(await execution.run(["cat", "/sys/fs/cgroup/memory.max"])).toBe("536870912\n");
+    expect(await execution.run(["cat", "/sys/fs/cgroup/pids.max"])).toBe("128\n");
+    expect((await execution.run(["cat", "/sys/fs/cgroup/cpu.max"])).trim().split(" ")).toEqual(["100000", "100000"]);
+    const fork = await forkSessionWorktree({ workspaceId: input.workspaceId, parentWorktreePath: thread.worktreePath, parentStoragePath: thread.storagePath, newThreadId: "fork", newBranch: "fork" });
+    const copy = await WorkbenchGuest.reopen(await createThreadGuest(fork.worktreePath, thread.baseRevision, image, frozen.files));
+    guests.push(copy);
+    await guest.run(["rm", "story"]);
+    expect(await copy.run(["cat", "story"])).toBe("reviewed\n");
+    const publish = await commitAndPushWorktree({ ...thread, ...input, frozen: { baseRevision: thread.baseRevision, diff: frozen.diff }, commitMessage: "Publish reviewed files" });
+    expect(git(repo, "show", `${publish.headSha}:story`)).toBe("reviewed");
+  } finally {
+    try { await Promise.all(guests.map(guest => guest.remove())); }
+    finally { vi.unstubAllEnvs(); await rm(directory, { recursive: true, force: true }); }
+  }
+}, 120_000);
 
 test("a failed authenticated worktree clone keeps its credential out of Git errors", async () => {
   const root = await mkdtemp(join(tmpdir(), "concord-clone-error-"));

@@ -110,6 +110,7 @@ export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelle
         </Alert>
       ) : null}
       {receipt.status === "execution_queued" ? <p role="status">Execution is queued. It cannot start until the runner reports verified isolation capabilities.</p> : null}
+      {receipt.capture && result?.reason === "collection_failed" && result.exitCode === null ? <p role="status">The runner could not confirm how the command ended. Concord will not run it again automatically.</p> : null}
       {preparation ? <Alert variant={preparation.state === "failed" || preparation.sourceCleanup === "failed" ? "destructive" : "default"}>
         <AlertTitle>Source preparation: {result && ["pending", "preparing"].includes(preparation.state) ? "receipt unavailable" : preparation.state}</AlertTitle>
         <AlertDescription>

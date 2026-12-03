@@ -113,6 +113,9 @@ import type {
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbench200,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbench403,
   PostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbenchBody,
+  PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench200,
+  PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench403,
+  PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchBody,
   PostApiInternalCommandPolicyDecisionsDecisionIdVerify200,
   PostApiInternalCommandPolicyDecisionsDecisionIdVerify403,
   PostApiInternalCommandPolicyDecisionsDecisionIdVerifyBody,
@@ -6466,6 +6469,75 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiInternalCommandPolicyDecisionsDecisionIdClaimWorkbenchMutationOptions(options), queryClient);
+    }
+
+export const getPostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchUrl = (decisionId: string,) => {
+
+
+
+
+  return `/api/internal/command-policy-decisions/${decisionId}/recover-workbench`
+}
+
+export const postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench = async (decisionId: string,
+    postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchBody: PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench200> => {
+
+  return concordFetch<PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench200>(getPostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchUrl(decisionId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationKey = () => ['postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench'] as const;
+
+export const getPostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationOptions = <TError = ErrorType<ApiError | PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench403>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench>>, TError,PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench>>, TError,PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationVariables, TContext> => {
+
+const mutationKey = getPostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench>>, PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationVariables> = (props) => {
+          const {decisionId,data} = props ?? {};
+
+          return  postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench(decisionId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationResult = NonNullable<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench>>>
+    export type PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationBody = PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchBody
+    export type PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationError = ErrorType<ApiError | PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench403>
+    export type PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationVariables = {decisionId: string;data: PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchBody}
+
+    export const usePostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench = <TError = ErrorType<ApiError | PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench403>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench>>, TError,PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbench>>,
+        TError,
+        PostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiInternalCommandPolicyDecisionsDecisionIdRecoverWorkbenchMutationOptions(options), queryClient);
     }
 
 export const getGetHealthLiveUrl = () => {

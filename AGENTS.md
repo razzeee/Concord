@@ -16,7 +16,7 @@ Drafts and AI agent findings never become authoritative product knowledge merely
 ### 2. Fail-closed security and isolation
 
 - Workspace RBAC and capability gating (`core`, `product`, `design`, `delivery`) are enforced server-side via `packages/policy`. UI gating is convenience, never the security boundary.
-- Sandboxed command execution runs on a dedicated Linux host with rootless Podman and XFS project quotas—there is no Docker fallback. Without that host setup, the runner refuses sandboxed commands fail-closed.
+- Sandboxed command execution requires a dedicated Linux host with rootless Podman. The existing executor requires XFS project quotas; the Pi Workbench backend verifies the size of its tmpfs workspace and the effective cgroup limits inside the guest. Neither backend falls back to Docker.
 - Penpot callback URLs are bearer secrets (Penpot does not sign webhooks) and scoped command secrets are sealed one-use files. Keep both redacted from logs, receipts, and audit events.
 
 ### 3. Simple systems, minimal scope

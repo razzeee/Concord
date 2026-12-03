@@ -17,6 +17,15 @@ COPY scripts ./scripts
 RUN --mount=type=cache,id=concord-pnpm,target=/root/.local/share/pnpm/store pnpm install --frozen-lockfile
 RUN pnpm build
 
+FROM build AS workbench-daemon
+WORKDIR /app/packages/agents
+RUN cp "$(node --input-type=module -e 'import {localDaemon} from "@earendil-works/pi-env"; console.log(localDaemon())')" /opt/pi-env
+
+FROM ${NODE_IMAGE} AS workbench-guest
+RUN apk add --no-cache git tar coreutils findutils
+COPY --from=workbench-daemon /opt/pi-env /opt/pi-env
+USER 65534:65534
+
 FROM ${NODE_IMAGE} AS runtime
 WORKDIR /app
 ENV NODE_ENV=production
