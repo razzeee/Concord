@@ -1,5 +1,6 @@
+import * as concord from "@/api/generated/concord";
 import { useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   BotIcon,
   CheckIcon,
@@ -25,10 +26,6 @@ import type {
   AgentSkill,
   AgentSkillUseCase,
   Capability,
-  CreateAgentProfile,
-  CreateAgentSkill,
-  CreatedMcpToken,
-  DiscoveredAgentModels,
   McpToken,
   Workspace,
   WorkspacePrompt,
@@ -47,7 +44,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { pagePad, pageTitle } from "@/lib/page-primitives";
 
-type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 const USE_CASES: readonly { value: AgentSkillUseCase; label: string }[] = [
   { value: "po", label: "PO / Stories" },
@@ -172,28 +168,14 @@ function UseCaseSelector({
 export function WorkspaceAgentsView({
   workspace,
   workspaceId,
-  api,
 }: {
   workspace: Workspace | undefined;
   workspaceId: string;
-  api: ApiFn;
 }) {
-  const agentsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "agents"],
-    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
-  });
-  const skillsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "skills"],
-    queryFn: () => api<AgentSkill[]>(`/api/workspaces/${workspaceId}/skills`),
-  });
-  const promptsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "prompts"],
-    queryFn: () => api<WorkspacePrompt[]>(`/api/workspaces/${workspaceId}/prompts`),
-  });
-  const mcpTokensQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "mcp", "tokens"],
-    queryFn: () => api<McpToken[]>(`/api/workspaces/${workspaceId}/mcp/tokens`),
-  });
+  const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
+  const skillsQuery = concord.useGetApiWorkspacesWorkspaceIdSkills(workspaceId);
+  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId);
+  const mcpTokensQuery = concord.useGetApiWorkspacesWorkspaceIdMcpTokens(workspaceId);
 
   const activeProvidersCount = (agentsQuery.data ?? []).filter((a) => a.enabled).length;
   const totalProvidersCount = agentsQuery.data?.length ?? 0;
@@ -271,7 +253,7 @@ export function WorkspaceAgentsView({
           <ProvidersTab
             workspace={workspace}
             workspaceId={workspaceId}
-            api={api}
+
             agents={agentsQuery.data ?? []}
             loading={agentsQuery.isPending}
           />
@@ -280,7 +262,7 @@ export function WorkspaceAgentsView({
         <TabsContent value="skills">
           <SkillsTab
             workspaceId={workspaceId}
-            api={api}
+
             skills={skillsQuery.data ?? []}
             loading={skillsQuery.isPending}
           />
@@ -289,7 +271,7 @@ export function WorkspaceAgentsView({
         <TabsContent value="prompts">
           <WorkflowPromptsTab
             workspaceId={workspaceId}
-            api={api}
+
             prompts={promptsQuery.data ?? []}
             loading={promptsQuery.isPending}
           />
@@ -298,7 +280,7 @@ export function WorkspaceAgentsView({
         <TabsContent value="mcp">
           <McpServerTab
             workspaceId={workspaceId}
-            api={api}
+
             tokens={mcpTokensQuery.data ?? []}
           />
         </TabsContent>
@@ -312,18 +294,16 @@ export function WorkspaceAgentsView({
 function ProvidersTab({
   workspace,
   workspaceId,
-  api,
   agents,
   loading,
 }: {
   workspace: Workspace | undefined;
   workspaceId: string;
-  api: ApiFn;
   agents: AgentProfile[];
   loading: boolean;
 }) {
   const client = useQueryClient();
-  const agentsKey = ["workspaces", workspaceId, "agents"] as const;
+  const agentsKey = concord.getGetApiWorkspacesWorkspaceIdAgentsQueryKey(workspaceId);
   const isOwner = workspace?.role === "owner";
 
   const [composerOpen, setComposerOpen] = useState(false);
@@ -334,15 +314,7 @@ function ProvidersTab({
   const [modelInput, setModelInput] = useState("");
   const [discoveredModels, setDiscoveredModels] = useState<Array<{ id: string; name: string }>>([]);
 
-  const discoverModels = useMutation({
-    mutationFn: () =>
-      api<DiscoveredAgentModels>(`/api/workspaces/${workspaceId}/agents/discover`, {
-        method: "POST",
-        body: JSON.stringify({
-          baseUrl: endpointUrl.trim() || null,
-          credential: apiKeyInput.trim() || null,
-        }),
-      }),
+  const discoverModels = concord.usePostApiWorkspacesWorkspaceIdAgentsDiscover({ mutation: {
     onSuccess: (res) => {
       setProviderInput(res.provider);
       setEndpointUrl(res.baseUrl);
@@ -352,36 +324,31 @@ function ProvidersTab({
       }
       toast.add({ title: `Detected ${res.provider} (${res.models.length} models)` });
     },
-  });
+  } });
 
-  const createAgent = useMutation({
-    mutationFn: (input: CreateAgentProfile) =>
-      api<AgentProfile>(`/api/workspaces/${workspaceId}/agents`, { method: "POST", body: JSON.stringify(input) }),
+  const createAgent = concord.usePostApiWorkspacesWorkspaceIdAgents({ mutation: {
     onSuccess: async () => {
       toast.add({ title: "AI provider saved" });
       setComposerOpen(false);
       await client.invalidateQueries({ queryKey: agentsKey });
     },
-  });
+  } });
 
-  const toggleAgent = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      api<AgentProfile>(`/api/workspaces/${workspaceId}/agents/${id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ enabled }),
-      }),
+  const toggleAgent = concord.usePatchApiWorkspacesWorkspaceIdAgentsAgentId({ mutation: {
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: agentsKey });
     },
-  });
+  } });
+  function submitToggleAgent({ id, enabled }: { id: string; enabled: boolean }) {
+    toggleAgent.mutate({ workspaceId, agentId: id, data: { enabled } });
+  }
 
-  const deleteAgent = useMutation({
-    mutationFn: (id: string) => api(`/api/workspaces/${workspaceId}/agents/${id}`, { method: "DELETE" }),
+  const deleteAgent = concord.useDeleteApiWorkspacesWorkspaceIdAgentsAgentId({ mutation: {
     onSuccess: async () => {
       toast.add({ title: "Provider removed" });
       await client.invalidateQueries({ queryKey: agentsKey });
     },
-  });
+  } });
 
   const bots = agents.filter((a) => a.scope === "workspace_bot");
   const personal = agents.filter((a) => a.scope === "user_agent");
@@ -437,7 +404,7 @@ function ProvidersTab({
               const resolvedProvider = providerInput.trim() || "openai-compatible";
               const resolvedModel = modelInput.trim();
               createAgent.mutate(
-                {
+                { workspaceId, data: {
                   scope,
                   name: String(data.get("name")),
                   provider: resolvedProvider,
@@ -446,7 +413,7 @@ function ProvidersTab({
                   ...(cred ? { credential: cred } : {}),
                   enabled: true,
                   allowedCapabilities: (workspace?.capabilities ?? ["core"]) as Capability[],
-                },
+                } },
                 {
                   onSuccess: () => {
                     form.reset();
@@ -537,7 +504,10 @@ function ProvidersTab({
                   variant="outline"
                   size="sm"
                   disabled={discoverModels.isPending || !endpointUrl.trim()}
-                  onClick={() => discoverModels.mutate()}
+                  onClick={() => discoverModels.mutate({ workspaceId, data: {
+                    baseUrl: endpointUrl.trim() || null,
+                    credential: apiKeyInput.trim() || null,
+                  } })}
                 >
                   {discoverModels.isPending ? <Spinner data-icon="inline-start" /> : <PlugIcon className="size-3.5" />}
                   {discoverModels.isPending ? "Discovering..." : "Discover provider & models"}
@@ -639,8 +609,8 @@ function ProvidersTab({
           items={bots}
           canEdit={isOwner}
           emptyText="No workspace bot configured yet."
-          onToggle={(id, enabled) => toggleAgent.mutate({ id, enabled })}
-          onDelete={(id) => deleteAgent.mutate(id)}
+          onToggle={(id, enabled) => submitToggleAgent({ id, enabled })}
+          onDelete={(id) => deleteAgent.mutate({ workspaceId, agentId: id })}
           busy={toggleAgent.isPending || deleteAgent.isPending}
         />
         <ProviderLedger
@@ -650,8 +620,8 @@ function ProvidersTab({
           items={personal}
           canEdit
           emptyText="No personal agent configured yet."
-          onToggle={(id, enabled) => toggleAgent.mutate({ id, enabled })}
-          onDelete={(id) => deleteAgent.mutate(id)}
+          onToggle={(id, enabled) => submitToggleAgent({ id, enabled })}
+          onDelete={(id) => deleteAgent.mutate({ workspaceId, agentId: id })}
           busy={toggleAgent.isPending || deleteAgent.isPending}
         />
       </div>
@@ -750,17 +720,15 @@ function ProviderLedger({
 
 function SkillsTab({
   workspaceId,
-  api,
   skills,
   loading,
 }: {
   workspaceId: string;
-  api: ApiFn;
   skills: AgentSkill[];
   loading: boolean;
 }) {
   const client = useQueryClient();
-  const skillsKey = ["workspaces", workspaceId, "skills"] as const;
+  const skillsKey = concord.getGetApiWorkspacesWorkspaceIdSkillsQueryKey(workspaceId);
 
   const [addOpen, setAddOpen] = useState(false);
   const [skillMode, setSkillMode] = useState<"bulk" | "import" | "manual">("bulk");
@@ -783,62 +751,32 @@ function SkillsTab({
   const [selectedBulkPaths, setSelectedBulkPaths] = useState<string[]>([]);
   const [bulkResultMsg, setBulkResultMsg] = useState<string | null>(null);
 
-  const createSkill = useMutation({
-    mutationFn: (input: CreateAgentSkill) =>
-      api<AgentSkill>(`/api/workspaces/${workspaceId}/skills`, { method: "POST", body: JSON.stringify(input) }),
+  const createSkill = concord.usePostApiWorkspacesWorkspaceIdSkills({ mutation: {
     onSuccess: async () => {
       toast.add({ title: "Skill saved" });
       setAddOpen(false);
       await client.invalidateQueries({ queryKey: skillsKey });
     },
-  });
+  } });
 
-  const importSkill = useMutation({
-    mutationFn: (input: { reference: string; skillPath?: string; useCases: AgentSkillUseCase[] }) =>
-      api<AgentSkill>(`/api/workspaces/${workspaceId}/skills/import`, {
-        method: "POST",
-        body: JSON.stringify({ ...input, enabled: true }),
-      }),
+  const importSkill = concord.usePostApiWorkspacesWorkspaceIdSkillsImport({ mutation: {
     onSuccess: async () => {
       toast.add({ title: "Skill imported" });
       setAddOpen(false);
       await client.invalidateQueries({ queryKey: skillsKey });
     },
-  });
+  } });
 
-  const discoverSkills = useMutation({
-    mutationFn: (input: { reference: string; subpath?: string }) =>
-      api<{
-        source: string;
-        ref: string;
-        subpath: string;
-        skills: Array<{ skillPath: string; slug: string; directory: string; alreadyImported: boolean }>;
-      }>(`/api/workspaces/${workspaceId}/skills/discover`, {
-        method: "POST",
-        body: JSON.stringify(input),
-      }),
+  const discoverSkills = concord.usePostApiWorkspacesWorkspaceIdSkillsDiscover({ mutation: {
     onSuccess: (res) => {
       setDiscoveredRepo(res);
       setSelectedBulkPaths(res.skills.map((s) => s.skillPath));
       setBulkFilter("");
       setBulkResultMsg(null);
     },
-  });
+  } });
 
-  const importSkillsBulk = useMutation({
-    mutationFn: (input: { reference: string; subpath?: string; skillPaths?: string[]; useCases: AgentSkillUseCase[] }) =>
-      api<{
-        source: string;
-        ref: string;
-        total: number;
-        created: number;
-        updated: number;
-        unchanged: number;
-        failed: Array<{ skillPath: string; reason: string }>;
-      }>(`/api/workspaces/${workspaceId}/skills/import-bulk`, {
-        method: "POST",
-        body: JSON.stringify({ ...input, enabled: true }),
-      }),
+  const importSkillsBulk = concord.usePostApiWorkspacesWorkspaceIdSkillsImportBulk({ mutation: {
     onSuccess: async (res) => {
       setBulkResultMsg(
         `Imported from ${res.source}: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`,
@@ -847,14 +785,9 @@ function SkillsTab({
       setSelectedBulkPaths([]);
       await client.invalidateQueries({ queryKey: skillsKey });
     },
-  });
+  } });
 
-  const refreshSkill = useMutation({
-    mutationFn: (id: string) =>
-      api<{ updated: boolean; skill: AgentSkill }>(`/api/workspaces/${workspaceId}/skills/${id}/refresh`, {
-        method: "POST",
-        body: "{}",
-      }),
+  const refreshSkill = concord.usePostApiWorkspacesWorkspaceIdSkillsSkillIdRefresh({ mutation: {
     onSuccess: async (res) => {
       const msg = res.updated
         ? `Updated "${res.skill.name}" to latest upstream hash.`
@@ -863,46 +796,35 @@ function SkillsTab({
       toast.add({ title: msg });
       await client.invalidateQueries({ queryKey: skillsKey });
     },
-  });
+  } });
 
-  const syncSkillsLock = useMutation({
-    mutationFn: () =>
-      api<{ created: number; updated: number; unchanged: number; failed: Array<{ name: string; reason: string }> }>(
-        `/api/workspaces/${workspaceId}/skills/sync-lock`,
-        {
-          method: "POST",
-          body: JSON.stringify({ useCases: skillUseCases }),
-        },
-      ),
+  const syncSkillsLock = concord.usePostApiWorkspacesWorkspaceIdSkillsSyncLock({ mutation: {
     onSuccess: async (res) => {
       const msg = `Synced skills-lock.json: ${res.created} added, ${res.updated} updated, ${res.unchanged} unchanged${res.failed.length ? `, ${res.failed.length} failed` : ""}.`;
       setSkillSyncMsg(msg);
       toast.add({ title: "Lockfile synced" });
       await client.invalidateQueries({ queryKey: skillsKey });
     },
-  });
+  } });
 
-  const toggleSkill = useMutation({
-    mutationFn: ({ id, enabled }: { id: string; enabled: boolean }) =>
-      api<AgentSkill>(`/api/workspaces/${workspaceId}/skills/${id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ enabled }),
-      }),
+  const toggleSkill = concord.usePatchApiWorkspacesWorkspaceIdSkillsSkillId({ mutation: {
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: skillsKey });
     },
-  });
+  } });
+  function submitToggleSkill({ id, enabled }: { id: string; enabled: boolean }) {
+    toggleSkill.mutate({ workspaceId, skillId: id, data: { enabled } });
+  }
 
-  const deleteSkill = useMutation({
-    mutationFn: (id: string) => api(`/api/workspaces/${workspaceId}/skills/${id}`, { method: "DELETE" }),
+  const deleteSkill = concord.useDeleteApiWorkspacesWorkspaceIdSkillsSkillId({ mutation: {
     onSuccess: async () => {
       toast.add({ title: "Skill deleted" });
       await client.invalidateQueries({ queryKey: skillsKey });
     },
-  });
+  } });
 
   const downloadSkillsLock = async () => {
-    const lock = await api<unknown>(`/api/workspaces/${workspaceId}/skills/lockfile`);
+    const lock = await concord.getApiWorkspacesWorkspaceIdSkillsLockfile(workspaceId);
     const blob = new Blob([JSON.stringify(lock, null, 2) + "\n"], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -942,7 +864,7 @@ function SkillsTab({
             size="sm"
             variant="outline"
             disabled={syncSkillsLock.isPending}
-            onClick={() => syncSkillsLock.mutate()}
+            onClick={() => syncSkillsLock.mutate({ workspaceId, data: { useCases: skillUseCases } })}
           >
             {syncSkillsLock.isPending ? <Spinner data-icon="inline-start" /> : <RefreshCwIcon className="size-3.5" />}
             Sync lockfile
@@ -1025,12 +947,13 @@ function SkillsTab({
                 event.preventDefault();
                 const ref = bulkRef.trim();
                 if (!ref || skillUseCases.length === 0) return;
-                importSkillsBulk.mutate({
+                importSkillsBulk.mutate({ workspaceId, data: {
                   reference: ref,
                   ...(bulkSubpath.trim() ? { subpath: bulkSubpath.trim() } : {}),
                   ...(discoveredRepo ? { skillPaths: selectedBulkPaths } : {}),
                   useCases: skillUseCases,
-                });
+                  enabled: true,
+                } });
               }}
             >
               <FieldGroup className="gap-4">
@@ -1056,10 +979,10 @@ function SkillsTab({
                         variant="outline"
                         disabled={!bulkRef.trim() || discoverSkills.isPending}
                         onClick={() =>
-                          discoverSkills.mutate({
+                          discoverSkills.mutate({ workspaceId, data: {
                             reference: bulkRef.trim(),
                             ...(bulkSubpath.trim() ? { subpath: bulkSubpath.trim() } : {}),
-                          })
+                          } })
                         }
                       >
                         {discoverSkills.isPending ? "Scanning..." : "Scan repo"}
@@ -1225,11 +1148,12 @@ function SkillsTab({
                 const data = new FormData(form);
                 const sp = String(data.get("skillPath") ?? "").trim();
                 importSkill.mutate(
-                  {
+                  { workspaceId, data: {
                     reference: String(data.get("skillReference")),
                     ...(sp ? { skillPath: sp } : {}),
                     useCases: skillUseCases,
-                  },
+                    enabled: true,
+                  } },
                   { onSuccess: () => form.reset() },
                 );
               }}
@@ -1286,13 +1210,13 @@ function SkillsTab({
                 const form = event.currentTarget;
                 const data = new FormData(form);
                 createSkill.mutate(
-                  {
+                  { workspaceId, data: {
                     name: String(data.get("skillName")),
                     description: String(data.get("skillDescription") ?? ""),
                     instructions: String(data.get("skillInstructions")),
                     useCases: skillUseCases,
                     enabled: true,
-                  },
+                  } },
                   { onSuccess: () => form.reset() },
                 );
               }}
@@ -1455,7 +1379,7 @@ function SkillsTab({
                           size="sm"
                           variant="outline"
                           disabled={refreshSkill.isPending}
-                          onClick={() => refreshSkill.mutate(skill.id)}
+                          onClick={() => refreshSkill.mutate({ workspaceId, skillId: skill.id })}
                         >
                           <RefreshCwIcon className="size-3.5" />
                           Update
@@ -1465,7 +1389,7 @@ function SkillsTab({
                         size="sm"
                         variant="outline"
                         disabled={toggleSkill.isPending}
-                        onClick={() => toggleSkill.mutate({ id: skill.id, enabled: !skill.enabled })}
+                        onClick={() => submitToggleSkill({ id: skill.id, enabled: !skill.enabled })}
                       >
                         {skill.enabled ? "Disable" : "Enable"}
                       </Button>
@@ -1476,7 +1400,7 @@ function SkillsTab({
                         aria-label={`Delete ${skill.name}`}
                         title={`Delete ${skill.name}`}
                         disabled={deleteSkill.isPending}
-                        onClick={() => deleteSkill.mutate(skill.id)}
+                        onClick={() => deleteSkill.mutate({ workspaceId, skillId: skill.id })}
                       >
                         <Trash2Icon className="size-3.5" />
                       </Button>
@@ -1502,27 +1426,20 @@ function SkillsTab({
 
 function WorkflowPromptsTab({
   workspaceId,
-  api,
   prompts,
   loading,
 }: {
   workspaceId: string;
-  api: ApiFn;
   prompts: WorkspacePrompt[];
   loading: boolean;
 }) {
   const client = useQueryClient();
-  const promptsKey = ["workspaces", workspaceId, "prompts"] as const;
+  const promptsKey = concord.getGetApiWorkspacesWorkspaceIdPromptsQueryKey(workspaceId);
   const [selectedKey, setSelectedKey] = useState<WorkspacePromptKey | null>(null);
   const [drafts, setDrafts] = useState<Partial<Record<WorkspacePromptKey, string>>>({});
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const savePrompt = useMutation({
-    mutationFn: ({ key, content }: { key: WorkspacePromptKey; content: string }) =>
-      api<WorkspacePrompt>(`/api/workspaces/${workspaceId}/prompts/${key}`, {
-        method: "PUT",
-        body: JSON.stringify({ content }),
-      }),
+  const savePrompt = concord.usePutApiWorkspacesWorkspaceIdPromptsPromptKey({ mutation: {
     onSuccess: async (saved) => {
       setDrafts((cur) => {
         const next = { ...cur };
@@ -1532,11 +1449,12 @@ function WorkflowPromptsTab({
       toast.add({ title: `Saved "${saved.label}" prompt` });
       await client.invalidateQueries({ queryKey: promptsKey });
     },
-  });
+  } });
+  function submitSavePrompt({ key, content }: { key: WorkspacePromptKey; content: string }) {
+    savePrompt.mutate({ workspaceId, promptKey: key, data: { content } });
+  }
 
-  const resetPrompt = useMutation({
-    mutationFn: (key: WorkspacePromptKey) =>
-      api<WorkspacePrompt>(`/api/workspaces/${workspaceId}/prompts/${key}`, { method: "DELETE" }),
+  const resetPrompt = concord.useDeleteApiWorkspacesWorkspaceIdPromptsPromptKey({ mutation: {
     onSuccess: async (reset) => {
       setDrafts((cur) => {
         const next = { ...cur };
@@ -1546,7 +1464,7 @@ function WorkflowPromptsTab({
       toast.add({ title: `Reset "${reset.label}" to built-in default` });
       await client.invalidateQueries({ queryKey: promptsKey });
     },
-  });
+  } });
 
   const activePrompt = prompts.find((p) => p.key === selectedKey) ?? prompts[0] ?? null;
 
@@ -1703,7 +1621,7 @@ function WorkflowPromptsTab({
                   size="sm"
                   variant="outline"
                   disabled={resetPrompt.isPending}
-                  onClick={() => resetPrompt.mutate(activePrompt.key)}
+                  onClick={() => resetPrompt.mutate({ workspaceId, promptKey: activePrompt.key })}
                 >
                   <RotateCcwIcon className="size-3.5" />
                   Reset to default
@@ -1729,9 +1647,9 @@ function WorkflowPromptsTab({
                 type="button"
                 size="sm"
                 disabled={!isDirty || !currentValue.trim() || savePrompt.isPending}
-                onClick={() => savePrompt.mutate({ key: activePrompt.key, content: currentValue.trim() })}
+                onClick={() => submitSavePrompt({ key: activePrompt.key, content: currentValue.trim() })}
               >
-                {savePrompt.isPending && savePrompt.variables?.key === activePrompt.key ? "Saving..." : "Save prompt"}
+                {savePrompt.isPending && savePrompt.variables?.promptKey === activePrompt.key ? "Saving..." : "Save prompt"}
               </Button>
             </div>
           </div>
@@ -1745,16 +1663,14 @@ function WorkflowPromptsTab({
 
 function McpServerTab({
   workspaceId,
-  api,
   tokens,
 }: {
   workspaceId: string;
-  api: ApiFn;
   tokens: McpToken[];
 }) {
   const client = useQueryClient();
-  const mcpTokensKey = ["workspaces", workspaceId, "mcp", "tokens"] as const;
-  const mcpUrl = `${window.location.origin}/api/workspaces/${workspaceId}/mcp`;
+  const mcpTokensKey = concord.getGetApiWorkspacesWorkspaceIdMcpTokensQueryKey(workspaceId);
+  const mcpUrl = new URL(concord.getPostApiWorkspacesWorkspaceIdMcpUrl(workspaceId), window.location.origin).href;
 
   const [mcpStatus, setMcpStatus] = useState<{ state: "idle" | "testing" | "ok" | "error"; message: string }>({
     state: "idle",
@@ -1763,40 +1679,29 @@ function McpServerTab({
   const [newTokenSecret, setNewTokenSecret] = useState<string | null>(null);
   const [showSnippet, setShowSnippet] = useState(false);
 
-  const createMcpToken = useMutation({
-    mutationFn: (name: string) =>
-      api<CreatedMcpToken>(`/api/workspaces/${workspaceId}/mcp/tokens`, {
-        method: "POST",
-        body: JSON.stringify({ name }),
-      }),
+  const createMcpToken = concord.usePostApiWorkspacesWorkspaceIdMcpTokens({ mutation: {
     onSuccess: async (created) => {
       setNewTokenSecret(created.secret);
       toast.add({ title: "MCP token created" });
       await client.invalidateQueries({ queryKey: mcpTokensKey });
     },
-  });
+  } });
 
-  const revokeMcpToken = useMutation({
-    mutationFn: (tokenId: string) => api(`/api/workspaces/${workspaceId}/mcp/tokens/${tokenId}`, { method: "DELETE" }),
+  const revokeMcpToken = concord.useDeleteApiWorkspacesWorkspaceIdMcpTokensTokenId({ mutation: {
     onSuccess: async () => {
       toast.add({ title: "MCP token revoked" });
       await client.invalidateQueries({ queryKey: mcpTokensKey });
     },
-  });
+  } });
 
   const testMcp = async () => {
     setMcpStatus({ state: "testing", message: "Testing MCP handshake..." });
     try {
-      const res = await api<{ result?: { serverInfo?: { name: string; version: string } } }>(
-        `/api/workspaces/${workspaceId}/mcp`,
-        {
-          method: "POST",
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
-        },
-      );
+      const res = await concord.postApiWorkspacesWorkspaceIdMcp(workspaceId, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+      const result = res?.result as { serverInfo?: { name?: string; version?: string } } | undefined;
       setMcpStatus({
         state: "ok",
-        message: `Connected: ${res.result?.serverInfo?.name ?? "concord-mcp"} v${res.result?.serverInfo?.version ?? "0.1.0"}`,
+        message: `Connected: ${result?.serverInfo?.name ?? "concord-mcp"} v${result?.serverInfo?.version ?? "0.1.0"}`,
       });
     } catch (err) {
       setMcpStatus({
@@ -1926,7 +1831,7 @@ function McpServerTab({
               e.preventDefault();
               const form = e.currentTarget;
               const name = String(new FormData(form).get("tokenName") ?? "").trim();
-              if (name) createMcpToken.mutate(name, { onSuccess: () => form.reset() });
+              if (name) createMcpToken.mutate({ workspaceId, data: { name } }, { onSuccess: () => form.reset() });
             }}
           >
             <Input
@@ -1998,7 +1903,7 @@ function McpServerTab({
                       variant="ghost"
                       className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                       disabled={revokeMcpToken.isPending}
-                      onClick={() => revokeMcpToken.mutate(tok.id)}
+                      onClick={() => revokeMcpToken.mutate({ workspaceId, tokenId: tok.id })}
                     >
                       Revoke
                     </Button>

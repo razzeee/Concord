@@ -13,6 +13,12 @@ export default defineConfig({
       httpClient: "fetch",
       clean: true,
       override: {
+        urlEncodeParameters: true,
+        operations: {
+          PostApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewPreflight: {
+            query: { useQuery: true, useMutation: false },
+          },
+        },
         mutator: {
           path: "./src/lib/api-client.ts",
           name: "concordFetch",
@@ -21,8 +27,7 @@ export default defineConfig({
           includeHttpResponseReturnType: false,
         },
         query: {
-          useQuery: true,
-          useMutation: true,
+          shouldSplitQueryKey: true,
           version: 5,
         },
       },

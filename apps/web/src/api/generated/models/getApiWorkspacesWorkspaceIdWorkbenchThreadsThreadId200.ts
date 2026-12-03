@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Diff } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Diff';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View';
@@ -12,4 +13,5 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200 = {
   thread: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread;
   view: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View;
   diff: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Diff;
+  commands: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200CommandsItem[];
 };

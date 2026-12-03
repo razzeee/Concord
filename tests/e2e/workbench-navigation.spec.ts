@@ -24,7 +24,7 @@ for (const theme of ["light", "dark"] as const) test(`open a thread from global 
     await route.fulfill({ json: responses[path] ?? { sessions: [] } });
   });
   await page.goto(`/workspaces/${workspaceId}/workbench`);
-  await page.getByRole("button", { name: "Search commands" }).click();
+  await page.getByRole("button", { name: "Search or jump to commands" }).click();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+k");
   await page.getByRole("combobox").fill("Review tax rounding");

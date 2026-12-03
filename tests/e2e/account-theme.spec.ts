@@ -229,11 +229,11 @@ test("a session refresh started before a successful save cannot restore the old 
     await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
     await snapshot;
     const dark = page.getByRole("button", { name: "Use dark theme" });
+    const refreshCancelled = page.waitForEvent("requestfailed", { predicate: (request) => new URL(request.url()).pathname === "/api/session" });
     await dark.click();
     await expect(dark).toBeEnabled();
-    const refreshFinished = page.waitForEvent("requestfinished", { predicate: (request) => new URL(request.url()).pathname === "/api/session" });
     release();
-    await refreshFinished;
+    await refreshCancelled;
     // Flush query notifications and browser frames after the delayed response.
     await page.clock.runFor(100);
     await expect(dark).toHaveAttribute("aria-pressed", "true");

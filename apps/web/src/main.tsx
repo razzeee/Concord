@@ -1,11 +1,11 @@
+import * as concord from "@/api/generated/concord";
 import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DeliveryRevision } from "./delivery-revisions";
-import type { DeliveryPullRequests } from "@concord/contracts";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useRouterState } from "@tanstack/react-router";
-import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, artifactTypeSchema, codeSearchScopeSchema, idSchema, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type IndexedContextArtifact, type WorkspacePrompt } from "@concord/contracts";
-import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvent, AnalysisSessionEvidenceDetail, AnalysisSessionFinding, ApplicationFileDetail, ArtifactCollection, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, CreateWorkspace, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, artifactTypeSchema, codeSearchScopeSchema, idSchema, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type IndexedContextArtifact } from "@concord/contracts";
+import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvidenceDetail, ApplicationFileDetail, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
 import { RelativeTime } from "@/components/relative-time";
 import { Toaster, toast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -35,7 +35,7 @@ import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { CommandReceiptCard } from "@/command-receipts";
 import { featureToRichOption, OwnerChips, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
 import type { SessionDiagnostics } from "@concord/contracts";
-import type { CommandAccessPolicy, CommandReceipt, PenpotSnapshotHistory } from "@concord/contracts";
+import type { CommandAccessPolicy } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -84,7 +84,7 @@ import {
   UsersIcon,
   XIcon,
 } from "lucide-react";
-import { ApiError, api } from "@/lib/api-client";
+import { ApiError } from "@/lib/api-client";
 import {
   cardHeaderBorder,
   cardSectionTitle,
@@ -102,17 +102,16 @@ import {
   pin,
   RequestErrorAlert,
   sectionTitle,
-  sessionQuery,
+  sessionOptions,
   SourceNotice,
   studioContainer,
   surfaceCard,
   traceabilityRow,
   useDocumentTitle,
   Wordmark,
-  workspaceFor,
+  useWorkspace,
   WorkspaceShell,
 } from "@/lib/page-primitives";
-import { getApiWorkspacesWorkspaceIdAnalysisSessions } from "@/api/generated/concord";
 import "./styles.css";
 
 const AccountSettingsDialog = lazy(() => import("@/account-settings").then(m => ({ default: m.AccountSettingsDialog })));
@@ -169,7 +168,7 @@ const appRoute = createRoute({
   id: "app",
   beforeLoad: async () => {
     try {
-      await queryClient.ensureQueryData(sessionQuery());
+      await queryClient.ensureQueryData(concord.getGetApiSessionQueryOptions(sessionOptions));
     }
     catch {
       themeController.apply("system");
@@ -178,46 +177,43 @@ const appRoute = createRoute({
   },
   component: AppLayout,
 });
-function prefetch(queryKey: readonly unknown[], path: string) {
-  void queryClient.prefetchQuery({ queryKey, queryFn: () => api<unknown>(path) });
-}
 
 const workspacesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/",
-  loader: () => prefetch(["workspaces"], "/api/workspaces"),
+  loader: () => void queryClient.prefetchQuery(concord.getGetApiWorkspacesQueryOptions()),
   component: WorkspacesPage,
 });
 const workspaceLayoutRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/workspaces/$workspaceId",
-  loader: () => prefetch(["workspaces"], "/api/workspaces"),
+  loader: () => void queryClient.prefetchQuery(concord.getGetApiWorkspacesQueryOptions()),
   component: WorkspaceLayout,
 });
 const workspaceRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/",
   loader: ({ params: { workspaceId } }) => {
-    prefetch(["workspaces", workspaceId, "overview", "stories"], `/api/workspaces/${workspaceId}/artifacts?type=story&capability=product`);
-    prefetch(["workspaces", workspaceId, "workbench", "threads"], `/api/workspaces/${workspaceId}/workbench/threads`);
-    prefetch(["workspaces", workspaceId, "pull-requests"], `/api/workspaces/${workspaceId}/pull-requests`);
-    prefetch(["workspaces", workspaceId, "overview", "penpot"], `/api/workspaces/${workspaceId}/penpot/sources`);
-    prefetch(["workspaces", workspaceId, "activity-feed"], `/api/workspaces/${workspaceId}/activity`);
+    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, { type: "story" }));
+    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(workspaceId));
+    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(workspaceId));
+    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(workspaceId));
+    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdActivityQueryOptions(workspaceId));
   },
   component: WorkspacePage,
 });
 const membersRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/members",
-  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "members"], `/api/workspaces/${workspaceId}/members`),
+  loader: ({ params: { workspaceId } }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdMembersQueryOptions(workspaceId)),
   component: MembersPage,
 });
 const repositoriesRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/repositories",
   loader: ({ params: { workspaceId } }) => {
-    prefetch(["workspaces", workspaceId, "repositories"], `/api/workspaces/${workspaceId}/repositories`);
-    prefetch(["workspaces", workspaceId, "forgejo"], `/api/workspaces/${workspaceId}/forgejo`);
+    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(workspaceId));
+    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdForgejoQueryOptions(workspaceId));
   },
   component: RepositoriesPage,
 });
@@ -231,7 +227,8 @@ const artifactsRoute = createRoute({
     owner: normalizedSearchValues(search.owner),
     capability: normalizedEnumValues(search.capability, ["core", "product", "design", "delivery"] as const),
   }),
-  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "artifacts", "", [], [], [], []], `/api/workspaces/${workspaceId}/artifacts`),
+  loaderDeps: ({ search }) => ({ ...search, q: search.q || undefined }),
+  loader: ({ params: { workspaceId }, deps }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, deps)),
   component: ArtifactsPage,
 });
 const codeRoute = createRoute({
@@ -242,7 +239,8 @@ const codeRoute = createRoute({
     scope: codeSearchScopeSchema.safeParse(search.scope).data ?? "all",
     symbolKind: normalizedEnumValues(search.symbolKind, applicationSymbolKinds),
   }),
-  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "code", "", "all", []], `/api/workspaces/${workspaceId}/code?scope=all`),
+  loaderDeps: ({ search }) => ({ q: search.q || undefined }),
+  loader: ({ params: { workspaceId }, deps }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(workspaceId, { ...deps, scope: "files" })),
   component: CodePage,
 });
 const codeFileRoute = createRoute({
@@ -273,7 +271,7 @@ const draftRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, pat
 const sessionsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/sessions",
-  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "analysis-sessions"], `/api/workspaces/${workspaceId}/analysis-sessions`),
+  loader: ({ params: { workspaceId } }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryOptions(workspaceId)),
   component: SessionsPage,
 });
 const analysisSessionRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/sessions/$sessionId", component: AnalysisSessionPage });
@@ -300,17 +298,19 @@ const moduleRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/modules/$module",
   validateSearch: productSearch,
-  loader: ({ params: { workspaceId, module } }) => {
+  loaderDeps: ({ search }) => search,
+  loader: ({ params: { workspaceId, module }, deps }) => {
+    const workspaces = queryClient.getQueryData(concord.getGetApiWorkspacesQueryOptions().queryKey);
+    if (!workspaces?.find(workspace => workspace.id === workspaceId)?.capabilities.some(capability => capability === module)) return;
     if (module === "product") {
-      prefetch(["workspaces", workspaceId, "stories", {}], `/api/workspaces/${workspaceId}/artifacts?type=story&capability=product`);
-      prefetch(["workspaces", workspaceId, "workbench", "threads"], `/api/workspaces/${workspaceId}/workbench/threads`);
-      prefetch(["workspaces", workspaceId, "pull-requests"], `/api/workspaces/${workspaceId}/pull-requests`);
+      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, { type: "story", capability: "product", ...deps }));
+      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(workspaceId));
+      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(workspaceId));
     } else if (module === "design") {
-      const base = `/api/workspaces/${workspaceId}/penpot`;
-      prefetch([base], base);
-      prefetch([base, "sources"], `${base}/sources`);
+      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPenpotQueryOptions(workspaceId));
+      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(workspaceId));
     } else if (module === "delivery") {
-      prefetch(["workspaces", workspaceId, "pull-requests", "delivery"], `/api/workspaces/${workspaceId}/pull-requests?delivery=true`);
+      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(workspaceId, { delivery: "true" }));
     }
   },
   component: ModulePage,
@@ -318,13 +318,13 @@ const moduleRoute = createRoute({
 const workbenchRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/workbench",
-  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "workbench", "threads"], `/api/workspaces/${workspaceId}/workbench/threads`),
+  loader: ({ params: { workspaceId } }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(workspaceId)),
   component: WorkbenchPage,
 });
 const agentsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/agents",
-  loader: ({ params: { workspaceId } }) => prefetch(["workspaces", workspaceId, "agents"], `/api/workspaces/${workspaceId}/agents`),
+  loader: ({ params: { workspaceId } }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId)),
   component: WorkspaceAgentsPage,
 });
 const agentsViewRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/agentsview", component: AgentsViewPage });
@@ -366,7 +366,7 @@ function LoginPage() {
 }
 
 function AppLayout() {
-  const { data } = useQuery(sessionQuery());
+  const { data } = concord.useGetApiSession(sessionOptions);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingTheme, setPendingTheme] = useState<Session["user"]["themePreference"] | null>(null);
   const initials = (data?.user.name ?? "U").split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
@@ -381,7 +381,7 @@ function AppLayout() {
       <div className="flex items-center gap-2 text-sm">
         {data ? (
           <>
-            <CommandPalette api={api} openSettings={() => setSettingsOpen(true)} />
+            <CommandPalette openSettings={() => setSettingsOpen(true)} />
             <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label="Account menu" />}>
                 <Avatar className="size-7"><AvatarImage src={data.user.avatarUrl ?? undefined} alt="" /><AvatarFallback>{initials}</AvatarFallback></Avatar>
@@ -392,7 +392,7 @@ function AppLayout() {
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup><DropdownMenuItem onClick={() => setSettingsOpen(true)}>Account settings</DropdownMenuItem></DropdownMenuGroup>
                 <DropdownMenuSeparator />
-                <DropdownMenuGroup><DropdownMenuItem variant="destructive" onClick={async () => { await api("/api/auth/logout", { method: "POST" }); queryClient.clear(); window.location.assign("/login"); }}><LogOutIcon />Sign out</DropdownMenuItem></DropdownMenuGroup>
+                <DropdownMenuGroup><DropdownMenuItem variant="destructive" onClick={async () => { await concord.postApiAuthLogout(); queryClient.clear(); window.location.assign("/login"); }}><LogOutIcon />Sign out</DropdownMenuItem></DropdownMenuGroup>
               </DropdownMenuContent>
             </DropdownMenu>
           </>
@@ -404,7 +404,7 @@ function AppLayout() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         user={data.user}
-        api={api}
+
         onPreviewTheme={setPendingTheme}
       /></Suspense>
     ) : null}
@@ -416,8 +416,10 @@ function WorkspacesPage() {
   useDocumentTitle("Workspaces");
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
-  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
-  const create = useMutation({ mutationFn: (input: CreateWorkspace) => api<Workspace>("/api/workspaces", { method: "POST", body: JSON.stringify(input) }), onSuccess: async () => { await client.invalidateQueries({ queryKey: ["workspaces"] }); setOpen(false); } });
+  const workspaces = concord.useGetApiWorkspaces();
+  const create = concord.usePostApiWorkspaces({ mutation: {
+    onSuccess: async () => { await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesQueryKey() }); setOpen(false); },
+  } });
   return <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
     <section className="flex flex-col items-start justify-between gap-4 pb-8 sm:flex-row sm:items-end">
       <div className="flex flex-col gap-1.5">
@@ -465,11 +467,11 @@ function WorkspacesPage() {
   </main>;
 }
 
-function WorkspaceDialog({ create }: { create: ReturnType<typeof useMutation<Workspace, Error, CreateWorkspace>> }) {
+function WorkspaceDialog({ create }: { create: ReturnType<typeof concord.usePostApiWorkspaces<ApiError>> }) {
   const [capabilities, setCapabilities] = useState<Array<"product" | "design" | "delivery">>([]);
   const toggleCapability = (capability: "product" | "design" | "delivery", checked: boolean) => setCapabilities((current) => checked ? [...current, capability] : current.filter((item) => item !== capability));
   return <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
-    <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ name: String(data.get("name")), slug: String(data.get("slug")), capabilities: ["core", ...capabilities] }); }}>
+    <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ data: { name: String(data.get("name")), slug: String(data.get("slug")), capabilities: ["core", ...capabilities] } }); }}>
       <DialogHeader className="mb-6"><DialogTitle className="font-heading text-[2.25rem] font-medium tracking-[-.02em]">New workspace</DialogTitle><DialogDescription>Name it and choose what your team will use it for.</DialogDescription></DialogHeader>
       <FieldGroup>
         <Field><FieldLabel htmlFor="workspace-name">Name</FieldLabel><Input id="workspace-name" name="name" required minLength={2} autoFocus /></Field>
@@ -492,67 +494,44 @@ function WorkspacePage() {
 
 function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   const [setupEvent, setSetupEvent] = useState<Event | null>(null);
-  const { data: session } = useQuery(sessionQuery());
-  const retryProvisioning = useMutation({ mutationFn: () => api(`/api/system/workspaces/${workspaceId}/provisioning/retry`, { method: "POST" }) });
-  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
+  const { data: session } = concord.useGetApiSession(sessionOptions);
+  const retryProvisioning = concord.usePostApiSystemWorkspacesWorkspaceIdProvisioningRetry();
+  const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
 
-  const storiesSummary = useQuery({
-    queryKey: ["workspaces", workspaceId, "overview", "stories"],
-    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?type=story`),
+  const storiesSummary = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { type: "story" }, { query: {
     retry: false,
-  });
-  const threadsSummary = useQuery({
-    queryKey: ["workspaces", workspaceId, "workbench", "threads"],
-    queryFn: () => api<Array<{ id: string; title: string; branch: string; status: string; pullRequestNumber: number | null }>>(`/api/workspaces/${workspaceId}/workbench/threads`),
+  } });
+  const threadsSummary = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId, { query: {
     retry: false,
-  });
-  const prsSummary = useQuery({
-    queryKey: ["workspaces", workspaceId, "pull-requests"],
-    queryFn: () => api<{ pullRequests: Array<{ number: number; title: string; state: string; headRef: string; url: string }> }>(`/api/workspaces/${workspaceId}/pull-requests`),
+  } });
+  const prsSummary = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId, undefined, { query: {
     retry: false,
-  });
-  const penpotSummary = useQuery({
-    queryKey: ["workspaces", workspaceId, "overview", "penpot"],
-    queryFn: () => api<{ sources: Array<{ id: string; name: string; status: string }> }>(`/api/workspaces/${workspaceId}/penpot/sources`),
+  } });
+  const penpotSummary = concord.useGetApiWorkspacesWorkspaceIdPenpotSources(workspaceId, { query: {
     retry: false,
-  });
+  } });
   const canProduct = Boolean(workspace?.actions.includes("product.use"));
   const canDesign = Boolean(workspace?.actions.includes("design.use"));
   const canEngineer = Boolean(workspace?.actions.includes("engineering.use"));
   const canReview = Boolean(workspace?.actions.includes("reviews.manage"));
   const canDeliver = Boolean(workspace?.actions.includes("delivery.use"));
 
-  const storyDraftsSummary = useQuery({
-    queryKey: ["workspaces", workspaceId, "overview", "story-drafts"],
-    queryFn: () => api<{ drafts: ContextDraft[] }>(`/api/workspaces/${workspaceId}/story-drafts`),
+  const storyDraftsSummary = concord.useGetApiWorkspacesWorkspaceIdStoriesDrafts(workspaceId, { query: {
     enabled: canProduct,
     retry: false,
-  });
-  const sessionsSummary = useQuery({
-    queryKey: ["workspaces", workspaceId, "overview", "sessions"],
-    queryFn: ({ signal }) => getApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { signal }),
+  } });
+  const sessionsSummary = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { query: {
     enabled: canReview || canEngineer,
     retry: false,
-  });
-  const activityFeed = useQuery({
-    queryKey: ["workspaces", workspaceId, "activity-feed"],
-    queryFn: () => api<Array<{
-      id: number;
-      action: string;
-      targetType: string;
-      targetId: string;
-      outcome: string;
-      metadata: Record<string, unknown>;
-      createdAt: string;
-      actor: { id: string; name: string; email: string };
-    }>>(`/api/workspaces/${workspaceId}/activity`),
+  } });
+  const activityFeed = concord.useGetApiWorkspacesWorkspaceIdActivity(workspaceId, { query: {
     refetchInterval: 15_000,
     retry: false,
-  });
+  } });
 
   useEffect(() => {
-    const source = new EventSource(`/api/workspaces/${workspaceId}/events`, { withCredentials: true });
+    const source = new EventSource(concord.getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId), { withCredentials: true });
     const receive = (message: MessageEvent<string>) => {
       const event = JSON.parse(message.data) as Event;
       setSetupEvent(current => !current || event.id > current.id ? event : current);
@@ -561,7 +540,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     source.addEventListener("workspace.provisioning_retry_requested", receive as EventListener);
     source.addEventListener("workspace.ready", receive as EventListener);
     source.addEventListener("workspace.setup_denied", receive as EventListener);
-    source.onerror = () => { void api<Session>("/api/session").catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
+    source.onerror = () => { void concord.getApiSession().catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
     return () => source.close();
   }, [workspaceId]);
 
@@ -793,7 +772,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           ) : null}
           {canRetry ? (
             <div className="mt-2">
-              <Button size="sm" disabled={retryProvisioning.isPending} onClick={() => retryProvisioning.mutate()}>
+              <Button size="sm" disabled={retryProvisioning.isPending} onClick={() => retryProvisioning.mutate({ workspaceId })}>
                 {retryProvisioning.isPending ? "Retrying setup..." : "Retry setup"}
               </Button>
               {retryProvisioning.isError ? <div className="mt-3"><RequestErrorAlert error={retryProvisioning.error} /></div> : null}
@@ -827,7 +806,7 @@ function activeWorkspaceTab(pathname: string, search: Record<string, unknown>): 
 
 function WorkspaceLayout() {
   const { workspaceId } = workspaceLayoutRoute.useParams();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const { data: workspace } = useWorkspace(workspaceId);
   const { pathname, search } = useRouterState({
     select: (state) => ({ pathname: state.location.pathname, search: state.location.search as Record<string, unknown> }),
   });
@@ -967,27 +946,26 @@ function WorkspaceLayout() {
   </main>;
 }
 
-type AnalysisSessionDetail = { session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[]; commands: CommandReceipt[] };
 
 const analysisStatusVariant = (status: AnalysisSession["status"]) => status === "failed" ? "destructive" as const : status === "completed" ? "default" as const : "outline" as const;
 const analysisStatusLabel = (status: AnalysisSession["status"]) => status[0]!.toUpperCase() + status.slice(1).replaceAll("_", " ");
 
 function WorkbenchPage() {
   const { workspaceId } = workbenchRoute.useParams();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  return <WorkspaceShell workspace={workspace} active="workbench"><AgentWorkbenchView workspace={workspace} workspaceId={workspaceId} api={api} /></WorkspaceShell>;
+  const { data: workspace } = useWorkspace(workspaceId);
+  return <WorkspaceShell workspace={workspace} active="workbench"><AgentWorkbenchView workspace={workspace} workspaceId={workspaceId} /></WorkspaceShell>;
 }
 
 function WorkspaceAgentsPage() {
   const { workspaceId } = agentsRoute.useParams();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  return <WorkspaceShell workspace={workspace} active="agents"><WorkspaceAgentsView workspace={workspace} workspaceId={workspaceId} api={api} /></WorkspaceShell>;
+  const { data: workspace } = useWorkspace(workspaceId);
+  return <WorkspaceShell workspace={workspace} active="agents"><WorkspaceAgentsView workspace={workspace} workspaceId={workspaceId} /></WorkspaceShell>;
 }
 
 function AgentsViewPage() {
   const { workspaceId } = agentsViewRoute.useParams();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  return <WorkspaceShell workspace={workspace} active="agentsview"><AgentsViewAnalyticsView workspaceId={workspaceId} api={api} /></WorkspaceShell>;
+  const { data: workspace } = useWorkspace(workspaceId);
+  return <WorkspaceShell workspace={workspace} active="agentsview"><AgentsViewAnalyticsView workspaceId={workspaceId} /></WorkspaceShell>;
 }
 
 function SessionsPage() {
@@ -1032,9 +1010,8 @@ function ArtifactsPage() {
 function DesignEvidencePage() {
   const { workspaceId } = designEvidenceRoute.useParams();
   const search = designEvidenceRoute.useSearch();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  const history = useQuery({ queryKey: ["workspaces", workspaceId, "penpot", search.source, "snapshots"],
-    queryFn: () => api<PenpotSnapshotHistory>(`/api/workspaces/${workspaceId}/penpot/sources/${encodeURIComponent(search.source)}/snapshots`) });
+  const { data: workspace } = useWorkspace(workspaceId);
+  const history = concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(workspaceId, search.source);
   const snapshot = history.data?.snapshots.find(item => item.id === search.snapshot);
   const object = snapshot?.objects.find(item => item.id === search.object);
   return <WorkspaceShell workspace={workspace} active="design" title="Pinned design evidence">
@@ -1053,10 +1030,8 @@ function DesignEvidencePage() {
 function ContextEvidencePage() {
   const { workspaceId } = contextEvidenceRoute.useParams();
   const search = contextEvidenceRoute.useSearch();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  const detail = useQuery({ queryKey: ["workspaces", workspaceId, "context-evidence", search],
-    queryFn: () => api<{ artifact: { properties: Record<string, unknown>; markdown: string } | null }>(
-      `/api/workspaces/${workspaceId}/context-evidence?${new URLSearchParams(search)}`) });
+  const { data: workspace } = useWorkspace(workspaceId);
+  const detail = concord.useGetApiWorkspacesWorkspaceIdContextEvidence(workspaceId, search);
   return <WorkspaceShell workspace={workspace} active="artifacts" title="Pinned context evidence">
     <section className={`${pagePad} max-w-5xl space-y-4`} aria-label="Pinned context evidence">
       <h1 className="font-semibold">Pinned context evidence</h1><code className="break-all">{search.path} @ {search.revision}</code>
@@ -1072,36 +1047,34 @@ function ContextEvidencePage() {
 function ArtifactPage() {
   const { workspaceId } = artifactRoute.useParams();
   const { path, revision, product } = artifactRoute.useSearch();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  const detail = useQuery({ queryKey: ["workspaces", workspaceId, "artifact", path, revision], queryFn: () => api<ArtifactDetail>(`/api/workspaces/${workspaceId}/artifact?path=${encodeURIComponent(path)}${revision ? `&revision=${encodeURIComponent(revision)}` : ""}`), enabled: Boolean(path) });
+  const { data: workspace } = useWorkspace(workspaceId);
+  const detail = concord.useGetApiWorkspacesWorkspaceIdArtifact(workspaceId, { path, revision }, { query: {
+    enabled: Boolean(path),
+  } });
   const artifact = detail.data?.artifact;
   const inProduct = Boolean(workspace?.actions.includes("product.use") && (product || path.startsWith("context/product/stories/")));
   const navigation = { ...productNavigation(router.state.location.search), ...(inProduct ? { product: true as const } : {}) };
   const [depth, setDepth] = useState(1);
-  const neighborhood = useQuery({ queryKey: ["workspaces", workspaceId, "artifact-neighborhood", artifact?.artifactId, depth], queryFn: () => api<ArtifactNeighborhood>(`/api/workspaces/${workspaceId}/artifacts/${artifact!.artifactId}/neighborhood?depth=${depth}`), enabled: Boolean(artifact?.artifactId) });
+  const neighborhood = concord.useGetApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhood(workspaceId, artifact?.artifactId ?? "", { depth: String(depth) }, { query: {
+    enabled: Boolean(artifact?.artifactId),
+  } });
 
   const isStoryOrFeature = Boolean(artifact?.id && (artifact.type === "story" || artifact.type === "feature"));
   const [activeValidationId, setActiveValidationId] = useState<string | null>(null);
-  const storySessionsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "analysis-sessions"],
-    queryFn: () => api<{ sessions: AnalysisSession[] }>(`/api/workspaces/${workspaceId}/analysis-sessions`),
+  const storySessionsQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { query: {
     enabled: isStoryOrFeature && Boolean(workspace?.actions.some((a) => a === "product.use" || a === "engineering.use" || a === "reviews.manage")),
     retry: false,
-  });
-  const storyThreadsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "workbench", "threads"],
-    queryFn: () => api<Array<{ id: string; title: string; status: string; storyArtifactId: string | null; storyPath: string | null; pullRequestNumber: number | null; pullRequestUrl: string | null }>>(`/api/workspaces/${workspaceId}/workbench/threads`),
+  } });
+  const storyThreadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId, { query: {
     enabled: isStoryOrFeature,
     retry: false,
-  });
+  } });
   const showDelivery = workspace?.capabilities.includes("delivery");
-  const storyPrsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "pull-requests", ...(showDelivery ? ["delivery"] : [])],
-    queryFn: () => api<DeliveryPullRequests>(`/api/workspaces/${workspaceId}/pull-requests${showDelivery ? "?delivery=true" : ""}`),
+  const storyPrsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId, showDelivery ? { delivery: "true" } : undefined, { query: {
     enabled: isStoryOrFeature,
     refetchInterval: showDelivery ? 30_000 : false,
     retry: false,
-  });
+  } });
   const storyValidationSessions = (storySessionsQuery.data?.sessions ?? []).filter(
     (s) => s.origin.kind === "artifact" && artifact?.id && s.origin.artifactId === artifact.id,
   );
@@ -1303,19 +1276,19 @@ function ArtifactPage() {
                 ) : null}
 
                 {showImplementCard && artifact.id ? (
-                  <ImplementStoryCard workspaceId={workspaceId} artifactId={artifact.id} path={artifact.path} title={artifact.title ?? artifact.path} api={api} />
+                  <ImplementStoryCard workspaceId={workspaceId} artifactId={artifact.id} path={artifact.path} title={artifact.title ?? artifact.path} />
                 ) : null}
 
                 {showDesignLinksCard && artifact.id && workspace ? (
                   <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} artifactRevision={detail.data.indexedRevision}
                     connectionId={detail.data.connectionId}
                     featurePath={artifact.type === "feature" ? artifact.path : undefined}
-                    draftContext={workspace.actions.includes("delivery.use") ? { workspaceId, owners: artifact.owners, capabilities: workspace.capabilities, api } : undefined}
-                    canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} api={api} />
+                    draftContext={workspace.actions.includes("delivery.use") ? { workspaceId, owners: artifact.owners, capabilities: workspace.capabilities } : undefined}
+                    canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} />
                 ) : null}
 
                 {showRequirementImpact && artifact.id && workspace ? (
-                  <RequirementImpactCard key={`${workspaceId}:${artifact.id}`} workspaceId={workspaceId} stableId={artifact.id} owners={artifact.owners} workspace={workspace} api={api} />
+                  <RequirementImpactCard key={`${workspaceId}:${artifact.id}`} workspaceId={workspaceId} stableId={artifact.id} owners={artifact.owners} workspace={workspace} />
                 ) : null}
 
                 {showImplementationPlan && workspace ? (
@@ -1498,11 +1471,13 @@ function RelatedContext({ workspaceId, depth, onDepthChange, neighborhood, navig
 
 function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { workspaceId: string; path: string; revision: string; hasDesign: boolean }) {
   const [designPath, setDesignPath] = useState("");
-  const designs = useQuery({ queryKey: ["workspaces", workspaceId, "plan-designs", revision], enabled: hasDesign,
-    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?capability=design`) });
-  const start = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/implementation-plans`, {
-    method: "POST", body: JSON.stringify({ requirementPath: path, baseRevision: revision, designPath: designPath || undefined }),
-  }), onSuccess: draft => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: {} }) });
+  const designs = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { capability: "design" }, { query: {
+    queryKey: [...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId, { capability: "design" }), revision],
+    enabled: hasDesign,
+  } });
+  const start = concord.usePostApiWorkspacesWorkspaceIdImplementationPlans({ mutation: {
+    onSuccess: draft => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: {} }),
+  } });
   return (
     <section aria-label="Implementation planning">
       <Card className={surfaceCard}>
@@ -1545,7 +1520,7 @@ function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { w
                 />
               </Field>
             ) : null}
-            <Button className="w-fit shrink-0" variant="secondary" disabled={start.isPending} onClick={() => start.mutate()}>
+            <Button className="w-fit shrink-0" variant="secondary" disabled={start.isPending} onClick={() => start.mutate({ workspaceId, data: { requirementPath: path, baseRevision: revision, designPath: designPath || undefined } })}>
               Start implementation plan
             </Button>
           </div>
@@ -1558,10 +1533,12 @@ function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { w
 }
 
 function StartDraftButton({ workspaceId, path, baseRevision, variant = "default" }: { workspaceId: string; path: string; baseRevision?: string; variant?: "default" | "outline" }) {
-  const start = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts`, { method: "POST", body: JSON.stringify({ path, baseRevision }) }), onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: productSearch(router.state.location.search) }) });
+  const start = concord.usePostApiWorkspacesWorkspaceIdDrafts({ mutation: {
+    onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: productSearch(router.state.location.search) }),
+  } });
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <Button variant={variant} disabled={start.isPending} onClick={() => start.mutate()}>
+      <Button variant={variant} disabled={start.isPending} onClick={() => start.mutate({ workspaceId, data: { path, baseRevision } })}>
         <PencilIcon data-icon="inline-start" className="size-3.5" />
         {start.isPending ? "Starting..." : "Edit draft"}
       </Button>
@@ -1581,20 +1558,17 @@ function InlineStoryValidationCard({
   canEngineer: boolean;
   priorCount: number;
 }) {
-  const detail = useQuery({
-    queryKey: ["workspaces", workspaceId, "analysis-sessions", sessionId],
-    queryFn: () => api<AnalysisSessionDetail>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}`),
+  const detail = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(workspaceId, sessionId, { query: {
     refetchInterval: (query) => {
       const status = query.state.data?.session.status;
       return status && ["queued", "running", "waiting_for_approval"].includes(status) ? 2_000 : false;
     },
-  });
-  const continueInWorktree = useMutation({
-    mutationFn: () => api<{ id: string }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/continue`, { method: "POST", body: "{}" }),
+  } });
+  const continueInWorktree = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({ mutation: {
     onSuccess: (res) => {
       void router.navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
     },
-  });
+  } });
 
   const session = detail.data?.session;
   const findings = detail.data?.findings ?? [];
@@ -1619,7 +1593,7 @@ function InlineStoryValidationCard({
         </div>
         <CardAction className="flex flex-wrap items-center gap-2">
           {canEngineer && session.status === "completed" ? (
-            <Button size="sm" variant="outline" disabled={continueInWorktree.isPending} onClick={() => continueInWorktree.mutate()}>
+            <Button size="sm" variant="outline" disabled={continueInWorktree.isPending} onClick={() => continueInWorktree.mutate({ workspaceId, sessionId, data: {} })}>
               {continueInWorktree.isPending ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
               Continue in worktree
             </Button>
@@ -1660,34 +1634,33 @@ function InlineStoryValidationCard({
 function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities, onStarted }: { workspaceId: string; artifactId: string; title: string; capabilities: Capability[]; onStarted?: (sessionId: string) => void }) {
   const client = useQueryClient();
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
-  const validate = useMutation({
-    mutationFn: () => api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions`, {
-      method: "POST",
-      body: JSON.stringify({
+  const validate = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessions({ mutation: {
+    onSuccess: async ({ session }) => {
+      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId) });
+      if (onStarted) onStarted(session.id);
+      else await router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } });
+    },
+  } });
+  function submitValidate() {
+    validate.mutate({ workspaceId, data: {
         origin: { kind: "artifact", artifactId },
         instruction: `Validate "${title}" for feasibility, acceptance criteria gaps, affected code, and risks against pinned sources.`,
         capabilities,
         ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-      }),
-    }),
-    onSuccess: async ({ session }) => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"] });
-      if (onStarted) onStarted(session.id);
-      else await router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } });
-    },
-  });
+      } });
+  }
   return (
     <div className="flex flex-col items-end gap-1.5">
       <div className="inline-flex flex-wrap items-center gap-0.5 rounded-md border border-border/80 bg-card/60 p-0.5">
         <WorkspaceModelPicker
           workspaceId={workspaceId}
-          api={api}
+
           value={selectedModel}
           onChange={setSelectedModel}
           variant="composer"
           disabled={validate.isPending}
         />
-        <Button variant="ghost" size="sm" className="h-7 px-2.5 text-xs font-medium text-foreground hover:bg-muted" disabled={validate.isPending} onClick={() => validate.mutate()}>
+        <Button variant="ghost" size="sm" className="h-7 px-2.5 text-xs font-medium text-foreground hover:bg-muted" disabled={validate.isPending} onClick={submitValidate}>
           {validate.isPending ? <Spinner data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
           {validate.isPending ? "Validating..." : "Validate with AI"}
         </Button>
@@ -1699,19 +1672,15 @@ function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities, 
 
 function DeleteStoryConfirmationBanner({ workspaceId, path, title, onCancel }: { workspaceId: string; path: string; title: string; onCancel: () => void }) {
   const client = useQueryClient();
-  const remove = useMutation({
-    mutationFn: () => api<{ deleted: boolean }>(`/api/workspaces/${workspaceId}/stories/delete`, {
-      method: "POST",
-      body: JSON.stringify({ path }),
-    }),
+  const remove = concord.usePostApiWorkspacesWorkspaceIdStoriesDelete({ mutation: {
     onSuccess: async () => {
       await Promise.all([
-        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "artifacts"] }),
-        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "story-drafts"] }),
+        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId) }),
+        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId) }),
       ]);
       await router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: {} });
     },
-  });
+  } });
   return (
     <Alert variant="destructive" className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0">
@@ -1723,7 +1692,7 @@ function DeleteStoryConfirmationBanner({ workspaceId, path, title, onCancel }: {
       </div>
       <div className="flex shrink-0 items-center gap-2">
         <Button variant="outline" size="sm" disabled={remove.isPending} onClick={onCancel}>Cancel</Button>
-        <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={() => remove.mutate()}>
+        <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={() => remove.mutate({ workspaceId, data: { path } })}>
           {remove.isPending ? "Deleting..." : "Confirm delete"}
         </Button>
       </div>
@@ -1793,21 +1762,57 @@ function DraftRoutePage() {
 function DraftPage() {
   const { workspaceId, draftId } = draftRoute.useParams();
   const returnFilters = draftRoute.useSearch();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const { data: workspace } = useWorkspace(workspaceId);
   const client = useQueryClient();
-  const draft = useQuery({ queryKey: ["workspaces", workspaceId, "drafts", draftId], queryFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`), refetchInterval: (query) => query.state.data?.status === "publishing" || query.state.data?.status === "reviewing" || query.state.data?.review?.state === "unavailable" ? 1_500 : false });
+  const draft = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(workspaceId, draftId, { query: {
+    refetchInterval: (query) => query.state.data?.status === "publishing" || query.state.data?.status === "reviewing" || query.state.data?.review?.state === "unavailable" ? 1_500 : false,
+  } });
   const [preview, setPreview] = useState<ContextDraftPreview>();
   const [liveArtifact, setLiveArtifact] = useState<DraftArtifactInput>();
-  const draftKey = ["workspaces", workspaceId, "drafts", draftId] as const;
-  const previewStory = useMutation({ mutationFn: () => api<ContextDraftPreview>(`/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, { method: "POST" }), onMutate: () => setPreview(undefined), onSuccess: setPreview, onError: () => client.invalidateQueries({ queryKey: draftKey }) });
-  const save = useMutation({ mutationFn: async (artifact: DraftArtifactInput) => { await api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`, { method: "PATCH", body: JSON.stringify(artifact) }); return api<ContextDraftPreview>(`/api/workspaces/${workspaceId}/drafts/${draftId}/preview`, { method: "POST" }); }, onSuccess: async (result) => { toast.add({ title: "Draft saved" }); setPreview(result); await client.invalidateQueries({ queryKey: draftKey }); }, onError: () => client.invalidateQueries({ queryKey: draftKey }) });
-  const publish = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/publish`, { method: "POST", body: JSON.stringify({ contentHash: preview!.contentHash }) }), onSuccess: (result) => client.setQueryData(["workspaces", workspaceId, "drafts", draftId], result) });
-  const rebase = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/rebase`, { method: "POST", body: "{}" }), onMutate: () => setPreview(undefined), onSuccess: (rebased) => { client.setQueryData(draftKey, rebased); if (rebased.status === "draft") previewStory.mutate(); } });
-  const resolve = useMutation({ mutationFn: (artifact: DraftArtifactInput) => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/resolve`, { method: "POST", body: JSON.stringify({ targetRevision: draft.data!.conflictRevision, artifact, restoreDeleted: restoringDeletedStory(draft.data!) }) }), onMutate: () => setPreview(undefined), onSuccess: (resolved) => { client.setQueryData(draftKey, resolved); previewStory.mutate(); } });
-  const abandon = useMutation({ mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}/abandon`, { method: "POST", body: "{}" }), onSuccess: (result) => { client.setQueryData(draftKey, result); setPreview(undefined); } });
+  const draftKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(workspaceId, draftId);
+  const previewStory = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPreview({ mutation: {
+    onMutate: () => setPreview(undefined),
+    onSuccess: setPreview,
+    onError: () => client.invalidateQueries({ queryKey: draftKey }),
+  } });
+  const save = useMutation({
+    mutationFn: async (artifact: DraftArtifactInput) => {
+      await concord.patchApiWorkspacesWorkspaceIdDraftsDraftId(workspaceId, draftId, artifact);
+      return concord.postApiWorkspacesWorkspaceIdDraftsDraftIdPreview(workspaceId, draftId);
+    },
+    onSuccess: async (result) => {
+      toast.add({ title: "Draft saved" });
+      setPreview(result);
+      await client.invalidateQueries({ queryKey: draftKey });
+    },
+    onError: () => client.invalidateQueries({ queryKey: draftKey }),
+  });
+  const publish = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPublish({ mutation: {
+    onSuccess: (result) => client.setQueryData(draftKey, result),
+  } });
+  const rebase = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdRebase({ mutation: {
+    onMutate: () => setPreview(undefined),
+    onSuccess: (rebased) => { client.setQueryData(draftKey, rebased); if (rebased.status === "draft") previewStory.mutate({ workspaceId, draftId }); },
+  } });
+  const resolve = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdResolve({ mutation: {
+    onMutate: () => setPreview(undefined),
+    onSuccess: (resolved) => { client.setQueryData(draftKey, resolved); previewStory.mutate({ workspaceId, draftId }); },
+  } });
+  function submitResolve(artifact: DraftArtifactInput) {
+    resolve.mutate({ workspaceId, draftId, data: { targetRevision: draft.data!.conflictRevision!, artifact, restoreDeleted: restoringDeletedStory(draft.data!) } });
+  }
+  const abandon = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({ mutation: {
+    onSuccess: (result) => { client.setQueryData(draftKey, result); setPreview(undefined); },
+  } });
   const current = draft.data;
-  const features = useQuery({ queryKey: ["workspaces", workspaceId, "story-features", current?.baseRevision], queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts`), enabled: current?.artifact.type === "story" });
-  const saveStory = useMutation({ mutationFn: (artifact: DraftArtifactInput) => api<ContextDraft>(`/api/workspaces/${workspaceId}/drafts/${draftId}`, { method: "PATCH", body: JSON.stringify(artifact) }), onMutate: () => setPreview(undefined), onSuccess: (result) => { toast.add({ title: "Draft saved" }); client.setQueryData(draftKey, result); void client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "story-drafts"] }); } });
+  const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, undefined, { query: {
+    queryKey: [...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId), current?.baseRevision],
+    enabled: current?.artifact.type === "story",
+  } });
+  const saveStory = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({ mutation: {
+    onMutate: () => setPreview(undefined),
+    onSuccess: (result) => { toast.add({ title: "Draft saved" }); client.setQueryData(draftKey, result); void client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId) }); },
+  } });
   const error = draft.error ?? save.error ?? publish.error ?? rebase.error ?? resolve.error ?? abandon.error ?? previewStory.error;
   const denied = [error, saveStory.error, previewStory.error, features.error].some((failure) => failure instanceof ApiError && [401, 403, 404].includes(failure.status)) || (current?.artifact.type === "story" && Boolean(workspace && !workspace.actions.includes("product.use")));
   const [accessRevoked, setAccessRevoked] = useState(false);
@@ -1815,8 +1820,10 @@ function DraftPage() {
     if (!denied) return;
     setAccessRevoked(true);
     setPreview(undefined);
-    for (const key of ["drafts", "story-drafts", "story-features"]) client.removeQueries({ queryKey: ["workspaces", workspaceId, key] });
-  }, [denied, client, workspaceId]);
+    client.removeQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(workspaceId, draftId).slice(0, -1) });
+    client.removeQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId) });
+    client.removeQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId) });
+  }, [denied, client, workspaceId, draftId]);
   if (denied || accessRevoked) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10"><Alert variant="destructive"><AlertTitle>Draft access unavailable</AlertTitle><AlertDescription>You no longer have access. Reload once access is restored.</AlertDescription></Alert></section></WorkspaceShell>;
   if (!current) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10">{draft.error ? <><ErrorAlert message={draft.error.message} /><Button variant="outline" className="w-fit" onClick={() => void draft.refetch()}>Retry draft</Button></> : <p role="status">Loading draft...</p>}</section></WorkspaceShell>;
   if (current.artifact.type === "story" && current.status === "abandoned") return <WorkspaceShell workspace={workspace} active="product"><section className="min-w-0 p-6 sm:p-10"><PageHeading>{current.artifact.title || "Untitled story"}</PageHeading><Alert className="my-6"><AlertTitle>Draft closed without publishing</AlertTitle><AlertDescription>Nothing was published. Your saved work stays in history.</AlertDescription></Alert><Link className={buttonVariants({ variant: "outline" })} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link></section></WorkspaceShell>;
@@ -1840,13 +1847,13 @@ function DraftPage() {
           preview={preview}
           onChange={() => setPreview(undefined)}
           onDraftChange={setLiveArtifact}
-          onSave={async (artifact) => { setLiveArtifact(artifact); return saveStory.mutateAsync(artifact); }}
-          onPreview={() => previewStory.mutate()}
-          onPublish={() => publish.mutate()}
-          onDelete={() => { setPreview(undefined); abandon.mutate(); }}
+          onSave={async (artifact) => { setLiveArtifact(artifact); return saveStory.mutateAsync({ workspaceId, draftId, data: artifact }); }}
+          onPreview={() => previewStory.mutate({ workspaceId, draftId })}
+          onPublish={() => publish.mutate({ workspaceId, draftId, data: { contentHash: preview!.contentHash } })}
+          onDelete={() => { setPreview(undefined); abandon.mutate({ workspaceId, draftId }); }}
           renderSidebar={(addFinding, dirty) => <div className="flex min-w-0 flex-col gap-6">
             <StoryPreview draft={current} liveArtifact={liveArtifact} preview={preview} />
-            <DraftAiReviewCard workspaceId={workspaceId} draftId={current.id} draftUpdatedAt={current.updatedAt} api={api} addFinding={addFinding} dirty={dirty} />
+            <DraftAiReviewCard workspaceId={workspaceId} draftId={current.id} draftUpdatedAt={current.updatedAt} addFinding={addFinding} dirty={dirty} />
           </div>}
         />
       </div>
@@ -1858,7 +1865,7 @@ function DraftPage() {
     ) : current.status === "reviewing" && current.review ? (
       <ReviewDraft draft={current} />
     ) : current.status === "conflicted" ? (
-      <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} />
+      <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => submitResolve(artifact)} onAbandon={() => abandon.mutate({ workspaceId, draftId })} />
     ) : (
       <div className="mt-6 flex flex-col gap-4">
         <Alert>
@@ -1867,8 +1874,8 @@ function DraftPage() {
             <p>Your saved content is preserved. {current.status === "publishing" ? "Concord is processing your request. This page updates automatically." : "Update your draft to compare your work with the latest source. If changes overlap, you will choose what to keep."}</p>
             {current.status === "stale" ? (
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" disabled={rebase.isPending} onClick={() => { setPreview(undefined); rebase.mutate(); }}>{rebase.isPending ? "Updating..." : "Update draft to latest version"}</Button>
-                <Button size="sm" variant="outline" disabled={rebase.isPending || abandon.isPending} onClick={() => { setPreview(undefined); abandon.mutate(); }}>Abandon draft</Button>
+                <Button size="sm" disabled={rebase.isPending} onClick={() => { setPreview(undefined); rebase.mutate({ workspaceId, draftId }); }}>{rebase.isPending ? "Updating..." : "Update draft to latest version"}</Button>
+                <Button size="sm" variant="outline" disabled={rebase.isPending || abandon.isPending} onClick={() => { setPreview(undefined); abandon.mutate({ workspaceId, draftId }); }}>Abandon draft</Button>
               </div>
             ) : null}
           </AlertDescription>
@@ -1878,9 +1885,9 @@ function DraftPage() {
     {current.status === "reviewing" && (current.review?.state === "closed" || current.review?.state === "stale") ? <RestartStoryReview draft={current} /> : null}
   </section></WorkspaceShell>;
   return <WorkspaceShell workspace={workspace} active="product" title={current.artifact.title || "New story draft"}><section className={pagePad}><Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="mb-8 inline-block text-xs">← Stories</Link>{error ? <ErrorAlert message={error.message} /> : null}{current ? <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{current.status} draft</p><h1 className={`${pageTitle} pb-8`}>{current.artifact.title}</h1></div><code className="mb-8 max-w-full wrap-anywhere font-mono text-xs">base {current.baseRevision}</code></div><Separator />
-    {current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "abandoned" ? <Alert className="mt-8"><AlertTitle>Draft abandoned</AlertTitle><AlertDescription>Decision recorded. Git was not changed.</AlertDescription></Alert> : current.status === "stale" ? <Alert variant="destructive" className="mt-8"><AlertTitle>Context repository changed</AlertTitle><AlertDescription><p>Your content is preserved. The source moved from <code>{current.baseRevision}</code>{current.conflictRevision ? <> to <code>{current.conflictRevision}</code></> : null} after this draft started.</p><div className="mt-4 flex flex-wrap gap-3"><Button disabled={rebase.isPending} onClick={() => rebase.mutate()}>{rebase.isPending ? "Comparing revisions..." : "Rebase draft"}</Button><Button variant="outline" disabled={abandon.isPending} onClick={() => abandon.mutate()}>Abandon draft</Button></div></AlertDescription></Alert> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => resolve.mutate(artifact)} onAbandon={() => abandon.mutate()} /> : current.status === "publishing" ? <><Alert className="mt-8"><AlertTitle>Publication queued</AlertTitle><AlertDescription>Checking settings before creating the draft branch.</AlertDescription></Alert><PublicationIntent mode={workspace?.contextPublicationMode} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : <ArtifactDraftEditor key={current.updatedAt} draft={current} mode={workspace?.contextPublicationMode} preview={preview}
+    {current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "abandoned" ? <Alert className="mt-8"><AlertTitle>Draft abandoned</AlertTitle><AlertDescription>Decision recorded. Git was not changed.</AlertDescription></Alert> : current.status === "stale" ? <Alert variant="destructive" className="mt-8"><AlertTitle>Context repository changed</AlertTitle><AlertDescription><p>Your content is preserved. The source moved from <code>{current.baseRevision}</code>{current.conflictRevision ? <> to <code>{current.conflictRevision}</code></> : null} after this draft started.</p><div className="mt-4 flex flex-wrap gap-3"><Button disabled={rebase.isPending} onClick={() => rebase.mutate({ workspaceId, draftId })}>{rebase.isPending ? "Comparing revisions..." : "Rebase draft"}</Button><Button variant="outline" disabled={abandon.isPending} onClick={() => abandon.mutate({ workspaceId, draftId })}>Abandon draft</Button></div></AlertDescription></Alert> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => submitResolve(artifact)} onAbandon={() => abandon.mutate({ workspaceId, draftId })} /> : current.status === "publishing" ? <><Alert className="mt-8"><AlertTitle>Publication queued</AlertTitle><AlertDescription>Checking settings before creating the draft branch.</AlertDescription></Alert><PublicationIntent mode={workspace?.contextPublicationMode} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : <ArtifactDraftEditor key={current.updatedAt} draft={current} mode={workspace?.contextPublicationMode} preview={preview}
       saving={save.isPending} publishing={publish.isPending} abandoning={abandon.isPending} onSave={save.mutate}
-      onPublish={() => publish.mutate()} onAbandon={() => abandon.mutate()} onChange={() => setPreview(undefined)} />}
+      onPublish={() => publish.mutate({ workspaceId, draftId, data: { contentHash: preview!.contentHash } })} onAbandon={() => abandon.mutate({ workspaceId, draftId })} onChange={() => setPreview(undefined)} />}
     {current.status === "stale" && current.artifact.type === "plan" && <SavedImplementationPlan draft={current} />}
   </> : null}</section></WorkspaceShell>;
 }
@@ -1936,7 +1943,7 @@ function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandon
     </form>
     <div className="min-w-0"><DraftPreview preview={preview} />
       {draft.artifact.type === "plan" && <SavedImplementationPlan draft={draft} />}
-      {draft.artifact.type === "feature" && draft.path.startsWith("context/product/features/") && draft.status === "draft" ? <DraftAiReviewCard kind="feature" workspaceId={draft.workspaceId} draftId={draft.id} draftUpdatedAt={draft.updatedAt} dirty={dirty || saving} api={api} addFinding={addFinding} addDesignLink={addDesignLink} /> : null}
+      {draft.artifact.type === "feature" && draft.path.startsWith("context/product/features/") && draft.status === "draft" ? <DraftAiReviewCard kind="feature" workspaceId={draft.workspaceId} draftId={draft.id} draftUpdatedAt={draft.updatedAt} dirty={dirty || saving} addFinding={addFinding} addDesignLink={addDesignLink} /> : null}
     </div>
   </div>;
 }
@@ -2013,8 +2020,10 @@ function ReviewDetails({ draft }: { draft: ContextDraft }) {
 }
 
 function RestartStoryReview({ draft }: { draft: ContextDraft }) {
-  const restart = useMutation({ mutationFn: (restoreDeleted: boolean) => api<ContextDraft>(`/api/workspaces/${draft.workspaceId}/drafts`, { method: "POST", body: JSON.stringify({ path: draft.path, sourceDraftId: draft.id, restoreDeleted }) }), onSuccess: (next) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId: draft.workspaceId, draftId: next.id }, search: productSearch(router.state.location.search) }) });
-  return <div className="mt-6 flex flex-col gap-3"><p>The earlier review stays in history. Existing stories restart from the latest version; new stories keep their content.</p><Button disabled={restart.isPending} onClick={() => restart.mutate(false)}>Start new draft from current context</Button>{restart.error ? <ErrorAlert message={restart.error.message} /> : null}{restart.error instanceof ApiError && restart.error.code === "restore_confirmation_required" ? <Button variant="outline" disabled={restart.isPending} onClick={() => restart.mutate(true)}>Restore deleted story in a new draft</Button> : null}</div>;
+  const restart = concord.usePostApiWorkspacesWorkspaceIdDrafts({ mutation: {
+    onSuccess: (next) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId: draft.workspaceId, draftId: next.id }, search: productSearch(router.state.location.search) }),
+  } });
+  return <div className="mt-6 flex flex-col gap-3"><p>The earlier review stays in history. Existing stories restart from the latest version; new stories keep their content.</p><Button disabled={restart.isPending} onClick={() => restart.mutate({ workspaceId: draft.workspaceId, data: { path: draft.path, sourceDraftId: draft.id, restoreDeleted: false } })}>Start new draft from current context</Button>{restart.error ? <ErrorAlert message={restart.error.message} /> : null}{restart.error instanceof ApiError && restart.error.code === "restore_confirmation_required" ? <Button variant="outline" disabled={restart.isPending} onClick={() => restart.mutate({ workspaceId: draft.workspaceId, data: { path: draft.path, sourceDraftId: draft.id, restoreDeleted: true } })}>Restore deleted story in a new draft</Button> : null}</div>;
 }
 
 function restoringDeletedStory(draft: ContextDraft) {
@@ -2041,92 +2050,72 @@ function MembersPage() {
 }
 
 function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
-  const session = useQuery(sessionQuery());
+  const session = concord.useGetApiSession(sessionOptions);
   const filters = moduleRoute.useSearch();
   const [searchInput, setSearchInput] = useState(filters.q ?? "");
   const [tab, setTab] = useState<"stories" | "drafts">("stories");
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
   useEffect(() => setSearchInput(filters.q ?? ""), [filters.q]);
 
-  const query = new URLSearchParams({ type: "story", capability: "product" });
-  for (const [field, value] of Object.entries(filters)) if (value) query.set(field, value);
   const [requestId] = useState(createUuid);
 
-  const drafts = useQuery({
-    queryKey: ["workspaces", workspaceId, "story-drafts"],
-    queryFn: () => api<{ drafts: ContextDraft[] }>(`/api/workspaces/${workspaceId}/stories/drafts`),
+  const drafts = concord.useGetApiWorkspacesWorkspaceIdStoriesDrafts(workspaceId, { query: {
     enabled: canEdit,
-  });
-  const stories = useQuery({
-    queryKey: ["workspaces", workspaceId, "stories", filters],
-    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?${query}`),
+  } });
+  const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { type: "story", capability: "product", ...filters }, { query: {
     refetchInterval: 5_000,
-  });
-  const features = useQuery({
-    queryKey: ["workspaces", workspaceId, "product-features", stories.data?.indexedRevision],
-    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?type=feature&capability=product`),
-  });
-  const threadsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "workbench", "threads"],
-    queryFn: () => api<Array<{ id: string; storyArtifactId: string | null; storyPath: string | null; status: string; branch: string; pullRequestNumber: number | null }>>(
-      `/api/workspaces/${workspaceId}/workbench/threads`,
-    ),
+  } });
+  const featureFilters = { type: "feature", capability: "product" };
+  const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, featureFilters, { query: {
+    queryKey: [...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId, featureFilters), stories.data?.indexedRevision],
+  } });
+  const threadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId, { query: {
     retry: false,
-  });
-  const prsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "pull-requests"],
-    queryFn: () => api<{ pullRequests: Array<{ number: number; title: string; state: string; headRef: string; body: string; url: string }> }>(
-      `/api/workspaces/${workspaceId}/pull-requests`,
-    ),
+  } });
+  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId, undefined, { query: {
     retry: false,
-  });
+  } });
 
   const options = features.data?.indexedRevision === stories.data?.indexedRevision
     ? features.data?.artifacts.filter((item) => item.authoritative && item.id) ?? []
     : [];
 
-  const create = useMutation({
-    mutationFn: () => api<ContextDraft>(`/api/workspaces/${workspaceId}/stories/drafts`, {
-      method: "POST",
-      body: JSON.stringify({
-        requestId,
-        artifact: { title: "", status: "proposed", owners: [session.data!.user.email], relationships: [], markdown: "## Description\n\n## Acceptance criteria\n" },
-      }),
-    }),
+  const create = concord.usePostApiWorkspacesWorkspaceIdStoriesDrafts({ mutation: {
     onSuccess: async (draft) => {
-      await queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "story-drafts"] });
+      await queryClient.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId) });
       await router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: filters });
     },
-  });
+  } });
+  function submitCreate() {
+    create.mutate({ workspaceId, data: {
+        requestId,
+        artifact: { title: "", status: "proposed", owners: [session.data!.user.email], relationships: [], markdown: "## Description\n\n## Acceptance criteria\n" },
+      } });
+  }
 
-  const promptsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "prompts"],
-    queryFn: () => api<WorkspacePrompt[]>(`/api/workspaces/${workspaceId}/prompts`),
+  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId, { query: {
     staleTime: 60_000,
-  });
+  } });
 
-  const startCoding = useMutation({
-    mutationFn: (story: { id: string; path: string; title: string }) => {
-      setStartingStoryId(story.id);
-      const workbenchTemplate =
+  const startCoding = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({ mutation: {
+    onSuccess: async (res) => {
+      await queryClient.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(workspaceId) });
+      await router.navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
+    },
+    onSettled: () => setStartingStoryId(null),
+  } });
+  function submitStartCoding(story: { id: string; path: string; title: string }) {
+    setStartingStoryId(story.id);
+    const workbenchTemplate =
         promptsQuery.data?.find((p) => p.key === "implement_workbench")?.content
         ?? WORKSPACE_PROMPT_DEFAULTS.implement_workbench.defaultContent;
-      return api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
-        method: "POST",
-        body: JSON.stringify({
+    startCoding.mutate({ workspaceId, data: {
           title: `Implement: ${story.title}`,
           storyArtifactId: story.id,
           storyPath: story.path,
           prompt: renderPromptTemplate(workbenchTemplate, { title: story.title, path: story.path }),
-        }),
-      });
-    },
-    onSuccess: async (res) => {
-      await queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "workbench", "threads"] });
-      await router.navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
-    },
-    onSettled: () => setStartingStoryId(null),
-  });
+        } });
+  }
 
   const allDrafts = drafts.data?.drafts ?? [];
   const activeDrafts = allDrafts.filter((d) => !["published", "abandoned"].includes(d.status));
@@ -2160,7 +2149,7 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
         </Tabs>
 
         {canEdit ? (
-          <Button id="start-story" size="sm" disabled={create.isPending || !session.data || drafts.isError} onClick={() => create.mutate()}>
+          <Button id="start-story" size="sm" disabled={create.isPending || !session.data || drafts.isError} onClick={submitCreate}>
             {create.isPending ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
             {create.isPending ? "Creating..." : "New story"}
           </Button>
@@ -2357,7 +2346,7 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                           size="sm"
                           variant="outline"
                           disabled={startCoding.isPending}
-                          onClick={() => startCoding.mutate({ id: story.id!, path: story.path, title: story.title || story.path })}
+                          onClick={() => submitStartCoding({ id: story.id!, path: story.path, title: story.title || story.path })}
                         >
                           {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
                           Start coding
@@ -2379,7 +2368,7 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                 </EmptyDescription>
               </EmptyHeader>
               {!hasFilters ? (
-                <Button size="sm" disabled={create.isPending || !session.data} onClick={() => create.mutate()}>
+                <Button size="sm" disabled={create.isPending || !session.data} onClick={submitCreate}>
                   <PlusIcon data-icon="inline-start" />
                   New story
                 </Button>
@@ -2501,7 +2490,7 @@ function StoryFeatureLink({ artifact, workspaceId, revision }: { artifact: Index
 
 function ModulePage() {
   const { workspaceId, module } = moduleRoute.useParams();
-  const workspaces = useQuery({ queryKey: ["workspaces"], queryFn: () => api<Workspace[]>("/api/workspaces") });
+  const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const moduleMeta = module === "product"
     ? { title: "Stories", description: "Write product requirements, link Penpot boards, and start coding threads." }
@@ -2521,9 +2510,9 @@ function ModulePage() {
       ) : module === "product" ? (
         <ProductStories key={workspaceId} workspaceId={workspaceId} canEdit={Boolean(workspace?.actions.includes("product.use"))} />
       ) : module === "design" ? (
-        <PenpotArea key={`${workspaceId}-${workspace?.role}`} workspace={workspace!} request={api} />
+        <PenpotArea key={`${workspaceId}-${workspace?.role}`} workspace={workspace!} />
       ) : (
-        <DeliveryHubView key={workspaceId} workspaceId={workspaceId} canEdit={Boolean(workspace?.actions.includes("delivery.use"))} api={api} />
+        <DeliveryHubView key={workspaceId} workspaceId={workspaceId} canEdit={Boolean(workspace?.actions.includes("delivery.use"))} />
       )}
     </section>
   </WorkspaceShell>;

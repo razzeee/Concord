@@ -20,7 +20,15 @@ const deleted = object({ deleted: z.literal(true) });
 const repeatedText = z.union([string, z.array(string)]).optional();
 const designObject = object({ penpotSourceId: string, penpotObjectId: string, objectKind: string, objectName: string, sourceUrl: string });
 const designLink = designObject.extend({ id: string, storyArtifactId: string, artifactRevision: nullableString, pinnedSnapshotId: nullableString });
-const view = z.looseObject({ busy: boolean, streamingText: string, queuedInputs: number, activeTools: z.array(jsonObject), items: z.array(jsonObject) });
+const view = z.looseObject({
+  busy: boolean, streamingText: string, queuedInputs: number,
+  activeTools: z.array(object({ id: string, name: string, status: string, output: optionalString })),
+  runFailure: object({ reason: string, detail: optionalString }).nullish(),
+  items: z.array(object({
+    id: string, kind: z.enum(["user", "assistant", "tool_call", "tool_result", "system"]), text: string,
+    toolName: optionalString, toolCallId: optionalString, isError: boolean.optional(), timestamp: optionalString,
+  })),
+});
 const diff = z.looseObject({ changedFiles: z.array(object({ status: string, path: string })), diff: string, headSha: nullableString });
 const eventCursor = z.looseObject({ "last-event-id": optionalString });
 const sse = { content: { "text/event-stream": { schema: string } }, description: "Server-sent event stream" };
@@ -169,7 +177,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /activity": read(z.array(object({ id: number, action: string, targetType: string, targetId: nullableString, outcome: string, metadata: jsonObject, createdAt: string, actor }))),
   "GET /workbench/threads": read(z.array(threadDetail)),
   "POST /workbench/threads": response(201, thread, object({ title: optionalString, prompt: string, storyArtifactId: optionalString, storyPath: optionalString, agentProfileId: optionalString, model: optionalString, branch: optionalString })),
-  "GET /workbench/threads/:threadId": read(object({ thread: threadDetail, view, diff })),
+  "GET /workbench/threads/:threadId": read(object({ thread: threadDetail, view, diff, commands: z.array(c.commandReceiptSchema) })),
   "GET /workbench/threads/:threadId/stream": stream,
   "POST /workbench/threads/:threadId/messages": response(202, object({ submissionId: string, mode: string, provider: nullableString, model: nullableString }), object({ content: string, mode: z.enum(["steer", "follow-up"]).optional(), agentProfileId: optionalString, model: optionalString })),
   "POST /workbench/threads/:threadId/abort": read(object({ aborted: boolean })),

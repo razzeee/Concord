@@ -1,6 +1,7 @@
+import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
@@ -9,10 +10,9 @@ import { RelativeTime } from "@/components/relative-time";
 import { DeliveryIssues, DeliveryRevision } from "./delivery-revisions";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
 import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
-import { penpotReviewTarget, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type PenpotReviewObject, type WorkspacePrompt, type WorkspacePromptKey } from "@concord/contracts";
+import { penpotReviewTarget, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type WorkspacePromptKey } from "@concord/contracts";
 const InteractiveWorkbenchPanel = lazy(() => import("@/interactive-workbench-view").then(m => ({ default: m.InteractiveWorkbenchPanel })));
 import type {
-  AgentProfile,
   AgentSkill,
   AgentSkillUseCase,
   Capability,
@@ -21,13 +21,8 @@ import type {
   CreatedMcpToken,
   DiscoveredAgentModels,
   DeliveryPullRequests,
-  FeatureReviewPreflight,
-  QueuedDraftReview,
-  RetainedDraftReview,
   RequirementImpact,
-  ImplementStoryResponse,
   McpToken,
-  PenpotSnapshotHistory,
   RevEngineFinding,
   RevEngineReview,
   Workspace,
@@ -54,7 +49,6 @@ import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.
 import { Separator } from "./components/ui/separator.js";
 import { Textarea } from "./components/ui/textarea.js";
 
-type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 function impactEvidenceLinks(workspaceId: string, report: RequirementImpact) {
   const root = `${window.location.origin}/workspaces/${workspaceId}`;
@@ -95,12 +89,11 @@ function requirementImpactMarkdown(report: RequirementImpact, links: ReturnType<
   return sections.join("\n\n");
 }
 
-export function RequirementImpactCard({ workspaceId, stableId, owners, workspace, api }: { workspaceId: string; stableId: string; owners: string[]; workspace: Workspace; api: ApiFn }) {
-  const url = `/api/workspaces/${workspaceId}/requirements/${encodeURIComponent(stableId)}`;
-  const revisions = useQuery({ queryKey: [url, "revisions"], queryFn: () => api<string[]>(`${url}/revisions`) });
+export function RequirementImpactCard({ workspaceId, stableId, owners, workspace }: { workspaceId: string; stableId: string; owners: string[]; workspace: Workspace }) {
+  const revisions = concord.useGetApiWorkspacesWorkspaceIdRequirementsStableIdRevisions(workspaceId, stableId);
   const [before, setBefore] = useState("");
   const [after, setAfter] = useState("");
-  const report = useMutation({ mutationFn: () => api<RequirementImpact>(`${url}/impact`, { method: "POST", body: JSON.stringify({ before, after }) }) });
+  const report = concord.usePostApiWorkspacesWorkspaceIdRequirementsStableIdImpact();
   const links = report.data && impactEvidenceLinks(workspaceId, report.data);
   return <Card className={surfaceCard}><CardHeader className={cardHeaderBorder}><CardTitle className={cardSectionTitle}>Requirement impact</CardTitle>
     <CardDescription>Compare two recorded versions and trace relationships through features, decisions, plans, and acceptance evidence.</CardDescription></CardHeader>
@@ -120,7 +113,7 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
               </Field>
             );
           })}
-          <Button type="button" size="sm" variant="secondary" disabled={!before || !after || before === after || report.isPending} onClick={() => report.mutate()}>Compare requirement revisions</Button>
+          <Button type="button" size="sm" variant="secondary" disabled={!before || !after || before === after || report.isPending} onClick={() => report.mutate({ workspaceId, stableId, data: { before, after } })}>Compare requirement revisions</Button>
         </div>}
       {report.isError ? <p role="alert">{report.error.message}</p> : report.data && links && <section aria-label="Requirement impact report" className="space-y-4">
         <section aria-label="Changed meaning" className="space-y-2">
@@ -159,7 +152,7 @@ export function RequirementImpactCard({ workspaceId, stableId, owners, workspace
         </div>)}
         <h3 className="font-semibold">Coverage and uncertainty</h3>
         {report.data.notes.map(note => <p key={note}>{note}</p>)}
-        {workspace.actions.includes("delivery.use") && <SaveImpactDraft context={{ workspaceId, owners, capabilities: workspace.capabilities, api }}
+        {workspace.actions.includes("delivery.use") && <SaveImpactDraft context={{ workspaceId, owners, capabilities: workspace.capabilities }}
           target={stableId} title={`Requirement impact: ${stableId}`} markdown={() => requirementImpactMarkdown(report.data, links)} />}
       </section>}
     </CardContent></Card>;
@@ -183,7 +176,7 @@ function severityVariant(severity: RevEngineFinding["severity"]) {
 
 // ==================== 1. LIVE MULTI-SESSION AGENT WORKBENCH (ISSUE 28 + 29) ====================
 
-export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace: Workspace | undefined; workspaceId: string; api: ApiFn }) {
+export function AgentWorkbenchView({ workspace, workspaceId }: { workspace: Workspace | undefined; workspaceId: string }) {
   const initialThreadId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("thread") : null;
   const initialSessionId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("session") : null;
 
@@ -201,7 +194,7 @@ export function AgentWorkbenchView({ workspace, workspaceId, api }: { workspace:
         initialThreadId={initialThreadId}
         initialSessionId={initialSessionId}
         canEdit={Boolean(workspace?.actions.includes("engineering.use"))}
-        api={api}
+
       />
     </section>
   );
@@ -212,15 +205,15 @@ export { WorkspaceAgentsView } from "@/pages/agents-page";
 
 // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
 
-export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: string; api: ApiFn }) {
+export function AgentsViewAnalyticsView({ workspaceId }: { workspaceId: string }) {
   const agentsViewUrl = `http://${typeof window !== "undefined" ? window.location.hostname || "localhost" : "localhost"}:8090`;
   const [syncState, setSyncState] = useState<string | null>(null);
 
   useEffect(() => {
-    void api<{ synced: number }>(`/api/workspaces/${workspaceId}/agentsview/sync`, { method: "POST", body: "{}" })
+    void concord.postApiWorkspacesWorkspaceIdAgentsviewSync(workspaceId)
       .then((res) => setSyncState(`Synced ${res.synced} workspace sessions into AgentsView`))
       .catch(() => {});
-  }, [workspaceId, api]);
+  }, [workspaceId]);
 
   return (
     <section className={`${pagePad} flex flex-col gap-3`}>
@@ -247,45 +240,34 @@ export function AgentsViewAnalyticsView({ workspaceId, api }: { workspaceId: str
 
 // ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
-export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, addFinding, addDesignLink, dirty, kind = "story" }: { kind?: "story" | "feature"; workspaceId: string; draftId: string; draftUpdatedAt: string; api: ApiFn; addFinding?: (area: string, text: string) => void; addDesignLink?: (path: string) => void; dirty: boolean }) {
+export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFinding, addDesignLink, dirty, kind = "story" }: { kind?: "story" | "feature"; workspaceId: string; draftId: string; draftUpdatedAt: string; addFinding?: (area: string, text: string) => void; addDesignLink?: (path: string) => void; dirty: boolean }) {
   const queryClient = useQueryClient();
-  const reviewKey = ["workspaces", workspaceId, "drafts", draftId, "ai-review"];
-  const reviewUrl = `/api/workspaces/${workspaceId}/drafts/${draftId}/ai-review`;
-  const retained = useQuery({
-    queryKey: reviewKey,
-    queryFn: () => api<RetainedDraftReview>(reviewUrl),
+  const reviewKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewQueryKey(workspaceId, draftId);
+  const retained = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(workspaceId, draftId, { query: {
     refetchInterval: query => ["queued", "running"].includes(query.state.data?.session?.status ?? "") ? 1000 : false,
-  });
+  } });
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
-  const agentsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "agents"],
-    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
-  });
+  const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
   const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled && a.allowedCapabilities.includes("product"));
   const [reviewKind, setReviewKind] = useState<"validation" | "impact">("validation");
   const selection = { ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
     ...(kind === "feature" ? { reviewKind } : {}) };
-  const preflight = useQuery({
+  const preflight = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewPreflight(workspaceId, draftId, selection, { query: {
     queryKey: [...reviewKey, "preflight", draftUpdatedAt, selection],
-    queryFn: () => api<FeatureReviewPreflight>(`${reviewUrl}/preflight`, { method: "POST", body: JSON.stringify(selection) }),
     enabled: kind === "feature" && enabledAgents.length > 0 && !dirty,
     retry: false,
-  });
-  const reviewMutation = useMutation({
-    mutationFn: () => api<QueuedDraftReview>(reviewUrl, {
-      method: "POST",
-      body: JSON.stringify({ ...selection, preflightDigest: kind === "feature" ? preflight.data?.digest : undefined }),
-    }),
-    onSuccess: (report) => queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "drafts", report.draftId, "ai-review"] }),
+  } });
+  const refreshReview = () => queryClient.invalidateQueries({ queryKey: reviewKey });
+  const reviewMutation = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReview({ mutation: {
+    onSuccess: refreshReview,
     onError: () => { if (kind === "feature") void preflight.refetch(); },
-  });
+  } });
   const result = retained.data?.report;
   const session = retained.data?.session;
   const active = session?.status === "queued" || session?.status === "running";
-  const sessionAction = useMutation({
-    mutationFn: (action: "cancel" | "retry") => api(`/api/workspaces/${workspaceId}/analysis-sessions/${session!.id}/${action}`, { method: "POST", body: "{}" }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: reviewKey }),
-  });
+  const cancel = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({ mutation: { onSuccess: refreshReview } });
+  const retry = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({ mutation: { onSuccess: refreshReview } });
+  const sessionAction = cancel.submittedAt > retry.submittedAt ? cancel : retry;
   const isStale = Boolean(result && result.draftUpdatedAt !== draftUpdatedAt);
 
   return (
@@ -299,7 +281,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
           <div className="flex flex-wrap items-center gap-2">
             <WorkspaceModelPicker
               workspaceId={workspaceId}
-              api={api}
+
               value={selectedModel}
               onChange={setSelectedModel}
               disabled={reviewMutation.isPending}
@@ -334,7 +316,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
                   {preflight.data.designNotes.map((note, index) => <dd key={index}>{note}</dd>)}
                 </dl>}
             </section> : null}
-            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending || active || dirty || (kind === "feature" && (!preflight.data || preflight.isFetching || preflight.isError))} onClick={() => reviewMutation.mutate()}>
+            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending || active || dirty || (kind === "feature" && (!preflight.data || preflight.isFetching || preflight.isError))} onClick={() => reviewMutation.mutate({ workspaceId, draftId, data: { ...selection, preflightDigest: kind === "feature" ? preflight.data?.digest : undefined } })}>
               {reviewMutation.isPending ? "Reviewing draft..." : "Review with AI"}
             </Button>
             {dirty ? <p className="text-xs text-muted-foreground">Save your changes before requesting a review.</p> : null}
@@ -348,8 +330,8 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
 
         {session && session.status !== "completed" ? <div className="flex items-center gap-2">
           <span role="status">Review {session.status}{session.error ? `: ${session.error}` : ""}</span>
-          {active ? <Button variant="outline" size="sm" disabled={sessionAction.isPending} onClick={() => sessionAction.mutate("cancel")}>Cancel review</Button> : null}
-          {session.retryable ? <Button variant="outline" size="sm" disabled={sessionAction.isPending} onClick={() => sessionAction.mutate("retry")}>Retry review</Button> : null}
+          {active ? <Button variant="outline" size="sm" disabled={sessionAction.isPending} onClick={() => cancel.mutate({ workspaceId, sessionId: session.id, data: {} })}>Cancel review</Button> : null}
+          {session.retryable ? <Button variant="outline" size="sm" disabled={sessionAction.isPending} onClick={() => retry.mutate({ workspaceId, sessionId: session.id, data: {} })}>Retry review</Button> : null}
         </div> : null}
         {sessionAction.isError ? <Alert variant="destructive"><AlertTitle>Could not update review</AlertTitle><AlertDescription>{sessionAction.error.message}</AlertDescription></Alert> : null}
         {retained.isError ? <Alert variant="destructive"><AlertTitle>Could not load the saved review</AlertTitle><AlertDescription>{retained.error.message}</AlertDescription></Alert> : null}
@@ -521,34 +503,28 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, api, a
 
 // ==================== 5. IN-APP STORY IMPLEMENTATION (BRANCH + FORGEJO PR) ====================
 
-export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }: { workspaceId: string; artifactId: string; path: string; title: string; api: ApiFn }) {
+export function ImplementStoryCard({ workspaceId, artifactId, path, title }: { workspaceId: string; artifactId: string; path: string; title: string }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const [extraInstruction, setExtraInstruction] = useState("");
-  const agentsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "agents"],
-    queryFn: () => api<AgentProfile[]>(`/api/workspaces/${workspaceId}/agents`),
-  });
-  const prsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "pull-requests"],
-    queryFn: () => api<DeliveryPullRequests>(`/api/workspaces/${workspaceId}/pull-requests`),
-  });
-  const promptsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "prompts"],
-    queryFn: () => api<WorkspacePrompt[]>(`/api/workspaces/${workspaceId}/prompts`),
+  const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
+  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId);
+  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId, { query: {
     staleTime: 60_000,
-  });
+  } });
   const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
-  const startInteractiveMutation = useMutation({
-    mutationFn: () => {
-      const workbenchTemplate =
+  const startInteractiveMutation = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({ mutation: {
+    onSuccess: (res) => {
+      void navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
+    },
+  } });
+  function submitStartInteractiveMutation() {
+    const workbenchTemplate =
         promptsQuery.data?.find((p) => p.key === "implement_workbench")?.content
         ?? WORKSPACE_PROMPT_DEFAULTS.implement_workbench.defaultContent;
-      const basePrompt = renderPromptTemplate(workbenchTemplate, { title, path });
-      return api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
-        method: "POST",
-        body: JSON.stringify({
+    const basePrompt = renderPromptTemplate(workbenchTemplate, { title, path });
+    startInteractiveMutation.mutate({ workspaceId, data: {
           title: `Implement: ${title}`,
           storyArtifactId: artifactId,
           storyPath: path,
@@ -557,27 +533,21 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
             ...(extraInstruction.trim() ? [`Additional guidance: ${extraInstruction.trim()}`] : []),
           ].join("\n\n"),
           ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-        }),
-      });
+        } });
+  }
+  const implementMutation = concord.usePostApiWorkspacesWorkspaceIdStoriesImplement({ mutation: {
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(workspaceId) });
     },
-    onSuccess: (res) => {
-      void navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
-    },
-  });
-  const implementMutation = useMutation({
-    mutationFn: () => api<ImplementStoryResponse>(`/api/workspaces/${workspaceId}/stories/implement`, {
-      method: "POST",
-      body: JSON.stringify({
+  } });
+  function submitImplementMutation() {
+    implementMutation.mutate({ workspaceId, data: {
         artifactId,
         path,
         ...(extraInstruction.trim() ? { instruction: extraInstruction.trim() } : {}),
         ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-      }),
-    }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "pull-requests"] });
-    },
-  });
+      } });
+  }
   const result = implementMutation.data;
   const relatedPrs = (prsQuery.data?.pullRequests ?? []).filter(
     (pr) => pr.body.includes(path) || pr.headRef.includes(artifactId.slice(0, 16).toLowerCase()),
@@ -599,7 +569,7 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
           {enabledAgents.length > 0 ? (
             <WorkspaceModelPicker
               workspaceId={workspaceId}
-              api={api}
+
               value={selectedModel}
               onChange={setSelectedModel}
               disabled={startInteractiveMutation.isPending || implementMutation.isPending}
@@ -618,11 +588,11 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
                 className="h-9 min-w-0 flex-1 bg-background/60 text-sm"
               />
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Button type="button" size="default" variant="secondary" disabled={startInteractiveMutation.isPending} onClick={() => startInteractiveMutation.mutate()}>
+                <Button type="button" size="default" variant="secondary" disabled={startInteractiveMutation.isPending} onClick={submitStartInteractiveMutation}>
                   <TerminalSquareIcon data-icon="inline-start" />
                   {startInteractiveMutation.isPending ? "Creating worktree..." : "Start coding in worktree"}
                 </Button>
-                <Button type="button" size="default" variant="outline" disabled={implementMutation.isPending} onClick={() => implementMutation.mutate()}>
+                <Button type="button" size="default" variant="outline" disabled={implementMutation.isPending} onClick={submitImplementMutation}>
                   <GitPullRequestIcon data-icon="inline-start" />
                   {implementMutation.isPending ? "Opening PR..." : "One-shot PR"}
                 </Button>
@@ -717,20 +687,6 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title, api }
 
 // ==================== 6. STORY <-> PENPOT DESIGN LINKS ====================
 
-type StoryDesignLinkItem = {
-  id: string;
-  storyArtifactId: string;
-  penpotSourceId: string;
-  penpotObjectId: string;
-  objectKind: "file" | "board" | "flow" | "component";
-  objectName: string;
-  sourceUrl: string;
-  pinnedSnapshotId: string | null;
-  currentSnapshotId: string | null;
-  stale: boolean;
-  unavailable: boolean;
-  artifactRevision: string | null;
-};
 
 type AvailablePenpotObject = {
   penpotSourceId: string;
@@ -755,16 +711,14 @@ function browserPenpotUrl(rawUrl: string): string {
   }
 }
 
-function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, api, feature }: {
-  workspaceId: string; sourceId: string; objectId: string; pinned: string | null; current: string | null; api: ApiFn;
+function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, feature }: {
+  workspaceId: string; sourceId: string; objectId: string; pinned: string | null; current: string | null;
   feature?: MappedFeature;
 }) {
   const [open, setOpen] = useState(false);
-  const history = useQuery({
-    queryKey: ["workspaces", workspaceId, "penpot", sourceId, "snapshots"],
+  const history = concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(workspaceId, sourceId, { query: {
     enabled: open,
-    queryFn: () => api<PenpotSnapshotHistory>(`/api/workspaces/${workspaceId}/penpot/sources/${sourceId}/snapshots`),
-  });
+  } });
   return <>
     <Button size="xs" variant="ghost" className="mt-1.5 -ml-2 text-muted-foreground hover:text-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
       <HistoryIcon data-icon="inline-start" />
@@ -797,7 +751,6 @@ export function StoryDesignLinksCard({
   featurePath,
   draftContext,
   canEdit,
-  api,
 }: {
   workspaceId: string;
   storyArtifactId: string;
@@ -806,7 +759,6 @@ export function StoryDesignLinksCard({
   featurePath?: string;
   draftContext?: ImpactDraftContext;
   canEdit: boolean;
-  api: ApiFn;
 }) {
   const client = useQueryClient();
   const [selectedKey, setSelectedKey] = useState("");
@@ -820,58 +772,39 @@ export function StoryDesignLinksCard({
     shapeCount: number;
     generator: { mode: "explicit" | "ai" | "wireframe"; provider?: string; model?: string };
   } | null>(null);
-  const queryKey = ["workspaces", workspaceId, "stories", storyArtifactId, "design-links"] as const;
-  const linksQuery = useQuery({
-    queryKey,
-    queryFn: () => api<{ reviewedMappings: (PenpotReviewObject & { target: string; artifactRevision: string; currentSnapshotId: string | null; unavailable: boolean; stale: boolean })[]; links: StoryDesignLinkItem[]; availableObjects: AvailablePenpotObject[] }>(
-      `/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links`,
-    ),
-  });
+  const queryKey = concord.getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksQueryKey(workspaceId, storyArtifactId);
+  const linksQuery = concord.useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks(workspaceId, storyArtifactId);
 
-  const generateMockupMutation = useMutation({
-    mutationFn: () =>
-      api<{
-        boardId: string;
-        boardName: string;
-        sourceUrl: string;
-        shapeCount: number;
-        generator: { mode: "explicit" | "ai" | "wireframe"; provider?: string; model?: string };
-      }>(`/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/penpot-mockup`, {
-        method: "POST",
-        body: JSON.stringify({
-          instruction: mockupPrompt.trim() || undefined,
-          replaceBoardId: replaceBoardId || undefined,
-        }),
-      }),
+  const generateMockupMutation = concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup({ mutation: {
     onSuccess: async (result) => {
       setLastMockup(result);
       setMockupPrompt("");
       setReplaceBoardId(result.boardId);
       await client.invalidateQueries({ queryKey });
     },
-  });
+  } });
+  function submitGenerateMockupMutation() {
+    generateMockupMutation.mutate({ workspaceId, storyArtifactId, data: {
+          instruction: mockupPrompt.trim() || undefined,
+          replaceBoardId: replaceBoardId || undefined,
+        } });
+  }
 
-  const linkMutation = useMutation({
-    mutationFn: ({ penpotSourceId, penpotObjectId, currentSnapshotId }: AvailablePenpotObject) =>
-      api(`/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links`, {
-        method: "POST",
-        body: JSON.stringify({ penpotSourceId, penpotObjectId, snapshotId: currentSnapshotId, artifactRevision }),
-      }),
+  const linkMutation = concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks({ mutation: {
     onSuccess: async () => {
       setSelectedKey("");
       await client.invalidateQueries({ queryKey });
     },
-  });
+  } });
+  function submitLinkMutation({ penpotSourceId, penpotObjectId, currentSnapshotId }: Pick<AvailablePenpotObject, "penpotSourceId" | "penpotObjectId" | "currentSnapshotId">) {
+    linkMutation.mutate({ workspaceId, storyArtifactId, data: { penpotSourceId, penpotObjectId, snapshotId: currentSnapshotId, artifactRevision } });
+  }
 
-  const unlinkMutation = useMutation({
-    mutationFn: (linkId: string) =>
-      api(`/api/workspaces/${workspaceId}/stories/${encodeURIComponent(storyArtifactId)}/design-links/${linkId}`, {
-        method: "DELETE",
-      }),
+  const unlinkMutation = concord.useDeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId({ mutation: {
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey });
     },
-  });
+  } });
 
   const links = linksQuery.data?.links ?? [];
   const reviewed = linksQuery.data?.reviewedMappings ?? [];
@@ -934,7 +867,7 @@ export function StoryDesignLinksCard({
                   <span>snapshot {pin.snapshotId}</span>
                   <span>Artifact revision {pin.artifactRevision}</span>
                 </div>
-                <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId} api={api}
+                <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId}
                   feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: pin.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
               </div>
             ))}
@@ -962,7 +895,7 @@ export function StoryDesignLinksCard({
                   <p className="mt-1 font-mono text-[0.7rem] text-muted-foreground">
                     Confirmed mapping · artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} · design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}
                   </p>
-                  <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId} api={api}
+                  <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId}
                     feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: link.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
                 </div>
                 {canEdit ? (
@@ -974,7 +907,7 @@ export function StoryDesignLinksCard({
                         disabled={linkMutation.isPending}
                         onClick={() => {
                           const object = available.find(obj => obj.penpotSourceId === link.penpotSourceId && obj.penpotObjectId === link.penpotObjectId);
-                          if (object) linkMutation.mutate(object);
+                          if (object) submitLinkMutation(object);
                         }}
                       >
                         <RefreshCwIcon data-icon="inline-start" />
@@ -986,7 +919,7 @@ export function StoryDesignLinksCard({
                       variant="ghost"
                       className="text-muted-foreground hover:text-foreground"
                       disabled={unlinkMutation.isPending}
-                      onClick={() => unlinkMutation.mutate(link.id)}
+                      onClick={() => unlinkMutation.mutate({ workspaceId, storyArtifactId, linkId: link.id })}
                     >
                       Unlink
                     </Button>
@@ -1018,7 +951,7 @@ export function StoryDesignLinksCard({
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !generateMockupMutation.isPending) {
                     e.preventDefault();
-                    generateMockupMutation.mutate();
+                    submitGenerateMockupMutation();
                   }
                 }}
               />
@@ -1056,7 +989,7 @@ export function StoryDesignLinksCard({
                 variant="secondary"
                 className="shrink-0"
                 disabled={generateMockupMutation.isPending}
-                onClick={() => generateMockupMutation.mutate()}
+                onClick={submitGenerateMockupMutation}
               >
                 <SparklesIcon data-icon="inline-start" />
                 {generateMockupMutation.isPending
@@ -1123,7 +1056,7 @@ export function StoryDesignLinksCard({
               variant="outline"
               className="shrink-0"
               disabled={!selectedObject || linkMutation.isPending}
-              onClick={() => { if (selectedObject) linkMutation.mutate(selectedObject); }}
+              onClick={() => { if (selectedObject) submitLinkMutation(selectedObject); }}
             >
               <Link2Icon data-icon="inline-start" />
               {linkMutation.isPending ? "Linking..." : "Link design"}
@@ -1138,74 +1071,58 @@ export function StoryDesignLinksCard({
 
 // ==================== 7. DELIVERY HUB (PRS & ATTACHED CODE REVIEWS) ====================
 
-export function DeliveryHubView({ workspaceId, canEdit, api }: { workspaceId: string; canEdit: boolean; api: ApiFn }) {
+export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
   const client = useQueryClient();
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
 
-  const storiesQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "delivery", "stories"],
-    queryFn: () => api<{ artifacts: Array<{ id: string | null; path: string; title: string | null; status: string | null }> }>(`/api/workspaces/${workspaceId}/artifacts?type=story`),
+  const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { type: "story" }, { query: {
     retry: false,
-  });
-  const prsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "pull-requests", "delivery"],
-    queryFn: () => api<DeliveryPullRequests>(`/api/workspaces/${workspaceId}/pull-requests?delivery=true`),
+  } });
+  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId, { delivery: "true" }, { query: {
     refetchInterval: 15_000,
-  });
-  const reviewsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", "all"],
-    queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews`),
-  });
-  const reviewPrMutation = useMutation({
-    mutationFn: (pullRequestNumber: number) => {
-      setReviewingPr(pullRequestNumber);
-      return api<RevEngineReview>(`/api/workspaces/${workspaceId}/rev-engine/run`, {
-        method: "POST",
-        body: JSON.stringify({
+  } });
+  const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdRevEngineReviews(workspaceId);
+  const reviewPrMutation = concord.usePostApiWorkspacesWorkspaceIdRevEngineRun({ mutation: {
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(workspaceId) });
+    },
+    onSettled: () => setReviewingPr(null),
+  } });
+  function submitReviewPrMutation(pullRequestNumber: number) {
+    setReviewingPr(pullRequestNumber);
+    reviewPrMutation.mutate({ workspaceId, data: {
           mode: "human",
           pullRequestNumber,
           ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-        }),
-      });
-    },
+        } });
+  }
+  const decideFindingMutation = concord.usePostApiWorkspacesWorkspaceIdRevEngineFindingsFindingIdDecision({ mutation: {
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(workspaceId) });
     },
-    onSettled: () => setReviewingPr(null),
-  });
-  const decideFindingMutation = useMutation({
-    mutationFn: ({ findingId, decision }: { findingId: string; decision: "fixed" | "dismissed" | "open" }) =>
-      api(`/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`, {
-        method: "POST",
-        body: JSON.stringify({ decision }),
-      }),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
-    },
-  });
-  const mergePrMutation = useMutation({
-    mutationFn: (pullRequestNumber: number) => {
-      setMergingPr(pullRequestNumber);
-
-      return api<{ merged: boolean; pullRequestNumber: number; contextUpdated: boolean; updatedStoryPath: string | null }>(
-        `/api/workspaces/${workspaceId}/pull-requests/${pullRequestNumber}/merge`,
-        { method: "POST", body: JSON.stringify({ strategy: "merge", deleteBranch: true }) },
-      );
-    },
+  } });
+  function submitDecideFindingMutation({ findingId, decision }: { findingId: string; decision: "fixed" | "dismissed" | "open" }) {
+    decideFindingMutation.mutate({ workspaceId, findingId, data: { decision } });
+  }
+  const mergePrMutation = concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({ mutation: {
     onError: error => toast.add({ type: "error", title: "Merge failed", description: error.message }),
     onSuccess: async (res) => {
       toast.add({ title: res.contextUpdated && res.updatedStoryPath
           ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
           : `Merged PR #${res.pullRequestNumber} in Forgejo.` });
       await Promise.all([
-        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "pull-requests"] }),
-        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "workbench", "threads"] }),
+        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(workspaceId) }),
+        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(workspaceId) }),
       ]);
     },
     onSettled: () => setMergingPr(null),
-  });
+  } });
+  function submitMergePrMutation(pullRequestNumber: number) {
+    setMergingPr(pullRequestNumber);
+    mergePrMutation.mutate({ workspaceId, number: String(pullRequestNumber), data: { strategy: "merge", deleteBranch: true } });
+  }
   const prs = prsQuery.isError ? [] : prsQuery.data?.pullRequests ?? [];
   const reviews = reviewsQuery.data ?? [];
   const stories = storiesQuery.data?.artifacts ?? [];
@@ -1275,7 +1192,7 @@ export function DeliveryHubView({ workspaceId, canEdit, api }: { workspaceId: st
                             variant="ghost"
                             className="h-6 px-2 text-xs"
                             disabled={decideFindingMutation.isPending}
-                            onClick={() => decideFindingMutation.mutate({ findingId: finding.id, decision: "fixed" })}
+                            onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "fixed" })}
                           >
                             Mark fixed
                           </Button>
@@ -1284,7 +1201,7 @@ export function DeliveryHubView({ workspaceId, canEdit, api }: { workspaceId: st
                             variant="ghost"
                             className="h-6 px-2 text-xs"
                             disabled={decideFindingMutation.isPending}
-                            onClick={() => decideFindingMutation.mutate({ findingId: finding.id, decision: "dismissed" })}
+                            onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "dismissed" })}
                           >
                             Dismiss
                           </Button>
@@ -1328,14 +1245,14 @@ export function DeliveryHubView({ workspaceId, canEdit, api }: { workspaceId: st
                   size="sm"
                   variant="outline"
                   disabled={reviewPrMutation.isPending}
-                  onClick={() => reviewPrMutation.mutate(pr.number)}
+                  onClick={() => submitReviewPrMutation(pr.number)}
                 >
                   {reviewingPr === pr.number ? "Reviewing..." : latestReview ? "Re-run review" : "Review PR"}
                 </Button>
                 <Button
                   size="sm"
                   disabled={mergePrMutation.isPending}
-                  onClick={() => mergePrMutation.mutate(pr.number)}
+                  onClick={() => submitMergePrMutation(pr.number)}
                 >
                   {mergingPr === pr.number ? "Merging..." : "Merge PR and update story"}
                 </Button>
@@ -1377,7 +1294,7 @@ export function DeliveryHubView({ workspaceId, canEdit, api }: { workspaceId: st
           <CardAction className="flex flex-wrap items-center gap-2">
             <WorkspaceModelPicker
               workspaceId={workspaceId}
-              api={api}
+
               value={selectedModel}
               onChange={setSelectedModel}
               disabled={reviewPrMutation.isPending}
@@ -1419,7 +1336,7 @@ export function DeliveryHubView({ workspaceId, canEdit, api }: { workspaceId: st
         </CardContent>
       </Card>
 
-      {prsQuery.data && !prsQuery.isError && <DeliveryIssues data={prsQuery.data} workspaceId={workspaceId} canEdit={canEdit} api={api} />}
+      {prsQuery.data && !prsQuery.isError && <DeliveryIssues data={prsQuery.data} workspaceId={workspaceId} canEdit={canEdit} />}
       {unattachedReviews.length > 0 ? (
         <Card>
           <CardHeader className="border-b pb-4">

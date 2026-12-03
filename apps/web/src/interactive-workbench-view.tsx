@@ -1,11 +1,11 @@
+import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
 import UnifiedDiffViewer from "@/components/unified-diff-viewer";
 import { RelativeTime } from "@/components/relative-time";
-import type { AnalysisSession, AnalysisSessionEvent, AnalysisSessionFinding, ArtifactCollection, CommandReceipt, RevEngineReview } from "@concord/contracts";
 import {
   AlertCircleIcon,
   ArrowUpIcon,
@@ -78,57 +78,9 @@ import { AiPromptSuggestions, ChangedFilesTree, WorkspaceModelPicker, type Selec
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { cn } from "@/lib/utils";
 
-type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
-export type InteractiveThreadSummary = {
-  id: string;
-  workspaceId: string;
-  agentProfileId: string;
-  activeProvider?: string | null;
-  activeModel?: string | null;
-  modelOverride?: string | null;
-  title: string;
-  storyArtifactId: string | null;
-  storyPath: string | null;
-  branch: string;
-  baseBranch: string;
-  pullRequestNumber: number | null;
-  pullRequestUrl: string | null;
-  status: "active" | "merged" | "archived";
-  createdBy?: { id: string; name: string; email: string };
-  createdAt: string;
-  updatedAt: string;
-};
-
-type NormalizedTranscriptItem = {
-  id: string;
-  kind: "user" | "assistant" | "tool_call" | "tool_result" | "system";
-  text: string;
-  toolName?: string;
-  toolCallId?: string;
-  isError?: boolean;
-  timestamp?: string;
-};
-
-type InteractiveThreadView = {
-  busy: boolean;
-  streamingText: string;
-  activeTools: Array<{ id: string; name: string; status: string; output?: string }>;
-  queuedInputs: number;
-  runFailure?: { reason: string; detail?: string } | null;
-  items: NormalizedTranscriptItem[];
-};
-
-type ThreadDetailResponse = {
-  thread: InteractiveThreadSummary;
-  view: InteractiveThreadView;
-  diff: {
-    changedFiles: Array<{ status: string; path: string }>;
-    diff: string;
-    headSha: string | null;
-  };
-  commands?: CommandReceipt[];
-};
+type InteractiveThreadView = Awaited<ReturnType<typeof concord.getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId>>["view"];
+type NormalizedTranscriptItem = InteractiveThreadView["items"][number];
 
 type PairedToolStep = {
   id: string;
@@ -285,13 +237,11 @@ export function InteractiveWorkbenchPanel({
   initialThreadId,
   initialSessionId,
   canEdit,
-  api,
 }: {
   workspaceId: string;
   initialThreadId?: string | null;
   initialSessionId?: string | null;
   canEdit: boolean;
-  api: ApiFn;
 }) {
   const client = useQueryClient();
   const [selection, setSelection] = useState<{ kind: "thread" | "analysis"; id: string } | null>(
@@ -306,24 +256,18 @@ export function InteractiveWorkbenchPanel({
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
 
-  const storiesQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "workbench", "stories"],
-    queryFn: () => api<ArtifactCollection>(`/api/workspaces/${workspaceId}/artifacts?type=story`),
+  const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { type: "story" }, { query: {
     retry: false,
-  });
+  } });
 
-  const threadsKey = ["workspaces", workspaceId, "workbench", "threads"] as const;
-  const threadsQuery = useQuery({
-    queryKey: threadsKey,
-    queryFn: () => api<InteractiveThreadSummary[]>(`/api/workspaces/${workspaceId}/workbench/threads`),
+  const threadsKey = concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(workspaceId);
+  const threadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId, { query: {
     refetchInterval: 10_000,
-  });
+  } });
 
-  const sessionsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "analysis-sessions"],
-    queryFn: () => api<{ sessions: AnalysisSession[] }>(`/api/workspaces/${workspaceId}/analysis-sessions`),
+  const sessionsQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { query: {
     refetchInterval: 10_000,
-  });
+  } });
 
   const threads = threadsQuery.data ?? [];
   const analysisSessions = sessionsQuery.data?.sessions ?? [];
@@ -332,21 +276,15 @@ export function InteractiveWorkbenchPanel({
   const activeId = effectiveSelection?.kind === "thread" ? effectiveSelection.id : null;
   const activeAnalysisId = effectiveSelection?.kind === "analysis" ? effectiveSelection.id : null;
 
-  const detailKey = ["workspaces", workspaceId, "workbench", "threads", activeId] as const;
-  const detailQuery = useQuery({
-    queryKey: detailKey,
-    queryFn: () => api<ThreadDetailResponse>(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}`),
+  const detailKey = concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(workspaceId, activeId ?? "");
+  const detailQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(workspaceId, activeId ?? "", { query: {
     enabled: Boolean(activeId),
     refetchInterval: (q) => (q.state.data?.view.busy ? 3_000 : false),
-  });
+  } });
 
-  const analysisDetailQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "analysis-sessions", activeAnalysisId],
-    queryFn: () => api<{ session: AnalysisSession; findings: AnalysisSessionFinding[]; events: AnalysisSessionEvent[] }>(
-      `/api/workspaces/${workspaceId}/analysis-sessions/${activeAnalysisId}`,
-    ),
+  const analysisDetailQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(workspaceId, activeAnalysisId ?? "", { query: {
     enabled: Boolean(activeAnalysisId),
-  });
+  } });
 
   useEffect(() => {
     if (initialThreadId) setSelection({ kind: "thread", id: initialThreadId });
@@ -354,23 +292,21 @@ export function InteractiveWorkbenchPanel({
   }, [initialThreadId, initialSessionId]);
 
 
-  const continueAnalysis = useMutation({
-    mutationFn: ({ sessionId, prompt }: { sessionId: string; prompt?: string }) =>
-      api<{ id: string }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/continue`, {
-        method: "POST",
-        body: JSON.stringify(prompt ? { prompt } : {}),
-      }),
+  const continueAnalysis = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({ mutation: {
     onSuccess: async (res) => {
       setComposer("");
       await client.invalidateQueries({ queryKey: threadsKey });
       setSelection({ kind: "thread", id: res.id });
     },
-  });
+  } });
+  function submitContinueAnalysis({ sessionId, prompt }: { sessionId: string; prompt?: string }) {
+    continueAnalysis.mutate({ workspaceId, sessionId, data: prompt ? { prompt } : {} });
+  }
 
   useEffect(() => {
     setLiveView(null);
     if (!activeId) return;
-    const source = new EventSource(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}/stream`, { withCredentials: true });
+    const source = new EventSource(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdStreamUrl(workspaceId, activeId), { withCredentials: true });
     const handle = (event: MessageEvent<string>) => {
       try {
         const parsed = JSON.parse(event.data) as InteractiveThreadView;
@@ -394,41 +330,36 @@ export function InteractiveWorkbenchPanel({
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
   const [sheetTab, setSheetTab] = useState<"diff" | "review">("diff");
 
-  const reviewsQuery = useQuery({
-    queryKey: ["workspaces", workspaceId, "rev-engine", "reviews", "all"],
-    queryFn: () => api<RevEngineReview[]>(`/api/workspaces/${workspaceId}/rev-engine/reviews`),
+  const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdRevEngineReviews(workspaceId, undefined, { query: {
     enabled: Boolean(thread?.pullRequestNumber),
-  });
+  } });
   const prReviews = (reviewsQuery.data ?? []).filter((r) => thread?.pullRequestNumber && r.pullRequestNumber === thread.pullRequestNumber);
   const latestPrReview = prReviews[0] ?? null;
   const openReviewFindings = latestPrReview ? latestPrReview.findings.filter((f) => f.decision === "open").length : 0;
 
-  const reviewPr = useMutation({
-    mutationFn: () => api<RevEngineReview>(`/api/workspaces/${workspaceId}/rev-engine/run`, {
-      method: "POST",
-      body: JSON.stringify({
-        mode: "human",
-        pullRequestNumber: thread!.pullRequestNumber!,
-        ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-      }),
-    }),
+  const reviewPr = concord.usePostApiWorkspacesWorkspaceIdRevEngineRun({ mutation: {
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(workspaceId) });
       setSheetTab("review");
       setDiffOpen(true);
     },
-  });
+  } });
+  function submitReviewPr() {
+    reviewPr.mutate({ workspaceId, data: {
+        mode: "human",
+        pullRequestNumber: thread!.pullRequestNumber!,
+        ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
+      } });
+  }
 
-  const decideReviewFinding = useMutation({
-    mutationFn: ({ findingId, decision }: { findingId: string; decision: "fixed" | "dismissed" }) =>
-      api(`/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`, {
-        method: "POST",
-        body: JSON.stringify({ decision }),
-      }),
+  const decideReviewFinding = concord.usePostApiWorkspacesWorkspaceIdRevEngineFindingsFindingIdDecision({ mutation: {
     onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "rev-engine"] });
+      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(workspaceId) });
     },
-  });
+  } });
+  function submitDecideReviewFinding({ findingId, decision }: { findingId: string; decision: "fixed" | "dismissed" }) {
+    decideReviewFinding.mutate({ workspaceId, findingId, data: { decision } });
+  }
   const [diffSheetWidth, setDiffSheetWidth] = useState<number>(() => {
     try {
       const saved = Number(window.localStorage.getItem("concord.diffSheetWidth"));
@@ -475,26 +406,23 @@ export function InteractiveWorkbenchPanel({
     setSelectedDiffFile(null);
   }, [thread?.id, thread?.agentProfileId, thread?.activeModel]);
 
-  const startForStory = useMutation({
-    mutationFn: (story: { id: string; path: string; title: string }) => {
-      setStartingStoryId(story.id);
-      return api<{ id: string }>(`/api/workspaces/${workspaceId}/workbench/threads`, {
-        method: "POST",
-        body: JSON.stringify({
-          title: `Implement: ${story.title}`,
-          storyArtifactId: story.id,
-          storyPath: story.path,
-          prompt: `Implement the product story "${story.title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
-          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-        }),
-      });
-    },
+  const startForStory = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({ mutation: {
     onSuccess: async (res) => {
       await client.invalidateQueries({ queryKey: threadsKey });
       setSelection({ kind: "thread", id: res.id });
     },
     onSettled: () => setStartingStoryId(null),
-  });
+  } });
+  function submitStartForStory(story: { id: string; path: string; title: string }) {
+    setStartingStoryId(story.id);
+    startForStory.mutate({ workspaceId, data: {
+          title: `Implement: ${story.title}`,
+          storyArtifactId: story.id,
+          storyPath: story.path,
+          prompt: `Implement the product story "${story.title}" (${story.path}) in this git worktree. Match any linked Penpot design boards and verify your changes before finishing.`,
+          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
+        } });
+  }
 
   const stories = storiesQuery.data?.artifacts ?? [];
   const storyGroups = stories.map((story) => {
@@ -511,16 +439,7 @@ export function InteractiveWorkbenchPanel({
   const ungroupedThreads = threads.filter((t) => !groupedThreadIds.has(t.id));
   const ungroupedSessions = analysisSessions.filter((s) => !groupedSessionIds.has(s.id));
 
-  const sendMessage = useMutation({
-    mutationFn: ({ content, mode }: { content: string; mode: "steer" | "follow-up" }) =>
-      api(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}/messages`, {
-        method: "POST",
-        body: JSON.stringify({
-          content,
-          mode,
-          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-        }),
-      }),
+  const sendMessage = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages({ mutation: {
     onSuccess: async () => {
       setComposer("");
       await Promise.all([
@@ -528,19 +447,22 @@ export function InteractiveWorkbenchPanel({
         client.invalidateQueries({ queryKey: threadsKey }),
       ]);
     },
-  });
+  } });
+  function submitSendMessage({ content, mode }: { content: string; mode: "steer" | "follow-up" }) {
+    sendMessage.mutate({ workspaceId, threadId: activeId ?? "", data: {
+          content,
+          mode,
+          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
+        } });
+  }
 
-  const abortRun = useMutation({
-    mutationFn: () => api(`/api/workspaces/${workspaceId}/workbench/threads/${activeId}/abort`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    }),
+  const abortRun = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdAbort({ mutation: {
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: detailKey });
     },
-  });
+  } });
 
-  const renderThreadStatus = (status: InteractiveThreadSummary["status"], isBusy: boolean, compact = false) => {
+  const renderThreadStatus = (status: string, isBusy: boolean, compact = false) => {
     const cls = compact ? "h-5 px-1.5 text-[.65rem]" : undefined;
     if (status === "merged") return <Badge variant="outline" className={cls}>Merged</Badge>;
     if (status === "archived") return <Badge variant="outline" className={cls}>Archived</Badge>;
@@ -555,34 +477,19 @@ export function InteractiveWorkbenchPanel({
     return <Badge variant="secondary" className={cls}>Open</Badge>;
   };
 
-  const pushPr = useMutation({
-    mutationFn: () => api<{ committed: boolean; headSha: string; pullRequestNumber: number; pullRequestUrl: string }>(
-      `/api/workspaces/${workspaceId}/workbench/threads/${activeId}/push-pr`,
-      { method: "POST", body: JSON.stringify({}) },
-    ),
+  const pushPr = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr({ mutation: {
     onError: error => toast.add({ type: "error", title: "Push failed", description: error.message }),
     onSuccess: async (res) => {
       toast.add({ title: `Pushed ${res.headSha.slice(0, 8)} to PR #${res.pullRequestNumber}.` });
       await Promise.all([
         client.invalidateQueries({ queryKey: threadsKey }),
         client.invalidateQueries({ queryKey: detailKey }),
-        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "pull-requests"] }),
+        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(workspaceId) }),
       ]);
     },
-  });
+  } });
 
-  const mergePr = useMutation({
-    mutationFn: (prNumber: number) => api<{ merged: boolean; pullRequestNumber: number; contextUpdated: boolean; updatedStoryPath: string | null }>(
-      `/api/workspaces/${workspaceId}/pull-requests/${prNumber}/merge`,
-      {
-        method: "POST",
-        body: JSON.stringify({
-          strategy: "merge",
-          deleteBranch: true,
-          ...(thread?.storyPath ? { storyPath: thread.storyPath } : {}),
-        }),
-      },
-    ),
+  const mergePr = concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({ mutation: {
     onError: error => toast.add({ type: "error", title: "Merge failed", description: error.message }),
     onSuccess: async (res) => {
       toast.add({ title: res.contextUpdated && res.updatedStoryPath
@@ -591,10 +498,17 @@ export function InteractiveWorkbenchPanel({
       await Promise.all([
         client.invalidateQueries({ queryKey: threadsKey }),
         client.invalidateQueries({ queryKey: detailKey }),
-        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "pull-requests"] }),
+        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(workspaceId) }),
       ]);
     },
-  });
+  } });
+  function submitMergePr(prNumber: number) {
+    mergePr.mutate({ workspaceId, number: String(prNumber), data: {
+          strategy: "merge",
+          deleteBranch: true,
+          ...(thread?.storyPath ? { storyPath: thread.storyPath } : {}),
+        } });
+  }
 
   const assistantProse = "prose-sm max-w-none text-sm leading-relaxed text-foreground [&>:first-child]:mt-0 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-sm [&_h3]:font-medium [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[.8em] [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-primary [&_a]:underline";
 
@@ -623,7 +537,7 @@ export function InteractiveWorkbenchPanel({
                   variant="ghost"
                   className="h-6 px-2 text-[.7rem]"
                   disabled={startForStory.isPending}
-                  onClick={() => startForStory.mutate({ id: story.id!, path: story.path, title: story.title ?? story.path })}
+                  onClick={() => submitStartForStory({ id: story.id!, path: story.path, title: story.title ?? story.path })}
                 >
                   {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
                   Code
@@ -784,7 +698,7 @@ export function InteractiveWorkbenchPanel({
                   Diff{diff?.changedFiles.length ? ` (${diff.changedFiles.length})` : ""}
                 </Button>
                 {canEdit && thread.status === "active" ? (
-                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={pushPr.isPending} onClick={() => pushPr.mutate()}>
+                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={pushPr.isPending} onClick={() => pushPr.mutate({ workspaceId, threadId: activeId ?? "", data: {} })}>
                     {pushPr.isPending ? <Spinner data-icon="inline-start" /> : <GitPullRequestIcon data-icon="inline-start" />}
                     {pushPr.isPending ? "Pushing..." : thread.pullRequestNumber ? "Push to PR" : "Push PR"}
                   </Button>
@@ -811,7 +725,7 @@ export function InteractiveWorkbenchPanel({
                           setSheetTab("review");
                           setDiffOpen(true);
                         } else {
-                          reviewPr.mutate();
+                          submitReviewPr();
                         }
                       }}
                     >
@@ -826,7 +740,7 @@ export function InteractiveWorkbenchPanel({
                       size="sm"
                       className="h-7 px-2.5 text-xs"
                       disabled={mergePr.isPending}
-                      onClick={() => mergePr.mutate(thread.pullRequestNumber!)}
+                      onClick={() => submitMergePr(thread.pullRequestNumber!)}
                     >
                       {mergePr.isPending ? <Spinner data-icon="inline-start" /> : <GitMergeIcon data-icon="inline-start" />}
                       {mergePr.isPending ? "Merging..." : "Merge PR and update story"}
@@ -1079,7 +993,7 @@ export function InteractiveWorkbenchPanel({
                         "Review the current diff for edge cases",
                         "Summarize what changed so far",
                       ]}
-                      onSelect={(prompt) => sendMessage.mutate({ content: prompt, mode: "follow-up" })}
+                      onSelect={(prompt) => submitSendMessage({ content: prompt, mode: "follow-up" })}
                     />
                   ) : null}
                   <InputGroup className="rounded-xl bg-card shadow-xs">
@@ -1091,7 +1005,7 @@ export function InteractiveWorkbenchPanel({
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
                           e.preventDefault();
-                          sendMessage.mutate({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" });
+                          submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" });
                         }
                       }}
                     />
@@ -1099,7 +1013,7 @@ export function InteractiveWorkbenchPanel({
                       <div className="flex flex-wrap items-center gap-2">
                         <WorkspaceModelPicker
                           workspaceId={workspaceId}
-                          api={api}
+
                           value={selectedModel}
                           onChange={setSelectedModel}
                           variant="composer"
@@ -1119,7 +1033,7 @@ export function InteractiveWorkbenchPanel({
                             variant="ghost"
                             size="sm"
                             disabled={sendMessage.isPending}
-                            onClick={() => sendMessage.mutate({ content: composer.trim(), mode: "follow-up" })}
+                            onClick={() => submitSendMessage({ content: composer.trim(), mode: "follow-up" })}
                           >
                             Queue
                           </InputGroupButton>
@@ -1131,7 +1045,7 @@ export function InteractiveWorkbenchPanel({
                             className="rounded-full"
                             aria-label="Stop run"
                             disabled={abortRun.isPending}
-                            onClick={() => abortRun.mutate()}
+                            onClick={() => abortRun.mutate({ workspaceId, threadId: activeId ?? "" })}
                           >
                             <SquareIcon className="size-3.5" />
                           </InputGroupButton>
@@ -1142,7 +1056,7 @@ export function InteractiveWorkbenchPanel({
                             className="rounded-full"
                             aria-label={view?.busy ? "Steer agent" : "Send message"}
                             disabled={!composer.trim() || sendMessage.isPending}
-                            onClick={() => sendMessage.mutate({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" })}
+                            onClick={() => submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" })}
                           >
                             {sendMessage.isPending ? <Spinner /> : <ArrowUpIcon className="size-4" />}
                           </InputGroupButton>
@@ -1177,7 +1091,7 @@ export function InteractiveWorkbenchPanel({
                     <Button
                       size="sm"
                       disabled={continueAnalysis.isPending}
-                      onClick={() => continueAnalysis.mutate({ sessionId: s.id })}
+                      onClick={() => submitContinueAnalysis({ sessionId: s.id })}
                     >
                       {continueAnalysis.isPending ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
                       {continueAnalysis.isPending ? "Starting worktree..." : "Continue in worktree"}
@@ -1235,7 +1149,7 @@ export function InteractiveWorkbenchPanel({
                         onKeyDown={(e) => {
                           if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
                             e.preventDefault();
-                            continueAnalysis.mutate({ sessionId: s.id, prompt: composer.trim() });
+                            submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() });
                           }
                         }}
                       />
@@ -1247,7 +1161,7 @@ export function InteractiveWorkbenchPanel({
                           variant="default"
                           size="sm"
                           disabled={continueAnalysis.isPending}
-                          onClick={() => continueAnalysis.mutate({ sessionId: s.id, prompt: composer.trim() || undefined })}
+                          onClick={() => submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() || undefined })}
                         >
                           {continueAnalysis.isPending ? <Spinner data-icon="inline-start" /> : <ArrowUpIcon data-icon="inline-start" />}
                           {continueAnalysis.isPending ? "Continuing..." : "Continue in worktree"}
@@ -1330,7 +1244,7 @@ export function InteractiveWorkbenchPanel({
                     ) : null}
                   </>
                 ) : canEdit && thread.pullRequestNumber ? (
-                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={reviewPr.isPending} onClick={() => reviewPr.mutate()}>
+                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={reviewPr.isPending} onClick={submitReviewPr}>
                     {reviewPr.isPending ? <Spinner data-icon="inline-start" /> : null}
                     {reviewPr.isPending ? "Reviewing..." : latestPrReview ? "Re-run review" : "Run review"}
                   </Button>
@@ -1371,10 +1285,10 @@ export function InteractiveWorkbenchPanel({
                                 <Badge variant="outline" className="capitalize">{finding.decision}</Badge>
                                 {canEdit && finding.decision === "open" ? (
                                   <>
-                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={decideReviewFinding.isPending} onClick={() => decideReviewFinding.mutate({ findingId: finding.id, decision: "fixed" })}>
+                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={decideReviewFinding.isPending} onClick={() => submitDecideReviewFinding({ findingId: finding.id, decision: "fixed" })}>
                                       Mark fixed
                                     </Button>
-                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={decideReviewFinding.isPending} onClick={() => decideReviewFinding.mutate({ findingId: finding.id, decision: "dismissed" })}>
+                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={decideReviewFinding.isPending} onClick={() => submitDecideReviewFinding({ findingId: finding.id, decision: "dismissed" })}>
                                       Dismiss
                                     </Button>
                                   </>
@@ -1399,7 +1313,7 @@ export function InteractiveWorkbenchPanel({
                       <EmptyDescription>Run an AI code review to check this pull request before merging.</EmptyDescription>
                     </EmptyHeader>
                     {canEdit ? (
-                      <Button size="sm" disabled={reviewPr.isPending} onClick={() => reviewPr.mutate()}>
+                      <Button size="sm" disabled={reviewPr.isPending} onClick={submitReviewPr}>
                         {reviewPr.isPending ? "Reviewing..." : "Run code review"}
                       </Button>
                     ) : null}

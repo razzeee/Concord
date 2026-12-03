@@ -1,17 +1,13 @@
+import * as concord from "@/api/generated/concord";
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type {
-  AgentProfile,
   AnalysisSession,
   AnalysisSessionEvent,
-  AnalysisSessionEvidenceDetail,
   AnalysisSessionFinding,
   Capability,
-  CommandReceipt,
-  CreateAnalysisSessionRequest,
   Session,
-  SessionDiagnostics,
 } from "@concord/contracts";
 import { ArrowLeftIcon, BookOpenIcon, PlayIcon } from "lucide-react";
 import { AiSourcesTrace } from "@/components/ai-elements";
@@ -32,17 +28,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CommandReceiptCard } from "@/command-receipts";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { artifactNavigationSearch } from "@/lib/artifact-navigation";
-import { api } from "@/lib/api-client";
-import {
-  getApiWorkspacesWorkspaceIdAgents,
-  getApiWorkspacesWorkspaceIdAnalysisSessions,
-  getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId,
-  getApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdDiagnostics,
-  getApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdEvidence,
-  postApiWorkspacesWorkspaceIdAnalysisSessions,
-  postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue,
-  postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRestart,
-} from "@/api/generated/concord";
 import {
   ErrorAlert,
   eyebrow,
@@ -54,17 +39,11 @@ import {
   pin,
   RequestErrorAlert,
   sectionTitle,
-  sessionQuery,
-  workspaceFor,
+  sessionOptions,
+  useWorkspace,
   WorkspaceShell,
 } from "@/lib/page-primitives";
 
-type AnalysisSessionDetail = {
-  session: AnalysisSession;
-  findings: AnalysisSessionFinding[];
-  events: AnalysisSessionEvent[];
-  commands: CommandReceipt[];
-};
 
 const analysisStatusVariant = (status: AnalysisSession["status"]) =>
   status === "failed" ? ("destructive" as const) : status === "completed" ? ("default" as const) : ("outline" as const);
@@ -87,7 +66,7 @@ function TimelineRevision({ time, title, description, code, muted = false }: { t
 
 export function SessionsPage({ workspaceId }: { workspaceId: string }) {
   const navigate = useNavigate();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const { data: workspace } = useWorkspace(workspaceId);
   const client = useQueryClient();
   const [selectedCapabilities, setSelectedCapabilities] = useState<Capability[]>([]);
   const [originKind, setOriginKind] = useState<"task" | "artifact">("task");
@@ -95,24 +74,16 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
   const [showWorkbenchCommands, setShowWorkbenchCommands] = useState(false);
   const optionalCapabilities = workspace?.capabilities.filter((capability) => capability !== "core") ?? [];
   useEffect(() => setSelectedCapabilities(optionalCapabilities), [workspaceId, workspace?.capabilities]);
-  const sessionsKey = ["workspaces", workspaceId, "analysis-sessions"] as const;
-  const sessions = useQuery({
-    queryKey: sessionsKey,
-    queryFn: ({ signal }) => getApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { signal }) as Promise<{ sessions: AnalysisSession[] }>,
-  });
-  const agentProfiles = useQuery({
-    queryKey: ["workspaces", workspaceId, "agents"],
-    queryFn: ({ signal }) => getApiWorkspacesWorkspaceIdAgents(workspaceId, { signal }) as Promise<AgentProfile[]>,
-  });
+  const sessionsKey = concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId);
+  const sessions = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId);
+  const agentProfiles = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
   const enabledAgents = (agentProfiles.data ?? []).filter((a) => a.enabled);
-  const start = useMutation({
-    mutationFn: (input: CreateAnalysisSessionRequest) =>
-      postApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, input) as Promise<{ session: AnalysisSession }>,
+  const start = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessions({ mutation: {
     onSuccess: async ({ session }) => {
       await client.invalidateQueries({ queryKey: sessionsKey });
       await navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } });
     },
-  });
+  } });
   const canStart = workspace?.actions.includes("engineering.use") ?? false;
   const allSessions = sessions.data?.sessions ?? [];
   const isWorkbenchCommandSession = (session: AnalysisSession) =>
@@ -138,7 +109,7 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
                   const data = new FormData(event.currentTarget);
                   const reference = String(data.get("originReference"));
                   const origin = originKind === "task" ? { kind: "task" as const, taskId: reference } : { kind: "artifact" as const, artifactId: reference };
-                  start.mutate({ origin, instruction: String(data.get("instruction")), capabilities: ["core", ...selectedCapabilities], ...(agentProfileId ? { agentProfileId } : {}) });
+                  start.mutate({ workspaceId, data: { origin, instruction: String(data.get("instruction")), capabilities: ["core", ...selectedCapabilities], ...(agentProfileId ? { agentProfileId } : {}) } });
                 }}
               >
                 <FieldGroup>
@@ -271,12 +242,9 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
 
 function SessionJobInspection({ workspaceId, sessionId }: { workspaceId: string; sessionId: string }) {
   const [open, setOpen] = useState(false);
-  const inspection = useQuery({
-    queryKey: ["workspaces", workspaceId, "session-diagnostics", sessionId],
+  const inspection = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdDiagnostics(workspaceId, sessionId, { query: {
     enabled: open,
-    queryFn: ({ signal }) =>
-      getApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdDiagnostics(workspaceId, sessionId, { signal }) as Promise<SessionDiagnostics>,
-  });
+  } });
   return (
     <details className="mt-5" onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="cursor-pointer font-medium">Inspect job attempts</summary>
@@ -316,22 +284,19 @@ function SessionJobInspection({ workspaceId, sessionId }: { workspaceId: string;
 
 export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: string; sessionId: string }) {
   const navigate = useNavigate();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const { data: workspace } = useWorkspace(workspaceId);
   const client = useQueryClient();
-  const account = useQuery(sessionQuery());
-  const detailKey = ["workspaces", workspaceId, "analysis-sessions", sessionId] as const;
+  const account = concord.useGetApiSession(sessionOptions);
+  const detailKey = concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(workspaceId, sessionId);
   const [cancellationNote, setCancellationNote] = useState("");
   const [redriveReason, setRedriveReason] = useState("");
   useEffect(() => { setCancellationNote(""); setRedriveReason(""); }, [sessionId]);
-  const detail = useQuery({
-    queryKey: detailKey,
-    queryFn: ({ signal }) =>
-      getApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(workspaceId, sessionId, { signal }) as Promise<AnalysisSessionDetail>,
+  const detail = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(workspaceId, sessionId, { query: {
     refetchInterval: (query) => {
       const status = query.state.data?.session.status;
       return status && ["queued", "running", "waiting_for_approval"].includes(status) ? 2_000 : false;
     },
-  });
+  } });
   const [events, setEvents] = useState<AnalysisSessionEvent[]>([]);
   useEffect(() => setEvents([]), [sessionId]);
   useEffect(() => {
@@ -340,44 +305,31 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
   }, [detail.data]);
   useEffect(() => {
     if (!detail.isSuccess) return;
-    const source = new EventSource(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/events`, { withCredentials: true });
+    const source = new EventSource(concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdEventsUrl(workspaceId, sessionId), { withCredentials: true });
     const receive = (message: MessageEvent<string>) => {
       const event = JSON.parse(message.data) as AnalysisSessionEvent;
       setEvents((current) => mergeAnalysisEvents(current, [event]));
       void client.invalidateQueries({ queryKey: detailKey });
-      void client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true });
+      void client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId), exact: true });
     };
     for (const type of ["lifecycle", "progress", "conversation", "finding", "failure"]) source.addEventListener(type, receive as EventListener);
-    source.onerror = () => { void api<Session>("/api/session").catch(() => { client.clear(); window.location.assign("/login"); }); };
+    source.onerror = () => { void concord.getApiSession().catch(() => { client.clear(); window.location.assign("/login"); }); };
     return () => source.close();
   }, [client, detail.isSuccess, sessionId, workspaceId]);
-  const transition = useMutation({
-    mutationFn: (action: "cancel" | "retry") => {
-      const input = action === "cancel"
-        ? { reason: cancellationNote.trim() || undefined }
-        : account.data?.user.isAdministrator
-          ? { reason: redriveReason.trim(), expectedAttemptNumber: detail.data?.session.attemptCount }
-          : {};
-      return api<{ session: AnalysisSession }>(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/${action}`, { method: "POST", body: JSON.stringify(input) });
-    },
-    onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: detailKey }),
-        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "analysis-sessions"], exact: true }),
-        client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "session-diagnostics", sessionId] }),
-      ]);
-    },
-  });
+  const refreshSession = () => Promise.all([
+    client.invalidateQueries({ queryKey: detailKey }),
+    client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId), exact: true }),
+  ]);
+  const cancel = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({ mutation: { onSuccess: refreshSession } });
+  const retry = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({ mutation: { onSuccess: refreshSession } });
+  const transition = cancel.submittedAt > retry.submittedAt ? cancel : retry;
   const current = detail.data?.session;
-  const restart = useMutation({
-    mutationFn: () => postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRestart(workspaceId, sessionId, {}) as Promise<{ session: AnalysisSession }>,
+  const restart = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRestart({ mutation: {
     onSuccess: ({ session }) => navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } }),
-  });
-  const review = useMutation({
-    mutationFn: ({ commandId, action, ...input }: { commandId: string; action: "approve" | "deny"; note: string; expectedDigest: string; expectedDestination?: string; expectedSecretName?: string }) =>
-      api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${commandId}/${action}`, { method: "POST", body: JSON.stringify(input) }),
-    onSettled: async () => { await client.invalidateQueries({ queryKey: detailKey }); },
-  });
+  } });
+  const refreshDetail = () => client.invalidateQueries({ queryKey: detailKey });
+  const approve = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove({ mutation: { onSettled: refreshDetail } });
+  const deny = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDeny({ mutation: { onSettled: refreshDetail } });
   const origin = current?.origin.kind === "task" ? current.origin.taskId : current?.origin.artifactId;
   const originArtifactPath = current?.origin.kind === "artifact" && current.origin.artifactId.startsWith("story-")
     ? `context/product/stories/${current.origin.artifactId}.md`
@@ -388,12 +340,11 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
   const findings = detail.data?.findings ?? [];
   const latestProgress = events.find((ev) => ev.type === "progress" || ev.type === "lifecycle");
   const isActive = Boolean(current && ["queued", "running", "waiting_for_approval"].includes(current.status));
-  const continueInWorktree = useMutation({
-    mutationFn: () => postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue(workspaceId, sessionId, {}) as Promise<{ id: string }>,
+  const continueInWorktree = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({ mutation: {
     onSuccess: (res) => {
       void navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
     },
-  });
+  } });
 
   return (
     <WorkspaceShell workspace={workspace} active="sessions" title={parsedInstruction?.headline ?? origin}>
@@ -444,7 +395,7 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
 
                 <div className="flex shrink-0 flex-wrap items-center gap-2">
                   {workspace?.actions.includes("engineering.use") && current.status === "completed" ? (
-                    <Button size="sm" disabled={continueInWorktree.isPending} onClick={() => continueInWorktree.mutate()}>
+                    <Button size="sm" disabled={continueInWorktree.isPending} onClick={() => continueInWorktree.mutate({ workspaceId, sessionId, data: {} })}>
                       {continueInWorktree.isPending ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
                       {continueInWorktree.isPending ? "Starting worktree..." : "Continue in worktree"}
                     </Button>
@@ -455,13 +406,13 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
                         <FieldLabel htmlFor="analysis-cancellation-note">Cancellation reason (optional)</FieldLabel>
                         <Input id="analysis-cancellation-note" value={cancellationNote} maxLength={1000} onChange={(event) => setCancellationNote(event.target.value)} />
                       </Field>
-                      <Button size="sm" variant="outline" disabled={transition.isPending} onClick={() => transition.mutate("cancel")}>
+                      <Button size="sm" variant="outline" disabled={transition.isPending} onClick={() => cancel.mutate({ workspaceId, sessionId, data: { reason: cancellationNote.trim() || undefined } })}>
                         Cancel analysis
                       </Button>
                     </div>
                   ) : null}
                   {account.data?.user.isAdministrator && workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.code === "pi_durable_dispatch_unconfirmed" && (
-                    <Button size="sm" disabled={restart.isPending} onClick={() => restart.mutate()}>Start new session from recorded inputs</Button>
+                    <Button size="sm" disabled={restart.isPending} onClick={() => restart.mutate({ workspaceId, sessionId, data: {} })}>Start new session from recorded inputs</Button>
                   )}
                   {workspace?.actions.includes("engineering.use") && current.status === "failed" && current.error?.retryable ? (
                     <div className="flex flex-wrap items-end gap-2">
@@ -471,7 +422,7 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
                           <Input id="analysis-redrive-reason" value={redriveReason} required maxLength={1000} onChange={(event) => setRedriveReason(event.target.value)} />
                         </Field>
                       )}
-                      <Button size="sm" disabled={!account.data || transition.isPending || (account.data.user.isAdministrator && !redriveReason.trim())} onClick={() => transition.mutate("retry")}>
+                      <Button size="sm" disabled={!account.data || transition.isPending || (account.data.user.isAdministrator && !redriveReason.trim())} onClick={() => retry.mutate({ workspaceId, sessionId, data: account.data?.user.isAdministrator ? { reason: redriveReason.trim(), expectedAttemptNumber: current.attemptCount } : {} })}>
                         Retry analysis
                       </Button>
                     </div>
@@ -517,10 +468,13 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
                     )}
                     stale={current.stale}
                     cancelled={Boolean(current.cancellation)}
-                    onReview={(commandId, action, note) => review.mutateAsync({ commandId, action, note, expectedDigest: receipt.digest, expectedDestination: receipt.requestedDestination, expectedSecretName: receipt.requestedSecretName })}
+                    onReview={(commandId, action, note) => (action === "approve" ? approve : deny).mutateAsync({ workspaceId, sessionId, commandId, data: { note, expectedDigest: receipt.digest, expectedDestination: receipt.requestedDestination, expectedSecretName: receipt.requestedSecretName } })}
                     onAccessRequest={async (scope) => {
-                      const kind = "destination" in scope ? "destination" : "secret";
-                      await api(`/api/workspaces/${workspaceId}/analysis-sessions/${sessionId}/commands/${receipt.id}/${kind}`, { method: "POST", body: JSON.stringify({ ...scope, expectedDigest: receipt.digest }) });
+                      if ("destination" in scope) {
+                        await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination(workspaceId, sessionId, receipt.id, { ...scope, expectedDigest: receipt.digest });
+                      } else {
+                        await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret(workspaceId, sessionId, receipt.id, { ...scope, expectedDigest: receipt.digest });
+                      }
                       await client.invalidateQueries({ queryKey: detailKey });
                     }}
                   />
@@ -724,13 +678,10 @@ export function AnalysisEvidencePage({
   sessionId: string;
   search: { source: "context" | "code"; reference: string };
 }) {
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  const evidence = useQuery({
-    queryKey: ["workspaces", workspaceId, "analysis-sessions", sessionId, "evidence", search.source, search.reference],
-    queryFn: ({ signal }) =>
-      getApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdEvidence(workspaceId, sessionId, search, { signal }) as Promise<AnalysisSessionEvidenceDetail>,
+  const { data: workspace } = useWorkspace(workspaceId);
+  const evidence = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdEvidence(workspaceId, sessionId, search, { query: {
     enabled: Boolean(search.reference),
-  });
+  } });
   const title = evidence.data?.source === "context" ? evidence.data.metadata.title ?? evidence.data.metadata.path : evidence.data?.metadata.path;
   return (
     <WorkspaceShell workspace={workspace} active="sessions">

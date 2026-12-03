@@ -6,12 +6,14 @@
  */
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View = {
   busy: boolean;
   streamingText: string;
   queuedInputs: number;
   activeTools: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem[];
+  runFailure?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure;
   items: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem[];
   [key: string]: unknown;
 };

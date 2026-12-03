@@ -1,8 +1,9 @@
+import * as concord from "@/api/generated/concord";
 import { useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { SearchIcon, ShieldIcon, Trash2Icon, UserPlusIcon, UsersIcon } from "lucide-react";
-import type { AddWorkspaceMember, Workspace, WorkspaceRole } from "@concord/contracts";
+import type { Workspace, WorkspaceRole } from "@concord/contracts";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -10,14 +11,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
-import {
-  deleteApiWorkspacesWorkspaceIdMembersMemberId,
-  getApiWorkspaces,
-  getApiWorkspacesWorkspaceIdMembers,
-  patchApiWorkspacesWorkspaceIdMembersMemberId,
-  postApiWorkspacesWorkspaceIdMembers,
-} from "@/api/generated/concord";
-import { ErrorAlert, pagePad, pageTitle, sessionQuery, WorkspaceShell } from "@/lib/page-primitives";
+import { ErrorAlert, pagePad, pageTitle, sessionOptions, WorkspaceShell } from "@/lib/page-primitives";
 
 const roleOptions: { value: WorkspaceRole; label: string; summary: string }[] = [
   { value: "owner", label: "Owner", summary: "Full workspace control including sources, policies, agents, and members." },
@@ -50,54 +44,48 @@ function initialsFor(name: string, email: string): string {
 export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const session = useQuery(sessionQuery());
-  const workspaces = useQuery({
-    queryKey: ["workspaces"],
-    queryFn: ({ signal }) => getApiWorkspaces({ signal }) as Promise<Workspace[]>,
-  });
+  const session = concord.useGetApiSession(sessionOptions);
+  const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const canManageMembers = workspace?.actions.includes("members.manage") ?? false;
-  const members = useQuery({
-    queryKey: ["workspaces", workspaceId, "members"],
-    queryFn: ({ signal }) => getApiWorkspacesWorkspaceIdMembers(workspaceId, { signal }),
+  const members = concord.useGetApiWorkspacesWorkspaceIdMembers(workspaceId, { query: {
     enabled: canManageMembers,
-  });
+  } });
 
   const [inviteRole, setInviteRole] = useState<WorkspaceRole>("viewer");
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<WorkspaceRole | "all">("all");
 
-  const refreshMembers = () => client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "members"] });
-  const refreshAccess = () => Promise.all([refreshMembers(), client.invalidateQueries({ queryKey: ["workspaces"] })]);
+  const refreshMembers = () => client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdMembersQueryKey(workspaceId) });
+  const refreshAccess = () => Promise.all([refreshMembers(), client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesQueryKey() })]);
 
-  const add = useMutation({
-    mutationFn: (input: AddWorkspaceMember) => postApiWorkspacesWorkspaceIdMembers(workspaceId, input),
+  const add = concord.usePostApiWorkspacesWorkspaceIdMembers({ mutation: {
     onSuccess: async (_result, input) => {
-      toast.add({ title: `Added ${input.email}` });
+      toast.add({ title: `Added ${input.data.email}` });
       await refreshMembers();
     },
-  });
+  } });
 
-  const changeRole = useMutation({
-    mutationFn: ({ userId, role }: { userId: string; role: WorkspaceRole }) =>
-      patchApiWorkspacesWorkspaceIdMembersMemberId(workspaceId, userId, { role }),
-    onSuccess: async (_member, input) => {
+  const changeRole = concord.usePatchApiWorkspacesWorkspaceIdMembersMemberId({ mutation: {
+    onSuccess: async (member, input) => {
       toast.add({ title: "Member role updated" });
       await refreshAccess();
-      if (input.userId === session.data?.user.id && input.role !== "owner") {
+      if (input.memberId === session.data?.user.id && member.role !== "owner") {
         await navigate({ to: "/workspaces/$workspaceId", params: { workspaceId } });
       }
     },
-  });
+  } });
+  function submitChangeRole({ userId, role }: { userId: string; role: WorkspaceRole }) {
+    changeRole.mutate({ workspaceId, memberId: userId, data: { role } });
+  }
 
-  const remove = useMutation({
-    mutationFn: (userId: string) => deleteApiWorkspacesWorkspaceIdMembersMemberId(workspaceId, userId),
-    onSuccess: async (_result, userId) => {
+  const remove = concord.useDeleteApiWorkspacesWorkspaceIdMembersMemberId({ mutation: {
+    onSuccess: async (_result, { memberId }) => {
       toast.add({ title: "Member removed" });
       await refreshAccess();
-      if (userId === session.data?.user.id) await navigate({ to: "/" });
+      if (memberId === session.data?.user.id) await navigate({ to: "/" });
     },
-  });
+  } });
 
   const memberList = members.data ?? [];
   const ownerCount = memberList.filter((m) => m.role === "owner").length;
@@ -165,7 +153,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   const form = event.currentTarget;
                   const data = new FormData(form);
                   add.mutate(
-                    { email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole },
+                    { workspaceId, data: { email: String(data.get("email")), role: String(data.get("role")) as WorkspaceRole } },
                     {
                       onSuccess: () => {
                         form.reset();
@@ -319,7 +307,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                               value={member.role}
                               disabled={changeRole.isPending}
                               onChange={(event) =>
-                                changeRole.mutate({ userId: member.id, role: event.target.value as WorkspaceRole })
+                                submitChangeRole({ userId: member.id, role: event.target.value as WorkspaceRole })
                               }
                               className="w-full"
                             >
@@ -333,7 +321,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                               variant="ghost"
                               className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                               disabled={remove.isPending}
-                              onClick={() => remove.mutate(member.id)}
+                              onClick={() => remove.mutate({ workspaceId, memberId: member.id })}
                             >
                               <Trash2Icon className="size-3.5" />
                               Remove

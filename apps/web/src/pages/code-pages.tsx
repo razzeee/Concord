@@ -1,8 +1,7 @@
+import * as concord from "@/api/generated/concord";
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type { applicationSymbolKindSchema, codeSearchScopeSchema } from "@concord/contracts";
-import type { ApplicationFileDetail, CodeSearchCollection } from "@concord/contracts";
 import { ArrowLeftIcon, FileTextIcon, GitBranchIcon, SearchIcon, XIcon } from "lucide-react";
 import type { BundledLanguage, ThemedToken } from "shiki";
 import { Badge } from "@/components/ui/badge";
@@ -12,8 +11,8 @@ import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, Cod
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { FieldGroup } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { ApiError, api } from "@/lib/api-client";
-import { ErrorAlert, pagePad, RequestErrorAlert, SourceNotice, workspaceFor, WorkspaceShell } from "@/lib/page-primitives";
+import { ApiError } from "@/lib/api-client";
+import { ErrorAlert, pagePad, RequestErrorAlert, SourceNotice, useWorkspace, WorkspaceShell } from "@/lib/page-primitives";
 
 function codeFileSearch(result: { connectionId: string; sourceGeneration: number; revision: string; path: string }) {
   return { connectionId: result.connectionId, sourceGeneration: result.sourceGeneration, revision: result.revision, path: result.path };
@@ -150,17 +149,10 @@ export type CodeSearchParams = {
 
 export function CodePage({ workspaceId, search }: { workspaceId: string; search: CodeSearchParams }) {
   const navigate = useNavigate();
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
-  const code = useQuery({
-    queryKey: ["workspaces", workspaceId, "code", search.q, "files"],
-    queryFn: () => {
-      const query = new URLSearchParams();
-      if (search.q) query.set("q", search.q);
-      query.set("scope", "files");
-      return api<CodeSearchCollection>(`/api/workspaces/${workspaceId}/code?${query}`);
-    },
+  const { data: workspace } = useWorkspace(workspaceId);
+  const code = concord.useGetApiWorkspacesWorkspaceIdCode(workspaceId, { scope: "files", q: search.q || undefined }, { query: {
     refetchInterval: (query) => (query.state.status === "error" || query.state.data?.indexStatus === "current" ? false : 2_000),
-  });
+  } });
   const hasFilters = Boolean(search.q);
   const notIndexed = code.isError && code.error instanceof ApiError && code.error.code === "application_not_indexed";
   const isHealthy = code.data?.indexStatus === "current" && code.data?.sourceStatus === "current";
@@ -290,16 +282,11 @@ export type CodeFileSearchParams = {
 };
 
 export function CodeFilePage({ workspaceId, search }: { workspaceId: string; search: CodeFileSearchParams }) {
-  const { data: workspace } = useQuery(workspaceFor(workspaceId));
+  const { data: workspace } = useWorkspace(workspaceId);
   const validSearch = Boolean(search.connectionId && search.sourceGeneration > 0 && search.revision && search.path);
-  const detail = useQuery({
-    queryKey: ["workspaces", workspaceId, "code", "file", search.connectionId, search.sourceGeneration, search.revision, search.path],
-    queryFn: () => {
-      const query = new URLSearchParams({ ...search, sourceGeneration: String(search.sourceGeneration) });
-      return api<ApplicationFileDetail>(`/api/workspaces/${workspaceId}/code/file?${query}`);
-    },
+  const detail = concord.useGetApiWorkspacesWorkspaceIdCodeFile(workspaceId, { ...search, sourceGeneration: String(search.sourceGeneration) }, { query: {
     enabled: validSearch,
-  });
+  } });
 
   const file = detail.data;
   const isHealthy = file?.indexStatus === "current" && file?.sourceStatus === "current";

@@ -1,6 +1,7 @@
+import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
 import { useCallback, useRef, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import Cropper, { type Area } from "react-easy-crop";
 import type { Session, ThemePreference } from "@concord/contracts";
 import { CameraIcon, MonitorIcon, MoonIcon, SunIcon, Trash2Icon, ZoomInIcon } from "lucide-react";
@@ -13,7 +14,6 @@ import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
-type ApiFn = <T>(path: string, init?: RequestInit) => Promise<T>;
 
 async function cropImageToDataUrl(imageSrc: string, pixelCrop: Area, size = 256): Promise<string> {
   const image = await new Promise<HTMLImageElement>((resolve, reject) => {
@@ -50,13 +50,11 @@ export function AccountSettingsDialog({
   open,
   onOpenChange,
   user,
-  api,
   onPreviewTheme,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   user: Session["user"];
-  api: ApiFn;
   onPreviewTheme: (preference: ThemePreference | null) => void;
 }) {
   const client = useQueryClient();
@@ -73,43 +71,33 @@ export function AccountSettingsDialog({
     setCroppedAreaPixels(croppedPixels);
   }, []);
 
-  const updateTheme = useMutation({
-    mutationFn: (next: ThemePreference) =>
-      api<{ themePreference: ThemePreference }>("/api/account/theme", {
-        method: "PATCH",
-        body: JSON.stringify({ themePreference: next }),
-      }),
-    onMutate: (next) => { setLocalError(null); onPreviewTheme(next); },
+  const updateTheme = concord.usePatchApiAccountTheme({ mutation: {
+    onMutate: ({ data }) => { setLocalError(null); onPreviewTheme(data.themePreference); },
     onSettled: () => onPreviewTheme(null),
     onSuccess: async ({ themePreference }) => {
       toast.add({ title: "Appearance updated" });
-      await client.cancelQueries({ queryKey: ["session"] });
-      client.setQueryData<Session>(["session"], (session) =>
+      await client.cancelQueries({ queryKey: concord.getGetApiSessionQueryKey() });
+      client.setQueryData<Session>(concord.getGetApiSessionQueryKey(), (session) =>
         session ? { user: { ...session.user, themePreference } } : session,
       );
     },
     onError: (err) => setLocalError(err.message),
-  });
+  } });
 
-  const updateAvatar = useMutation({
-    mutationFn: (avatarDataUrl: string | null) =>
-      api<{ avatarUrl: string | null }>("/api/account/avatar", {
-        method: "PATCH",
-        body: JSON.stringify({ avatarDataUrl }),
-      }),
+  const updateAvatar = concord.usePatchApiAccountAvatar({ mutation: {
     onMutate: () => setLocalError(null),
     onSuccess: async ({ avatarUrl }) => {
       toast.add({ title: "Avatar updated" });
       setSourceImage(null);
       setZoom(1);
       setCrop({ x: 0, y: 0 });
-      await client.cancelQueries({ queryKey: ["session"] });
-      client.setQueryData<Session>(["session"], (session) =>
+      await client.cancelQueries({ queryKey: concord.getGetApiSessionQueryKey() });
+      client.setQueryData<Session>(concord.getGetApiSessionQueryKey(), (session) =>
         session ? { user: { ...session.user, avatarUrl } } : session,
       );
     },
     onError: (err) => setLocalError(err.message),
-  });
+  } });
 
   const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -139,13 +127,13 @@ export function AccountSettingsDialog({
     if (!sourceImage || !croppedAreaPixels) return;
     try {
       const dataUrl = await cropImageToDataUrl(sourceImage, croppedAreaPixels, 256);
-      updateAvatar.mutate(dataUrl);
+      updateAvatar.mutate({ data: { avatarDataUrl: dataUrl } });
     } catch (err) {
       setLocalError(err instanceof Error ? err.message : "Could not crop image.");
     }
   };
 
-  const selectedTheme = updateTheme.isPending && updateTheme.variables ? updateTheme.variables : user.themePreference;
+  const selectedTheme = updateTheme.isPending && updateTheme.variables ? updateTheme.variables.data.themePreference : user.themePreference;
 
   return (
     <Dialog
@@ -257,7 +245,7 @@ export function AccountSettingsDialog({
                       variant="ghost"
                       className="text-destructive hover:text-destructive"
                       disabled={updateAvatar.isPending}
-                      onClick={() => updateAvatar.mutate(null)}
+                      onClick={() => updateAvatar.mutate({ data: { avatarDataUrl: null } })}
                     >
                       <Trash2Icon data-icon="inline-start" />
                       Remove
@@ -281,7 +269,7 @@ export function AccountSettingsDialog({
               value={[selectedTheme]}
               onValueChange={(value) => {
                 const next = value[0] as ThemePreference | undefined;
-                if (next) updateTheme.mutate(next);
+                if (next) updateTheme.mutate({ data: { themePreference: next } });
               }}
               variant="outline"
               size="sm"
