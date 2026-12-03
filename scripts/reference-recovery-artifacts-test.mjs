@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { captureWorktreeArchive } from "../apps/api/dist/interactive-workbench.js";
 import { createCommandArtifactStore, readWorkbenchCapture, retainWorkbenchCapture } from "../packages/commands/dist/artifact-store.js";
 import { recordCommandRequest } from "../packages/commands/dist/index.js";
 import { commandLimits, commandRequestSchema } from "../packages/contracts/dist/index.js";
-import { analysisSessions, analysisSessionAttempts, analysisSessionSources, commandRequests, createDatabase, interactiveThreads, workspaceAgentProfiles } from "../packages/database/dist/index.js";
+import { analysisSessions, analysisSessionAttempts, commandRequests, createDatabase, interactiveThreads, workspaceAgentProfiles } from "../packages/database/dist/index.js";
 import { readPenpotSnapshotDocument } from "../packages/penpot/dist/design-context.js";
 
 const [mode, directory] = process.argv.slice(2);
@@ -27,7 +27,9 @@ try {
     const [attempt] = await db.insert(analysisSessionAttempts).values({
       workspaceId: session.workspaceId, analysisSessionId: session.id, attemptNumber: 1, operationId: randomUUID(), status: "running",
     }).returning();
-    const sources = await db.select().from(analysisSessionSources);
+    const sources = await db.query.analysisSessionSources.findMany({
+      where: (source, { eq }) => eq(source.analysisSessionId, session.id),
+    });
     const request = commandRequestSchema.parse({
       version: "command-request-v1", workspaceId: session.workspaceId, analysisSessionId: session.id,
       commandRequestId: randomUUID(), attemptId: attempt.id, generation: 1,
@@ -54,6 +56,7 @@ try {
     await writeFile(join(directory, "original-base"), base);
     await writeFile(join(directory, "original-worktree"), worktree);
   } else {
+    assert.equal(snapshot.documentChecksum, createHash("sha256").update(document).digest("hex"));
     assert.deepEqual(await readPenpotSnapshotDocument(snapshot), JSON.parse(document));
     const [command] = await db.select().from(commandRequests);
     const { base, worktree } = await readWorkbenchCapture(store, {

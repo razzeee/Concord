@@ -68,9 +68,9 @@ Inspect the recovered environment before starting Compose: choose unused ports
 and the drill project's name, preserve encryption keys, and ensure absolute
 paths still resolve. Older bundles containing `minio-data` restore that volume
 for use with their original release; restoring does not convert it to local
-artifact storage. For the current release, start PostgreSQL, Forgejo and
-Penpot with the recovered volumes and mount `artifact-data` at the configured
-artifact directory before starting Concord. Check
+artifact storage. For the current release, start PostgreSQL and Forgejo
+with the recovered volumes. Start Penpot if it was enabled. Mount `artifact-data`
+at the configured artifact directory before starting Concord. Check
 the table above before enabling workers. Inspect queued jobs and command
 receipts, reconcile with external systems, then enable synchronization.
 Confirm a changed upstream revision marks the old evidence stale and an
