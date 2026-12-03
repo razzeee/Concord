@@ -184,7 +184,7 @@ services:
       - penpot-db:/var/lib/postgresql/data
 
   penpot-redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     profiles: ["penpot"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
