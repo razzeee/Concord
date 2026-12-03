@@ -9,11 +9,9 @@ test("concurrent imports retain one complete document and leave no temporary fil
   try {
     const storage = await createPenpotDocumentStorage({ CONCORD_ARTIFACT_DIR: root });
     const key = "penpot/test.json";
-    await Promise.all([storage.put(key, "first"), storage.put(key, "second")]);
-    const retained = await readFile(join(root, key), "utf8");
-    expect(["first", "second"]).toContain(retained);
-    await storage.put(key, "replacement");
-    expect(await readFile(join(root, key), "utf8")).toBe(retained);
+    await Promise.all([storage.put(key, "first"), storage.put(key, "first")]);
+    await expect(storage.put(key, "other")).rejects.toThrow("Penpot snapshot document could not be stored");
+    expect(await readFile(join(root, key), "utf8")).toBe("first");
     expect(await readdir(join(root, "penpot"))).toEqual(["test.json"]);
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -4,6 +4,8 @@ import { open } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
 
+export const imageRoles = Object.freeze(['postgres','forgejo','node','nginx','rust','playwright']);
+
 export const supervisorBases = [
   'rust:1-alpine@sha256:a10e64dd139b7387337c7fbe8aca31b959b57b2fd4c8ae20a02cf1d6ea424dce',
   'node:24-alpine@sha256:e67514e5d0f6c46656005e1b693b2ec9d52e80b641307de684d4a015ba7a4eaf',

@@ -131,7 +131,8 @@ try {
     const content = await readFile(path);
     assert.equal(createHash("sha256").update(content).digest("hex"), snapshot.document_checksum);
     assert.equal(Buffer.byteLength(content), snapshot.document_bytes);
-    await storage.put(snapshot.document_key, "must not overwrite retained object");
+    await storage.put(snapshot.document_key, content.toString("utf8"));
+    await assert.rejects(storage.put(snapshot.document_key, "must not overwrite retained object"));
     assert.deepEqual(await readFile(path), content);
   }
   console.log("PASS real worker import and local artifact checksum/bytes/conditional-write qualification", { snapshots: evidence.length });

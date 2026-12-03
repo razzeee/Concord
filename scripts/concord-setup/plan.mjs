@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { requiredWriteSteps } from './images.mjs';
+import { imageRoles, requiredWriteSteps } from './images.mjs';
 import { validateQualificationEvidence } from './qualification.mjs';
 
 export const canonical = value => {
@@ -23,12 +23,17 @@ export const artifactDirectory = '/var/lib/concord/app-data/artifacts';
 
 function hasSharedArtifactAccess(directory, runnerUid) {
   if (!Array.isArray(directory?.acl)) return false;
-  const entries = new Set(directory.acl);
-  if (!['mask::rwx', 'default:mask::rwx', 'default:user::rwx'].every(entry => entries.has(entry))) return false;
-  return [1000, runnerUid].every(uid => {
-    const user = directory.owner === uid ? '' : uid;
-    return entries.has(`user:${user}:rwx`) && entries.has(`default:user:${uid}:rwx`);
-  });
+  const writers = [1000, runnerUid];
+  if (![0, ...writers].includes(directory.owner)) return false;
+  const required = ['user::rwx', 'group::---', 'mask::rwx', 'other::---',
+    'default:user::rwx', 'default:group::---', 'default:mask::rwx', 'default:other::---'];
+  for (const uid of writers) {
+    if (uid !== directory.owner) required.push(`user:${uid}:rwx`);
+    required.push(`default:user:${uid}:rwx`);
+  }
+  const allowed = new Set(required);
+  if (writers.includes(directory.owner)) allowed.add(`user:${directory.owner}:rwx`);
+  return required.every(entry => directory.acl.includes(entry)) && directory.acl.every(entry => allowed.has(entry));
 }
 
 export function reserveStorage(reservations) {
@@ -85,7 +90,7 @@ function qualifiedRecipe(facts, recipes, source) {
   const required=requiredWriteSteps(recipe.images);
   if(Object.keys(required).length!==Object.keys(recipe.writeBudgets).length||Object.entries(required).some(([key,role])=>recipe.writeBudgets[key]?.role!==role))return null;
   if (!Array.isArray(recipe.packages) || !recipe.packages.length || recipe.packages.some(p => !/^[a-zA-Z0-9_.+:-]+$/.test(p.nevra ?? '') || !/^[a-f0-9]{64}$/.test(p.sha256 ?? '') || !p.repository || !p.signer)) return null;
-  if (!recipe.images || !['postgres', 'forgejo', 'node', 'nginx', 'rust', 'playwright'].every(k => /^\S+@sha256:[a-f0-9]{64}$/.test(recipe.images[k] ?? ''))) return null;
+  if (!recipe.images || !imageRoles.every(k => /^\S+@sha256:[a-f0-9]{64}$/.test(recipe.images[k] ?? ''))) return null;
   return recipe;
 }
 

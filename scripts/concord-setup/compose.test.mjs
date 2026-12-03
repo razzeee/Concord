@@ -12,7 +12,7 @@ test('pilot override replaces ports, database settings, users and secret-bearing
   assert.equal(result.services['runtime-tool'].volumes.some(mount => mount.source === '/etc/concord/runner-pool.json'), false);
   for (const role of ['api','worker','runner']) {
     const service = result.services[role];
-    assert.ok(service.volumes.some(mount => mount.source === '/var/lib/concord/app-data/artifacts' && mount.target === service.environment.CONCORD_ARTIFACT_DIR && !mount.read_only));
+    assert.ok(service.volumes.some(mount => mount.source === '/var/lib/concord/app-data/artifacts' && mount.target === service.environment.CONCORD_ARTIFACT_DIR && mount.bind.selinux === 'z' && !mount.read_only));
   }
   assert.match(result.compose,/user: "999:999"/);
   assert.match(result.compose,/user: "70:70"/);
