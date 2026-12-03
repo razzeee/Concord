@@ -2,7 +2,7 @@
 
 Concord is a self-hosted workspace platform for product specs, Penpot designs, application code, and AI agent runs. Git holds your published product context and source repositories, PostgreSQL tracks workspace state and jobs, and local disk stores snapshots and large outputs.
 
-The monorepo splits into four apps and eleven shared packages under `packages/`:
+The monorepo contains four apps and their shared packages:
 
 - `apps/api` runs the Fastify HTTP API, OpenAPI spec, and MCP server.
 - `apps/worker` runs background `pg-boss` jobs for repository sync, indexing, Penpot imports, and agent analysis.
@@ -38,6 +38,8 @@ docker compose run --rm \
 
 Open `http://localhost:4180` once the stack is healthy. Set `WEB_PORT` and a matching `WEB_ORIGIN` to use another host port. To include the bundled Penpot 2.17.2 services, add `--profile penpot` to `docker compose up`.
 
+For Sentry or GlitchTip, see the optional settings in [`.env.example`](.env.example). To resolve browser stack traces, upload the JavaScript and source maps from `apps/web/dist/assets` to `~/assets` in the matching release. Compose uses `SENTRY_RELEASE` for the web build. When building with Vite directly, set `VITE_SENTRY_RELEASE` to the same value.
+
 ### Default ports
 
 | Service | Port | Env override |
@@ -51,26 +53,6 @@ Open `http://localhost:4180` once the stack is healthy. Set `WEB_PORT` and a mat
 | Forgejo | `3000` | `FORGEJO_PORT` |
 | AgentsView | `8090` | `AGENTSVIEW_PORT` |
 | Penpot with `--profile penpot` | `9090` | `PENPOT_PORT` |
-
-## Exception reporting
-
-Reporting is off by default. To send exceptions to Sentry or GlitchTip, set
-`SENTRY_DSN` on the API, worker and runner, or set `VITE_SENTRY_DSN` when
-building the web app. Use a public project DSN for the browser. Set
-`SENTRY_RELEASE` to the deployed Git revision. Compose passes this value into
-the web build; for a standalone Vite build set `VITE_SENTRY_RELEASE` too.
-
-Events include Concord code locations and the request, job or command operation
-ID when available. They omit raw messages, request URLs, headers, bodies,
-breadcrumbs, source excerpts and user details. The SDKs do not collect replay
-or performance traces. Browser requests still expose the client IP to the
-receiver; disable IP storage on the receiving project if required.
-
-For readable production browser stacks, upload the matching JavaScript and
-hidden source maps from `apps/web/dist/assets` under `~/assets` for that
-release using your receiver's release artifact tooling. The web image keeps
-these files in `/usr/share/nginx/html/assets` and blocks public map requests.
-For other static hosting, exclude `.map` files from the public deployment.
 
 ## Automatic workspace sources
 

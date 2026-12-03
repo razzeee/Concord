@@ -38,8 +38,6 @@ export function exceptionTransport(transport: Transport, filter: (event: Event) 
   };
 }
 
-// Build the outbound event from an allowlist. Even exception messages and
-// source context can contain SQL parameters, signed URLs or command output.
 export function exceptionFilter(service: Service, codeLocation: (filename: string) => string | undefined) {
   return (event: Event): Event | null => {
     const exception = event.exception?.values?.at(-1);
