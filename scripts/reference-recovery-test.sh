@@ -8,12 +8,12 @@ image=${RECOVERY_IMAGE:-postgres:17-alpine}
 dir=$(mktemp -d)
 src="concord_recovery_${RANDOM}_$$"
 dst="${src}_restored"
-volumes=(postgres-data minio-data forgejo-data runner-cache worktree-data agentsview-data penpot-db penpot-assets)
+volumes=(postgres-data artifact-data forgejo-data runner-cache worktree-data agentsview-data penpot-db penpot-assets)
 export GNUPGHOME="$dir/keys"
 mkdir -m 700 "$GNUPGHOME"
 cleanup() {
   for project in "$src" "$dst"; do
-    "$engine" rm -f "$project" "${project}_s3" "${project}_git" "${project}_penpot" "${project}_designdb" "${project}_redis" >/dev/null 2>&1 || true
+    "$engine" rm -f "$project" "${project}_git" "${project}_penpot" "${project}_designdb" "${project}_redis" >/dev/null 2>&1 || true
     "$engine" network rm "$project" >/dev/null 2>&1 || true
   done
   for project in "$src" "$dst"; do
@@ -30,7 +30,7 @@ echo "REPOSITORY_ENCRYPTION_KEY=$(openssl rand -base64 32)" > "$dir/source.env"
 for volume in "${volumes[@]}"; do "$engine" volume create "${src}_$volume" >/dev/null; done
 start_db() {
   "$engine" run -d --name "$1" -e POSTGRES_PASSWORD=fixture -p 127.0.0.1::5432 \
-    -v "${1}_postgres-data:/var/lib/postgresql/data" "$image" >/dev/null
+    -v "${1}_postgres-data:/var/lib/postgresql/data" -v "${1}_artifact-data:/artifacts" "$image" >/dev/null
   for _ in {1..60}; do
     if "$engine" exec "$1" pg_isready -h 127.0.0.1 -U postgres >/dev/null 2>&1; then return; fi
     sleep 1
@@ -38,13 +38,6 @@ start_db() {
   return 1
 }
 start_db "$src"
-start_s3() {
-  "$engine" run -d --name "${1}_s3" -e MINIO_ROOT_USER=recovery -e MINIO_ROOT_PASSWORD=fixture-recovery \
-    -p 127.0.0.1::9000 -v "${1}_minio-data:/data" "${MINIO_IMAGE:-quay.io/minio/minio:RELEASE.2025-07-23T15-54-02Z}" server /data >/dev/null
-  export S3_ENDPOINT="http://$("$engine" port "${1}_s3" 9000/tcp)"
-  curl --retry 30 --retry-all-errors --retry-delay 1 -fsS "$S3_ENDPOINT/minio/health/ready" >/dev/null
-}
-start_s3 "$src"
 start_penpot() {
   local project=$1
   "$engine" network create "$project" >/dev/null
@@ -72,30 +65,9 @@ start_penpot() {
 }
 start_penpot "$src"
 node --env-file="$dir/source.env" scripts/reference-recovery-design-test.mjs seed "$dir"
-document=$(cat "$dir/design.json")
 file_id=$(cat "$dir/file-id")
 encrypted=$(cat "$dir/encrypted-token")
-checksum=$(printf %s "$document" | sha256sum | cut -d' ' -f1)
-object() {
-  MODE=$1 DOCUMENT="$document" node --input-type=module <<'JS'
-import { createRequire } from 'node:module';
-import assert from 'node:assert/strict';
-const require = createRequire(`${process.cwd()}/apps/worker/package.json`);
-const { S3Client, CreateBucketCommand, PutObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
-const client = new S3Client({ endpoint: process.env.S3_ENDPOINT, region: 'us-east-1', forcePathStyle: true,
-  credentials: { accessKeyId: 'recovery', secretAccessKey: 'fixture-recovery' } });
-const address = { Bucket: 'design-evidence', Key: 'refund.json' };
-if (process.env.MODE === 'seed') {
-  await client.send(new CreateBucketCommand({ Bucket: address.Bucket }));
-  await client.send(new PutObjectCommand({ ...address, Body: process.env.DOCUMENT }));
-} else {
-  const restored = await client.send(new GetObjectCommand(address));
-  assert.equal(await restored.Body.transformToString(), process.env.DOCUMENT);
-}
-client.destroy();
-JS
-}
-object seed
+checksum=$(sha256sum "$dir/design.json" | cut -d' ' -f1)
 start_forgejo() {
   "$engine" run -d --name "${1}_git" -e FORGEJO__database__DB_TYPE=sqlite3 -e FORGEJO__security__INSTALL_LOCK=true \
     -p 127.0.0.1::3000 -v "${1}_forgejo-data:/data" "${FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo:11.0.8}" >/dev/null
@@ -121,7 +93,7 @@ auth=$(printf 'recovery:%s' "$password" | base64 -w0)
 git -C "$dir/upstream" -c "http.extraHeader=Authorization: Basic $auth" push -q "$forgejo_url/recovery/context.git" main
 port=$("$engine" port "$src" 5432/tcp | head -1)
 DATABASE_URL="postgres://postgres:fixture@${port}/postgres" pnpm db:migrate
-"$engine" exec -i "$src" psql -X -v ON_ERROR_STOP=1 -v checksum="$checksum" -v size="${#document}" -v file_id="$file_id" -v encrypted="$encrypted" -v pin="$pin" -v url="$dir/recovered/context.git" -U postgres <<'SQL'
+"$engine" exec -i "$src" psql -X -v ON_ERROR_STOP=1 -v checksum="$checksum" -v size="$(wc -c < "$dir/design.json")" -v file_id="$file_id" -v encrypted="$encrypted" -v pin="$pin" -v url="$dir/recovered/context.git" -U postgres <<'SQL'
 BEGIN;
 INSERT INTO users (name,email,password_hash) VALUES ('Reviewer','reviewer@example.test','fixture') RETURNING id AS uid \gset
 INSERT INTO workspaces (name,slug,capabilities) VALUES ('Recovery','recovery','{core,product}') RETURNING id AS wid \gset
@@ -130,23 +102,30 @@ INSERT INTO repository_connections (workspace_id,kind,url,ref,current_revision,s
 INSERT INTO context_index_runs (workspace_id,connection_id,revision,job_id,status,current) VALUES (:'wid',:'repo',:'pin','fixture','completed',true) RETURNING id AS run \gset
 INSERT INTO indexed_context_artifacts (run_id,path,stable_id,title,markdown,authoritative,search_document)
  VALUES (:'run','context/product/stories/refunds.md','refunds','Refunds','Evidence fixture',true,'Refunds');
-INSERT INTO analysis_sessions (workspace_id,requested_by_user_id,operation_id,origin,instruction,capabilities,execution_provenance)
- VALUES (:'wid',:'uid',gen_random_uuid(),'{"kind":"artifact","artifactId":"refunds"}','Review refund story','{core,product}','{"agent":"fixture","adapter":"fixture","provider":"fixture","model":"fixture"}') RETURNING id AS session \gset
+INSERT INTO analysis_sessions (workspace_id,requested_by_user_id,operation_id,origin,instruction,capabilities,execution_provenance,status,attempt_count)
+ VALUES (:'wid',:'uid',gen_random_uuid(),'{"kind":"artifact","artifactId":"refunds"}','Review refund story','{core,product}','{"agent":"fixture","adapter":"fixture","provider":"fixture","model":"fixture"}','running',1) RETURNING id AS session \gset
 INSERT INTO analysis_session_sources (workspace_id,analysis_session_id,kind,availability,connection_id,source_generation,revision,context_index_run_id)
  VALUES (:'wid',:'session','context','available',:'repo',1,:'pin',:'run');
-INSERT INTO analysis_session_sources (workspace_id,analysis_session_id,kind,availability,unavailable_reason)
- VALUES (:'wid',:'session','code','unavailable','code repository is not configured');
+INSERT INTO repository_connections (workspace_id,kind,url,ref,current_revision,status) VALUES (:'wid','primary_application',:'url','main',:'pin','current') RETURNING id AS code_repo \gset
+INSERT INTO application_index_runs (workspace_id,connection_id,revision,source_url,source_ref,job_id,status,current,coverage)
+ VALUES (:'wid',:'code_repo',:'pin',:'url','main','fixture','completed',true,
+ '{"totalFileCount":0,"indexedFileCount":0,"excludedFileCount":0,"exclusionCounts":{"binary":0,"oversized":0,"generated":0,"ignored":0,"policyDenied":0,"symlink":0}}') RETURNING id AS code_run \gset
+INSERT INTO analysis_session_sources (workspace_id,analysis_session_id,kind,availability,connection_id,source_generation,revision,application_index_run_id)
+ VALUES (:'wid',:'session','code','available',:'code_repo',1,:'pin',:'code_run');
 INSERT INTO audit_events (workspace_id,actor_id,action,target_type,target_id,request_id,outcome) VALUES (:'wid',:'uid','analysis_session.created','analysis_session',:'session','fixture','succeeded');
 INSERT INTO job_outbox (queue,payload) VALUES ('analysis-session',jsonb_build_object('analysisSessionId', :'session'::text));
 INSERT INTO penpot_connections (workspace_id,base_url,api_token_encrypted,account_id,account_name) VALUES (:'wid','https://design.example',:'encrypted',gen_random_uuid(),'Designer') RETURNING id AS design \gset
 INSERT INTO penpot_sources (connection_id,file_id,name) VALUES (:'design',:'file_id','Refunds') RETURNING id AS source \gset
 INSERT INTO penpot_snapshots (source_id,source_generation,source_revision,checksum,source_url,source_modified_at,objects,document_key,document_checksum,document_bytes)
- VALUES (:'source',1,'1',:'checksum','https://design.example',now(),'[]','refund.json',:'checksum',:size) RETURNING id AS snapshot \gset
+ VALUES (:'source',1,'1',:'checksum','https://design.example',now(),'[]',concat('penpot/',:'wid','/',:'source','/',:'checksum','.json'),:'checksum',:size) RETURNING id AS snapshot \gset
 INSERT INTO story_design_links (workspace_id,story_artifact_id,penpot_source_id,penpot_object_id,object_kind,object_name,source_url,pinned_snapshot_id,created_by_user_id)
  VALUES (:'wid','refunds',:'source',:'file_id','file','Refund dialog','https://design.example',:'snapshot',:'uid');
 COMMIT;
 SQL
-query="select s.id, a.markdown, u.email, j.id, e.action from analysis_sessions s join analysis_session_sources p on p.analysis_session_id=s.id join indexed_context_artifacts a on a.run_id=p.context_index_run_id join users u on u.id=s.requested_by_user_id join job_outbox j on j.payload->>'analysisSessionId'=s.id::text join audit_events e on e.target_id=s.id::text"
+DATABASE_URL="postgres://postgres:fixture@${port}/postgres" CONCORD_ARTIFACT_DIR="$dir/source-artifacts" \
+  node scripts/reference-recovery-artifacts-test.mjs seed "$dir"
+"$engine" cp "$dir/source-artifacts/." "$src:/artifacts/"
+query="select s.id, a.markdown, u.email, j.id, e.action from analysis_sessions s join analysis_session_sources p on p.analysis_session_id=s.id join indexed_context_artifacts a on a.run_id=p.context_index_run_id join users u on u.id=s.requested_by_user_id join job_outbox j on j.payload->>'analysisSessionId'=s.id::text and j.queue='analysis-session' join audit_events e on e.target_id=s.id::text"
 evidence() { "$engine" exec "$1" psql -XAt -U postgres -c "$query"; }
 before=$(evidence "$src")
 [[ $before == *'Evidence fixture'* ]]
@@ -154,27 +133,26 @@ backup=(bash scripts/reference-recovery.sh backup "$src" "$dir/bundle" "$dir/sou
 restore=(bash scripts/reference-recovery.sh restore "$dst" "$dir/bundle" "$dir/restored.env" "$dir/signers.gpg" "$fingerprint")
 if "${backup[@]}"; then echo "Live database accepted" >&2; exit 1; fi
 "$engine" stop "${src}_penpot" >/dev/null
-"$engine" stop "$src" "${src}_s3" "${src}_git" "${src}_designdb" "${src}_redis" >/dev/null
+"$engine" stop "$src" "${src}_git" "${src}_designdb" "${src}_redis" >/dev/null
 for volume in "${volumes[@]:1}"; do
   "$engine" run --rm -v "${src}_$volume:/data" "$image" sh -c 'echo "$1" > /data/fixture; chmod 640 /data/fixture; ln -s fixture /data/link' sh "$volume"
 done
 "${backup[@]}"
 if grep -aFq -- "$(cat "$dir/source.env")" "$dir/bundle/"*; then echo "Deployment key exposed in backup" >&2; exit 1; fi
-cp "$dir/bundle/minio-data.tar.gpg" "$dir/original"
-echo 'damaged' >> "$dir/bundle/minio-data.tar.gpg"
+cp "$dir/bundle/artifact-data.tar.gpg" "$dir/original"
+echo 'damaged' >> "$dir/bundle/artifact-data.tar.gpg"
 if "${restore[@]}"; then echo "Damaged volume accepted" >&2; exit 1; fi
-mv "$dir/original" "$dir/bundle/minio-data.tar.gpg"
+mv "$dir/original" "$dir/bundle/artifact-data.tar.gpg"
 "${restore[@]}"
 cmp "$dir/source.env" "$dir/restored.env"
 start_db "$dst"
 [[ $(evidence "$dst") == "$before" ]]
-start_s3 "$dst"
-object verify
+"$engine" cp "$dst:/artifacts" "$dir/restored-artifacts"
+DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" CONCORD_ARTIFACT_DIR="$dir/restored-artifacts" \
+  node scripts/reference-recovery-artifacts-test.mjs verify "$dir"
 start_penpot "$dst"
 DATABASE_URL="postgres://postgres:fixture@$("$engine" port "$dst" 5432/tcp)/postgres" \
   node --env-file="$dir/restored.env" scripts/reference-recovery-design-test.mjs verify "$dir"
-mapped=$("$engine" exec "$dst" psql -XAt -U postgres -c "select a.stable_id, s.document_key, s.document_checksum from indexed_context_artifacts a join story_design_links l on l.story_artifact_id=a.stable_id join penpot_snapshots s on s.id=l.pinned_snapshot_id")
-[[ $mapped == "refunds|refund.json|$checksum" ]]
 mkdir "$dir/recovered"
 start_forgejo "$dst"
 curl -fsS -u "recovery:$password" "$forgejo_url/api/v1/repos/recovery/context/branches/main" > "$dir/branch.json"
@@ -191,4 +169,4 @@ for volume in "${volumes[@]:1}"; do
   "$engine" run --rm -v "${dst}_$volume:/data:ro" "$image" sh -c \
     'test "$(cat /data/link)" = "$1" && test "$(readlink /data/link)" = fixture && test "$(stat -c %a /data/fixture)" = 640' sh "$volume"
 done
-echo 'PASS: restored PostgreSQL evidence, session, job, user and audit join; MinIO object and pinned design mapping; deployment key; seven volume payloads, modes and symlinks. Rejected active writers and ciphertext damage.'
+echo 'PASS: restored PostgreSQL evidence, session, job, user and audit join; pinned design and command capture; deployment key; seven volume payloads, modes and symlinks. Rejected active writers and ciphertext damage.'

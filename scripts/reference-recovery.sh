@@ -10,7 +10,7 @@ engine=${CONTAINER_ENGINE:-docker}
 helper=${RECOVERY_IMAGE:-postgres:17-alpine}
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "Invalid Compose project"
 [[ $signer =~ ^[0-9A-Fa-f]{40}$ ]] || die "Expected a full signing fingerprint"
-core=(postgres-data minio-data forgejo-data runner-cache worktree-data agentsview-data)
+core=(postgres-data artifact-data forgejo-data runner-cache worktree-data agentsview-data)
 design=(penpot-db penpot-assets)
 volumes=("${core[@]}")
 started=$(date +%s)
@@ -60,13 +60,17 @@ elif [[ $mode == restore ]]; then
   [[ -d $bundle && -f $key && ! -e $envfile && ! -L $envfile ]] || die "Expected a backup, a trusted signing keyring and a new env file"
   status=$(gpgv --keyring "$(realpath "$key")" --status-fd 1 "$bundle/SHA256SUMS.sig" "$bundle/SHA256SUMS")
   awk -v signer="${signer^^}" '$2=="VALIDSIG" && ($3==signer || $NF==signer) { valid=1 } END { exit !valid }' <<< "$status" || die "Unexpected backup signer"
+  # Older signed bundles restore to their original MinIO deployment layout.
+  if grep -Eq '^[0-9a-f]{64}  minio-data\.tar\.gpg$' "$bundle/SHA256SUMS"; then
+    volumes=(postgres-data minio-data forgejo-data runner-cache worktree-data agentsview-data)
+  fi
   if [[ -e $bundle/penpot-db.tar.gpg || -e $bundle/penpot-assets.tar.gpg ]]; then volumes+=("${design[@]}"); fi
   files=(deployment.env.gpg)
   for volume in "${volumes[@]}"; do files+=("$volume.tar.gpg"); done
   # Calculate only known filenames, never paths taken from the manifest.
   (cd "$bundle" && LC_ALL=C sha256sum -- "${files[@]}" | LC_ALL=C sort -k2) |
     diff - <(LC_ALL=C sort -k2 "$bundle/SHA256SUMS") || die "Backup integrity check failed"
-  for volume in "${core[@]}" "${design[@]}"; do
+  for volume in "${core[@]}" minio-data "${design[@]}"; do
     if volume_exists "$volume"; then die "Refusing to overwrite ${project}_$volume"; fi
   done
   stage=$(mktemp -d "$(dirname "$envfile")/.concord-restore.XXXXXXXX")

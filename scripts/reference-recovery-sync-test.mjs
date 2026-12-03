@@ -21,7 +21,7 @@ try {
   const base = await runner.listen({ host: "127.0.0.1", port: 0 });
   const resolver = createRunnerRepositoryResolver(base, token);
   const [session] = await db.select().from(analysisSessions);
-  const [repo] = await db.select().from(repositoryConnections);
+  const repo = (await db.select().from(repositoryConnections)).find(connection => connection.kind === "context");
   const cookie = await createSession(db, session.requestedByUserId);
   async function detail() {
     const response = await api.inject({ url: `/api/workspaces/${session.workspaceId}/analysis-sessions/${session.id}`,
@@ -32,7 +32,7 @@ try {
   async function synchronize() {
     await processRepositorySynchronization(db, { workspaceId: session.workspaceId, requestedByUserId: session.requestedByUserId,
       connectionId: repo.id, operationId: randomUUID(), generation: repo.generation, action: "repositories.manage" }, "restore-drill", resolver, encryptionKey);
-    return (await db.select().from(repositoryConnections))[0];
+    return (await db.select().from(repositoryConnections)).find(connection => connection.id === repo.id);
   }
   assert.equal((await detail()).stale, false);
   assert.equal((await synchronize()).currentRevision, advanced);
