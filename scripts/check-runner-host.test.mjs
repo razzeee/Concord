@@ -185,14 +185,20 @@ test('Podman must report qualified versions, rootless security and systemd cgrou
 
 test('all commands are bounded, shell-free and independent of ambient environment', () => {
   const f = fixture();
-  const previous = { ...process.env };
+  const overrides = {
+    DOCKER_HOST: 'tcp://secret', DOCKER_CONTEXT: 'secret',
+    DOCKER_CONFIG: '/secret', DOCKER_TLS_VERIFY: '1', DOCKER_CERT_PATH: '/secret',
+    PATH: '/secret', HOME: '/secret', LD_PRELOAD: '/secret',
+  };
+  const previous = Object.fromEntries(Object.keys(overrides).map((key) => [key, process.env[key]]));
   try {
-    Object.assign(process.env, { DOCKER_HOST: 'tcp://secret', DOCKER_CONTEXT: 'secret',
-      DOCKER_CONFIG: '/secret', DOCKER_TLS_VERIFY: '1', DOCKER_CERT_PATH: '/secret',
-      PATH: '/secret', HOME: '/secret', LD_PRELOAD: '/secret' });
+    Object.assign(process.env, overrides);
     doctor.checkRunnerHost(options, f.deps);
   } finally {
-    process.env = previous;
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
   assert.ok(f.calls.some((call) => call.args.includes('unix:///run/user/1001/podman/podman.sock')));
   for (const { command, args, settings } of f.calls) {
