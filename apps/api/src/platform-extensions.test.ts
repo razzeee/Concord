@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
 import { analysisSessions, contextIndexRuns, indexedContextArtifacts, penpotConnections, penpotSources, penpotSnapshots, proposalReviewInputs } from "@concord/database";
-import { contextDrafts, createDatabase, forgejoConnections, migrateDatabase, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
+import { contextDrafts, createDatabase, forgejoConnections, migrateDatabase, recordProfileUsage, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
 import { bootstrapAdministrator, createSession, sessionCookieName } from "@concord/auth";
 import { createApp } from "./app.js";
@@ -174,6 +174,47 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     // Owner cannot edit or delete engineer's personal agent
     const ownerDeletePersonal = await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/agents/${personal.id}`, headers: { cookie: ownerCookie } });
     expect(ownerDeletePersonal.statusCode).toBe(404);
+  });
+
+  test("accounts for repeated provider calls and restricts workspace and personal usage independently", async () => {
+    const [engineer] = await database.db.select().from(users).where(eq(users.email, engineerEmail));
+    const runId = randomUUID();
+    await database.db.insert(analysisSessions).values({
+      id: runId, workspaceId, requestedByUserId: engineer!.id, operationId: randomUUID(),
+      origin: { kind: "task", taskId: "usage" }, instruction: "Review usage", capabilities: ["core"],
+      executionProvenance: { agent: "pi-durable", adapter: "pi-durable", provider: "local", model: "test" },
+    });
+    const bot = { id: randomUUID(), workspaceId, ownerUserId: null };
+    const save = recordProfileUsage(database.db, bot, "analysis", runId);
+    const report = { callId: randomUUID(), provider: "local", model: "test", inputTokens: 5, outputTokens: 0, costUsd: 0 };
+    await save(report);
+    await save({ ...report, inputTokens: 10 });
+    await save({ ...report, callId: randomUUID(), costUsd: null, outputTokens: null });
+    await recordProfileUsage(database.db, { ...bot, ownerUserId: engineer!.id }, "workbench", runId)({ ...report, callId: randomUUID() });
+    await recordProfileUsage(database.db, { ...bot, workspaceId: otherWorkspaceId }, "analysis", runId)({ ...report, callId: randomUUID() });
+
+    const endpoint = `/api/workspaces/${workspaceId}/ai-usage`;
+    const get = (scope: string, cookie: string, id?: string) =>
+      app.inject({ url: `${endpoint}?scope=${scope}${id ? `&runId=${id}` : ""}`, headers: { cookie } });
+    const workspace = await get("workspace_bot", ownerCookie, runId);
+    expect(workspace.statusCode, workspace.body).toBe(200);
+    expect(workspace.json()).toMatchObject({
+      totals: { calls: 2, inputTokens: 15, outputTokens: 0, missingOutput: 1, costUsd: 0, missingCost: 1 },
+      runs: [{ runId, kind: "analysis", calls: 2, models: ["local/test"] }],
+    });
+    expect((await get("workspace_bot", ownerCookie, randomUUID())).json()).toMatchObject({ totals: { calls: 0, costUsd: null }, runs: [] });
+    expect((await get("workspace_bot", engineerCookie)).statusCode).toBe(403);
+    const sessionUrl = `/api/workspaces/${workspaceId}/analysis-sessions/${runId}/usage`;
+    const sessionUsage = await app.inject({ url: `${sessionUrl}?scope=workspace_bot`, headers: { cookie: engineerCookie } });
+    expect(sessionUsage.statusCode, sessionUsage.body).toBe(200);
+    expect(sessionUsage.json().runs).toMatchObject([{ calls: 2, kind: "analysis" }]);
+    expect((await app.inject({ url: `${sessionUrl}?scope=user_agent`, headers: { cookie: engineerCookie } })).json().runs).toEqual([]);
+    expect((await app.inject({ url: `${sessionUrl.replace(runId, randomUUID())}?scope=workspace_bot`, headers: { cookie: engineerCookie } })).statusCode).toBe(404);
+    expect((await get("user_agent", engineerCookie)).json()).toMatchObject({ totals: { calls: 1, costUsd: 0, missingCost: 0 }, runs: [{ kind: "workbench" }] });
+    expect((await get("user_agent", ownerCookie)).json().runs).toEqual([]);
+    expect((await app.inject({ url: `${endpoint.replace(workspaceId, otherWorkspaceId)}?scope=user_agent`, headers: { cookie: engineerCookie } })).statusCode).toBe(404);
+    expect((await get("workspace_bot", "")).statusCode).toBe(401);
+    await database.db.delete(analysisSessions).where(eq(analysisSessions.id, runId));
   });
 
   test("mapping a requirement binds the displayed artifact revision and design object snapshot", async () => {

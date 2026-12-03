@@ -5,7 +5,7 @@ import type { AnalysisSessionAdapter } from "./service.js";
 import { proposalReviewAdapter } from "./proposal-review.js";
 import { createConfiguredModels, createPiDurableDriver } from "@concord/agents/pi-durable";
 import { createPiDurableAnalysisAdapter } from "@concord/agents/pi-durable-analysis";
-import { analysisSessions, createDatabase, proposalReviewInputs, workspaceAgentProfiles } from "@concord/database";
+import { analysisSessions, createDatabase, proposalReviewInputs, recordProfileUsage, workspaceAgentProfiles } from "@concord/database";
 import { decryptRepositoryCredential } from "@concord/git";
 import { createPiDurableJournal } from "./pi-durable-journal.js";
 
@@ -45,6 +45,7 @@ export async function resolvePiDurableAdapter(
     ? decryptRepositoryCredential(profile.encryptedCredential, encryptionKey).token
     : null;
   const models = await createConfiguredModels({
+    recordUsage: recordProfileUsage(db, profile, "analysis", job.analysisSessionId),
     provider: profile.provider,
     model: effectiveModel,
     baseUrl: profile.baseUrl,

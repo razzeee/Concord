@@ -5,6 +5,7 @@ import { recordAudit } from "@concord/audit";
 import { getSessionUser, loadWorkspaceAccess, sessionCookieName } from "@concord/auth";
 import {
   agentProfileSchema,
+  aiUsageQuerySchema,
   agentSkillSchema,
   agentSkillUseCaseSchema,
   agentsViewAnalyticsSchema,
@@ -49,6 +50,7 @@ import {
   draftAiReviews,
   deliveryIssueLinks,
   proposalReviewInputs,
+  recordProfileUsage,
   contextIndexRuns,
   createDatabase,
   forgejoConnections,
@@ -76,6 +78,7 @@ import { loadWorkspaceDesignContext, reviewedDesignMappings } from "@concord/pen
 import { createOrIterateStoryPenpotMockup } from "./penpot-mockup.js";
 import { bulkImportWorkspaceSkills, discoverUpstreamSkills } from "./skills-bulk.js";
 import { getWorkspacePrompt, listWorkspacePrompts, resetWorkspacePrompt, saveWorkspacePrompt } from "./workspace-prompts.js";
+import { readAiUsage } from "./ai-usage.js";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
@@ -1018,6 +1021,17 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     });
   });
 
+  app.get("/api/workspaces/:workspaceId/ai-usage", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const { scope, runId } = aiUsageQuerySchema.parse(request.query);
+    const action = scope === "workspace_bot" ? "workspace.setup" : "workspace.view";
+    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, action).outcome !== "allow") {
+      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot view this usage");
+    }
+    return readAiUsage(db, ctx.workspaceId, scope === "workspace_bot" ? null : ctx.user.id, runId);
+  });
+
   app.get("/api/workspaces/:workspaceId/agents", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
@@ -1544,6 +1558,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     }));
 
     const effectiveModel = modelOverride ?? profile.model;
+    const reviewId = crypto.randomUUID();
     const apiKey = profile.encryptedCredential
       ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
       : null;
@@ -1551,6 +1566,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       provider: profile.provider,
       model: effectiveModel,
       baseUrl: profile.baseUrl,
+      recordUsage: recordProfileUsage(db, profile, "code_review", reviewId),
       apiKey,
     });
 
@@ -1624,6 +1640,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       const [review] = await tx.insert(revEngineReviews).values({
         workspaceId: ctx.workspaceId,
         analysisSessionId: parsedOut.analysisSessionId ?? null,
+        id: reviewId,
         mode: parsedOut.mode,
         baseRevision: parsedOut.baseRevision,
         headRevision: parsedOut.headRevision,
@@ -2038,6 +2055,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
     // 4. Run Pi Durable implementation turn
     const effectiveImplModel = input.model?.trim() || profile.model;
+    const operationId = crypto.randomUUID();
     const apiKey = profile.encryptedCredential
       ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
       : null;
@@ -2045,6 +2063,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       provider: profile.provider,
       model: effectiveImplModel,
       baseUrl: profile.baseUrl,
+      recordUsage: recordProfileUsage(db, profile, "implementation", operationId),
       apiKey,
     });
     let storedTurn: PiDurableTurn | undefined;
@@ -2088,7 +2107,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     await driver.prepare({
       workspaceId: ctx.workspaceId,
       sessionId: crypto.randomUUID(),
-      operationId: crypto.randomUUID(),
+      operationId,
       runtimeId: crypto.randomUUID(),
       directory: "/workspace",
       providerID: profile.provider,
@@ -3001,6 +3020,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
     const baseConfig = {
       storageDir: thread.storagePath,
+      recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
       provider: profile.provider,
       model: thread.modelOverride || profile.model,
       baseUrl: profile.baseUrl,
@@ -3390,6 +3410,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
           ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
           : null;
         await handle.setModel({
+          recordUsage: recordProfileUsage(db, profile, "workbench", thread.id),
           provider: profile.provider,
           model: nextModel,
           baseUrl: profile.baseUrl,

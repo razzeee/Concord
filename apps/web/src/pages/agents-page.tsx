@@ -43,6 +43,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { pagePad, pageTitle } from "@/lib/page-primitives";
+import { AiUsagePanel } from "./ai-usage";
 
 
 const USE_CASES: readonly { value: AgentSkillUseCase; label: string }[] = [
@@ -246,6 +247,7 @@ export function WorkspaceAgentsView({
                 {activeTokensCount}
               </span>
             </TabsTrigger>
+            <TabsTrigger value="usage" className="flex-none">Usage</TabsTrigger>
           </TabsList>
         </div>
 
@@ -257,6 +259,11 @@ export function WorkspaceAgentsView({
             agents={agentsQuery.data ?? []}
             loading={agentsQuery.isPending}
           />
+        </TabsContent>
+
+        <TabsContent value="usage">
+          <AiUsagePanel workspaceId={workspaceId} canViewWorkspace={workspace?.actions.includes("workspace.setup")}
+            canReadSessions={workspace?.actions.some(action => action === "engineering.use" || action === "reviews.manage")} />
         </TabsContent>
 
         <TabsContent value="skills">

@@ -10,6 +10,7 @@ import {
   penpotConnections,
   penpotSnapshots,
   penpotSources,
+  recordProfileUsage,
   storyDesignLinks,
   workspaceAgentProfiles,
   type createDatabase,
@@ -322,6 +323,7 @@ export async function createOrIterateStoryPenpotMockup(
       });
       try {
         const rawText = await generateModelText({
+          recordUsage: recordProfileUsage(db, chosenProfile, "mockup", randomUUID()),
           provider: chosenProfile.provider,
           model: chosenProfile.model,
           baseUrl: chosenProfile.baseUrl,

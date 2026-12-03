@@ -4,17 +4,22 @@ import { contentText, createModels, createProvider, envApiKeyAuth, InMemoryCrede
 import * as anthropicApi from "@earendil-works/pi-ai/api/anthropic-messages";
 import * as openaiCompletionsApi from "@earendil-works/pi-ai/api/openai-completions";
 import { createRegistry, Harness, MemoryStorage, type RegistryReader, type Storage, type ToolRegistration } from "@earendil-works/pi-durable";
+import type { ProviderUsageReport } from "@concord/contracts";
+import { withUsageAccounting } from "./provider-usage.js";
 export { createModels };
+
+export interface ConfiguredModel {
+  provider: string;
+  model: string;
+  baseUrl?: string | null;
+  apiKey?: string | null;
+  recordUsage?: (report: ProviderUsageReport) => Promise<void>;
+}
 
 export async function registerConfiguredModel(
   models: ReturnType<typeof createModels>,
   credentials: InMemoryCredentialStore,
-  config: {
-    provider: string;
-    model: string;
-    baseUrl?: string | null;
-    apiKey?: string | null;
-  },
+  config: ConfiguredModel,
 ): Promise<void> {
   const isAnthropic = config.provider.toLowerCase() === "anthropic";
   const defaultBaseUrl = isAnthropic
@@ -35,7 +40,7 @@ export async function registerConfiguredModel(
     auth: config.apiKey
       ? { apiKey: envApiKeyAuth(config.provider, []) }
       : { apiKey: { name: config.provider, async resolve() { return { auth: {} }; } } },
-    api: { [api]: streams },
+    api: { [api]: config.recordUsage ? withUsageAccounting(streams, config.recordUsage) : streams },
     models: [{
       id: config.model,
       name: config.model,
@@ -52,24 +57,14 @@ export async function registerConfiguredModel(
   models.setProvider(provider);
 }
 
-export async function createConfiguredModelsWithStore(config: {
-  provider: string;
-  model: string;
-  baseUrl?: string | null;
-  apiKey?: string | null;
-}): Promise<{ models: ReturnType<typeof createModels>; credentials: InMemoryCredentialStore }> {
+export async function createConfiguredModelsWithStore(config: ConfiguredModel): Promise<{ models: ReturnType<typeof createModels>; credentials: InMemoryCredentialStore }> {
   const credentials = new InMemoryCredentialStore();
   const models = createModels({ credentials });
   await registerConfiguredModel(models, credentials, config);
   return { models, credentials };
 }
 
-export async function createConfiguredModels(config: {
-  provider: string;
-  model: string;
-  baseUrl?: string | null;
-  apiKey?: string | null;
-}): Promise<Models> {
+export async function createConfiguredModels(config: ConfiguredModel): Promise<Models> {
   const { models } = await createConfiguredModelsWithStore(config);
   return models;
 }
@@ -301,20 +296,11 @@ export function createPiDurableDriver<Tool extends ToolRegistration = ToolRegist
 }
 
 /** Runs a single-turn text completion through a configured Concord agent profile. */
-export async function generateModelText(input: {
-  provider: string;
-  model: string;
-  baseUrl?: string | null;
-  apiKey?: string | null;
+export async function generateModelText(input: ConfiguredModel & {
   prompt: string;
   signal?: AbortSignal;
 }): Promise<string> {
-  const models = await createConfiguredModels({
-    provider: input.provider,
-    model: input.model,
-    baseUrl: input.baseUrl,
-    apiKey: input.apiKey,
-  });
+  const models = await createConfiguredModels(input);
   const ctx = input.signal ? withAbortSignal(input.signal, BACKGROUND_CONTEXT) : BACKGROUND_CONTEXT;
   const harness = await Harness.open(new MemoryStorage(), { models, registry: createRegistry() }, ctx);
   try {
