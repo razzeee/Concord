@@ -47,6 +47,9 @@ test("the approved command sees the reviewed edit after the author changes it ag
     await expect.poll(async () => (await snapshot()).commands[0].execution?.result?.exitCode, { timeout: 60_000 }).toBe(0);
     await reviewPage.reload();
     await expect(reviewPage.getByText("reviewed", { exact: true })).toBeVisible();
+    await expect(reviewPage.getByText(/Exit code: 0;/)).toBeVisible();
+    await reviewPage.getByText("Changed files (1)", { exact: true }).click();
+    await expect(reviewPage.getByText("added: result.txt", { exact: true })).toBeVisible();
     const { commands, diff } = await snapshot();
     expect(commands[0].execution.result.changedFiles.files).toEqual([{ path: "result.txt", change: "added" }]);
     expect(diff.diff).toContain("+later");

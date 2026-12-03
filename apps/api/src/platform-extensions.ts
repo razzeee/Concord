@@ -2795,17 +2795,10 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       }
     }
 
-    // 4. Clean up any associated interactive thread & worktree
-    if (matchingThread) {
-      await closeInteractiveSession(matchingThread.id);
-      if (matchingThread.guest) await WorkbenchGuest.removeIdentity(matchingThread.guest);
-      await removeSessionWorktree(ctx.workspaceId, matchingThread.worktreePath).catch(() => {});
-      await db.update(interactiveThreads)
+    await db.transaction(async (tx) => {
+      if (matchingThread) await tx.update(interactiveThreads)
         .set({ status: "merged", updatedAt: new Date() })
         .where(eq(interactiveThreads.id, matchingThread.id));
-    }
-
-    await db.transaction(async (tx) => {
       await recordAudit(tx, {
         workspaceId: ctx.workspaceId,
         actorId: ctx.user.id,
@@ -2818,6 +2811,15 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       });
     });
 
+    if (matchingThread) {
+      await closeInteractiveSession(matchingThread.id);
+      if (matchingThread.guest) {
+        await WorkbenchGuest.removeIdentity(matchingThread.guest).catch(() => {
+          request.log.warn({ threadId: matchingThread.id }, "Merged Workbench guest cleanup pending");
+        });
+      }
+      await removeSessionWorktree(ctx.workspaceId, matchingThread.worktreePath).catch(() => {});
+    }
     return {
       merged: true,
       pullRequestNumber: prNumber,
@@ -3479,6 +3481,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
       .limit(1);
     if (!parent) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    if (process.env.CONCORD_WORKBENCH_IMAGE && !parent.guest) {
+      throw new ExtensionHttpError(409, "workbench_guest_required", "Start a new isolated thread to work from this repository");
+    }
 
     const newThreadId = crypto.randomUUID();
     const newBranch = `${parent.branch.slice(0, 48)}-fork-${newThreadId.slice(0, 5)}`;

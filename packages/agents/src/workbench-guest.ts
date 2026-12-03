@@ -41,6 +41,7 @@ export async function pinnedGitMetadata(repository: string, revision: string) {
   } finally { await rm(directory, { recursive: true, force: true }); }
 }
 
+const operationLabel = "io.concord.workbench.operation";
 type GuestResources = { container: string; volume: string; image: string };
 export type GuestIdentity = GuestResources & { base?: GuestResources };
 
@@ -60,13 +61,14 @@ export class WorkbenchGuest {
     if (stored?.Id !== image.replace(/^sha256:/, "") || Object.keys(stored.Config?.Volumes ?? {}).length) throw Error("Workbench image unavailable or declares extra volumes");
   }
 
-  static async create(image: string, base?: GuestResources) {
+  static async create(image: string, base?: GuestResources, operation?: string) {
     await WorkbenchGuest.checkImage(image);
+    const labels = operation ? ["--label", `${operationLabel}=${operation}`] : [];
     const volume = `concord-workbench-${randomUUID()}`;
-    await podman(["volume", "create", "--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", `o=size=${commandLimits.workspaceBytes},mode=1777`, volume]);
+    await podman(["volume", "create", ...labels, "--opt", "type=tmpfs", "--opt", "device=tmpfs", "--opt", `o=size=${commandLimits.workspaceBytes},mode=1777`, volume]);
     let container: string | undefined;
     try {
-      container = (await podman(["run", "-d", ...limits, "-v", `${volume}:${cwd}:z`,
+      container = (await podman(["run", "-d", ...labels, ...limits, "-v", `${volume}:${cwd}:z`,
         ...(base ? ["-v", `${base.volume}:/inputs/code:ro,z`] : []),
         `--workdir=${cwd}`, "--entrypoint=/bin/sleep", image, "infinity"])).toString().trim();
       const guest = new WorkbenchGuest({ container, volume, image, ...(base ? { base } : {}) });
@@ -96,13 +98,13 @@ export class WorkbenchGuest {
         !/^CapEff:\s+0+$/m.test(status) || !/^NoNewPrivs:\s+1$/m.test(status)) throw Error("Workbench isolation limits unavailable");
   }
 
-  static async forExecution(image: string, metadata: Buffer, expectedRevision: string) {
-    const base = await WorkbenchGuest.create(image);
+  static async forExecution(image: string, metadata: Buffer, expectedRevision: string, operation?: string) {
+    const base = await WorkbenchGuest.create(image, undefined, operation);
     try {
       await base.restore(metadata);
       if ((await base.run(["git", "rev-parse", "HEAD"])).trim() !== expectedRevision) throw Error("Workbench base revision mismatch");
       await base.run(["git", "checkout-index", "--all"]);
-      return await WorkbenchGuest.create(image, base.identity);
+      return await WorkbenchGuest.create(image, base.identity, operation);
     } catch (error) { await base.remove(); throw error; }
     finally { base.connection.close(); }
   }
@@ -114,7 +116,9 @@ export class WorkbenchGuest {
       || !state.Mounts.some((mount: { Name?: string; Destination: string }) => mount.Name === identity.volume && mount.Destination === cwd)) {
       throw Error("The original Workbench guest is unavailable");
     }
-    return new WorkbenchGuest(identity);
+    const guest = new WorkbenchGuest(identity);
+    try { await guest.verifyIsolation(); return guest; }
+    catch (error) { guest.connection.close(); throw error; }
   }
 
   async run(args: string[], directory = cwd) {
@@ -138,9 +142,10 @@ export class WorkbenchGuest {
     await podman(["exec", "-i", this.identity.container, "tar", "-C", cwd, "--no-same-owner", "-xf", "-"], archive);
   }
 
-  async process(argv: string[], directory: string, onStdout: (bytes: Uint8Array) => void, onStderr: (bytes: Uint8Array) => void) {
+  async process(argv: string[], directory: string, onStdout: (bytes: Uint8Array) => void, onStderr: (bytes: Uint8Array) => void, beforeOpen?: () => void) {
     const path = await this.env.canonicalPath(directory, BACKGROUND_CONTEXT);
     if (!path.ok || (path.value !== cwd && !path.value.startsWith(`${cwd}/`))) throw Error("Command working directory is outside the worktree");
+    beforeOpen?.();
     return openProcess(this.connection, { argv, cwd: path.value, inheritEnv: false, onStdout, onStderr });
   }
 
@@ -156,6 +161,15 @@ export class WorkbenchGuest {
   async remove() {
     this.connection.close();
     await WorkbenchGuest.removeIdentity(this.identity);
+  }
+
+  static async removeOperation(operation: string) {
+    if (!/^[a-f0-9-]{36}$/.test(operation)) throw Error("Invalid Workbench operation");
+    const filter = `label=${operationLabel}=${operation}`;
+    const containers = (await podman(["ps", "-aq", "--no-trunc", "--filter", filter])).toString().trim();
+    if (containers) await podman(["rm", "--ignore", "-f", "-t", "0", ...containers.split("\n")]);
+    const volumes = (await podman(["volume", "ls", "-q", "--filter", filter])).toString().trim();
+    if (volumes) await podman(["volume", "rm", ...volumes.split("\n")]);
   }
 
   static async removeIdentity(identity: GuestIdentity) {
@@ -177,8 +191,8 @@ export class WorkbenchGuest {
 
 // Git metadata is always supplied by the trusted checkout. Never use an
 // index, attributes configuration or hooks copied out of the editing guest.
-export async function inspectWorkbenchCapture(image: string, base: Buffer, files: Buffer, before?: Buffer) {
-  const guest = await WorkbenchGuest.create(image);
+export async function inspectWorkbenchCapture(image: string, base: Buffer, files: Buffer, before?: Buffer, operation?: string) {
+  const guest = await WorkbenchGuest.create(image, undefined, operation);
   try {
     await guest.restore(base);
     let compare = "HEAD";
