@@ -15,6 +15,7 @@ import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGro
 import remarkGfm from "remark-gfm";
 import { AiSourcesTrace, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
+const AnnotatedStoryPreview = lazy(() => import("@/components/annotated-story-preview").then(m => ({ default: m.AnnotatedStoryPreview })));
 const ArtifactMarkdown = lazy(() => import("@/artifact-markdown").then(m => ({ default: m.ArtifactMarkdown })));
 import { StoryForm } from "@/story-form";
 import { draftGuidance } from "@/story-guidance";
@@ -1853,8 +1854,22 @@ function DraftPage() {
           onPublish={() => publish.mutate({ workspaceId, draftId, data: { contentHash: preview!.contentHash } })}
           onDelete={() => { setPreview(undefined); abandon.mutate({ workspaceId, draftId }); }}
           renderSidebar={(addFinding, dirty) => <div className="flex min-w-0 flex-col gap-6">
-            <StoryPreview draft={current} liveArtifact={liveArtifact} preview={preview} />
-            <DraftAiReviewCard workspaceId={workspaceId} draftId={current.id} draftUpdatedAt={current.updatedAt} addFinding={addFinding} dirty={dirty} />
+            <StoryPreview
+              workspaceId={workspaceId}
+              draft={current}
+              liveArtifact={liveArtifact}
+              preview={preview}
+              addFinding={addFinding}
+              dirty={dirty}
+            />
+            <DraftAiReviewCard
+              workspaceId={workspaceId}
+              draftId={current.id}
+              draftUpdatedAt={current.updatedAt}
+              addFinding={addFinding}
+              dirty={dirty}
+              inlineIntegrated
+            />
           </div>}
         />
       </div>
@@ -1953,13 +1968,37 @@ function PublicationIntent({ mode }: { mode: Workspace["contextPublicationMode"]
   return <Alert className="mt-6"><AlertTitle>{!mode ? "Loading publication settings" : mode === "forgejo_review" ? "This workspace requires a review" : "You can publish directly"}</AlertTitle><AlertDescription>{!mode ? "Wait for workspace settings before publishing." : mode === "forgejo_review" ? "After checking your changes, request a review. Concord opens a pull request in Forgejo. A reviewer with merge permission must merge it before your story is published." : "Save your draft and check the preview. Publishing then adds the story to your team's repository without a pull request."}</AlertDescription></Alert>;
 }
 
-function StoryPreview({ draft, liveArtifact, preview }: { draft: ContextDraft; liveArtifact?: DraftArtifactInput; preview?: ContextDraftPreview }) {
+function StoryPreview({
+  workspaceId,
+  draft,
+  liveArtifact,
+  preview,
+  addFinding,
+  dirty = false,
+}: {
+  workspaceId: string;
+  draft: ContextDraft;
+  liveArtifact?: DraftArtifactInput;
+  preview?: ContextDraftPreview;
+  addFinding?: (area: string, text: string) => void;
+  dirty?: boolean;
+}) {
   const shown = liveArtifact ?? draft.artifact;
   const body = projectStoryMarkdown(shown.markdown);
+  const retainedReview = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(workspaceId, draft.id, {
+    query: {
+      refetchInterval: (query) => ["queued", "running"].includes(query.state.data?.session?.status ?? "") ? 1000 : false,
+    },
+  });
+  const report = retainedReview.data?.report ?? null;
+  const isStale = Boolean(report && (dirty || report.draftUpdatedAt !== draft.updatedAt));
+
   return (
     <section id="story-preview" className="flex min-w-0 scroll-mt-6 flex-col gap-4" aria-label="Story preview">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold text-muted-foreground">Live preview</h2>
+        <h2 className="text-sm font-semibold text-muted-foreground">
+          {report ? "Annotated story preview" : "Live preview"}
+        </h2>
         {preview ? (
           <Badge variant={preview.errors.length ? "destructive" : "default"}>
             {preview.errors.length ? `${preview.errors.length} ${preview.errors.length === 1 ? "issue" : "issues"}` : "Checks passed"}
@@ -1978,13 +2017,19 @@ function StoryPreview({ draft, liveArtifact, preview }: { draft: ContextDraft; l
           </AlertDescription>
         </Alert>
       ) : null}
-      <article className={`${markdownBody} rounded-lg border bg-card p-5`}>
-        <h3>{shown.title || "Untitled story"}</h3>
-        <h4>Description</h4>
-        {body.description.trim() ? <Streamdown mode="static" remarkPlugins={[remarkGfm]} components={{ img: () => null }}>{body.description}</Streamdown> : <p className="text-sm text-muted-foreground">No description yet.</p>}
-        <h4>Acceptance criteria</h4>
-        {body.acceptanceCriteria.trim() ? <Streamdown mode="static" remarkPlugins={[remarkGfm]} components={{ img: () => null }}>{body.acceptanceCriteria}</Streamdown> : <p className="text-sm text-muted-foreground">No acceptance criteria yet.</p>}
-      </article>
+      <Suspense fallback={<Skeleton className="h-48 w-full rounded-lg" />}>
+        <AnnotatedStoryPreview
+          workspaceId={workspaceId}
+          title={shown.title}
+          description={body.description}
+          acceptanceCriteria={body.acceptanceCriteria}
+          report={report}
+          isStale={isStale}
+          sourcesChanged={Boolean(retainedReview.data?.sourcesChanged)}
+          addFinding={addFinding}
+          markdownClassName={markdownBody}
+        />
+      </Suspense>
       {preview ? (
         <details className="text-sm">
           <summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Technical details: checks, Git diff and Markdown</summary>

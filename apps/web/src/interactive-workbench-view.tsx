@@ -1,17 +1,28 @@
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
 import UnifiedDiffViewer from "@/components/unified-diff-viewer";
 import { RelativeTime } from "@/components/relative-time";
 import {
+  formatLineRange,
+  normalizeDiffPath,
+  summarizeFindingsByFile,
+  type DiffReviewFinding,
+  type ReviewFindingDecision,
+} from "@/lib/diff-annotations";
+import {
   AlertCircleIcon,
   ArrowUpIcon,
   BookOpenIcon,
   BotIcon,
+  ChevronDownIcon,
+  ChevronLeftIcon,
   ChevronRightIcon,
+  EyeIcon,
+  EyeOffIcon,
   FileDiffIcon,
   FilePenIcon,
   FileTextIcon,
@@ -63,7 +74,6 @@ import {
   SheetTrigger,
 } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Trace,
   TraceCollapsible,
@@ -328,19 +338,69 @@ export function InteractiveWorkbenchPanel({
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
   const [split, setSplit] = useState(false);
   const [selectedDiffFile, setSelectedDiffFile] = useState<string | null>(null);
-  const [sheetTab, setSheetTab] = useState<"diff" | "review">("diff");
+  const [findingFilter, setFindingFilter] = useState<"all" | "open" | "resolved">("all");
+  const [showInlineFindings, setShowInlineFindings] = useState(true);
+  const [showReviewSummary, setShowReviewSummary] = useState(false);
+  const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
 
   const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdRevEngineReviews(workspaceId, undefined, { query: {
     enabled: Boolean(thread?.pullRequestNumber),
   } });
   const prReviews = (reviewsQuery.data ?? []).filter((r) => thread?.pullRequestNumber && r.pullRequestNumber === thread.pullRequestNumber);
   const latestPrReview = prReviews[0] ?? null;
-  const openReviewFindings = latestPrReview ? latestPrReview.findings.filter((f) => f.decision === "open").length : 0;
+  const allReviewFindings = latestPrReview?.findings ?? [];
+  const openReviewFindings = allReviewFindings.filter((f) => f.decision === "open").length;
+  const resolvedReviewFindings = allReviewFindings.length - openReviewFindings;
+
+  const filteredReviewFindings = useMemo(() => {
+    if (findingFilter === "open") return allReviewFindings.filter((f) => f.decision === "open");
+    if (findingFilter === "resolved") return allReviewFindings.filter((f) => f.decision !== "open");
+    return allReviewFindings;
+  }, [allReviewFindings, findingFilter]);
+
+  const fileFindingCounts = useMemo(
+    () => summarizeFindingsByFile(allReviewFindings),
+    [allReviewFindings],
+  );
+
+  const activeFindingIndex = activeFindingId
+    ? filteredReviewFindings.findIndex((f) => f.id === activeFindingId)
+    : -1;
+
+  function focusReviewFinding(finding: DiffReviewFinding) {
+    setShowInlineFindings(true);
+    setActiveFindingId(finding.id);
+    if (selectedDiffFile && normalizeDiffPath(selectedDiffFile) !== normalizeDiffPath(finding.filePath)) {
+      const matchingDiffFile = diff?.changedFiles.find(
+        (file) => normalizeDiffPath(file.path) === normalizeDiffPath(finding.filePath),
+      );
+      setSelectedDiffFile(matchingDiffFile ? matchingDiffFile.path : null);
+    }
+  }
+
+  function stepReviewFinding(delta: number) {
+    if (!filteredReviewFindings.length) return;
+    const nextIdx =
+      activeFindingIndex === -1
+        ? delta > 0
+          ? 0
+          : filteredReviewFindings.length - 1
+        : (activeFindingIndex + delta + filteredReviewFindings.length) % filteredReviewFindings.length;
+    focusReviewFinding(filteredReviewFindings[nextIdx]!);
+  }
+
+  function askAgentToFixFinding(finding: DiffReviewFinding) {
+    setComposer(
+      `Address the ${finding.severity} review finding "${finding.title}" in ${finding.filePath} (${formatLineRange(finding.startLine, finding.endLine)}):\n${finding.body}`,
+    );
+    setDiffOpen(false);
+  }
 
   const reviewPr = concord.usePostApiWorkspacesWorkspaceIdRevEngineRun({ mutation: {
     onSuccess: async () => {
       await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(workspaceId) });
-      setSheetTab("review");
+      setFindingFilter("open");
+      setShowInlineFindings(true);
       setDiffOpen(true);
     },
   } });
@@ -357,7 +417,7 @@ export function InteractiveWorkbenchPanel({
       await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(workspaceId) });
     },
   } });
-  function submitDecideReviewFinding({ findingId, decision }: { findingId: string; decision: "fixed" | "dismissed" }) {
+  function submitDecideReviewFinding({ findingId, decision }: { findingId: string; decision: ReviewFindingDecision }) {
     decideReviewFinding.mutate({ workspaceId, findingId, data: { decision } });
   }
   const [diffSheetWidth, setDiffSheetWidth] = useState<number>(() => {
@@ -722,7 +782,9 @@ export function InteractiveWorkbenchPanel({
                       disabled={reviewPr.isPending}
                       onClick={() => {
                         if (latestPrReview) {
-                          setSheetTab("review");
+                          setShowInlineFindings(true);
+                          const firstOpen = latestPrReview.findings.find((f) => f.decision === "open") ?? latestPrReview.findings[0];
+                          if (firstOpen) focusReviewFinding(firstOpen);
                           setDiffOpen(true);
                         } else {
                           submitReviewPr();
@@ -1217,131 +1279,193 @@ export function InteractiveWorkbenchPanel({
                   {thread.branch} into {thread.baseBranch}
                 </SheetDescription>
               </div>
-              <div className="mr-8 flex shrink-0 items-center gap-2">
-                {thread.pullRequestNumber ? (
-                  <Tabs value={sheetTab} onValueChange={(v) => setSheetTab(v as "diff" | "review")}>
-                    <TabsList className="h-7">
-                      <TabsTrigger value="diff" className="h-6 px-2.5 text-xs">Diff</TabsTrigger>
-                      <TabsTrigger value="review" className="h-6 px-2.5 text-xs">
-                        Code review{latestPrReview ? ` (${openReviewFindings})` : ""}
-                      </TabsTrigger>
-                    </TabsList>
-                  </Tabs>
+              <div className="mr-8 flex shrink-0 flex-wrap items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2.5 text-xs"
+                  aria-label="Side-by-side diff"
+                  aria-pressed={split}
+                  onClick={() => setSplit(!split)}
+                >
+                  {split ? "Split" : "Unified"}
+                </Button>
+                {selectedDiffFile ? (
+                  <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setSelectedDiffFile(null)}>
+                    All files
+                  </Button>
                 ) : null}
-                {sheetTab === "diff" ? (
-                  <>
-                    <Button size="sm" variant="outline" aria-label="Side-by-side diff" aria-pressed={split} onClick={() => setSplit(!split)}>{split ? "Split" : "Unified"}</Button>
-                    {selectedDiffFile ? (
-                      <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setSelectedDiffFile(null)}>
-                        All files
-                      </Button>
-                    ) : null}
-                    {activeId ? (
-                      <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => void detailQuery.refetch()}>
-                        <RefreshCwIcon data-icon="inline-start" />
-                        Refresh
-                      </Button>
-                    ) : null}
-                  </>
-                ) : canEdit && thread.pullRequestNumber ? (
+                {canEdit && thread.pullRequestNumber ? (
                   <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" disabled={reviewPr.isPending} onClick={submitReviewPr}>
                     {reviewPr.isPending ? <Spinner data-icon="inline-start" /> : null}
                     {reviewPr.isPending ? "Reviewing..." : latestPrReview ? "Re-run review" : "Run review"}
                   </Button>
                 ) : null}
+                {activeId ? (
+                  <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => void detailQuery.refetch()}>
+                    <RefreshCwIcon data-icon="inline-start" />
+                    Refresh
+                  </Button>
+                ) : null}
               </div>
             </SheetHeader>
-            {sheetTab === "review" && thread.pullRequestNumber ? (
-              <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-5">
-                {reviewPr.isError ? (
-                  <Alert variant="destructive">
-                    <AlertTitle>Code review failed</AlertTitle>
-                    <AlertDescription>{reviewPr.error.message}</AlertDescription>
-                  </Alert>
-                ) : null}
-                {latestPrReview ? (
-                  <div className="flex flex-col gap-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-4">
-                      <div className="flex flex-col gap-1">
-                        <p className="text-sm font-semibold">{latestPrReview.mergeAdvice}</p>
-                        <p className="text-xs leading-relaxed text-muted-foreground">{latestPrReview.summary}</p>
-                      </div>
-                      <Badge variant={openReviewFindings > 0 ? "destructive" : "secondary"}>
-                        {openReviewFindings > 0 ? `${openReviewFindings} open` : "No open findings"}
-                      </Badge>
+
+            {reviewPr.isError ? (
+              <div className="shrink-0 border-b px-5 py-3">
+                <Alert variant="destructive">
+                  <AlertTitle>Code review failed</AlertTitle>
+                  <AlertDescription>{reviewPr.error.message}</AlertDescription>
+                </Alert>
+              </div>
+            ) : null}
+
+            {latestPrReview ? (
+              <div className="shrink-0 border-b bg-muted/35 px-5 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2.5">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                      <span
+                        className={cn("size-2 rounded-full", openReviewFindings > 0 ? "bg-destructive" : "bg-success")}
+                        aria-hidden="true"
+                      />
+                      {latestPrReview.mergeAdvice}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {(
+                        [
+                          { key: "all", label: `All (${allReviewFindings.length})` },
+                          { key: "open", label: `Open (${openReviewFindings})` },
+                          { key: "resolved", label: `Resolved (${resolvedReviewFindings})` },
+                        ] as const
+                      ).map((pill) => (
+                        <button
+                          key={pill.key}
+                          type="button"
+                          onClick={() => {
+                            setFindingFilter(pill.key);
+                            setActiveFindingId(null);
+                          }}
+                          className={cn(
+                            "rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors tabular-nums",
+                            findingFilter === pill.key
+                              ? "border-foreground/20 bg-foreground text-background"
+                              : "border-border/80 bg-card text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          {pill.label}
+                        </button>
+                      ))}
                     </div>
-                    {latestPrReview.findings.length > 0 ? (
-                      <div className="flex flex-col gap-2.5">
-                        {latestPrReview.findings.map((finding) => (
-                          <div key={finding.id} className="flex flex-col gap-2 rounded-lg border bg-card p-3.5 text-xs">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <Badge variant={finding.severity === "critical" || finding.severity === "high" ? "destructive" : "outline"} className="capitalize">
-                                  {finding.severity}
-                                </Badge>
-                                <span className="font-semibold text-foreground">{finding.title}</span>
-                              </div>
-                              <div className="flex items-center gap-1.5">
-                                <Badge variant="outline" className="capitalize">{finding.decision}</Badge>
-                                {canEdit && finding.decision === "open" ? (
-                                  <>
-                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={decideReviewFinding.isPending} onClick={() => submitDecideReviewFinding({ findingId: finding.id, decision: "fixed" })}>
-                                      Mark fixed
-                                    </Button>
-                                    <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" disabled={decideReviewFinding.isPending} onClick={() => submitDecideReviewFinding({ findingId: finding.id, decision: "dismissed" })}>
-                                      Dismiss
-                                    </Button>
-                                  </>
-                                ) : null}
-                              </div>
-                            </div>
-                            <code className="font-mono text-[.7rem] text-muted-foreground">
-                              {finding.filePath}:{finding.startLine}{finding.endLine !== finding.startLine ? `-${finding.endLine}` : ""}
-                            </code>
-                            <p className="leading-relaxed text-muted-foreground">{finding.body}</p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-sm text-muted-foreground">No findings reported in this review.</p>
-                    )}
                   </div>
-                ) : (
-                  <Empty className="border py-12">
-                    <EmptyHeader>
-                      <EmptyTitle>No code review on PR #{thread.pullRequestNumber} yet</EmptyTitle>
-                      <EmptyDescription>Run an AI code review to check this pull request before merging.</EmptyDescription>
-                    </EmptyHeader>
-                    {canEdit ? (
-                      <Button size="sm" disabled={reviewPr.isPending} onClick={submitReviewPr}>
-                        {reviewPr.isPending ? "Reviewing..." : "Run code review"}
-                      </Button>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    {filteredReviewFindings.length > 0 ? (
+                      <div className="inline-flex items-center rounded-md border border-border/80 bg-card p-0.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 w-6 p-0"
+                          onClick={() => stepReviewFinding(-1)}
+                          aria-label="Previous review finding"
+                        >
+                          <ChevronLeftIcon className="size-3.5" />
+                        </Button>
+                        <span className="px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
+                          {activeFindingIndex === -1 ? 1 : activeFindingIndex + 1} / {filteredReviewFindings.length}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-6 w-6 p-0"
+                          onClick={() => stepReviewFinding(1)}
+                          aria-label="Next review finding"
+                        >
+                          <ChevronRightIcon className="size-3.5" />
+                        </Button>
+                      </div>
                     ) : null}
-                  </Empty>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      aria-pressed={showInlineFindings}
+                      onClick={() => setShowInlineFindings((v) => !v)}
+                    >
+                      {showInlineFindings ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+                      {showInlineFindings ? "Hide inline" : "Show inline"}
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      aria-expanded={showReviewSummary}
+                      onClick={() => setShowReviewSummary((v) => !v)}
+                    >
+                      Summary
+                      <ChevronDownIcon className={cn("size-3.5 transition-transform", showReviewSummary && "rotate-180")} />
+                    </Button>
+                  </div>
+                </div>
+
+                {showReviewSummary ? (
+                  <div className="mt-2.5 flex flex-col gap-1.5 border-t border-border/70 pt-2.5 text-xs">
+                    <p className="max-w-[78ch] leading-relaxed text-foreground/85">{latestPrReview.summary}</p>
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted-foreground">
+                      <span>{latestPrReview.model}</span>
+                      {latestPrReview.verifierModel ? <span>verifier {latestPrReview.verifierModel}</span> : null}
+                      <RelativeTime iso={latestPrReview.createdAt} />
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : thread.pullRequestNumber ? (
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/25 px-5 py-2 text-xs text-muted-foreground">
+                <span>No AI code review on PR #{thread.pullRequestNumber} yet. Findings will appear inline in this diff.</span>
+                {canEdit ? (
+                  <Button size="sm" variant="outline" className="h-6 px-2 text-[11px]" disabled={reviewPr.isPending} onClick={submitReviewPr}>
+                    {reviewPr.isPending ? "Reviewing..." : "Run code review"}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[232px_minmax(0,1fr)]">
+              <div className="overflow-y-auto border-b p-3 md:border-r md:border-b-0">
+                {diff?.changedFiles.length ? (
+                  <ChangedFilesTree
+                    files={diff.changedFiles}
+                    selectedPath={selectedDiffFile}
+                    onSelect={setSelectedDiffFile}
+                    findingCounts={fileFindingCounts}
+                  />
+                ) : (
+                  <p className="px-2 py-4 text-xs text-muted-foreground">No file edits yet.</p>
                 )}
               </div>
-            ) : (
-              <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden md:grid-cols-[210px_minmax(0,1fr)]">
-                <div className="overflow-y-auto border-b p-3 md:border-r md:border-b-0">
-                  {diff?.changedFiles.length ? (
-                    <ChangedFilesTree
-                      files={diff.changedFiles}
-                      selectedPath={selectedDiffFile}
-                      onSelect={setSelectedDiffFile}
-                    />
-                  ) : (
-                    <p className="px-2 py-4 text-xs text-muted-foreground">No file edits yet.</p>
-                  )}
-                </div>
-                <div className="min-w-0 overflow-y-auto p-4">
-                  {diff?.diff ? (
-                    <UnifiedDiffViewer split={split} diff={diff.diff} selectedFile={selectedDiffFile} />
-                  ) : (
-                    <p className="py-12 text-center text-xs text-muted-foreground">No diff recorded yet.</p>
-                  )}
-                </div>
+              <div className="min-w-0 overflow-y-auto p-4">
+                {diff?.diff ? (
+                  <UnifiedDiffViewer
+                    split={split}
+                    diff={diff.diff}
+                    selectedFile={selectedDiffFile}
+                    findings={filteredReviewFindings}
+                    activeFindingId={activeFindingId}
+                    showFindings={showInlineFindings}
+                    canDecide={canEdit}
+                    deciding={decideReviewFinding.isPending}
+                    onDecideFinding={(findingId, decision) => submitDecideReviewFinding({ findingId, decision })}
+                    onSelectFinding={setActiveFindingId}
+                    onAskAgent={canEdit && thread.status === "active" ? askAgentToFixFinding : undefined}
+                  />
+                ) : (
+                  <p className="py-12 text-center text-xs text-muted-foreground">No diff recorded yet.</p>
+                )}
               </div>
-            )}
+            </div>
           </SheetContent>
         </Sheet>
       ) : null}

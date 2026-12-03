@@ -34,6 +34,7 @@ import {
   TraceLine,
   TraceTitle,
 } from "@/components/ui/trace";
+import type { FileFindingSummary } from "@/lib/diff-annotations";
 import { cn } from "@/lib/utils";
 
 
@@ -225,10 +226,12 @@ function FileTreeItem({
   node,
   selectedPath,
   onSelect,
+  findingCounts,
 }: {
   node: FileTreeNode;
   selectedPath: string | null;
   onSelect: (path: string | null) => void;
+  findingCounts?: Map<string, FileFindingSummary>;
 }) {
   if (node.type === "folder") {
     return (
@@ -249,7 +252,13 @@ function FileTreeItem({
         <CollapsibleContent>
           <div className="ml-3.5 flex flex-col border-l border-border/60 pl-1.5">
             {node.children.map((child) => (
-              <FileTreeItem key={child.path} node={child} selectedPath={selectedPath} onSelect={onSelect} />
+              <FileTreeItem
+                key={child.path}
+                node={child}
+                selectedPath={selectedPath}
+                onSelect={onSelect}
+                findingCounts={findingCounts}
+              />
             ))}
           </div>
         </CollapsibleContent>
@@ -258,6 +267,17 @@ function FileTreeItem({
   }
 
   const isSelected = selectedPath === node.path;
+  const normalizedPath = node.path.replace(/^(?:[ab]\/|\.?\/)+/, "");
+  const summary = findingCounts?.get(normalizedPath);
+  const pillClass =
+    summary && summary.open > 0
+      ? summary.highestSeverity === "critical" || summary.highestSeverity === "high"
+        ? "border-destructive/30 bg-destructive/12 text-destructive"
+        : summary.highestSeverity === "medium"
+          ? "border-warning/30 bg-warning/12 text-warning"
+          : "border-primary/25 bg-primary/10 text-primary"
+      : "border-border bg-muted text-muted-foreground";
+
   return (
     <Button
       type="button"
@@ -274,9 +294,22 @@ function FileTreeItem({
         <FileIcon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="truncate">{node.name}</span>
       </span>
-      <Badge variant="outline" className="h-4 shrink-0 px-1 font-mono text-[.6rem]">
-        {node.status}
-      </Badge>
+      <span className="flex shrink-0 items-center gap-1">
+        {summary && summary.total > 0 ? (
+          <span
+            title={`${summary.open} open of ${summary.total} review ${summary.total === 1 ? "finding" : "findings"}`}
+            className={cn(
+              "inline-flex h-4 min-w-4 items-center justify-center rounded-sm border px-1 font-sans text-[10px] font-semibold leading-none tabular-nums",
+              pillClass,
+            )}
+          >
+            {summary.open > 0 ? summary.open : "✓"}
+          </span>
+        ) : null}
+        <Badge variant="outline" className="h-4 shrink-0 px-1 font-mono text-[.6rem]">
+          {node.status}
+        </Badge>
+      </span>
     </Button>
   );
 }
@@ -285,17 +318,25 @@ export function ChangedFilesTree({
   files,
   selectedPath,
   onSelect,
+  findingCounts,
 }: {
   files: Array<{ status: string; path: string }>;
   selectedPath: string | null;
   onSelect: (path: string | null) => void;
+  findingCounts?: Map<string, FileFindingSummary>;
 }) {
   const tree = React.useMemo(() => buildFileTree(files), [files]);
   if (files.length === 0) return null;
   return (
     <div className="flex flex-col gap-0.5">
       {tree.map((node) => (
-        <FileTreeItem key={node.path} node={node} selectedPath={selectedPath} onSelect={onSelect} />
+        <FileTreeItem
+          key={node.path}
+          node={node}
+          selectedPath={selectedPath}
+          onSelect={onSelect}
+          findingCounts={findingCounts}
+        />
       ))}
     </div>
   );
