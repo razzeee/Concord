@@ -240,7 +240,7 @@ export function AgentsViewAnalyticsView({ workspaceId }: { workspaceId: string }
 
 // ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
-export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFinding, addDesignLink, dirty, kind = "story" }: { kind?: "story" | "feature"; workspaceId: string; draftId: string; draftUpdatedAt: string; addFinding?: (area: string, text: string) => void; addDesignLink?: (path: string) => void; dirty: boolean }) {
+export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFinding, addDesignLink, dirty, kind = "story", inlineIntegrated = false }: { kind?: "story" | "feature"; workspaceId: string; draftId: string; draftUpdatedAt: string; addFinding?: (area: string, text: string) => void; addDesignLink?: (path: string) => void; dirty: boolean; inlineIntegrated?: boolean }) {
   const queryClient = useQueryClient();
   const reviewKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewQueryKey(workspaceId, draftId);
   const retained = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(workspaceId, draftId, { query: {
@@ -380,27 +380,39 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFin
               </dl>
             </details>
             <p className="leading-relaxed">{result.summary}</p>
-            {result.storyRisks && <section aria-label="Story risks">
+            {inlineIntegrated && ((result.storyFindings?.length ?? 0) + (result.storyDesignConflicts?.length ?? 0) + (result.storyRisks?.length ?? 0) + result.recommendations.length > 0) ? (
+              <p className="rounded-md border border-border/75 bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
+                Inline findings and recommendations are anchored directly in the annotated story preview above.
+              </p>
+            ) : null}
+            {!inlineIntegrated && result.storyRisks && <section aria-label="Story risks">
               <h3 className={eyebrow}>Risks</h3>
               {result.storyRisks.length ? result.storyRisks.map((risk, index) => <div key={index}>
                 <p>{risk.detail}</p><blockquote>{risk.draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
               </div>) : <p>No risks identified from the supplied evidence.</p>}
             </section>}
-            {result.storyUnknowns && <section aria-label="Unresolved story questions">
+            {inlineIntegrated && result.storyRisks && result.storyRisks.length === 0 ? (
+              <section aria-label="Story risks">
+                <h3 className={eyebrow}>Risks</h3>
+                <p className="text-xs text-muted-foreground">No risks identified from the supplied evidence.</p>
+              </section>
+            ) : null}
+            {result.storyUnknowns && <section aria-label="Unresolved story questions" className="flex flex-col gap-2">
               <h3 className={eyebrow}>What remains unknown</h3>
-              {result.storyUnknowns.length ? result.storyUnknowns.map((item, index) => <div key={index}>
-                <p>{item.question}</p><small>{item.coverageNote}</small>
-              </div>) : <p>No unresolved questions attributed to a coverage gap.</p>}
+              {result.storyUnknowns.length ? result.storyUnknowns.map((item, index) => <div key={index} className="rounded-md border border-border/80 bg-muted/25 px-3 py-2 text-xs">
+                <p className="leading-relaxed text-foreground">{item.question}</p>
+                <small className="mt-1 block text-[11px] text-muted-foreground">{item.coverageNote}</small>
+              </div>) : <p className="text-xs text-muted-foreground">No unresolved questions attributed to a coverage gap.</p>}
             </section>}
-            {result.storyCodeImpact && result.codeRevision && <section aria-label="Affected story symbols">
+            {result.storyCodeImpact && result.codeRevision && <section aria-label="Affected story symbols" className="flex flex-col gap-2">
               <h3 className={eyebrow}>Affected symbols</h3>
-              {result.storyCodeImpact.symbols.length ? <ul>{result.storyCodeImpact.symbols.map((symbol, index) =>
-                <li key={index}><a className="break-all underline" href={`/workspaces/${workspaceId}/code/file?${new URLSearchParams({
+              {result.storyCodeImpact.symbols.length ? <ul className="flex flex-col gap-1.5">{result.storyCodeImpact.symbols.map((symbol, index) =>
+                <li key={index} className="rounded-md border border-border/70 bg-muted/25 px-3 py-2 text-xs"><a className="break-all font-mono text-primary underline underline-offset-4" href={`/workspaces/${workspaceId}/code/file?${new URLSearchParams({
                   connectionId: result.storyCodeImpact!.connectionId, sourceGeneration: String(result.storyCodeImpact!.sourceGeneration),
                   revision: result.codeRevision!, path: symbol.path,
-                })}#L${symbol.line}`}>{symbol.name} · {symbol.path}:{symbol.line}</a><p>{symbol.reason}</p></li>)}</ul> : <p>No affected indexed symbols identified.</p>}
+                })}#L${symbol.line}`}>{symbol.name} · {symbol.path}:{symbol.line}</a><p className="mt-1 text-muted-foreground">{symbol.reason}</p></li>)}</ul> : <p className="text-xs text-muted-foreground">No affected indexed symbols identified.</p>}
             </section>}
-            {result.storyDesignConflicts?.map(({ detail, draftQuote, object }, index) => <section key={index} aria-label="Design conflict">
+            {!inlineIntegrated && result.storyDesignConflicts?.map(({ detail, draftQuote, object }, index) => <section key={index} aria-label="Design conflict">
               <h3 className={eyebrow}>Design conflict · AI finding</h3><p>{detail}</p>
               <blockquote>{draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
               <p>Human-confirmed mapping · artifact {object.artifactRevision ?? "revision unknown"}</p>
@@ -408,7 +420,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFin
                 source: object.sourceId, snapshot: object.snapshotId, object: object.objectId,
               })}`}>{object.name} · snapshot {object.snapshotId} · object {object.objectId}</a>
             </section>)}
-            {result.storyFindings?.map((finding, index) => <section key={index} aria-label={finding.kind === "acceptance_gap" ? "Acceptance criteria gap" : "Requirement conflict"}>
+            {!inlineIntegrated && result.storyFindings?.map((finding, index) => <section key={index} aria-label={finding.kind === "acceptance_gap" ? "Acceptance criteria gap" : "Requirement conflict"}>
               <h3 className={eyebrow}>{finding.kind === "acceptance_gap" ? "Acceptance criteria gap" : "Requirement conflict"} · AI finding</h3>
               <p>{finding.detail}</p>
               <blockquote>{finding.draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
@@ -451,7 +463,7 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFin
               <Button type="button" size="sm" variant="outline" disabled={isStale || retained.data?.sourcesChanged}
                 onClick={() => addDesignLink(penpotReviewTarget(result.sessionId, object))}>Add Penpot object to draft</Button>
             </section>)}
-            {result.recommendations.length > 0 ? (
+            {!inlineIntegrated && result.recommendations.length > 0 ? (
               <div className="space-y-2">
                 <p className={eyebrow}>Recommendations ({result.recommendations.length})</p>
                 {result.recommendations.map((rec, i) => (
