@@ -3339,17 +3339,24 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return reply;
   });
 
-  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/messages", async (request, reply) => {
+  async function requireEngineeringThread(request: FastifyRequest, reply: FastifyReply, forbiddenMessage: string) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot message interactive threads");
+      throw new ExtensionHttpError(403, "role_forbidden", forbiddenMessage);
     }
     const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
     const [thread] = await db.select().from(interactiveThreads)
       .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
       .limit(1);
     if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    return { ctx, thread };
+  }
+
+  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/messages", async (request, reply) => {
+    const access = await requireEngineeringThread(request, reply, "Your workspace role cannot message interactive threads");
+    if (!access) return;
+    const { ctx, thread } = access;
 
     const body = (request.body ?? {}) as { content?: string; mode?: "steer" | "follow-up"; agentProfileId?: string; model?: string };
     const content = typeof body.content === "string" && body.content.trim() ? body.content.trim() : null;
@@ -3402,19 +3409,13 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   });
 
   app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/questions/:taskId/respond", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot answer Workbench questions");
-    }
-    const params = request.params as { threadId: string; taskId: string };
-    const [thread] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, idSchema.parse(params.threadId)), eq(interactiveThreads.workspaceId, ctx.workspaceId))).limit(1);
-    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    const access = await requireEngineeringThread(request, reply, "Your workspace role cannot answer Workbench questions");
+    if (!access) return;
+    const { ctx, thread } = access;
     if (thread.status !== "active") throw new ExtensionHttpError(409, "thread_closed", "Thread is no longer active");
     const response = questionResponseSchema.parse(request.body);
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
-    const outcome = await handle.respond(params.taskId, response);
+    const outcome = await handle.respond((request.params as { taskId: string }).taskId, response);
     if (outcome === "not_found") throw new ExtensionHttpError(404, "question_not_found", "Question not found");
     if (outcome === "invalid") throw new ExtensionHttpError(400, "invalid_answer", "Answer does not match the question");
     if (outcome !== "delivered") throw new ExtensionHttpError(409, "question_closed", "Question no longer awaits a response");
@@ -3424,9 +3425,6 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/abort", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot stop interactive threads");
-    }
     const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
     const [thread] = await db.select().from(interactiveThreads)
       .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
@@ -3439,16 +3437,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   });
 
   app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/compact", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot compact interactive threads");
-    }
-    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
-    const [thread] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    const access = await requireEngineeringThread(request, reply, "Your workspace role cannot compact interactive threads");
+    if (!access) return;
+    const { ctx, thread } = access;
     const body = (request.body ?? {}) as { instructions?: string };
 
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));

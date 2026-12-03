@@ -1,12 +1,15 @@
 import { z } from "zod";
 
 const text = z.string().trim().min(1).max(4000);
-const option = z.object({ label: text, description: text.optional(), value: text.optional() });
+const optionSchema = z.object({ label: text, description: text.optional(), value: text.optional() });
+export function questionOptionValue(option: z.infer<typeof optionSchema>) {
+  return option.value ?? option.label;
+}
 const question = z.object({
-  id: text, header: text, question: text, options: z.array(option).max(64),
+  id: text, header: text, question: text, options: z.array(optionSchema).max(64),
   multiSelect: z.boolean().optional(), allowCustomAnswer: z.boolean().optional(),
 }).refine(q => q.options.length > 0 || q.allowCustomAnswer, "Provide at least one way to answer")
-  .refine(q => new Set(q.options.map(o => o.value ?? o.label)).size === q.options.length, "Option values must be unique");
+  .refine(q => new Set(q.options.map(questionOptionValue)).size === q.options.length, "Option values must be unique");
 
 export const questionParametersSchema = z.object({
   questions: z.array(question).min(1).max(32)
@@ -30,6 +33,6 @@ export function matchesQuestions(questions: PendingQuestion["questions"], respon
     const count = answer.values.length + Number(!!answer.custom);
     return count > 0 && (q.multiSelect || count === 1)
       && new Set(answer.values).size === answer.values.length
-      && answer.values.every(v => q.options.some(o => (o.value ?? o.label) === v));
+      && answer.values.every(v => q.options.some(o => questionOptionValue(o) === v));
   });
 }

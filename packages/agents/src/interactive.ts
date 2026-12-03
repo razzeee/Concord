@@ -9,6 +9,7 @@ import {
   defineSignal,
   type SignalResult,
   type TaskId,
+  type ToolTaskInput,
   defineTool,
   Harness,
   hook,
@@ -482,7 +483,18 @@ export async function openInteractivePiSession(config: ConfiguredModel & {
       if (!/^[1-9]\d*$/.test(taskId) || !Number.isSafeInteger(Number(taskId))) return "not_found";
       const id = Number(taskId) as TaskId;
       const pending = (await snapshot()).pendingQuestions.find(p => p.taskId === taskId);
-      if (!pending) return (await storage.task(id, BACKGROUND_CONTEXT)) ? "closed" : "not_found";
+      if (!pending) {
+        const task = await storage.task(id, BACKGROUND_CONTEXT);
+        if (task?.kind !== ToolTask.definition.name || task.conversationId !== conversation.id) return "not_found";
+        const input = task.input as ToolTaskInput;
+        if (input.kind !== "model") return "not_found";
+        const entry = await storage.entry(conversation.id, input.assistant, BACKGROUND_CONTEXT);
+        const message = entry?.entry.model?.[0];
+        const isQuestion = message?.role === "assistant" && message.content.some(
+          block => block.type === "toolCall" && block.id === input.callId && block.name === "question",
+        );
+        return isQuestion ? "closed" : "not_found";
+      }
       if (!matchesQuestions(pending.questions, response)) return "invalid";
       return harness.signal(id, questionSignal, "response", response, BACKGROUND_CONTEXT);
     },

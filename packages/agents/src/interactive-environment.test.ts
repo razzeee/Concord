@@ -36,6 +36,13 @@ test.each(["answer", "dismiss", "abort"] as const)("reopens a parked question an
     session = await openInteractivePiSession(config);
     expect((await session.snapshot()).pendingQuestions).toEqual([pending]);
     const task = pending!.taskId;
+    const watch = await session.conversation.watch(BACKGROUND_CONTEXT);
+    try {
+      const live = watch.value.docs["pi.live"] as { run: { taskId: number } };
+      expect(await session.respond(String(live.run.taskId), { kind: "dismissed" })).toBe("not_found");
+    } finally {
+      await watch.stop();
+    }
     if (outcome === "abort") await session.abort();
     else {
       expect(await session.respond(task, { kind: "answered", answers: [] })).toBe("invalid");

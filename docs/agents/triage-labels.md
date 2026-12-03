@@ -11,3 +11,5 @@ The skills use five canonical triage roles. For this local tracker, record the m
 | `wontfix` | `wontfix` | Will not be actioned |
 
 When a skill mentions a triage role, use the corresponding status string from this table.
+
+After implementation, replace the triage role with `Status: completed` to remove the ticket from the ready queue.
