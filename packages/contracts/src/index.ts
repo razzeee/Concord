@@ -36,6 +36,7 @@ export const userSchema = z.object({
 });
 
 export const sessionSchema = z.object({ user: userSchema });
+export const loginOptionsSchema = z.object({ oidcEnabled: z.boolean() });
 export const updateThemePreferenceSchema = z.object({ themePreference: themePreferenceSchema }).strict();
 export const updateAvatarSchema = z.object({
   avatarDataUrl: z.string().max(400_000).refine(

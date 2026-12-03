@@ -31,6 +31,7 @@ import type {
   GetApiAccountPenpot200,
   GetApiAccountPenpotParams,
   GetApiAccountTheme200,
+  GetApiAuthOptions200,
   GetApiSession200,
   GetApiWorkspaces200Item,
   GetApiWorkspacesWorkspaceIdActivity200Item,
@@ -6574,6 +6575,288 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getPostApiWebhooksForgejoWebhookIdMutationOptions(options), queryClient);
     }
+
+export const getGetApiAuthOptionsUrl = () => {
+
+
+
+
+  return `/api/auth/options`
+}
+
+export const getApiAuthOptions = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAuthOptions200> => {
+
+  return concordFetch<GetApiAuthOptions200>(getGetApiAuthOptionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAuthOptionsQueryKey = () => {
+    return [
+    'api','auth','options'
+    ] as const;
+    }
+
+
+export const getGetApiAuthOptionsQueryOptions = <TData = Awaited<ReturnType<typeof getApiAuthOptions>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOptions>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAuthOptionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAuthOptions>>> = ({ signal }) => getApiAuthOptions({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOptions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAuthOptionsQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAuthOptions>>>
+export type GetApiAuthOptionsQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAuthOptions<TData = Awaited<ReturnType<typeof getApiAuthOptions>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOptions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthOptions>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthOptions<TData = Awaited<ReturnType<typeof getApiAuthOptions>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOptions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthOptions>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthOptions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthOptions<TData = Awaited<ReturnType<typeof getApiAuthOptions>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOptions>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthOptions<TData = Awaited<ReturnType<typeof getApiAuthOptions>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOptions>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAuthOptionsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiAuthOidcStartUrl = () => {
+
+
+
+
+  return `/api/auth/oidc/start`
+}
+
+export const getApiAuthOidcStart = async ( options?: Parameters<typeof concordFetch>[1]): Promise<unknown> => {
+
+  return concordFetch<unknown>(getGetApiAuthOidcStartUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAuthOidcStartQueryKey = () => {
+    return [
+    'api','auth','oidc','start'
+    ] as const;
+    }
+
+
+export const getGetApiAuthOidcStartQueryOptions = <TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAuthOidcStartQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAuthOidcStart>>> = ({ signal }) => getApiAuthOidcStart({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAuthOidcStartQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAuthOidcStart>>>
+export type GetApiAuthOidcStartQueryError = ErrorType<void | ApiError>
+
+
+export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthOidcStart>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthOidcStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthOidcStart>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthOidcStart>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthOidcStart<TData = Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcStart>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAuthOidcStartQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getGetApiAuthOidcCallbackUrl = () => {
+
+
+
+
+  return `/api/auth/oidc/callback`
+}
+
+export const getApiAuthOidcCallback = async ( options?: Parameters<typeof concordFetch>[1]): Promise<unknown> => {
+
+  return concordFetch<unknown>(getGetApiAuthOidcCallbackUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAuthOidcCallbackQueryKey = () => {
+    return [
+    'api','auth','oidc','callback'
+    ] as const;
+    }
+
+
+export const getGetApiAuthOidcCallbackQueryOptions = <TData = Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError = ErrorType<void | ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAuthOidcCallbackQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAuthOidcCallback>>> = ({ signal }) => getApiAuthOidcCallback({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAuthOidcCallbackQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAuthOidcCallback>>>
+export type GetApiAuthOidcCallbackQueryError = ErrorType<void | ApiError>
+
+
+export function useGetApiAuthOidcCallback<TData = Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError = ErrorType<void | ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthOidcCallback>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthOidcCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthOidcCallback<TData = Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAuthOidcCallback>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAuthOidcCallback>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthOidcCallback<TData = Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAuthOidcCallback<TData = Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError = ErrorType<void | ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAuthOidcCallback>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAuthOidcCallbackQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getPostApiAuthLoginUrl = () => {
 

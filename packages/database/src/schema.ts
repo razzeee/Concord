@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { CommandPolicyDecision, CommandResult, CommandSourceDescriptor, CommandPreparationFailureReason, CommandSourcePreparationResult, DraftAiReviewResponse, NormalizedCommandRequest, WorkbenchCapture, PenpotObject } from "@concord/contracts";
-import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AnalysisExecutionProvenance, AnalysisSessionEventPayload, AnalysisSessionEvidenceCoverage, AnalysisSessionEvidenceReference, AnalysisSessionFindingRelationship, AnalysisSessionOrigin, ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
@@ -31,6 +31,20 @@ export const users = pgTable("users", {
   avatarDataUrl: text("avatar_data_url"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [uniqueIndex("users_email_unique").on(sql`lower(${table.email})`)]);
+
+export const oidcIdentities = pgTable("oidc_identities", {
+  issuer: text("issuer").notNull(),
+  subject: text("subject").notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+}, (table) => [primaryKey({ columns: [table.issuer, table.subject] })]);
+
+export const oidcLoginAttempts = pgTable("oidc_login_attempts", {
+  cookieHash: text("cookie_hash").primaryKey(),
+  state: text("state").notNull(),
+  nonce: text("nonce").notNull(),
+  verifier: text("verifier").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, (table) => [index("oidc_login_attempts_expiry").on(table.expiresAt)]);
 
 export const pilotInstallations = pgTable("pilot_installations", {
   singleton: integer("singleton").primaryKey().default(1),

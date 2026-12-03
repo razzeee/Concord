@@ -30,4 +30,4 @@ Concord V1 is a self-hosted product-context, design, code, and AI-delivery platf
 
 - Full production cutover of Workbench file/process tools onto Pi `RemoteExecutionEnv` in rootless Podman guests (Issue 14)
 - End-to-end reference-host qualification of rootless command network/secret enforcement and fresh-volume HTTPS soak testing (Issues 14, 15, 16, 24)
-- External SSO / OIDC identity providers and multi-host horizontal worker scaling
+- Multi-host horizontal worker scaling

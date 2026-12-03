@@ -54,6 +54,21 @@ For Sentry or GlitchTip, see the optional settings in [`.env.example`](.env.exam
 | AgentsView | `8090` | `AGENTSVIEW_PORT` |
 | Penpot with `--profile penpot` | `9090` | `PENPOT_PORT` |
 
+## Single sign-on
+
+Register Concord with your OpenID Connect provider as a confidential client using authorization code flow, S256 PKCE, `client_secret_basic`, and RS256 ID tokens. Set the redirect URI to `https://<concord-host>/api/auth/oidc/callback`.
+
+Set `WEB_ORIGIN` to the public HTTPS origin, `COOKIE_SECURE=true`, and `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` on the API. Apply migrations and restart the API. Exclude callback query strings from reverse proxy logs.
+
+In `psql`, link the provider's exact issuer and client-specific subject to an existing Concord user UUID:
+
+```sql
+INSERT INTO oidc_identities (issuer, subject, user_id)
+VALUES ('https://identity.example.org', 'provider-subject', '00000000-0000-4000-8000-000000000001');
+```
+
+Email matches never create links. Delete the link to prevent future OIDC sign-ins. Password login stays available. Signing out ends only the Concord session.
+
 ## Automatic workspace sources
 
 Concord can create private Forgejo repositories and webhooks for new workspaces.

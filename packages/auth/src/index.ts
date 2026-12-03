@@ -18,7 +18,7 @@ export async function authenticatePassword(db: Database, email: string, password
   return user;
 }
 
-export async function createSession(db: Database, userId: string) {
+export async function createSession(db: Pick<Database, "insert">, userId: string) {
   const token = randomBytes(32).toString("base64url");
   const expiresAt = new Date(Date.now() + sessionLifetimeMs);
   await db.insert(sessions).values({ userId, tokenHash: hashToken(token), expiresAt });
@@ -50,6 +50,6 @@ export async function loadWorkspaceAccess(executor: SqlExecutor, userId: string,
   return membership.rows[0] ? { ...membership.rows[0], capabilities: workspace.rows[0].capabilities } : null;
 }
 
-export async function revokeSession(db: Database, token: string | undefined) {
+export async function revokeSession(db: Pick<Database, "delete">, token: string | undefined) {
   if (token) await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token)));
 }

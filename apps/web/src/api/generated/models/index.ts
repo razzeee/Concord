@@ -19,6 +19,7 @@ export * from './getApiAccountPenpot200AccountStatus';
 export * from './getApiAccountPenpotParams';
 export * from './getApiAccountTheme200';
 export * from './getApiAccountTheme200ThemePreference';
+export * from './getApiAuthOptions200';
 export * from './getApiSession200';
 export * from './getApiSession200User';
 export * from './getApiSession200UserThemePreference';
