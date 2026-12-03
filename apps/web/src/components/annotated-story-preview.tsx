@@ -10,6 +10,7 @@ import {
   EyeOffIcon,
   FileWarningIcon,
   LayersIcon,
+  PencilLineIcon,
   PlusIcon,
   SparklesIcon,
 } from "lucide-react";
@@ -205,6 +206,7 @@ function InlineStoryFindingCard({
   applied,
   onSelect,
   onApply,
+  onFocusInEditor,
 }: {
   workspaceId: string;
   finding: StoryInlineFinding;
@@ -214,6 +216,7 @@ function InlineStoryFindingCard({
   applied: boolean;
   onSelect: (id: string) => void;
   onApply?: (finding: StoryInlineFinding) => void;
+  onFocusInEditor?: (section: StorySectionKey, quote: string) => void;
 }) {
   const style = CATEGORY_STYLE[finding.category];
   const isRisk = finding.category === "risk";
@@ -313,19 +316,33 @@ function InlineStoryFindingCard({
             ) : (
               <span className="text-[11px] text-muted-foreground">Advisory suggestion</span>
             )}
-            {finding.addAction && onApply ? (
-              <Button
-                type="button"
-                variant={applied ? "secondary" : "outline"}
-                size="sm"
-                className="h-6 shrink-0 gap-1 px-2 text-[11px]"
-                disabled={disabled}
-                onClick={() => onApply(finding)}
-              >
-                {applied ? <CheckIcon className="size-3 text-success" /> : <PlusIcon className="size-3" />}
-                {applied ? "Added" : finding.addAction.label}
-              </Button>
-            ) : null}
+            <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+              {finding.draftQuote && onFocusInEditor ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-6 shrink-0 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
+                  onClick={() => onFocusInEditor(finding.targetSection, finding.draftQuote!)}
+                >
+                  <PencilLineIcon className="size-3" />
+                  Edit passage
+                </Button>
+              ) : null}
+              {finding.addAction && onApply ? (
+                <Button
+                  type="button"
+                  variant={applied ? "secondary" : "outline"}
+                  size="sm"
+                  className="h-6 shrink-0 gap-1 px-2 text-[11px]"
+                  disabled={disabled}
+                  onClick={() => onApply(finding)}
+                >
+                  {applied ? <CheckIcon className="size-3 text-success" /> : <PlusIcon className="size-3" />}
+                  {applied ? "Added" : finding.addAction.label}
+                </Button>
+              ) : null}
+            </div>
           </div>
         ) : null}
       </div>
@@ -349,6 +366,9 @@ export function AnnotatedStoryPreview({
   isStale = false,
   sourcesChanged = false,
   addFinding,
+  activeFindingId: controlledActiveFindingId,
+  onSelectFinding,
+  onFocusInEditor,
   markdownClassName,
 }: {
   workspaceId: string;
@@ -359,13 +379,23 @@ export function AnnotatedStoryPreview({
   isStale?: boolean;
   sourcesChanged?: boolean;
   addFinding?: (area: string, text: string) => void;
+  activeFindingId?: string | null;
+  onSelectFinding?: (id: string | null) => void;
+  onFocusInEditor?: (section: StorySectionKey, quote: string) => void;
   markdownClassName?: string;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState<FilterKey>("all");
   const [showInline, setShowInline] = useState(true);
-  const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
+  const [internalActiveFindingId, setInternalActiveFindingId] = useState<string | null>(null);
   const [appliedIds, setAppliedIds] = useState<Set<string>>(() => new Set());
+
+  const activeFindingId = controlledActiveFindingId !== undefined ? controlledActiveFindingId : internalActiveFindingId;
+  const setActiveFindingId = (id: string | null) => {
+    if (onSelectFinding) onSelectFinding(id);
+    else setInternalActiveFindingId(id);
+  };
+  const marksVisible = showInline || Boolean(activeFindingId);
 
   const descriptionBlocks = useMemo(() => parseStoryBlocks(description, "description"), [description]);
   const criteriaBlocks = useMemo(() => parseStoryBlocks(acceptanceCriteria, "acceptance_criteria"), [acceptanceCriteria]);
@@ -375,9 +405,16 @@ export function AnnotatedStoryPreview({
     return buildStoryInlineFindings(report, descriptionBlocks, criteriaBlocks);
   }, [report, descriptionBlocks, criteriaBlocks]);
 
+  const effectiveFilter = useMemo<FilterKey>(() => {
+    if (!activeFindingId || filter === "all") return filter;
+    const activeFinding = allFindings.find((item) => item.id === activeFindingId);
+    if (activeFinding && !matchesFilter(activeFinding, filter)) return "all";
+    return filter;
+  }, [activeFindingId, allFindings, filter]);
+
   const visibleFindings = useMemo(
-    () => allFindings.filter((item) => matchesFilter(item, filter)),
-    [allFindings, filter],
+    () => allFindings.filter((item) => matchesFilter(item, effectiveFilter)),
+    [allFindings, effectiveFilter],
   );
 
   const indexById = useMemo(() => {
@@ -451,6 +488,7 @@ export function AnnotatedStoryPreview({
             applied={appliedIds.has(appliedKey(finding.id))}
             onSelect={setActiveFindingId}
             onApply={handleApply}
+            onFocusInEditor={onFocusInEditor}
           />
         ))}
         {riskItems.length > 0 ? (
@@ -466,6 +504,7 @@ export function AnnotatedStoryPreview({
                 applied={appliedIds.has(appliedKey(finding.id))}
                 onSelect={setActiveFindingId}
                 onApply={handleApply}
+                onFocusInEditor={onFocusInEditor}
               />
             ))}
           </section>
@@ -475,7 +514,7 @@ export function AnnotatedStoryPreview({
   }
 
   function renderSection(section: StorySectionKey, blocks: StoryTextBlock[], emptyCopy: string) {
-    const sectionFindings = showInline
+    const sectionFindings = marksVisible
       ? visibleFindings.filter((f) => f.targetSection === section)
       : [];
     const unanchored = sectionFindings.filter((f) => !f.match);
@@ -603,11 +642,18 @@ export function AnnotatedStoryPreview({
                 size="sm"
                 variant="ghost"
                 className="h-7 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                aria-pressed={showInline}
-                onClick={() => setShowInline((v) => !v)}
+                aria-pressed={marksVisible}
+                onClick={() => {
+                  if (marksVisible) {
+                    setShowInline(false);
+                    setActiveFindingId(null);
+                  } else {
+                    setShowInline(true);
+                  }
+                }}
               >
-                {showInline ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                {showInline ? "Hide marks" : "Show marks"}
+                {marksVisible ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+                {marksVisible ? "Hide marks" : "Show marks"}
               </Button>
             </div>
           </div>
@@ -633,7 +679,7 @@ export function AnnotatedStoryPreview({
                   }}
                   className={cn(
                     "rounded-md border px-2 py-0.5 text-[11.5px] font-medium transition-colors",
-                    filter === pill.key
+                    effectiveFilter === pill.key
                       ? "border-foreground/20 bg-foreground text-background"
                       : "border-border/80 bg-card text-muted-foreground hover:text-foreground",
                   )}

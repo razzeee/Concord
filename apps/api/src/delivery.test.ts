@@ -45,3 +45,53 @@ test("resolves a full commit or release tag only when Forgejo returns the reques
   await expect(forge.resolveTarget({ commit: head })).rejects.toMatchObject({ statusCode: 502 });
   await expect(forge.resolveTarget({ tag: "v1" })).rejects.toMatchObject({ statusCode: 502 });
 });
+
+test("loads pull request diff and normalized changed files with bounded diff size", async () => {
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response("diff --git a/a.ts b/a.ts\n+ok\n", { status: 200 }))
+    .mockResolvedValueOnce(Response.json([
+      { filename: "a.ts", status: "added", additions: 3, deletions: 0 },
+      { filename: "b.ts", status: "removed", additions: 0, deletions: 5 },
+      { filename: "c.ts", status: "renamed", additions: 1, deletions: 1 },
+      { status: "modified" },
+    ]));
+  vi.stubGlobal("fetch", fetch);
+
+  const result = await forge.pullRequestDiff(42);
+  expect(result).toEqual({
+    pullRequestNumber: 42,
+    diff: "diff --git a/a.ts b/a.ts\n+ok\n",
+    changedFiles: [
+      { path: "a.ts", status: "A", additions: 3, deletions: 0 },
+      { path: "b.ts", status: "D", additions: 0, deletions: 5 },
+      { path: "c.ts", status: "R", additions: 1, deletions: 1 },
+    ],
+  });
+  expect(fetch).toHaveBeenCalledWith(
+    "https://forge.example/api/v1/repos/team/app/pulls/42.diff",
+    expect.objectContaining({ redirect: "error", headers: { Authorization: "token test-token", Accept: "text/plain" } }),
+  );
+  expect(fetch).toHaveBeenCalledWith(
+    "https://forge.example/api/v1/repos/team/app/pulls/42/files?limit=100",
+    expect.objectContaining({ redirect: "error", headers: { Authorization: "token test-token", Accept: "application/json" } }),
+  );
+});
+
+test("maps pull request diff 404, 502, and caps oversized diffs at 1 MB", async () => {
+  const oversized = "x".repeat(1_050_000);
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(new Response(null, { status: 500 }))
+    .mockResolvedValueOnce(Response.json([]))
+    .mockResolvedValueOnce(new Response(oversized, { status: 200 }))
+    .mockResolvedValueOnce(new Response("not-json", { status: 503 }));
+  vi.stubGlobal("fetch", fetch);
+
+  await expect(forge.pullRequestDiff(99)).rejects.toMatchObject({ statusCode: 404, errorCode: "pull_request_not_found" });
+  await expect(forge.pullRequestDiff(99)).rejects.toMatchObject({ statusCode: 502, errorCode: "forgejo_unavailable" });
+
+  const capped = await forge.pullRequestDiff(7);
+  expect(capped.diff.length).toBe(1_000_000);
+  expect(capped.changedFiles).toEqual([]);
+});

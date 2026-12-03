@@ -347,6 +347,8 @@ export * from './getApiWorkspacesWorkspaceIdPullRequests200DeliverySource';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem';
 export * from './getApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsDelivery';
+export * from './getApiWorkspacesWorkspaceIdPullRequestsNumberDiff200';
+export * from './getApiWorkspacesWorkspaceIdPullRequestsNumberDiff200ChangedFilesItem';
 export * from './getApiWorkspacesWorkspaceIdPullRequestsParams';
 export * from './getApiWorkspacesWorkspaceIdRepositories200Item';
 export * from './getApiWorkspacesWorkspaceIdRepositories200ItemKind';
