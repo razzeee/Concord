@@ -6,6 +6,8 @@
 
 **Status:** ready-for-agent
 
+**Next step:** Move the Workbench conversation from the local `NodeExecutionEnv` into its pinned remote sandbox. The [Workbench session setup](../../../apps/api/src/platform-extensions.ts) already offers `request_command` when artifact storage and a base revision are available, captures the uncommitted worktree, and binds the request to that capture. Reuse that path and verify it through the remote conversation. The unchecked criteria below apply to the replacement backend; the historical host provisioning work does not block starting this cutover.
+
 - [ ] Policy classifies a requested command as allowed, denied, or approval-required before the runner receives it.
 - [ ] A reviewer can approve or deny an approval-required command, and stale or reused approval records are rejected.
 - [ ] The runner accepts only authenticated internal requests that match shared contracts and recorded policy decisions.

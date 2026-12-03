@@ -15,7 +15,7 @@ hosts. Back those up with their owners before claiming installation recovery.
 | State | Owner | Restore verification |
 | --- | --- | --- |
 | `postgres-data`: identities, encrypted credentials, drafts, mappings, audit, sessions, outbox, evidence references | Concord database operator | Sign in; inspect a retained draft, mapping, session, audit event and pinned evidence. |
-| `minio-data`: snapshot documents and retained objects | Object storage operator | Read a referenced object and compare its SHA-256 with the database. |
+| `artifact-data`: Penpot snapshot documents, frozen command worktrees and retained outputs under `CONCORD_ARTIFACT_DIR` | Concord deployment operator | Follow a pinned design mapping and a command request. Compare the snapshot and both capture archives with their recorded sizes and SHA-256 checksums. |
 | `forgejo-data`: Forgejo database, context and application repositories, reviews | Forgejo administrator | Inspect a restored review and run `git fsck --full` on its repository; verify pinned commit IDs. |
 | `penpot-db` and `penpot-assets`: design data and corresponding files | Penpot administrator | Open a known design and read a referenced asset. Both volumes must be present when Penpot is enabled. |
 | `worktree-data`, `agentsview-data`: uncommitted work, conversations and views | Workspace operator | Reopen a retained thread and compare its edits and conversation. |
@@ -66,7 +66,11 @@ bash scripts/reference-recovery.sh restore concord_drill /backups/concord-2026-1
 
 Inspect the recovered environment before starting Compose: choose unused ports
 and the drill project's name, preserve encryption keys, and ensure absolute
-paths still resolve. Start PostgreSQL, Forgejo, MinIO, and Penpot first. Check
+paths still resolve. Older bundles containing `minio-data` restore that volume
+for use with their original release; restoring does not convert it to local
+artifact storage. For the current release, start PostgreSQL and Forgejo
+with the recovered volumes. Start Penpot if it was enabled. Mount `artifact-data`
+at the configured artifact directory before starting Concord. Check
 the table above before enabling workers. Inspect queued jobs and command
 receipts, reconcile with external systems, then enable synchronization.
 Confirm a changed upstream revision marks the old evidence stale and an
@@ -77,7 +81,8 @@ unresolved work, operator actions, and time to restore traffic.
 For a reproducible drill with disposable services, run `pnpm build`, then
 `bash scripts/reference-recovery-test.sh`. It creates separate source and
 restore volumes, ephemeral signing and encryption keys, PostgreSQL 17 and 15,
-Forgejo 11, MinIO and Penpot 2.17.2. It checks service-level reads, the
+Forgejo 11 and Penpot 2.17.2. It reads a mapped snapshot and both frozen
+command archives using their restored database references. It checks the
 restored connector credential, and stale evidence through the Concord API
 after the real Git ref changes and then becomes unavailable. It removes its
 own containers, networks, keys and volumes on exit. This drill does not grant
