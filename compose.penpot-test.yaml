@@ -73,7 +73,7 @@ services:
     volumes:
       - concord-db:/var/lib/postgresql/data
   receiver:
-    image: node:24-bookworm
+    image: node:25-bookworm
     working_dir: /workspace
     command: sleep infinity
     volumes:
