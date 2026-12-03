@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createDockerSession } from './docker-session.mjs';
 import { createProviderExecutor } from './providers.mjs';
-import { digest, setupSecretNames } from './plan.mjs';
+import { digest, infrastructureVolumes, setupSecretNames } from './plan.mjs';
 import { createMaintenanceController } from './maintenance-controller.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -129,7 +129,7 @@ export function createLocalEffects(rawContext, rootRpc, dependencies = {}) {
     const writers = observation.inventory;
     const infrastructure = context.receipts?.['stage:infrastructure']?.receipt?.volumes?.volumes ?? [];
     const stores = context.receipts?.['stage:stores']?.receipt ?? {};
-    const volumes = ['postgres-data', 'forgejo-data'].map(name => {
+    const volumes = infrastructureVolumes.map(name => {
       const found = infrastructure.filter(value => value.name === name);
       if (found.length !== 1 || found[0].id !== `${context.plan.deployment.project}_${name}` || found[0].labels?.['concord.installation'] !== context.installationId) throw Error('operator_volume_receipt_missing');
       return { name, receipt: digest(found[0]) };

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { artifactDirectory, digest } from './plan.mjs';
+import { artifactDirectory, digest, infrastructureVolumes } from './plan.mjs';
 import { containerConfiguration } from './pilot-service.mjs';
 import { renderDeployment } from './compose.mjs';
 import { checkPodmanServiceConfiguration } from '../check-command-runtime-config.mjs';
@@ -177,7 +177,7 @@ export async function inspectDocker(input, dependencies = {}) {
     }
   }
   inventory.sort((a,b)=>a.id.localeCompare(b.id)); writers.sort((a,b)=>a.id.localeCompare(b.id));
-  const volumes = ['postgres-data','forgejo-data'].map(name => {
+  const volumes = infrastructureVolumes.map(name => {
     const [volume]=JSON.parse(docker(['volume','inspect',`concord-pilot_${name}`]));
     if (volume?.Labels?.['concord.installation']!==input.installationId || volume.Driver!=='local' || volume.Options?.device!==`/var/lib/concord/app-data/${name.replace('-data','')}`) throw Error('inspection_volume_changed');
     return {name,id:volume.Name,driver:volume.Driver,mountpoint:volume.Mountpoint,labels:volume.Labels};

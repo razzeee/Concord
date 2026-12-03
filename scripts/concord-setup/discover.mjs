@@ -40,11 +40,16 @@ export async function discoverHost(dependencies = {}) {
   const facts = { os: os.ID ?? null, release: os.VERSION_ID ?? null, architecture: arch(), cpus: availableParallelism(), systemd: false, cgroupV2: false, selinux: null, packages: [], accounts: null, reserved: [], occupiedPorts: [], docker: null, privilegedInspection: null, blockers };
   facts.operator={uid:process.getuid?.()??null,gid:process.getgid?.()??null,groups:[...new Set([...(process.getgroups?.()??[]),process.getgid?.()].filter(value=>value!==undefined))].sort((a,b)=>a-b),home:homedir(),name:null};
   facts.kernel=kernelRelease();
+  const filesystemId = path => {
+    const id = command('/usr/bin/stat', ['-f', '-c', '%i', '--', path]).trim();
+    if (!/^[0-9a-f]+$/i.test(id) || /^0+$/.test(id)) throw Error('filesystem_id_unverified');
+    return id;
+  };
   facts.artifactDirectory = await optional('artifact_directory', async () => {
     const info = await (dependencies.stat ?? lstat)(artifactDirectory);
     if (!info.isDirectory() || await (dependencies.realpath ?? realpath)(artifactDirectory) !== artifactDirectory) throw Error();
     const acl = command('/usr/bin/getfacl', ['-cEn', '--', artifactDirectory]);
-    return { owner: info.uid, acl: acl.trim().split('\n') };
+    return { filesystemId: filesystemId(artifactDirectory), owner: info.uid, acl: acl.trim().split('\n') };
   });
   // Presence of the system manager directory is metadata, not a D-Bus activation.
   facts.systemd = await optional('systemd_directory', async () => (await (dependencies.stat ?? lstat)('/run/systemd/system')).isDirectory(), false);
@@ -96,5 +101,6 @@ export async function discoverHost(dependencies = {}) {
     if(!start(generation)||start(generation)!==start(after))throw Error();
     facts.docker = { context, endpoint, id: info.ID, root: info.DockerRootDir, compose: command('/usr/bin/docker', ['--host', endpoint, 'compose', 'version', '--short']).trim(),pid:Number(pid),startTime:start(after) };
   });
+  if (facts.docker) facts.applicationFilesystemId = await optional('application_filesystem', () => filesystemId(facts.docker.root));
   return facts;
 }

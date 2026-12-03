@@ -3,7 +3,7 @@
 Use `scripts/reference-recovery.sh` on Linux for the named volumes declared in
 `compose.yaml`. Run it as the deployment owner against the same container
 engine and user namespace. The default is Docker; set `CONTAINER_ENGINE=podman`
-for local Podman volumes. The helper image must provide `tar`; pin
+for local Podman volumes. The helper image must provide GNU tar with POSIX ACL support; pin
 `RECOVERY_IMAGE` to a locally available, trusted image digest in production.
 Use the same service image versions and architecture for the first restored
 boot, particularly the PostgreSQL major versions. Record the Concord release
@@ -70,7 +70,11 @@ paths still resolve. Older bundles containing `minio-data` restore that volume
 for use with their original release; restoring does not convert it to local
 artifact storage. For the current release, start PostgreSQL and Forgejo
 with the recovered volumes. Start Penpot if it was enabled. Mount `artifact-data`
-at the configured artifact directory before starting Concord. Check
+at the configured artifact directory before starting Concord. New backups preserve
+access and default ACLs. For older archives made without ACL support, reapply
+the [artifact directory permissions](runner-host.md#command-service-configuration)
+to restored directories and files before enabling a distinct runner UID.
+Verify both service UIDs can read existing artifacts and write new ones. Check
 the table above before enabling workers. Inspect queued jobs and command
 receipts, reconcile with external systems, then enable synchronization.
 Confirm a changed upstream revision marks the old evidence stale and an

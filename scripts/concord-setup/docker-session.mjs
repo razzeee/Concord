@@ -4,7 +4,7 @@ import { archiveIdentity as verifyArchive } from './images.mjs';
 import { containerConfiguration } from './pilot-service.mjs';
 import {assertEmergencyOpen,guardedStart} from './emergency-gate.mjs';
 import {request as httpRequest} from 'node:http';
-import {digest as canonicalDigest} from './plan.mjs';
+import {digest as canonicalDigest, infrastructureVolumes} from './plan.mjs';
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
 const digest = value => typeof value === 'string' && /^sha256:[a-f0-9]{64}$/.test(value);
@@ -218,7 +218,7 @@ export function createDockerSession(rawInput, dependencies = {}) {
       const rows = await this.inspect(await this.listOwned());
       const services = rows.filter(row => ['postgres', 'forgejo'].includes(row.Config.Labels['com.docker.compose.service']));
       if (services.length !== 2 || new Set(services.map(row => row.Config.Labels['com.docker.compose.service'])).size !== 2) throw Error('docker_infrastructure_ownership_invalid');
-      const volumes = await Promise.all(['postgres-data', 'forgejo-data'].map(async name => {
+      const volumes = await Promise.all(infrastructureVolumes.map(async name => {
         const rows = await json(['--host', input.endpoint, 'volume', 'inspect', `${input.project}_${name}`]);
         if (!Array.isArray(rows) || rows.length !== 1 || rows[0].Name !== `${input.project}_${name}` || rows[0].Labels?.['concord.installation'] !== input.installationId) throw Error('docker_volume_ownership_invalid');
         return { name, id: rows[0].Name, driver: rows[0].Driver, mountpoint: rows[0].Mountpoint, labels: rows[0].Labels };
@@ -417,7 +417,7 @@ export function createDockerSession(rawInput, dependencies = {}) {
       const rows = await this.inspect(await this.listOwned());
       const services = new Set(rows.map(row => row.Config.Labels['com.docker.compose.service']));
       if (!['postgres', 'forgejo'].every(service => services.has(service))) throw Error('docker_infrastructure_missing');
-      const volumes = await Promise.all(['postgres-data', 'forgejo-data'].map(async name => {
+      const volumes = await Promise.all(infrastructureVolumes.map(async name => {
         const found = await json(['--host', input.endpoint, 'volume', 'inspect', `${input.project}_${name}`]);
         if (!Array.isArray(found) || found.length !== 1 || found[0].Labels?.['concord.installation'] !== input.installationId) throw Error('docker_volume_ownership_invalid');
         return name;
@@ -430,7 +430,7 @@ export function createDockerSession(rawInput, dependencies = {}) {
       const ids = await this.listOwned();
       if (ids.length) await this.inspect(ids);
       const volumes = (await call(['--host', input.endpoint, 'volume', 'ls', '--format', '{{.Name}}'])).trim().split('\n');
-      for (const role of ['postgres-data', 'forgejo-data']) {
+      for (const role of infrastructureVolumes) {
         const name = `${input.project}_${role}`;
         if (!volumes.includes(name)) continue;
         const rows = await json(['--host', input.endpoint, 'volume', 'inspect', name]);

@@ -19,6 +19,7 @@ export const paths = Object.freeze({ backing: '/var/lib/concord/workspaces.xfs',
 export const operationIds = Object.freeze(['revalidate', 'packages', 'account', 'storage', 'mounts', 'configuration', 'images', 'secrets', 'infrastructure', 'stores', 'bootstrap', 'finalize_pool', 'quiesce', 'activate', 'preflight', 'ready', 'physical_acceptance', 'onboarding', 'browser_acceptance']);
 export const setupSecretNames = Object.freeze(['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport']);
 export const secretNames = Object.freeze([...setupSecretNames, 'forgejo_admin', 'forgejo_provider', 'forgejo_secret_key', 'forgejo_internal', 'forgejo_jwt']);
+export const infrastructureVolumes = Object.freeze(['postgres-data', 'forgejo-data']);
 export const artifactDirectory = '/var/lib/concord/app-data/artifacts';
 
 function hasSharedArtifactAccess(directory, runnerUid) {
@@ -118,6 +119,7 @@ export function deriveInstallation(facts, recipe, source) {
   let account = null;
   try { account = chooseAccount(facts.accounts); } catch (error) { blockers.push(error.message === 'account_conflict' ? error.message : 'account_allocation_unverified'); }
   if (account && !hasSharedArtifactAccess(facts.artifactDirectory, account.uid)) blockers.push('artifact_directory_acl_required');
+  if (!facts.applicationFilesystemId || facts.artifactDirectory?.filesystemId !== facts.applicationFilesystemId) blockers.push('artifact_filesystem_unverified');
   const packages = recipe ? recipe.packages.filter(p => !(facts.packages ?? []).some(v => v.name === p.name && v.nevra === p.nevra)) : [];
   if (packages.some(p => facts.packages?.some(v => v.name === p.name))) blockers.push('package_replacement_forbidden');
   if (packages.length) blockers.push('package_installation_decision_required');

@@ -57,7 +57,8 @@ test('qualified observations yield an exact plan; package changes and capacity c
   recipe.packages[0].signer='abcd';
   recipe.evidence = evidenceFixture(recipe);
   const facts = { operator:{uid:1000,gid:1000,groups:[1000],home:'/home/operator',name:'operator'}, os: 'fedora', release: 'test-release', architecture: 'x64', cpus: 2, systemd: true, cgroupV2: true, selinux: 'Enforcing', docker: { id: 'test-daemon', endpoint: 'unix:///var/run/docker.sock', context: 'test', root: '/var/lib/docker', compose: '2.24.4' }, accounts: { users: [], groups: [], subuids: [], subgids: [] }, packages: [], packageTransactionDigest: digest(recipe.packages), privilegedInspection: { fixture: true }, filesystems: { backing: filesystem, source: filesystem, build: filesystem, application: filesystem }, occupiedPorts: [], reserved: [] };
-  facts.artifactDirectory = { owner: 1000, acl: ['group::---', 'other::---', 'default:group::---', 'default:other::---', 'user::rwx', 'user:999:rwx', 'mask::rwx', 'default:user::rwx', 'default:user:1000:rwx', 'default:user:999:rwx', 'default:mask::rwx'] };
+  facts.applicationFilesystemId = 'c0ffee';
+  facts.artifactDirectory = { filesystemId: facts.applicationFilesystemId, owner: 1000, acl: ['group::---', 'other::---', 'default:group::---', 'default:other::---', 'user::rwx', 'user:999:rwx', 'mask::rwx', 'default:user::rwx', 'default:user:1000:rwx', 'default:user:999:rwx', 'default:mask::rwx'] };
   facts.privilegedInspection.selinuxPolicyDigest = recipe.selinuxPolicyDigest;
   facts.kernel = recipe.evidence.host.kernel;
   const plan = planInstallation(facts, { recipes: [recipe] }, source);
@@ -71,6 +72,7 @@ test('qualified observations yield an exact plan; package changes and capacity c
   assert.deepEqual(installed.packages, []);
   assert.deepEqual(installed.blockers, []);
   assert.equal(installed.executable, true);
+  assert.ok(planInstallation({ ...installedFacts, applicationFilesystemId: 'deca' }, { recipes: [recipe] }, source).blockers.includes('artifact_filesystem_unverified'));
   const { owner, acl } = facts.artifactDirectory;
   const invalidDirectories = [
     null, { owner: 2222, acl }, { owner, acl: ['user::rwx'] },
@@ -82,7 +84,7 @@ test('qualified observations yield an exact plan; package changes and capacity c
   ];
   for (const artifactDirectory of invalidDirectories) {
     const blocked = planInstallation({ ...installedFacts, artifactDirectory }, { recipes: [recipe] }, source);
-    assert.deepEqual(blocked.blockers, ['artifact_directory_acl_required']);
+    assert.ok(blocked.blockers.includes('artifact_directory_acl_required'));
     assert.equal(blocked.executable, false);
   }
   assert.ok(planInstallation({ ...facts, packages: [{ name: 'podman', nevra: 'other-version' }] }, { recipes: [recipe] }, source).blockers.includes('package_replacement_forbidden'));

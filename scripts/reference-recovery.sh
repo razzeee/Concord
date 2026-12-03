@@ -7,7 +7,7 @@ die() { echo "$*" >&2; exit 1; }
 [[ $# == 6 ]] || die "usage: $0 backup PROJECT BACKUP-DIR ENV-FILE RECIPIENT-FINGERPRINT SIGNER-FINGERPRINT | restore PROJECT BACKUP-DIR NEW-ENV-FILE SIGNER-KEYRING SIGNER-FINGERPRINT"
 mode=$1 project=$2 bundle=$(realpath -m "$3") envfile=$(realpath -m "$4") key=$5 signer=$6
 engine=${CONTAINER_ENGINE:-docker}
-helper=${RECOVERY_IMAGE:-postgres:17-alpine}
+helper=${RECOVERY_IMAGE:-postgres:17}
 [[ $project =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "Invalid Compose project"
 [[ $signer =~ ^[0-9A-Fa-f]{40}$ ]] || die "Expected a full signing fingerprint"
 core=(postgres-data artifact-data forgejo-data runner-cache worktree-data agentsview-data)
@@ -47,7 +47,7 @@ if [[ $mode == backup ]]; then
   done
   for volume in "${volumes[@]}"; do
     "$engine" run --rm --network none --read-only --user 0 --security-opt no-new-privileges \
-      -v "${project}_$volume:/volume:ro" --entrypoint tar "$helper" -C /volume -cpf - . | encrypt "$stage/$volume.tar.gpg"
+      -v "${project}_$volume:/volume:ro" --entrypoint tar "$helper" --acls --numeric-owner -C /volume -cpf - . | encrypt "$stage/$volume.tar.gpg"
   done
   encrypt "$stage/deployment.env.gpg" < "$envfile"
   for volume in "${volumes[@]}"; do require_stopped "$volume"; done
@@ -85,7 +85,7 @@ elif [[ $mode == restore ]]; then
     [[ $("$engine" volume inspect -f '{{index .Labels "concord.restore"}}' "$name") == "$owner" ]] || die "Destination volume claimed concurrently"
     created+=("$name")
     decrypt "$bundle/$volume.tar.gpg" | "$engine" run --rm -i --network none --read-only --user 0 \
-      --security-opt no-new-privileges -v "$name:/volume:rw" --entrypoint tar "$helper" -C /volume -xpf -
+      --security-opt no-new-privileges -v "$name:/volume:rw" --entrypoint tar "$helper" --acls --numeric-owner -C /volume -xpf -
   done
   ln "$stage/deployment.env" "$envfile"
 else
