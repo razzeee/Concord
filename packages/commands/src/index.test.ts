@@ -175,7 +175,6 @@ integration("durable command approval", () => {
   });
 
   test.each([
-    ["requester", "command_self_review"],
     ["lost-role", "command_forbidden"],
     ["nonmember", "command_not_found"],
     ["stale", "command_stale"],
@@ -190,7 +189,23 @@ integration("durable command approval", () => {
     if (scenario === "cancelled") await database.db.update(analysisSessions).set({ cancellationRequestedAt: new Date(), cancellationRequestedByUserId: requesterId }).where(eq(analysisSessions.id, sessionId));
     if (scenario === "generation") await database.db.update(analysisSessions).set({ attemptCount: 2 }).where(eq(analysisSessions.id, sessionId));
     if (scenario === "changed-digest") await database.db.update(commandRequests).set({ request: commandRequestSchema.parse({ ...command.request, command: { ...command.request.command, arguments: ["-e", "different()"] } }) }).where(eq(commandRequests.id, command.id));
-    await expect(reviewCommand(database.db, { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: scenario === "requester" ? requesterId : reviewerId, outcome: "approved", requestId: scenario })).rejects.toMatchObject({ code });
+    await expect(reviewCommand(database.db, { workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: reviewerId, outcome: "approved", requestId: scenario })).rejects.toMatchObject({ code });
+    expect(await database.db.select().from(commandReviews)).toEqual([]);
+    expect(await database.db.select().from(commandExecutions)).toEqual([]);
+    expect(await database.db.select().from(jobOutbox)).toHaveLength(1);
+  });
+
+  test.each([
+    { requestedDestination: "https://example.com", expectedDestination: "https://example.com" },
+    { requestedSecretName: "example-secret", expectedSecretName: "example-secret" },
+  ])("requires an independent review when the requester asks for extra access: %j", async (access) => {
+    const command = await recordCommandRequest(database.db, request(), "agent-event-1");
+    const { requestedDestination, expectedDestination, requestedSecretName, expectedSecretName } = access;
+    await database.db.update(commandRequests).set({ requestedDestination, requestedSecretName }).where(eq(commandRequests.id, command.id));
+    await expect(reviewCommand(database.db, {
+      workspaceId, analysisSessionId: sessionId, commandId: command.id, reviewerUserId: requesterId,
+      outcome: "approved", requestId: "self-review", expectedDigest: command.digest, expectedDestination, expectedSecretName,
+    })).rejects.toMatchObject({ code: "command_self_review" });
     expect(await database.db.select().from(commandReviews)).toEqual([]);
     expect(await database.db.select().from(commandExecutions)).toEqual([]);
     expect(await database.db.select().from(jobOutbox)).toHaveLength(1);

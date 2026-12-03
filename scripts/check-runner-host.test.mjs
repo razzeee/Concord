@@ -50,9 +50,9 @@ test('setup help is noninteractive and does not claim execution is ready', () =>
     encoding: 'utf8', timeout: 5_000,
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Planning is read-only/);
-  assert.match(result.stdout, /exact interactive confirmation/);
-  assert.match(result.stdout, /Installed, ready and physical acceptance are separate/);
+  assert.match(result.stdout, /One-time administrator-guided Linux setup/);
+  assert.match(result.stdout, /Only the read-only doctor is run with sudo, after explicit confirmation/);
+  assert.match(result.stdout, /proves prerequisites only, not workload enforcement/);
   assert.doesNotMatch(result.stdout, /Stage 1/);
 });
 
@@ -61,7 +61,8 @@ test('setup rejects unknown options and noninteractive input before any stage', 
     const result = spawnSync('bash', [new URL('./setup-runner-host.sh', import.meta.url).pathname, ...args], {
       input: 'yes\nyes\nyes\n', encoding: 'utf8', timeout: 5_000,
     });
-    assert.equal(result.status, args.length === 0 ? 3 : 2, result.stderr);
+    assert.equal(result.status, args.length === 0 ? 1 : 2, result.stderr);
+    assert.match(result.stderr, args.length === 0 ? /redirected input is refused/ : /Usage:/);
     assert.doesNotMatch(result.stdout, /Stage 1/);
   }
 });

@@ -570,7 +570,7 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       payload: { jsonrpc: "2.0", id: 7, method: "tools/list", params: {} },
     });
     expect(mcpBearer.statusCode).toBe(200);
-    expect(mcpBearer.json().result.tools.length).toBe(10);
+    expect(mcpBearer.json().result.tools).toEqual(mcpTools.json().result.tools);
 
     const mcpBearerOtherWs = await app.inject({
       method: "POST",

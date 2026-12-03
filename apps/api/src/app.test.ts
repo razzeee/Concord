@@ -348,7 +348,13 @@ integration("walking-skeleton API", () => {
     expect(chunk).not.toContain(`id: ${first!.id}\n`);
   });
 
-  test.each(["approve", "deny", "cancel"])("command %s enforces the session authorization and lifecycle", async (action) => {
+  test.each([
+    ["approve", "reviewer"],
+    ["deny", "reviewer"],
+    ["approve", "requester"],
+    ["deny", "requester"],
+    ["cancel", "requester"],
+  ])("command %s by the %s enforces the session authorization and lifecycle", async (action, actor) => {
     const cookie = await signIn();
     const reviewerCookie = await signIn("reviewer@example.com");
     const outsiderCookie = await signIn("outsider@example.com");
@@ -378,11 +384,12 @@ integration("walking-skeleton API", () => {
     expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin: "https://evil.example" }, payload: {} })).statusCode).toBe(403);
     expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie }, payload: {} })).statusCode).toBe(403);
     expect((await app.inject({ method: "POST", url, headers: { cookie: outsiderCookie, origin }, payload: {} })).statusCode).toBe(404);
-    expect((await app.inject({ method: "POST", url, headers: { cookie, origin }, payload: {} })).json()).toMatchObject({ error: { code: "command_self_review" } });
-    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin }, payload: { commandDigest: command.digest } })).statusCode).toBe(400);
-    const response = await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin }, payload: { note: "Reviewed exact argv" } });
+    const reviewCookie = actor === "requester" ? cookie : reviewerCookie;
+    const reviewerUserId = actor === "requester" ? command.requestedByUserId : reviewer!.id;
+    expect((await app.inject({ method: "POST", url, headers: { cookie: reviewCookie, origin }, payload: { commandDigest: command.digest } })).statusCode).toBe(400);
+    const response = await app.inject({ method: "POST", url, headers: { cookie: reviewCookie, origin }, payload: { note: "Reviewed exact argv" } });
     expect(response.statusCode, response.body).toBe(200);
-    expect(response.json()).toMatchObject({ review: { commandId: command.id, reviewerUserId: reviewer!.id, outcome: action === "approve" ? "approved" : "denied", note: "Reviewed exact argv" } });
+    expect(response.json()).toMatchObject({ review: { commandId: command.id, reviewerUserId, outcome: action === "approve" ? "approved" : "denied", note: "Reviewed exact argv" } });
     expect((await app.inject({ method: "POST", url, headers: { cookie: reviewerCookie, origin }, payload: {} })).statusCode).toBe(409);
     if (action === "approve") {
       const [operation] = await database.db.select().from(jobOutbox).where(eq(jobOutbox.queue, "command-execute"));

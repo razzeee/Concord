@@ -10,11 +10,13 @@ Command approval, signed requests, durable continuation, receipts, reviewer cont
 
 The development host has no verified dedicated service or XFS pool. Disposable native API probes have verified binary exec after stdin EOF, qualified image/container inspection and the image-owned Rust control client. They are not full supervisor or quota acceptance. Do not substitute a rootful sandbox. Issue 14 remains incomplete until real isolation, fresh-volume and browser acceptance pass.
 
-The intended deployment has a one-time host provisioning step followed by normal Compose startup. Automatic setup selects the approved dedicated-account, storage and port defaults, then requires an exact-plan confirmation.
+The deployment has a one-time administrator-guided host provisioning step followed by normal Compose startup. See [Guided setup](#guided-setup) for the current entry point.
 
 The [automatic pilot setup design](superpowers/specs/2026-09-08-automatic-concord-setup-design.md) and [execution plan](superpowers/plans/2026-09-08-automatic-concord-setup.md) define the approved deployment. The preinstalled-package software path has passed independent review and final software tests. No end-to-end host apply is qualified yet, and package-changing transactions remain blocked on the package-installation decision.
 
-### Automatic setup development
+### Automatic setup development history
+
+The experimental automatic installer and its native helper were removed. The following notes describe the former implementation.
 
 The [task-11 twelve-finding review](automatic-setup-qualification.md#review-findings) now has semantic evidence/provenance validation, invocation-scoped enforcement and recovery fixes. Finding 5 remains open: private execution-disk ownership is not qualified, so VM launch is explicitly blocked. The earlier host-pipeline completion claim is withdrawn. Candidate recording is neither execution evidence nor completion; production recipes remain empty.
 
