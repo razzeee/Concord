@@ -1,13 +1,14 @@
-import { useEffect, useState } from "react";
-import type { PendingQuestion, QuestionResponse } from "@concord/contracts";
+import { useEffect, useState, type ReactNode } from "react";
+import { questionOptionValue, type PendingQuestion, type QuestionResponse } from "@concord/contracts";
 import { usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond } from "@/api/generated/concord";
 import { Button } from "@/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupText, InputGroupTextarea } from "@/components/ui/input-group";
 import { selectOption, type QuestionAnswer } from "@/lib/question-answers";
 import { cn } from "@/lib/utils";
 
-export function QuestionComposer({ workspaceId, threadId, pending, attached, refresh, stop }: {
+export function QuestionComposer({ workspaceId, threadId, pending, attached, modelPicker, queuedInputs, children, refresh, stop }: {
   workspaceId: string; threadId: string; pending: PendingQuestion; attached: boolean; refresh: () => void; stop: () => void;
+  modelPicker: ReactNode; queuedInputs: number; children: ReactNode;
 }) {
   const [step, setStep] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
@@ -36,7 +37,7 @@ export function QuestionComposer({ workspaceId, threadId, pending, attached, ref
   function choose(index: number) {
     const option = q.options[index];
     if (!option || locked) return;
-    const next = update(selectOption(answer, option.value ?? option.label, q.multiSelect));
+    const next = update(selectOption(answer, questionOptionValue(option), q.multiSelect));
     if (!q.multiSelect) advance(next);
   }
   useEffect(() => {
@@ -70,14 +71,14 @@ export function QuestionComposer({ workspaceId, threadId, pending, attached, ref
     {!collapsed && <fieldset disabled={locked} className="max-h-[30dvh] min-w-0 overflow-auto px-3 py-2">
       <legend className="break-words pt-2 text-sm font-medium">{q.header}</legend>
       <p className="mb-1 break-words text-sm">{q.question}</p>
-      {q.options.map((o, i) => <label key={o.value ?? o.label} className="flex cursor-pointer items-baseline gap-2 rounded-md p-1.5 text-sm hover:bg-muted">
+      {q.options.map((o, i) => <label key={questionOptionValue(o)} className="flex cursor-pointer items-baseline gap-2 rounded-md p-1.5 text-sm hover:bg-muted">
         <input type={q.multiSelect ? "checkbox" : "radio"} name={`question-${pending.taskId}-${step}`}
-          checked={answer.values.includes(o.value ?? o.label)} onChange={() => choose(i)} />
+          checked={answer.values.includes(questionOptionValue(o))} onChange={() => choose(i)} />
         {i < 9 && <kbd className="text-xs text-muted-foreground">{i + 1}</kbd>}
         <span className="min-w-0 break-words">{o.label}{o.description && <small className="block text-muted-foreground">{o.description}</small>}</span>
       </label>)}
     </fieldset>}
-    <InputGroup className="rounded-t-none">
+    {collapsed ? children : <InputGroup attached>
       <InputGroupTextarea aria-label="Custom answer" disabled={!q.allowCustomAnswer || locked} rows={1}
         placeholder={q.allowCustomAnswer ? "Type your own answer…" : "Choose an option above"}
         value={answer.custom ?? ""} maxLength={4000}
@@ -89,12 +90,15 @@ export function QuestionComposer({ workspaceId, threadId, pending, attached, ref
           }
         }} />
       <InputGroupAddon align="block-end" className="flex-wrap">
+        {modelPicker}
+        {queuedInputs > 0 && <InputGroupText>{queuedInputs} queued</InputGroupText>}
         <InputGroupText className="me-auto">{locked ? "Sending response…" : "Awaiting your answer"}</InputGroupText>
+        <InputGroupButton onClick={() => setCollapsed(true)}>Write a message</InputGroupButton>
         <InputGroupButton onClick={stop}>Stop run</InputGroupButton>
         <InputGroupButton variant="default" disabled={locked || (!answer.values.length && !answer.custom?.trim())}
           onClick={() => advance(answers)}>{step < answers.length - 1 ? "Continue" : "Send answer"}</InputGroupButton>
       </InputGroupAddon>
-    </InputGroup>
+    </InputGroup>}
     {mutation.isError && <p role="alert" className="px-3 py-2 text-sm text-destructive">{mutation.error.message}</p>}
   </section>;
 }

@@ -373,13 +373,16 @@ export function InteractiveWorkbenchPanel({
     continueAnalysis.mutate({ workspaceId, sessionId, data: prompt ? { prompt } : {} });
   }
 
+  const { refetch: refetchThread } = detailQuery;
   useEffect(() => {
+    let streamRevision = 0;
     setLiveView(null);
     if (!activeId) return;
     const source = new EventSource(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdStreamUrl(workspaceId, activeId), { withCredentials: true });
     const handle = (event: MessageEvent<string>) => {
       try {
         const parsed = JSON.parse(event.data) as InteractiveThreadView;
+        streamRevision++;
         setLiveView({ threadId: activeId, view: parsed });
         if (!parsed.busy) {
           void client.invalidateQueries({ queryKey: detailKey });
@@ -387,9 +390,16 @@ export function InteractiveWorkbenchPanel({
       } catch { /* ignore */ }
     };
     source.addEventListener("update", handle as EventListener);
-    source.onerror = () => setLiveView(null);
-    return () => source.close();
-  }, [workspaceId, activeId]);
+    source.onerror = async () => {
+      const revision = ++streamRevision;
+      const result = await refetchThread();
+      if (result.isSuccess && revision === streamRevision) setLiveView(null);
+    };
+    return () => {
+      streamRevision++;
+      source.close();
+    };
+  }, [workspaceId, activeId, refetchThread]);
 
   const view = liveView && liveView.threadId === activeId ? liveView.view : detailQuery.data?.view ?? null;
   const thread = detailQuery.data?.thread ?? threads.find((t) => t.id === activeId) ?? null;
@@ -1193,6 +1203,86 @@ export function InteractiveWorkbenchPanel({
                 if (!showComposer && threadCommands.length === 0) return null;
                 const pendingQuestion = showComposer ? view?.pendingQuestions?.[0] : undefined;
                 const hasPendingApproval = partitionThreadCommands(threadCommands, Date.now()).pendingApprovals.length > 0;
+                const modelPicker = (
+                  <WorkspaceModelPicker
+                    workspaceId={workspaceId}
+                    value={selectedModel}
+                    onChange={setSelectedModel}
+                    variant="composer"
+                    disabled={sendMessage.isPending}
+                  />
+                );
+                const messageComposer = showComposer ? (
+                  <InputGroup className="rounded-xl bg-card shadow-xs">
+                    <InputGroupTextarea
+                      rows={2}
+                      placeholder={
+                        hasPendingApproval
+                          ? "Resolve this approval request to continue"
+                          : view?.busy
+                            ? "Steer the agent or press Stop to interrupt..."
+                            : "Ask a follow-up or request changes in this worktree..."
+                      }
+                      value={composer}
+                      onChange={(e) => setComposer(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
+                          e.preventDefault();
+                          submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" });
+                        }
+                      }}
+                    />
+                    <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {modelPicker}
+                        <InputGroupText className="font-mono text-[.68rem]">
+                          {view?.queuedInputs
+                            ? `${view.queuedInputs} queued`
+                            : hasPendingApproval && !composer.trim()
+                              ? "Approval needed"
+                              : view?.busy
+                                ? composer.trim() ? "Enter to steer" : "Running"
+                                : "Enter to send"}
+                        </InputGroupText>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        {view?.busy && composer.trim() ? (
+                          <InputGroupButton
+                            variant="ghost"
+                            size="sm"
+                            disabled={sendMessage.isPending}
+                            onClick={() => submitSendMessage({ content: composer.trim(), mode: "follow-up" })}
+                          >
+                            Queue
+                          </InputGroupButton>
+                        ) : null}
+                        {view?.busy && !composer.trim() ? (
+                          <InputGroupButton
+                            variant="destructive"
+                            size="icon-sm"
+                            className="rounded-full"
+                            aria-label="Stop run"
+                            disabled={abortRun.isPending}
+                            onClick={() => abortRun.mutate({ workspaceId, threadId: activeId ?? "" })}
+                          >
+                            <SquareIcon className="size-3.5" />
+                          </InputGroupButton>
+                        ) : (
+                          <InputGroupButton
+                            variant="default"
+                            size="icon-sm"
+                            className="rounded-full"
+                            aria-label={view?.busy ? "Steer agent" : "Send message"}
+                            disabled={!composer.trim() || sendMessage.isPending}
+                            onClick={() => submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" })}
+                          >
+                            {sendMessage.isPending ? <Spinner /> : <ArrowUpIcon className="size-4" />}
+                          </InputGroupButton>
+                        )}
+                      </div>
+                    </InputGroupAddon>
+                  </InputGroup>
+                ) : null;
                 return (
                   <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-4 pb-4 pt-2">
                     {showComposer && !view?.busy && !composer.trim() && !hasPendingApproval ? (
@@ -1220,86 +1310,11 @@ export function InteractiveWorkbenchPanel({
                       />
                       {pendingQuestion ? (
                         <QuestionComposer key={`${thread.id}:${pendingQuestion.taskId}`} workspaceId={workspaceId} threadId={thread.id}
-                          pending={pendingQuestion} attached={threadCommands.length > 0}
-                          refresh={() => { void detailQuery.refetch(); }}
-                          stop={() => abortRun.mutate({ workspaceId, threadId: thread.id })} />
-                      ) : showComposer ? (
-                        <InputGroup className="rounded-xl bg-card shadow-xs">
-                          <InputGroupTextarea
-                            rows={2}
-                            placeholder={
-                              hasPendingApproval
-                                ? "Resolve this approval request to continue"
-                                : view?.busy
-                                  ? "Steer the agent or press Stop to interrupt..."
-                                  : "Ask a follow-up or request changes in this worktree..."
-                            }
-                            value={composer}
-                            onChange={(e) => setComposer(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
-                                e.preventDefault();
-                                submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" });
-                              }
-                            }}
-                          />
-                          <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <WorkspaceModelPicker
-                                workspaceId={workspaceId}
-                                value={selectedModel}
-                                onChange={setSelectedModel}
-                                variant="composer"
-                                disabled={sendMessage.isPending}
-                              />
-                              <InputGroupText className="font-mono text-[.68rem]">
-                                {view?.queuedInputs
-                                  ? `${view.queuedInputs} queued`
-                                  : hasPendingApproval && !composer.trim()
-                                    ? "Approval needed"
-                                    : view?.busy
-                                      ? composer.trim() ? "Enter to steer" : "Running"
-                                      : "Enter to send"}
-                              </InputGroupText>
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              {view?.busy && composer.trim() ? (
-                                <InputGroupButton
-                                  variant="ghost"
-                                  size="sm"
-                                  disabled={sendMessage.isPending}
-                                  onClick={() => submitSendMessage({ content: composer.trim(), mode: "follow-up" })}
-                                >
-                                  Queue
-                                </InputGroupButton>
-                              ) : null}
-                              {view?.busy && !composer.trim() ? (
-                                <InputGroupButton
-                                  variant="destructive"
-                                  size="icon-sm"
-                                  className="rounded-full"
-                                  aria-label="Stop run"
-                                  disabled={abortRun.isPending}
-                                  onClick={() => abortRun.mutate({ workspaceId, threadId: activeId ?? "" })}
-                                >
-                                  <SquareIcon className="size-3.5" />
-                                </InputGroupButton>
-                              ) : (
-                                <InputGroupButton
-                                  variant="default"
-                                  size="icon-sm"
-                                  className="rounded-full"
-                                  aria-label={view?.busy ? "Steer agent" : "Send message"}
-                                  disabled={!composer.trim() || sendMessage.isPending}
-                                  onClick={() => submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" })}
-                                >
-                                  {sendMessage.isPending ? <Spinner /> : <ArrowUpIcon className="size-4" />}
-                                </InputGroupButton>
-                              )}
-                            </div>
-                          </InputGroupAddon>
-                        </InputGroup>
-                      ) : null}
+                          pending={pendingQuestion} attached={threadCommands.length > 0} modelPicker={modelPicker} queuedInputs={view?.queuedInputs ?? 0}
+                          refresh={() => { void detailQuery.refetch(); }} stop={() => abortRun.mutate({ workspaceId, threadId: thread.id })}>
+                          {messageComposer}
+                        </QuestionComposer>
+                      ) : messageComposer}
                     </div>
                     {showComposer && sendMessage.isError ? (
                       <p className="text-xs text-destructive">{sendMessage.error.message}</p>

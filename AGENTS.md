@@ -7,7 +7,8 @@ Concord is a self-hosted workspace platform for product specs (canonical context
 ### 1. Clear state ownership
 
 - **Git** owns published canonical context artifacts and application source code.
-- **PostgreSQL** owns users, sessions, workspaces, memberships, drafts, indexed metadata, audit events, `pg-boss` jobs, and agent session state.
+- **PostgreSQL** owns users, sessions, workspaces, memberships, drafts, indexed metadata, audit events, `pg-boss` jobs, analysis session state, and Workbench thread metadata.
+- **Workbench execution journals** under `CONCORD_WORKTREE_ROOT` own Pi Durable conversation history, parked tool calls, and their signals. Recover a thread with its journal; its database row alone cannot resume a pending question.
 - **Local artifact storage** (`CONCORD_ARTIFACT_DIR`) owns Penpot snapshot documents, command worktree captures, and large outputs.
 
 Drafts and AI agent findings never become authoritative product knowledge merely by being saved or generated; publication and review determine the authoritative revision.
