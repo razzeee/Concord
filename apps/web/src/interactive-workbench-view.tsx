@@ -19,6 +19,8 @@ import {
   ArrowUpIcon,
   BookOpenIcon,
   BotIcon,
+  CheckIcon,
+  ChevronDownIcon,
   ChevronRightIcon,
   FileDiffIcon,
   FilePenIcon,
@@ -27,17 +29,24 @@ import {
   GitMergeIcon,
   GitPullRequestIcon,
   PlayIcon,
+  PlusIcon,
   RefreshCwIcon,
+  Settings2Icon,
   SquareIcon,
   TerminalIcon,
   WrenchIcon,
 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   CodeBlock,
   CodeBlockActions,
@@ -82,7 +91,11 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { AiPromptSuggestions, ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
+import { QuestionComposer } from "@/components/question-composer";
+import { ComposerCommandDock, partitionThreadCommands } from "@/components/composer-command-dock";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
+import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
+import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { cn } from "@/lib/utils";
 
 
@@ -259,7 +272,7 @@ export function InteractiveWorkbenchPanel({
         : null,
   );
   const [composer, setComposer] = useState("");
-  const [liveView, setLiveView] = useState<InteractiveThreadView | null>(null);
+  const [liveView, setLiveView] = useState<{ threadId: string; view: InteractiveThreadView } | null>(null);
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
   const [diffOpen, setDiffOpen] = useState(false);
 
@@ -272,26 +285,74 @@ export function InteractiveWorkbenchPanel({
     refetchInterval: 10_000,
   } });
 
+  const account = concord.useGetApiSession(sessionOptions);
+  const { data: workspace } = useWorkspace(workspaceId);
+  const sessionsKey = concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId);
   const sessionsQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { query: {
     refetchInterval: 10_000,
   } });
 
   const threads = threadsQuery.data ?? [];
   const analysisSessions = sessionsQuery.data?.sessions ?? [];
+  const isWorkbenchCommandSession = (s: (typeof analysisSessions)[number]) =>
+    s.origin.kind === "task" && s.origin.taskId.startsWith("workbench:");
+  const railSessions = analysisSessions.filter((s) => !isWorkbenchCommandSession(s));
   const effectiveSelection = selection
-    ?? (threads[0] ? { kind: "thread" as const, id: threads[0].id } : analysisSessions[0] ? { kind: "analysis" as const, id: analysisSessions[0].id } : null);
+    ?? (threads[0] ? { kind: "thread" as const, id: threads[0].id } : railSessions[0] ? { kind: "analysis" as const, id: railSessions[0].id } : null);
   const activeId = effectiveSelection?.kind === "thread" ? effectiveSelection.id : null;
   const activeAnalysisId = effectiveSelection?.kind === "analysis" ? effectiveSelection.id : null;
 
   const detailKey = concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(workspaceId, activeId ?? "");
   const detailQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(workspaceId, activeId ?? "", { query: {
     enabled: Boolean(activeId),
-    refetchInterval: (q) => (q.state.data?.view.busy ? 3_000 : false),
+    refetchInterval: (q) => (
+      q.state.data?.view.busy
+      || q.state.data?.commands?.some((c) => c.status === "waiting_for_approval" || c.status === "execution_queued" || c.status === "running")
+        ? 3_000
+        : false
+    ),
   } });
 
+  const analysisDetailKey = concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(workspaceId, activeAnalysisId ?? "");
   const analysisDetailQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(workspaceId, activeAnalysisId ?? "", { query: {
     enabled: Boolean(activeAnalysisId),
+    refetchInterval: (q) => (["queued", "running", "waiting_for_approval"].includes(q.state.data?.session.status ?? "") ? 3_000 : false),
   } });
+
+  const refreshAnalysis = () => Promise.all([
+    client.invalidateQueries({ queryKey: analysisDetailKey }),
+    client.invalidateQueries({ queryKey: detailKey }),
+    client.invalidateQueries({ queryKey: sessionsKey }),
+  ]);
+  const approveCommand = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove({ mutation: { onSettled: () => void refreshAnalysis() } });
+  const denyCommand = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDeny({ mutation: { onSettled: () => void refreshAnalysis() } });
+
+  const currentUserId = account.data?.user.id ?? "";
+  const canManageReviews = Boolean(workspace?.actions.includes("reviews.manage"));
+  const canUseEngineering = Boolean(workspace?.actions.includes("engineering.use"));
+
+  async function reviewCommandReceipt(cmd: CommandReceipt, action: "approve" | "deny", note: string) {
+    return (action === "approve" ? approveCommand : denyCommand).mutateAsync({
+      workspaceId,
+      sessionId: cmd.request.analysisSessionId,
+      commandId: cmd.id,
+      data: {
+        note,
+        expectedDigest: cmd.digest,
+        expectedDestination: cmd.requestedDestination,
+        expectedSecretName: cmd.requestedSecretName,
+      },
+    });
+  }
+
+  async function requestCommandAccess(cmd: CommandReceipt, scope: { destination: string } | { secretName: string }) {
+    if ("destination" in scope) {
+      await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination(workspaceId, cmd.request.analysisSessionId, cmd.id, { ...scope, expectedDigest: cmd.digest });
+    } else {
+      await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret(workspaceId, cmd.request.analysisSessionId, cmd.id, { ...scope, expectedDigest: cmd.digest });
+    }
+    await refreshAnalysis();
+  }
 
   useEffect(() => {
     if (initialThreadId) setSelection({ kind: "thread", id: initialThreadId });
@@ -310,24 +371,35 @@ export function InteractiveWorkbenchPanel({
     continueAnalysis.mutate({ workspaceId, sessionId, data: prompt ? { prompt } : {} });
   }
 
+  const { refetch: refetchThread } = detailQuery;
   useEffect(() => {
+    let streamRevision = 0;
     setLiveView(null);
     if (!activeId) return;
     const source = new EventSource(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdStreamUrl(workspaceId, activeId), { withCredentials: true });
     const handle = (event: MessageEvent<string>) => {
       try {
         const parsed = JSON.parse(event.data) as InteractiveThreadView;
-        setLiveView(parsed);
+        streamRevision++;
+        setLiveView({ threadId: activeId, view: parsed });
         if (!parsed.busy) {
           void client.invalidateQueries({ queryKey: detailKey });
         }
       } catch { /* ignore */ }
     };
     source.addEventListener("update", handle as EventListener);
-    return () => source.close();
-  }, [workspaceId, activeId]);
+    source.onerror = async () => {
+      const revision = ++streamRevision;
+      const result = await refetchThread();
+      if (result.isSuccess && revision === streamRevision) setLiveView(null);
+    };
+    return () => {
+      streamRevision++;
+      source.close();
+    };
+  }, [workspaceId, activeId, refetchThread]);
 
-  const view = liveView ?? detailQuery.data?.view ?? null;
+  const view = liveView && liveView.threadId === activeId ? liveView.view : detailQuery.data?.view ?? null;
   const thread = detailQuery.data?.thread ?? threads.find((t) => t.id === activeId) ?? null;
   const diff = detailQuery.data?.diff ?? null;
   const groupedTurns = groupTranscriptItems(view?.items ?? []);
@@ -481,20 +553,48 @@ export function InteractiveWorkbenchPanel({
         } });
   }
 
+  const [settledOpen, setSettledOpen] = useState(false);
+
   const stories = storiesQuery.data?.artifacts ?? [];
-  const storyGroups = stories.map((story) => {
-    const storyThreads = threads.filter(
-      (t) => (story.id && t.storyArtifactId === story.id) || t.storyPath === story.path,
-    );
-    const storySessions = analysisSessions.filter(
-      (s) => s.origin.kind === "artifact" && story.id && s.origin.artifactId === story.id,
-    );
-    return { story, threads: storyThreads, sessions: storySessions };
-  });
-  const groupedThreadIds = new Set(storyGroups.flatMap((g) => g.threads.map((t) => t.id)));
-  const groupedSessionIds = new Set(storyGroups.flatMap((g) => g.sessions.map((s) => s.id)));
-  const ungroupedThreads = threads.filter((t) => !groupedThreadIds.has(t.id));
-  const ungroupedSessions = analysisSessions.filter((s) => !groupedSessionIds.has(s.id));
+  const isWorkingThread = (t: (typeof threads)[number]) => t.status === "active";
+  const isWorkingSession = (s: (typeof analysisSessions)[number]) =>
+    s.status === "queued" || s.status === "running" || s.status === "waiting_for_approval";
+  const formatBranchLabel = (branch: string) => branch.replace(/^concord\/(?:impl-)?/, "");
+  const formatAnalysisLabel = (s: (typeof analysisSessions)[number]) => splitInstruction(s.instruction).headline;
+
+  const bucketByStory = (
+    bucketThreads: typeof threads,
+    bucketSessions: typeof analysisSessions,
+  ) => {
+    const groups = stories
+      .map((story) => {
+        const storyThreads = bucketThreads.filter(
+          (t) => (story.id && t.storyArtifactId === story.id) || t.storyPath === story.path,
+        );
+        const storySessions = bucketSessions.filter(
+          (s) => s.origin.kind === "artifact" && story.id && s.origin.artifactId === story.id,
+        );
+        return { story, threads: storyThreads, sessions: storySessions };
+      })
+      .filter((g) => g.threads.length > 0 || g.sessions.length > 0);
+    const groupedThreadIds = new Set(groups.flatMap((g) => g.threads.map((t) => t.id)));
+    const groupedSessionIds = new Set(groups.flatMap((g) => g.sessions.map((s) => s.id)));
+    return {
+      groups,
+      otherThreads: bucketThreads.filter((t) => !groupedThreadIds.has(t.id)),
+      otherSessions: bucketSessions.filter((s) => !groupedSessionIds.has(s.id)),
+    };
+  };
+
+  const workingThreads = threads.filter(isWorkingThread);
+  const workingSessions = railSessions.filter(isWorkingSession);
+  const settledThreads = threads.filter((t) => !isWorkingThread(t));
+  const settledSessions = railSessions.filter((s) => !isWorkingSession(s));
+  const workingBucket = bucketByStory(workingThreads, workingSessions);
+  const settledBucket = bucketByStory(settledThreads, settledSessions);
+  const workingCount = workingThreads.length + workingSessions.length;
+  const settledCount = settledThreads.length + settledSessions.length;
+  const startableStories = stories.filter((s): s is typeof s & { id: string } => Boolean(s.id));
 
   const sendMessage = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages({ mutation: {
     onSuccess: async () => {
@@ -569,161 +669,239 @@ export function InteractiveWorkbenchPanel({
 
   const assistantProse = "prose-sm max-w-none text-sm leading-relaxed text-foreground [&>:first-child]:mt-0 [&_p]:my-2.5 [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-0.5 [&_h1]:mt-4 [&_h1]:mb-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mt-4 [&_h2]:mb-1.5 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:mb-1 [&_h3]:text-sm [&_h3]:font-medium [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[.8em] [&_pre]:my-3 [&_pre]:overflow-auto [&_pre]:rounded-md [&_pre]:border [&_pre]:bg-muted/60 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_a]:text-primary [&_a]:underline";
 
-  return (
-    <div className="mt-4 grid grid-cols-1 gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
-      {/* Left rail: work grouped by story */}
-      <aside className="flex min-w-0 flex-col gap-4" aria-label="Stories and threads">
-        {startForStory.isError ? (
-          <Alert variant="destructive">
-            <AlertDescription>{startForStory.error.message}</AlertDescription>
-          </Alert>
+  const renderThreadRow = (t: (typeof threads)[number], showTitle: boolean) => {
+    const selected = activeId === t.id;
+    const isBusy = selected && Boolean(view?.busy);
+    const label = showTitle ? t.title : formatBranchLabel(t.branch);
+    return (
+      <button
+        key={t.id}
+        type="button"
+        onClick={() => setSelection({ kind: "thread", id: t.id })}
+        title={`${t.title} (${t.branch})`}
+        className={cn(
+          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+          selected
+            ? "bg-accent font-medium text-accent-foreground"
+            : "text-foreground/85 hover:bg-muted/70",
+        )}
+      >
+        {isBusy ? (
+          <Spinner className="size-3 shrink-0 text-primary" />
+        ) : t.status === "merged" ? (
+          <GitMergeIcon className="size-3 shrink-0 text-muted-foreground" />
+        ) : t.status === "archived" ? (
+          <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/50" />
+        ) : (
+          <span className="size-1.5 shrink-0 rounded-full bg-primary" />
+        )}
+        <span className={cn("min-w-0 flex-1 truncate", !showTitle && "font-mono text-[11.5px]")}>
+          {label}
+        </span>
+        {t.pullRequestNumber ? (
+          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">#{t.pullRequestNumber}</span>
         ) : null}
+        <RelativeTime iso={t.updatedAt} className="shrink-0 text-[11px] text-muted-foreground tabular-nums" />
+      </button>
+    );
+  };
 
-        {storyGroups.map(({ story, threads: sThreads, sessions: sSessions }) => (
-          <div key={story.path} className="flex flex-col gap-2">
-            <div className="flex items-center justify-between gap-2 px-1">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <BookOpenIcon className="size-3.5 shrink-0 text-primary" />
-                <span className="truncate text-xs font-semibold text-foreground" title={story.title ?? story.path}>
-                  {story.title ?? story.path}
-                </span>
-              </div>
-              {canEdit && story.id ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-[.7rem]"
-                  disabled={startForStory.isPending}
-                  onClick={() => submitStartForStory({ id: story.id!, path: story.path, title: story.title ?? story.path })}
-                >
-                  {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
-                  Code
-                </Button>
-              ) : null}
+  const renderAnalysisRow = (s: (typeof analysisSessions)[number]) => {
+    const selected = activeAnalysisId === s.id;
+    const isCmd = isWorkbenchCommandSession(s);
+    const label = formatAnalysisLabel(s);
+    return (
+      <button
+        key={s.id}
+        type="button"
+        onClick={() => setSelection({ kind: "analysis", id: s.id })}
+        title={splitInstruction(s.instruction).headline}
+        className={cn(
+          "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+          selected
+            ? "bg-accent font-medium text-accent-foreground"
+            : "text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+        )}
+      >
+        {s.status === "running" || s.status === "queued" ? (
+          <Spinner className="size-3 shrink-0 text-primary" />
+        ) : s.status === "waiting_for_approval" ? (
+          <span className="size-1.5 shrink-0 rounded-full bg-warning" />
+        ) : s.status === "failed" ? (
+          <span className="size-1.5 shrink-0 rounded-full bg-destructive" />
+        ) : isCmd ? (
+          <TerminalIcon className="size-3 shrink-0 text-muted-foreground/75" />
+        ) : (
+          <CheckIcon className="size-3 shrink-0 text-muted-foreground/75" />
+        )}
+        <span className={cn("min-w-0 flex-1 truncate", isCmd && "font-mono text-[11.5px]")}>{label}</span>
+        {s.status === "failed" ? (
+          <span className="shrink-0 text-[10px] text-destructive">Failed</span>
+        ) : s.status === "waiting_for_approval" ? (
+          <span className="shrink-0 text-[10px] text-warning">Approval</span>
+        ) : s.status === "queued" ? (
+          <span className="shrink-0 text-[10px] text-muted-foreground">Queued</span>
+        ) : null}
+      </button>
+    );
+  };
+
+  const renderBucket = (bucket: ReturnType<typeof bucketByStory>) => (
+    <div className="flex flex-col gap-1.5 pt-1">
+      {bucket.groups.map(({ story, threads: sThreads, sessions: sSessions }) => (
+        <div key={story.path} className="flex flex-col gap-0.5">
+          <div className="group/story flex items-center justify-between gap-1 px-2 pt-1 pb-0.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <BookOpenIcon className="size-3 shrink-0 text-muted-foreground/80" />
+              <span className="truncate text-[11px] font-medium text-muted-foreground" title={story.title ?? story.path}>
+                {story.title ?? story.path}
+              </span>
             </div>
-
-            {sThreads.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSelection({ kind: "thread", id: t.id })}
-                className={cn(
-                  "w-full rounded-md border p-2.5 text-left transition-colors",
-                  activeId === t.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-                )}
+            {canEdit && story.id ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-5 shrink-0 px-1.5 text-[11px] text-muted-foreground hover:text-foreground"
+                disabled={startForStory.isPending}
+                onClick={() => submitStartForStory({ id: story.id!, path: story.path, title: story.title ?? story.path })}
               >
-                <div className="flex items-center justify-between gap-2">
-                  {renderThreadStatus(t.status, activeId === t.id && Boolean(view?.busy))}
-                  <RelativeTime iso={t.updatedAt} className="text-xs text-muted-foreground" />
-                  {t.pullRequestNumber ? (
-                    <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
-                  ) : null}
-                </div>
-                <p className="mt-1.5 truncate font-mono text-[.68rem] text-muted-foreground">{t.branch}</p>
-                {t.createdBy ? (
-                  <div className="mt-2 flex items-center gap-1.5 text-[.68rem] text-muted-foreground">
-                    <Avatar className="size-4">
-                      <AvatarFallback className="bg-primary/10 text-[.55rem] font-semibold text-primary">
-                        {t.createdBy.name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase()}
-                      </AvatarFallback>
-                    </Avatar>
-                    <span className="truncate">{t.createdBy.name}</span>
-                  </div>
-                ) : null}
-              </button>
-            ))}
-
-            {sSessions.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setSelection({ kind: "analysis", id: s.id })}
-                className={cn(
-                  "w-full rounded-md border p-2.5 text-left transition-colors",
-                  activeAnalysisId === s.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <Badge variant="outline">Analysis</Badge>
-                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="text-[.65rem] capitalize">
-                    {s.status.replaceAll("_", " ")}
-                  </Badge>
-                </div>
-                <p className="mt-1.5 line-clamp-2 text-xs text-muted-foreground">{splitInstruction(s.instruction).headline}</p>
-              </button>
-            ))}
-
-            {sThreads.length === 0 && sSessions.length === 0 ? (
-              <p className="rounded-md border border-dashed px-2.5 py-2 text-xs text-muted-foreground">
-                No agent runs yet.
-              </p>
+                {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon className="size-2.5" />}
+                Code
+              </Button>
             ) : null}
           </div>
-        ))}
+          {sThreads.map((t) => renderThreadRow(t, false))}
+          {sSessions.map(renderAnalysisRow)}
+        </div>
+      ))}
 
-        {ungroupedThreads.length > 0 || ungroupedSessions.length > 0 ? (
-          <div className="flex flex-col gap-2 border-t pt-3">
-            <span className="px-1 text-xs font-medium text-muted-foreground">Other sessions</span>
-            {ungroupedThreads.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setSelection({ kind: "thread", id: t.id })}
-                className={cn(
-                  "w-full rounded-md border p-2.5 text-left transition-colors",
-                  activeId === t.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  {renderThreadStatus(t.status, activeId === t.id && Boolean(view?.busy))}
-                  <RelativeTime iso={t.updatedAt} className="text-xs text-muted-foreground" />
-                  {t.pullRequestNumber ? (
-                    <Badge variant="secondary" className="font-mono text-[.65rem]">PR #{t.pullRequestNumber}</Badge>
+      {bucket.otherThreads.length > 0 || bucket.otherSessions.length > 0 ? (
+        <div className="flex flex-col gap-0.5">
+          {bucket.groups.length > 0 ? (
+            <span className="px-2 pt-1.5 pb-0.5 text-[11px] font-medium text-muted-foreground/80">Other</span>
+          ) : null}
+          {bucket.otherThreads.map((t) => renderThreadRow(t, true))}
+          {bucket.otherSessions.map(renderAnalysisRow)}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div className="grid min-h-[540px] flex-1 grid-cols-1 lg:min-h-0 lg:grid-cols-[260px_minmax(0,1fr)] lg:overflow-hidden">
+      {/* Left rail: edge-to-edge collapsible Working / Settled sessions */}
+      <aside className="flex min-w-0 flex-col border-b bg-card/30 lg:overflow-hidden lg:border-r lg:border-b-0" aria-label="Stories and threads">
+        <div className="flex shrink-0 items-center justify-between gap-1 border-b px-2.5 py-2">
+          <span className="text-xs font-semibold tracking-tight text-foreground">Workbench</span>
+          <div className="flex items-center gap-0.5">
+            {canEdit && startableStories.length > 0 ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      className="text-muted-foreground hover:text-foreground"
+                      aria-label="Start coding thread for a story"
+                      title="Start coding thread for a story"
+                      disabled={startForStory.isPending}
+                    />
+                  }
+                >
+                  {startForStory.isPending ? <Spinner /> : <PlusIcon className="size-3.5" />}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="max-h-72 w-64 overflow-y-auto">
+                  {startableStories.map((story) => (
+                    <DropdownMenuItem
+                      key={story.id}
+                      onClick={() => submitStartForStory({ id: story.id, path: story.path, title: story.title ?? story.path })}
+                    >
+                      <BookOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                      <span className="truncate">{story.title ?? story.path}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ) : null}
+            <Link
+              to="/workspaces/$workspaceId/agents"
+              params={{ workspaceId }}
+              title="Configure agents"
+              aria-label="Configure agents"
+              className={cn(buttonVariants({ size: "icon-xs", variant: "ghost" }), "text-muted-foreground hover:text-foreground")}
+            >
+              <Settings2Icon className="size-3.5" />
+            </Link>
+          </div>
+        </div>
+
+        <div className="flex flex-1 flex-col gap-1 overflow-y-auto px-1.5 py-1.5">
+          {startForStory.isError ? (
+            <Alert variant="destructive" className="mb-1">
+              <AlertDescription>{startForStory.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+
+          {workingCount > 0 ? renderBucket(workingBucket) : null}
+
+          {settledCount > 0 ? (
+            <Collapsible open={settledOpen} onOpenChange={setSettledOpen} className={cn(workingCount > 0 && "mt-1 border-t pt-1.5")}>
+              <CollapsibleTrigger className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground">
+                <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", settledOpen && "rotate-90")} />
+                <span className="flex-1 text-left">Settled</span>
+                <span className="font-mono text-[11px] tabular-nums">{settledCount}</span>
+              </CollapsibleTrigger>
+              <CollapsibleContent>{renderBucket(settledBucket)}</CollapsibleContent>
+            </Collapsible>
+          ) : null}
+
+          {workingCount === 0 && settledCount === 0 && stories.length > 0 ? (
+            <div className="flex flex-col gap-0.5 pt-1">
+              <span className="px-2 pb-1 text-[11px] font-medium text-muted-foreground">Stories</span>
+              {stories.map((story) => (
+                <div key={story.path} className="flex items-center justify-between gap-1 rounded-md px-2 py-1 hover:bg-muted/60">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <BookOpenIcon className="size-3 shrink-0 text-muted-foreground" />
+                    <span className="truncate text-xs text-foreground" title={story.title ?? story.path}>
+                      {story.title ?? story.path}
+                    </span>
+                  </div>
+                  {canEdit && story.id ? (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-5 shrink-0 px-1.5 text-[11px]"
+                      disabled={startForStory.isPending}
+                      onClick={() => submitStartForStory({ id: story.id!, path: story.path, title: story.title ?? story.path })}
+                    >
+                      {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon className="size-2.5" />}
+                      Code
+                    </Button>
                   ) : null}
                 </div>
-                <p className="mt-1.5 line-clamp-2 text-xs font-medium">{t.title}</p>
-                <p className="mt-0.5 truncate font-mono text-[.65rem] text-muted-foreground">{t.branch}</p>
-              </button>
-            ))}
-            {ungroupedSessions.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setSelection({ kind: "analysis", id: s.id })}
-                className={cn(
-                  "w-full rounded-md border p-2.5 text-left transition-colors",
-                  activeAnalysisId === s.id ? "border-primary bg-card" : "border-border hover:bg-card/60",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <Badge variant="outline">Analysis</Badge>
-                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="text-[.65rem] capitalize">
-                    {s.status.replaceAll("_", " ")}
-                  </Badge>
-                </div>
-                <p className="mt-1.5 line-clamp-2 text-xs font-medium">{splitInstruction(s.instruction).headline}</p>
-              </button>
-            ))}
-          </div>
-        ) : null}
+              ))}
+            </div>
+          ) : null}
 
-        {storyGroups.length === 0 && ungroupedThreads.length === 0 && ungroupedSessions.length === 0 ? (
-          <Empty className="border">
-            <EmptyHeader>
-              <EmptyTitle>No stories yet</EmptyTitle>
-              <EmptyDescription>Write a story first, then start coding from it here.</EmptyDescription>
-            </EmptyHeader>
-            <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className={buttonVariants({ size: "sm" })}>
-              Go to Stories
-            </Link>
-          </Empty>
-        ) : null}
+          {stories.length === 0 && workingCount === 0 && settledCount === 0 ? (
+            <Empty className="px-3 py-8">
+              <EmptyHeader>
+                <EmptyTitle>No stories yet</EmptyTitle>
+                <EmptyDescription>Write a story first, then start coding from it here.</EmptyDescription>
+              </EmptyHeader>
+              <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className={buttonVariants({ size: "sm" })}>
+                Go to Stories
+              </Link>
+            </Empty>
+          ) : null}
+        </div>
       </aside>
 
-      {/* Center pane: T3 Code-style open canvas + docked composer */}
-      <div className="min-w-0">
+      {/* Center pane: flush open canvas + docked composer */}
+      <div className="flex min-h-0 min-w-0 flex-col bg-background">
         {thread ? (
-          <div className="flex h-[calc(100dvh-11.5rem)] min-h-[600px] flex-col overflow-hidden rounded-lg border bg-background">
+          <div className="flex min-h-[540px] flex-1 flex-col overflow-hidden bg-background lg:min-h-0">
             {/* Compact top bar */}
             <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-2.5">
               <div className="flex min-w-0 flex-col gap-0.5">
@@ -818,31 +996,6 @@ export function InteractiveWorkbenchPanel({
                       {view.runFailure.detail ? <AlertDescription>{view.runFailure.detail}</AlertDescription> : null}
                     </Alert>
                   ) : null}
-                </div>
-              ) : null}
-
-              {detailQuery.data?.commands && detailQuery.data.commands.length > 0 ? (
-                <div className="flex shrink-0 flex-col gap-2 border-b bg-muted/20 px-4 py-2.5">
-                  {detailQuery.data.commands.map((cmd) => (
-                    <div key={cmd.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-card px-3 py-2 text-xs">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                        <code className="truncate font-mono text-foreground">
-                          {[cmd.request.command.executable, ...cmd.request.command.arguments].join(" ")}
-                        </code>
-                        <Badge variant={cmd.status === "waiting_for_approval" ? "default" : cmd.status === "failed" || cmd.status === "policy_denied" || cmd.status === "review_denied" ? "destructive" : "secondary"} className="capitalize">
-                          {cmd.status.replaceAll("_", " ")}
-                        </Badge>
-                      </div>
-                      <Link
-                        to="/workspaces/$workspaceId/sessions/$sessionId"
-                        params={{ workspaceId, sessionId: cmd.request.analysisSessionId }}
-                        className={buttonVariants({ size: "sm", variant: cmd.status === "waiting_for_approval" ? "default" : "outline" })}
-                      >
-                        {cmd.status === "waiting_for_approval" ? "Review & approve" : "View receipt"}
-                      </Link>
-                    </div>
-                  ))}
                 </div>
               ) : null}
 
@@ -1042,23 +1195,32 @@ export function InteractiveWorkbenchPanel({
                 </MessageScrollerProvider>
               </div>
 
-              {canEdit && thread.status === "active" ? (
-                <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-4 pb-4 pt-2">
-                  {!view?.busy && !composer.trim() ? (
-                    <AiPromptSuggestions
-                      disabled={sendMessage.isPending}
-                      suggestions={[
-                        "Run tests and fix any failures",
-                        "Review the current diff for edge cases",
-                        "Summarize what changed so far",
-                      ]}
-                      onSelect={(prompt) => submitSendMessage({ content: prompt, mode: "follow-up" })}
-                    />
-                  ) : null}
+              {(() => {
+                const threadCommands = detailQuery.data?.commands ?? [];
+                const showComposer = canEdit && thread.status === "active";
+                if (!showComposer && threadCommands.length === 0) return null;
+                const pendingQuestion = showComposer ? view?.pendingQuestions?.[0] : undefined;
+                const hasPendingApproval = partitionThreadCommands(threadCommands, Date.now()).pendingApprovals.length > 0;
+                const modelPicker = (
+                  <WorkspaceModelPicker
+                    workspaceId={workspaceId}
+                    value={selectedModel}
+                    onChange={setSelectedModel}
+                    variant="composer"
+                    disabled={sendMessage.isPending}
+                  />
+                );
+                const messageComposer = showComposer ? (
                   <InputGroup className="rounded-xl bg-card shadow-xs">
                     <InputGroupTextarea
                       rows={2}
-                      placeholder={view?.busy ? "Steer the agent or press Stop to interrupt..." : "Ask a follow-up or request changes in this worktree..."}
+                      placeholder={
+                        hasPendingApproval
+                          ? "Resolve this approval request to continue"
+                          : view?.busy
+                            ? "Steer the agent or press Stop to interrupt..."
+                            : "Ask a follow-up or request changes in this worktree..."
+                      }
                       value={composer}
                       onChange={(e) => setComposer(e.target.value)}
                       onKeyDown={(e) => {
@@ -1070,20 +1232,15 @@ export function InteractiveWorkbenchPanel({
                     />
                     <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <WorkspaceModelPicker
-                          workspaceId={workspaceId}
-
-                          value={selectedModel}
-                          onChange={setSelectedModel}
-                          variant="composer"
-                          disabled={sendMessage.isPending}
-                        />
+                        {modelPicker}
                         <InputGroupText className="font-mono text-[.68rem]">
                           {view?.queuedInputs
                             ? `${view.queuedInputs} queued`
-                            : view?.busy
-                              ? composer.trim() ? "Enter to steer" : "Running"
-                              : "Enter to send"}
+                            : hasPendingApproval && !composer.trim()
+                              ? "Approval needed"
+                              : view?.busy
+                                ? composer.trim() ? "Enter to steer" : "Running"
+                                : "Enter to send"}
                         </InputGroupText>
                       </div>
                       <div className="flex items-center gap-1.5">
@@ -1123,32 +1280,78 @@ export function InteractiveWorkbenchPanel({
                       </div>
                     </InputGroupAddon>
                   </InputGroup>
-                  {sendMessage.isError ? (
-                    <p className="text-xs text-destructive">{sendMessage.error.message}</p>
-                  ) : null}
-                </div>
-              ) : null}
+                ) : null;
+                return (
+                  <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-4 pb-4 pt-2">
+                    {showComposer && !view?.busy && !composer.trim() && !hasPendingApproval ? (
+                      <AiPromptSuggestions
+                        disabled={sendMessage.isPending}
+                        suggestions={[
+                          "Run tests and fix any failures",
+                          "Review the current diff for edge cases",
+                          "Summarize what changed so far",
+                        ]}
+                        onSelect={(prompt) => submitSendMessage({ content: prompt, mode: "follow-up" })}
+                      />
+                    ) : null}
+                    <div className="flex flex-col">
+                      <ComposerCommandDock
+                        key={thread.id}
+                        workspaceId={workspaceId}
+                        commands={threadCommands}
+                        userId={currentUserId}
+                        canManageReviews={canManageReviews}
+                        canUseEngineering={canUseEngineering}
+                        attached={showComposer}
+                        onReview={reviewCommandReceipt}
+                        onAccessRequest={requestCommandAccess}
+                      />
+                      {pendingQuestion ? (
+                        <QuestionComposer key={`${thread.id}:${pendingQuestion.taskId}`} workspaceId={workspaceId} threadId={thread.id}
+                          pending={pendingQuestion} attached={threadCommands.length > 0} modelPicker={modelPicker} queuedInputs={view?.queuedInputs ?? 0}
+                          refresh={() => { void detailQuery.refetch(); }} stop={() => abortRun.mutate({ workspaceId, threadId: thread.id })}>
+                          {messageComposer}
+                        </QuestionComposer>
+                      ) : messageComposer}
+                    </div>
+                    {showComposer && sendMessage.isError ? (
+                      <p className="text-xs text-destructive">{sendMessage.error.message}</p>
+                    ) : null}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         ) : activeAnalysisId && analysisDetailQuery.data ? (() => {
           const s = analysisDetailQuery.data.session;
           const findings = analysisDetailQuery.data.findings;
+          const commands = analysisDetailQuery.data.commands ?? [];
           const { headline, details } = splitInstruction(s.instruction);
           return (
-            <Card className="flex h-[700px] flex-col">
-              <CardHeader className="shrink-0 border-b pb-4">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <Badge variant="outline">Analysis session</Badge>
-                  <span className="font-mono">{s.executionProvenance.model}</span>
+            <div className="flex min-h-[540px] flex-1 flex-col overflow-hidden bg-background lg:min-h-0">
+              <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-2.5">
+                <div className="flex min-w-0 flex-col gap-0.5">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <Badge variant="outline" className="h-5 px-1.5 text-[.65rem]">Analysis</Badge>
+                    <span className="font-mono text-[11px]">{s.executionProvenance.model}</span>
+                  </div>
+                  <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">{headline}</h2>
                 </div>
-                <CardTitle className="text-lg font-semibold tracking-tight">{headline}</CardTitle>
-                <CardAction className="flex flex-wrap items-center gap-2">
-                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="capitalize">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={s.status === "failed" ? "destructive" : "secondary"} className="h-5 px-1.5 text-[.65rem] capitalize">
                     {s.status.replaceAll("_", " ")}
                   </Badge>
+                  <Link
+                    to="/workspaces/$workspaceId/sessions/$sessionId"
+                    params={{ workspaceId, sessionId: s.id }}
+                    className={cn(buttonVariants({ size: "sm", variant: "ghost" }), "h-7 px-2 text-xs")}
+                  >
+                    Full session
+                  </Link>
                   {canEdit ? (
                     <Button
                       size="sm"
+                      className="h-7 px-2.5 text-xs"
                       disabled={continueAnalysis.isPending}
                       onClick={() => submitContinueAnalysis({ sessionId: s.id })}
                     >
@@ -1156,14 +1359,14 @@ export function InteractiveWorkbenchPanel({
                       {continueAnalysis.isPending ? "Starting worktree..." : "Continue in worktree"}
                     </Button>
                   ) : null}
-                </CardAction>
-              </CardHeader>
-              <CardContent className="flex min-h-0 flex-1 flex-col gap-3 pt-4">
+                </div>
+              </header>
+              <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4">
                 <div className="min-h-0 flex-1">
                   <MessageScrollerProvider autoScroll>
                     <MessageScroller>
                       <MessageScrollerViewport className="pr-2">
-                        <MessageScrollerContent className="gap-4 pb-4">
+                        <MessageScrollerContent className="mx-auto max-w-3xl gap-4 pb-4">
                           <MessageScrollerItem messageId={`${s.id}-prompt`} scrollAnchor>
                             <Message align="end">
                               <MessageContent>
@@ -1197,46 +1400,67 @@ export function InteractiveWorkbenchPanel({
                   </MessageScrollerProvider>
                 </div>
 
-                {canEdit ? (
-                  <div className="shrink-0">
-                    <InputGroup>
-                      <InputGroupTextarea
-                        rows={3}
-                        placeholder="Continue this analysis session directly in an interactive git worktree..."
-                        value={composer}
-                        onChange={(e) => setComposer(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
-                            e.preventDefault();
-                            submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() });
-                          }
-                        }}
-                      />
-                      <InputGroupAddon align="block-end" className="justify-between">
-                        <InputGroupText className="font-mono text-[.68rem]">
-                          Spawns a git worktree carrying forward this session&apos;s findings
-                        </InputGroupText>
-                        <InputGroupButton
-                          variant="default"
-                          size="sm"
-                          disabled={continueAnalysis.isPending}
-                          onClick={() => submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() || undefined })}
-                        >
-                          {continueAnalysis.isPending ? <Spinner data-icon="inline-start" /> : <ArrowUpIcon data-icon="inline-start" />}
-                          {continueAnalysis.isPending ? "Continuing..." : "Continue in worktree"}
-                        </InputGroupButton>
-                      </InputGroupAddon>
-                    </InputGroup>
-                    {continueAnalysis.isError ? (
-                      <p className="mt-1.5 text-xs text-destructive">{continueAnalysis.error.message}</p>
+                {canEdit || commands.length > 0 ? (
+                  <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col">
+                    <ComposerCommandDock
+                      key={s.id}
+                      workspaceId={workspaceId}
+                      commands={commands}
+                      userId={currentUserId}
+                      canManageReviews={canManageReviews}
+                      canUseEngineering={canUseEngineering}
+                      stale={s.stale}
+                      cancelled={Boolean(s.cancellation)}
+                      attached={canEdit}
+                      onReview={reviewCommandReceipt}
+                      onAccessRequest={requestCommandAccess}
+                    />
+                    {canEdit ? (
+                      <>
+                        <InputGroup className="rounded-xl bg-card shadow-xs">
+                          <InputGroupTextarea
+                            rows={2}
+                            placeholder={
+                              partitionThreadCommands(commands, Date.now(), { stale: s.stale, cancelled: Boolean(s.cancellation) }).pendingApprovals.length > 0
+                                ? "Resolve this approval request to continue"
+                                : "Continue this analysis session directly in an interactive git worktree..."
+                            }
+                            value={composer}
+                            onChange={(e) => setComposer(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
+                                e.preventDefault();
+                                submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() });
+                              }
+                            }}
+                          />
+                          <InputGroupAddon align="block-end" className="justify-between">
+                            <InputGroupText className="font-mono text-[.68rem]">
+                              Spawns a git worktree carrying forward this session&apos;s findings
+                            </InputGroupText>
+                            <InputGroupButton
+                              variant="default"
+                              size="sm"
+                              disabled={continueAnalysis.isPending}
+                              onClick={() => submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() || undefined })}
+                            >
+                              {continueAnalysis.isPending ? <Spinner data-icon="inline-start" /> : <ArrowUpIcon data-icon="inline-start" />}
+                              {continueAnalysis.isPending ? "Continuing..." : "Continue in worktree"}
+                            </InputGroupButton>
+                          </InputGroupAddon>
+                        </InputGroup>
+                        {continueAnalysis.isError ? (
+                          <p className="mt-1.5 text-xs text-destructive">{continueAnalysis.error.message}</p>
+                        ) : null}
+                      </>
                     ) : null}
                   </div>
                 ) : null}
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           );
         })() : (
-          <Empty className="border py-20">
+          <Empty className="flex-1 py-20">
             <EmptyHeader>
               <EmptyTitle>Workbench</EmptyTitle>
               <EmptyDescription>

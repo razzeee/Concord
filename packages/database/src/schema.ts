@@ -293,6 +293,7 @@ export const repositoryConnections = pgTable("repository_connections", {
   check("repository_connection_pending_source_generation_positive", sql`${table.pendingSourceGeneration} is null or ${table.pendingSourceGeneration} > 0`),
 ]);
 
+// Retain existing issue links after removing Delivery's issue-linking feature.
 export const deliveryIssueLinks = pgTable("delivery_issue_links", {
   id: uuid("id").primaryKey().defaultRandom(),
   workspaceId: uuid("workspace_id").notNull(),

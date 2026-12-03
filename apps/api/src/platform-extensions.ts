@@ -13,7 +13,6 @@ import {
   createAgentProfileSchema,
   createAgentSkillSchema,
   commitShaSchema,
-  createDeliveryIssueSchema,
   createdMcpTokenSchema,
   createMcpTokenSchema,
   createRevEngineReviewSchema,
@@ -22,6 +21,7 @@ import {
   discoveredAgentModelsSchema,
   draftAiReviewRequestSchema,
   idSchema,
+  questionResponseSchema,
   implementStoryRequestSchema,
   implementStoryResponseSchema,
   importAgentSkillSchema,
@@ -48,7 +48,6 @@ import {
   commandReviews,
   contextDrafts,
   draftAiReviews,
-  deliveryIssueLinks,
   proposalReviewInputs,
   recordProfileUsage,
   contextIndexRuns,
@@ -2346,72 +2345,24 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
   // ==================== 2E. LIST FORGEJO PULL REQUESTS ====================
 
-  function authorizeDelivery(access: { role: Parameters<typeof decideWorkspaceAction>[0]; capabilities: Capability[] }, edit: boolean) {
-    if (!access.capabilities.includes("delivery")) throw new DeliveryError(403, "capability_disabled", "Delivery is disabled");
-    if (edit && decideWorkspaceAction(access.role, access.capabilities, "delivery.use").outcome !== "allow") {
-      throw new DeliveryError(403, "role_forbidden", "Delivery editing access is required");
-    }
-  }
-
   async function deliveryRepository(workspaceId: string) {
     const [row] = await db.select({ repo: repositoryConnections, forge: forgejoConnections }).from(repositoryConnections)
       .leftJoin(forgejoConnections, and(eq(forgejoConnections.id, repositoryConnections.forgejoConnectionId), eq(forgejoConnections.workspaceId, workspaceId)))
       .where(and(eq(repositoryConnections.workspaceId, workspaceId), eq(repositoryConnections.kind, "primary_application"), isNull(repositoryConnections.deletedAt)))
       .limit(1);
     if (!row?.repo.fullName || !row.forge) return null;
-    return { repo: row.repo, fullName: row.repo.fullName, forge: row.forge };
+    return { fullName: row.repo.fullName, forge: row.forge };
   }
-
-  app.post("/api/workspaces/:workspaceId/delivery/issue-links", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    authorizeDelivery(ctx.access, true);
-    const input = createDeliveryIssueSchema.parse(request.body);
-    const repository = await deliveryRepository(ctx.workspaceId);
-    const changed = () => new DeliveryError(409, "source_changed", "The application repository changed. Refresh Delivery and try again.");
-    if (!repository || input.connectionId !== repository.repo.id || input.sourceGeneration !== repository.repo.sourceGeneration) throw changed();
-    const forge = forgejoDelivery(repository.forge.baseUrl, repository.fullName, decryptRepositoryCredential(repository.forge.apiTokenEncrypted, options.encryptionKey).token);
-    const revision = await forge.resolveTarget(input.target);
-    const link = await db.transaction(async tx => {
-      const [current] = await tx.select({ id: repositoryConnections.id }).from(repositoryConnections)
-        .where(and(eq(repositoryConnections.id, input.connectionId), eq(repositoryConnections.sourceGeneration, input.sourceGeneration), isNull(repositoryConnections.deletedAt))).for("share");
-      if (!current) throw changed();
-      const [created] = await tx.insert(deliveryIssueLinks).values({
-        workspaceId: ctx.workspaceId, connectionId: input.connectionId, sourceGeneration: input.sourceGeneration,
-        repository: repository.fullName, revision, tag: "tag" in input.target ? input.target.tag : null, issueUrl: input.issueUrl.replace(/\/$/, ""),
-      }).onConflictDoNothing().returning();
-      if (!created) throw new DeliveryError(409, "already_linked", "This issue is already linked to the commit");
-      await recordAudit(tx, { workspaceId: ctx.workspaceId, actorId: ctx.user.id, action: "delivery.issue_linked",
-        targetType: "delivery_issue_link", targetId: created.id, requestId: request.id, outcome: "succeeded", metadata: { revision } });
-      return created;
-    });
-    return reply.code(201).send(link);
-  });
-
-  app.delete("/api/workspaces/:workspaceId/delivery/issue-links/:linkId", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    authorizeDelivery(ctx.access, true);
-    const linkId = idSchema.parse((request.params as { linkId: string }).linkId);
-    await db.transaction(async tx => {
-      const [removed] = await tx.delete(deliveryIssueLinks).where(and(eq(deliveryIssueLinks.workspaceId, ctx.workspaceId), eq(deliveryIssueLinks.id, linkId))).returning();
-      if (!removed) throw new DeliveryError(404, "not_found", "Issue link not found");
-      await recordAudit(tx, { workspaceId: ctx.workspaceId, actorId: ctx.user.id, action: "delivery.issue_unlinked",
-        targetType: "delivery_issue_link", targetId: linkId, requestId: request.id, outcome: "succeeded", metadata: { revision: removed.revision } });
-    });
-    return { deleted: true };
-  });
 
   app.get("/api/workspaces/:workspaceId/pull-requests", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     const detailed = (request.query as { delivery?: string }).delivery === "true";
-    if (detailed) authorizeDelivery(ctx.access, false);
-    const [repository, issueLinks] = await Promise.all([
-      deliveryRepository(ctx.workspaceId),
-      detailed ? db.select().from(deliveryIssueLinks).where(eq(deliveryIssueLinks.workspaceId, ctx.workspaceId)).orderBy(deliveryIssueLinks.repository, deliveryIssueLinks.revision, deliveryIssueLinks.issueUrl) : [],
-    ]);
-    const delivery = detailed ? { source: repository ? { connectionId: repository.repo.id, sourceGeneration: repository.repo.sourceGeneration } : null, issueLinks, unavailable: false } : undefined;
+    if (detailed && !ctx.access.capabilities.includes("delivery")) {
+      throw new DeliveryError(403, "capability_disabled", "Delivery is disabled");
+    }
+    const repository = await deliveryRepository(ctx.workspaceId);
+    const delivery = detailed ? { unavailable: false } : undefined;
     if (!repository) {
       return { repositoryFullName: null, repositoryUrl: null, pullRequests: [], delivery };
     }
@@ -2458,7 +2409,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   app.get("/api/workspaces/:workspaceId/pull-requests/:number/diff", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
-    authorizeDelivery(ctx.access, false);
+    if (!ctx.access.capabilities.includes("delivery")) {
+      throw new DeliveryError(403, "capability_disabled", "Delivery is disabled");
+    }
     const prNumber = Number((request.params as { number: string }).number);
     if (!Number.isInteger(prNumber) || prNumber <= 0) {
       throw new DeliveryError(400, "invalid_pull_request", "Invalid pull request number");
@@ -3386,17 +3339,24 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return reply;
   });
 
-  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/messages", async (request, reply) => {
+  async function requireEngineeringThread(request: FastifyRequest, reply: FastifyReply, forbiddenMessage: string) {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
     if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot message interactive threads");
+      throw new ExtensionHttpError(403, "role_forbidden", forbiddenMessage);
     }
     const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
     const [thread] = await db.select().from(interactiveThreads)
       .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
       .limit(1);
     if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    return { ctx, thread };
+  }
+
+  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/messages", async (request, reply) => {
+    const access = await requireEngineeringThread(request, reply, "Your workspace role cannot message interactive threads");
+    if (!access) return;
+    const { ctx, thread } = access;
 
     const body = (request.body ?? {}) as { content?: string; mode?: "steer" | "follow-up"; agentProfileId?: string; model?: string };
     const content = typeof body.content === "string" && body.content.trim() ? body.content.trim() : null;
@@ -3448,6 +3408,20 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     return reply.code(202).send({ submissionId: result.submissionId, mode, provider: activeProvider, model: activeModel });
   });
 
+  app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/questions/:taskId/respond", async (request, reply) => {
+    const access = await requireEngineeringThread(request, reply, "Your workspace role cannot answer Workbench questions");
+    if (!access) return;
+    const { ctx, thread } = access;
+    if (thread.status !== "active") throw new ExtensionHttpError(409, "thread_closed", "Thread is no longer active");
+    const response = questionResponseSchema.parse(request.body);
+    const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));
+    const outcome = await handle.respond((request.params as { taskId: string }).taskId, response);
+    if (outcome === "not_found") throw new ExtensionHttpError(404, "question_not_found", "Question not found");
+    if (outcome === "invalid") throw new ExtensionHttpError(400, "invalid_answer", "Answer does not match the question");
+    if (outcome !== "delivered") throw new ExtensionHttpError(409, "question_closed", "Question no longer awaits a response");
+    return { responded: true };
+  });
+
   app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/abort", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply);
     if (!ctx) return;
@@ -3463,16 +3437,9 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
   });
 
   app.post("/api/workspaces/:workspaceId/workbench/threads/:threadId/compact", async (request, reply) => {
-    const ctx = await requireWorkspaceMember(request, reply);
-    if (!ctx) return;
-    if (decideWorkspaceAction(ctx.access.role, ctx.access.capabilities, "engineering.use").outcome !== "allow") {
-      throw new ExtensionHttpError(403, "role_forbidden", "Your workspace role cannot compact interactive threads");
-    }
-    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
-    const [thread] = await db.select().from(interactiveThreads)
-      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    const access = await requireEngineeringThread(request, reply, "Your workspace role cannot compact interactive threads");
+    if (!access) return;
+    const { ctx, thread } = access;
     const body = (request.body ?? {}) as { instructions?: string };
 
     const handle = await getOrOpenInteractiveSession(thread.id, () => resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread));

@@ -1390,3 +1390,4 @@ export type AgentSkill = z.infer<typeof agentSkillSchema>;
 export type CreateAgentSkill = z.infer<typeof createAgentSkillSchema>;
 export type UpdateAgentSkill = z.infer<typeof updateAgentSkillSchema>;
 export * from "./prompts.js";
+export * from "./workbench-question.js";

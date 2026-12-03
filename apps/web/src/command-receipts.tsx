@@ -81,7 +81,14 @@ export function CommandReceiptCard({ receipt, userId, canReview, stale, cancelle
       <dl className="grid min-w-0 grid-cols-1 gap-2 text-sm sm:grid-cols-[8rem_minmax(0,1fr)]"><dt>Directory</dt><dd className="wrap-anywhere font-mono">{receipt.request.command.workingDirectory}</dd><dt>Digest</dt><dd className="wrap-anywhere font-mono">{receipt.digest}</dd><dt>Policy</dt><dd className="wrap-anywhere">{receipt.decision.policy.ruleId}: {receipt.decision.policy.reason}</dd><dt>Review deadline</dt><dd>{receipt.decision.expiresAt ? new Date(receipt.decision.expiresAt).toLocaleString() : "No review required"}</dd></dl>
       <details><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Pins and enforced limits</summary><pre className="mt-3 wrap-anywhere whitespace-pre-wrap font-mono text-xs">{JSON.stringify({ sources: receipt.request.sources, network: receipt.request.network, secrets: receipt.request.secrets, limits: receipt.request.limits }, null, 2)}</pre></details>
       {receipt.review ? <p className="wrap-anywhere text-sm">{receipt.review.outcome} by {receipt.review.reviewerUserId} at {new Date(receipt.review.decidedAt).toLocaleString()}{receipt.review.note ? `. ${receipt.review.note}` : ""}</p> : null}
-      {expired && receipt.status === "waiting_for_approval" ? <p role="status">Review deadline passed.</p> : null}
+      {receipt.status === "review_expired" || (expired && receipt.status === "waiting_for_approval") ? (
+        <Alert role="status">
+          <AlertTitle>Review deadline passed</AlertTitle>
+          <AlertDescription>
+            This command expired before it was approved or denied. Start a new run or re-request the command from the Workbench thread to review it again.
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {!reviewable && receipt.status === "waiting_for_approval" && !receipt.review && !expired && !submittedAction ? (
         <Alert role="status">
           <AlertTitle>Cannot review from this account</AlertTitle>

@@ -6,7 +6,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
 import { RelativeTime } from "@/components/relative-time";
-import { DeliveryIssues, DeliveryRevision } from "./delivery-revisions";
+import { DeliveryRevision } from "./delivery-revisions";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
 import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
 import { penpotReviewTarget, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type WorkspacePromptKey } from "@concord/contracts";
@@ -51,7 +51,7 @@ import { cardHeaderBorder, cardSectionTitle, surfaceCard } from "@/lib/page-prim
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
 import { Badge } from "./components/ui/badge.js";
 import { Button, buttonVariants } from "./components/ui/button.js";
-import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "./components/ui/card.js";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./components/ui/card.js";
 import { Checkbox } from "./components/ui/checkbox.js";
 import { Field, FieldGroup, FieldLabel } from "./components/ui/field.js";
 import { Input } from "./components/ui/input.js";
@@ -191,20 +191,13 @@ export function AgentWorkbenchView({ workspace, workspaceId }: { workspace: Work
   const initialSessionId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("session") : null;
 
   return (
-    <section className={pagePad}>
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:rounded-lg">
       <h1 className="sr-only">Workbench</h1>
-      <div className="mb-3 flex items-center justify-end">
-        <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className={buttonVariants({ size: "sm", variant: "ghost" })}>
-          Configure agents
-        </Link>
-      </div>
-
       <InteractiveWorkbenchPanel
         workspaceId={workspaceId}
         initialThreadId={initialThreadId}
         initialSessionId={initialSessionId}
         canEdit={Boolean(workspace?.actions.includes("engineering.use"))}
-
       />
     </section>
   );
@@ -1547,30 +1540,31 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
   return (
     <div className="flex flex-col gap-8">
       <Card>
-        <CardHeader className="border-b pb-4">
-          <CardTitle className="text-base font-semibold tracking-tight">Pull requests &amp; reviews ({prs.length})</CardTitle>
-          <CardDescription>
-            {prsQuery.data?.repositoryFullName
-              ? `Repository: ${prsQuery.data.repositoryFullName}`
-              : "Connect a Forgejo application repository in Sources to track pull requests."}
-          </CardDescription>
-          <CardAction className="flex flex-wrap items-center gap-2">
+        <CardHeader className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
+          <div className="flex min-w-0 flex-col gap-1">
+            <CardTitle className="text-base font-semibold tracking-tight">Pull requests &amp; reviews ({prs.length})</CardTitle>
+            <CardDescription className="wrap-break-word">
+              {prsQuery.data?.repositoryFullName
+                ? `Repository: ${prsQuery.data.repositoryFullName}`
+                : "Connect a Forgejo application repository in Sources to track pull requests."}
+            </CardDescription>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <WorkspaceModelPicker
               workspaceId={workspaceId}
-
               value={selectedModel}
               onChange={setSelectedModel}
               disabled={reviewPrMutation.isPending}
             />
-            <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={buttonVariants({ size: "sm", variant: "outline" })}>
+            <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={buttonVariants({ variant: "outline" })}>
               Open workbench
             </Link>
             {prsQuery.data?.repositoryUrl ? (
-              <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)} target="_blank" rel="noreferrer" className={buttonVariants({ size: "sm", variant: "ghost" })}>
+              <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "ghost" })}>
                 Open in Forgejo
               </a>
             ) : null}
-          </CardAction>
+          </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-6 pt-5">
           {reviewPrMutation.isError ? (
@@ -1599,7 +1593,6 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
         </CardContent>
       </Card>
 
-      {prsQuery.data && !prsQuery.isError && <DeliveryIssues data={prsQuery.data} workspaceId={workspaceId} canEdit={canEdit} />}
       {unattachedReviews.length > 0 ? (
         <Card>
           <CardHeader className="border-b pb-4">

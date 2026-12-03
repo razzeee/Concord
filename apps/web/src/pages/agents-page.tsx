@@ -2,6 +2,7 @@ import * as concord from "@/api/generated/concord";
 import { useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  BarChart3Icon,
   BotIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -220,6 +221,10 @@ export function WorkspaceAgentsView({
                 {totalProvidersCount}
               </span>
             </TabsTrigger>
+            <TabsTrigger value="usage" className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!">
+              <BarChart3Icon className="size-4" />
+              <span>Usage</span>
+            </TabsTrigger>
             <TabsTrigger value="skills" className="flex-none rounded-none px-1 pb-3 pt-1 text-sm after:bottom-0! after:bg-primary!">
               <SparklesIcon className="size-4" />
               <span>Skills</span>
@@ -247,7 +252,6 @@ export function WorkspaceAgentsView({
                 {activeTokensCount}
               </span>
             </TabsTrigger>
-            <TabsTrigger value="usage" className="flex-none">Usage</TabsTrigger>
           </TabsList>
         </div>
 

@@ -2,8 +2,14 @@ import { createServer } from "node:http";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import { eq } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
+import * as workbench from "./interactive-workbench.js";
+import { openInteractivePiSession } from "@concord/agents/interactive";
+import { interactiveThreads } from "@concord/database";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { and, eq } from "drizzle-orm";
 import { analysisSessions, contextIndexRuns, indexedContextArtifacts, penpotConnections, penpotSources, penpotSnapshots, proposalReviewInputs } from "@concord/database";
 import { contextDrafts, createDatabase, forgejoConnections, migrateDatabase, recordProfileUsage, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
@@ -66,14 +72,44 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
     await database.pool.end();
   });
 
-  test("pins release issues to verified commits and scopes reads and unlink to workspace Delivery access", async () => {
-    const old = "a".repeat(40);
-    let head = old;
+  test("question responses require engineering access and reject duplicate or closed tasks", async () => {
+    const [owner] = await database.db.select().from(users).where(eq(users.email, ownerEmail));
+    const [engineer] = await database.db.select().from(users).where(eq(users.email, engineerEmail));
+    const [profile] = await database.db.insert(workspaceAgentProfiles).values({ workspaceId: otherWorkspaceId,
+      scope: "workspace_bot", name: "Questions", provider: "local", model: "test", createdByUserId: owner!.id }).returning();
+    const dir = await mkdtemp(join(tmpdir(), "workbench-question-"));
+    const session = await openInteractivePiSession({ storageDir: dir, worktreeDir: dir, model: "fixture", provider: "fixture" });
+    const open = vi.spyOn(workbench, "getOrOpenInteractiveSession").mockResolvedValue(session);
+    try {
+      const [thread] = await database.db.insert(interactiveThreads).values({ workspaceId: otherWorkspaceId,
+        agentProfileId: profile!.id, createdByUserId: owner!.id, title: "Questions", branch: "main", worktreePath: dir, storagePath: dir }).returning();
+      const url = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread!.id}/questions/7/respond`;
+      const post = (cookie: string, payload: object) => app.inject({ method: "POST", url, headers: { cookie }, payload });
+      await database.db.insert(workspaceMemberships).values({ workspaceId: otherWorkspaceId, userId: engineer!.id, role: "viewer" });
+      for (const payload of [{ kind: "dismissed" }, { kind: "answered", answers: [{ id: "color", values: ["blue"] }] }]) {
+        expect((await post(engineerCookie, payload)).statusCode).toBe(403);
+      }
+      expect(open).not.toHaveBeenCalled();
+      const respond = vi.spyOn(session, "respond");
+      for (const result of ["duplicate", "closed"] as const) {
+        respond.mockResolvedValueOnce(result);
+        expect((await post(ownerCookie, { kind: "dismissed" })).statusCode).toBe(409);
+      }
+    } finally {
+      open.mockRestore();
+      await session.close();
+      await rm(dir, { recursive: true, force: true });
+      await database.db.delete(workspaceAgentProfiles).where(eq(workspaceAgentProfiles.id, profile!.id));
+      await database.db.delete(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, otherWorkspaceId), eq(workspaceMemberships.userId, engineer!.id)));
+    }
+  });
+
+  test("reports CI for the current PR head when Delivery is enabled", async () => {
+    const head = "b".repeat(40);
     const forge = createServer((req, res) => {
       const path = req.url?.split("?")[0];
       const json = path?.endsWith("/pulls") ? [{ number: 2, title: "Changes", state: "open", head: { sha: head } }]
-        : path?.endsWith(`/commits/${head}/status`) ? { sha: head, state: "pending", total_count: 1, statuses: [{ status: "pending" }] }
-        : path?.endsWith("/tags/v1") ? { name: "v1", commit: { sha: old } } : null;
+        : path?.endsWith(`/commits/${head}/status`) ? { sha: head, state: "pending", total_count: 1, statuses: [{ status: "pending" }] } : null;
       res.writeHead(json && req.method === "GET" ? 200 : 404, { "content-type": "application/json" });
       res.end(JSON.stringify(json));
     });
@@ -90,38 +126,20 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
       const encrypted = encryptRepositoryCredential({ token: "test-token" }, encryptionKey);
       const [connection] = await database.db.insert(forgejoConnections).values({ workspaceId: ws!.id, baseUrl: `http://127.0.0.1:${(forge.address() as { port: number }).port}`,
         accountId: 7, accountUsername: "test", apiTokenEncrypted: encrypted, webhookSecretEncrypted: encrypted }).returning();
-      const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId: ws!.id, forgejoConnectionId: connection!.id,
-        fullName: "team/app", externalRepositoryId: 22, defaultBranch: "main", kind: "primary_application" }).returning();
-      const payload = { target: { tag: "v1" }, connectionId: repo!.id, sourceGeneration: 1, issueUrl: "https://errors.example/acme/issues/17/" };
-      const url = `${root}/delivery/issue-links`;
-      const add = (data: object, cookie = ownerCookie) => app.inject({ method: "POST", url, headers: { cookie }, payload: data });
-      expect((await add(payload, engineerCookie)).statusCode).toBe(403);
-      expect((await add({ ...payload, sourceGeneration: 2 })).statusCode).toBe(409);
-      expect((await add({ ...payload, target: { commit: "c".repeat(40) } })).statusCode).toBe(404);
-      expect((await add({ ...payload, issueUrl: "javascript:alert(1)" })).statusCode).toBe(400);
-      const created = await add(payload);
-      expect(created.statusCode, created.body).toBe(201);
-      expect(created.json()).toMatchObject({ revision: old, tag: "v1" });
-      expect((await add(payload)).statusCode).toBe(409);
-      head = "b".repeat(40);
+      await database.db.insert(repositoryConnections).values({ workspaceId: ws!.id, forgejoConnectionId: connection!.id,
+        fullName: "team/app", externalRepositoryId: 22, defaultBranch: "main", kind: "primary_application" });
       const read = () => app.inject({ url: `${root}/pull-requests?delivery=true`, headers: { cookie: engineerCookie } });
       const details = await read();
       expect(details.statusCode, details.body).toBe(200);
-      expect(details.json()).toMatchObject({ pullRequests: [{ headSha: head, commitStatus: "pending" }], delivery: { issueLinks: [{ revision: old }] } });
-      expect((await app.inject({ url: `${root}/pull-requests`, headers })).body).not.toContain("errors.example");
-      const unlink = (path: string, cookie = ownerCookie) => app.inject({ method: "DELETE", url: `${path}/delivery/issue-links/${created.json().id}`, headers: { cookie } });
-      expect((await unlink(root, engineerCookie)).statusCode).toBe(403);
-      await database.db.update(workspaces).set({ capabilities: ["core", "delivery"] }).where(eq(workspaces.id, otherWorkspaceId));
-      expect((await unlink(`/api/workspaces/${otherWorkspaceId}`)).statusCode).toBe(404);
-      expect((await unlink(root)).statusCode).toBe(200);
-      expect((await read()).json().delivery.issueLinks).toEqual([]);
+      expect(details.json()).toMatchObject({ pullRequests: [{ headSha: head, commitStatus: "pending" }], delivery: { unavailable: false } });
+      expect(details.json().delivery).not.toHaveProperty("issueLinks");
+      expect((await app.inject({ method: "POST", url: `${root}/delivery/issue-links`, headers })).statusCode).toBe(404);
+      expect((await app.inject({ method: "DELETE", url: `${root}/delivery/issue-links/${randomUUID()}`, headers })).statusCode).toBe(404);
       await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, ws!.id));
       expect((await read()).statusCode).toBe(403);
-      expect((await add(payload)).statusCode).toBe(403);
     } finally {
       forge.close();
       await database.db.delete(workspaces).where(eq(workspaces.id, ws!.id));
-      await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, otherWorkspaceId));
     }
   });
 

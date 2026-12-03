@@ -22,6 +22,7 @@ const designObject = object({ penpotSourceId: string, penpotObjectId: string, ob
 const designLink = designObject.extend({ id: string, storyArtifactId: string, artifactRevision: nullableString, pinnedSnapshotId: nullableString });
 const view = z.looseObject({
   busy: boolean, streamingText: string, queuedInputs: number,
+  pendingQuestions: z.array(c.pendingQuestionSchema),
   activeTools: z.array(object({ id: string, name: string, status: string, output: optionalString })),
   runFailure: object({ reason: string, detail: optionalString }).nullish(),
   items: z.array(object({
@@ -181,14 +182,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
     diff: string,
     changedFiles: z.array(object({ status: string, path: string, additions: number, deletions: number })),
   })),
-  "POST /delivery/issue-links": response(201, c.deliveryIssueSchema, c.createDeliveryIssueSchema),
-  "DELETE /delivery/issue-links/:linkId": read(deleted),
   "POST /pull-requests/:number/merge": response(200, object({ merged: boolean, pullRequestNumber: number, mergeCommitSha: nullableString, contextUpdated: boolean, updatedStoryPath: nullableString }), object({ strategy: optionalString, deleteBranch: boolean.optional(), storyPath: optionalString }).optional()),
   "GET /activity": read(z.array(object({ id: number, action: string, targetType: string, targetId: nullableString, outcome: string, metadata: jsonObject, createdAt: string, actor }))),
   "GET /workbench/threads": read(z.array(threadDetail)),
   "POST /workbench/threads": response(201, thread, object({ title: optionalString, prompt: string, storyArtifactId: optionalString, storyPath: optionalString, agentProfileId: optionalString, model: optionalString, branch: optionalString })),
   "GET /workbench/threads/:threadId": read(object({ thread: threadDetail, view, diff, commands: z.array(c.commandReceiptSchema) })),
   "GET /workbench/threads/:threadId/stream": stream,
+  "POST /workbench/threads/:threadId/questions/:taskId/respond": response(200, object({ responded: boolean }), c.questionResponseSchema),
   "POST /workbench/threads/:threadId/messages": response(202, object({ submissionId: string, mode: string, provider: nullableString, model: nullableString }), object({ content: string, mode: z.enum(["steer", "follow-up"]).optional(), agentProfileId: optionalString, model: optionalString })),
   "POST /workbench/threads/:threadId/abort": read(object({ aborted: boolean })),
   "POST /workbench/threads/:threadId/compact": { ...response(202, object({ compacted: boolean, taskId: string }), object({ instructions: optionalString }).optional()), deprecated: true },
