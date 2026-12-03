@@ -158,6 +158,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "PUT /prompts/:promptKey": response(200, c.workspacePromptSchema, c.updateWorkspacePromptSchema),
   "DELETE /prompts/:promptKey": read(c.workspacePromptSchema),
   "POST /agents/discover": response(200, c.discoveredAgentModelsSchema, c.discoverAgentModelsSchema.optional()),
+  "GET /ai-usage": read(c.aiUsageResponseSchema, c.aiUsageQuerySchema),
+  "GET /analysis-sessions/:sessionId/usage": read(c.aiUsageResponseSchema, c.aiUsageQuerySchema.pick({ scope: true })),
   "GET /agents": read(z.array(c.agentProfileSchema)),
   "GET /agents/models": read(z.array(object({ agentId: string, name: string, provider: string, defaultModel: string, models: z.array(object({ id: string, name: string })) }))),
   "POST /agents": response(201, c.agentProfileSchema, c.createAgentProfileSchema),

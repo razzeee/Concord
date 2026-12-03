@@ -939,6 +939,29 @@ export type Event = z.infer<typeof eventSchema>;
 
 // Workspace Bot & User-Specific Agent Profiles (Issue 27)
 export const agentProfileScopeSchema = z.enum(["workspace_bot", "user_agent"]);
+export const aiUsageKindSchema = z.enum(["analysis", "workbench", "code_review", "implementation", "mockup"]);
+export const aiUsageQuerySchema = z.object({ scope: agentProfileScopeSchema, runId: idSchema.optional() });
+const aiUsageTotalsSchema = z.object({
+  calls: z.number().int(),
+  inputTokens: z.number().int().nullable(),
+  outputTokens: z.number().int().nullable(),
+  costUsd: z.number().nullable(),
+  missingInput: z.number().int(),
+  missingOutput: z.number().int(),
+  missingCost: z.number().int(),
+});
+export const aiUsageResponseSchema = z.object({
+  totals: aiUsageTotalsSchema,
+  runs: z.array(aiUsageTotalsSchema.extend({
+    runId: idSchema, kind: aiUsageKindSchema, lastCallAt: z.string().datetime(), models: z.array(z.string()),
+  })),
+});
+export type AiUsageResponse = z.infer<typeof aiUsageResponseSchema>;
+export type AiUsageKind = z.infer<typeof aiUsageKindSchema>;
+export type ProviderUsageReport = {
+  callId: string; provider: string; model: string;
+  inputTokens: number | null; outputTokens: number | null; costUsd: number | null;
+};
 export const agentProfileSchema = z.object({
   id: idSchema,
   workspaceId: idSchema,

@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import type { CommandPolicyDecision, CommandResult, CommandSourceDescriptor, CommandPreparationFailureReason, CommandSourcePreparationResult, DraftAiReviewResponse, NormalizedCommandRequest, WorkbenchCapture, PenpotObject } from "@concord/contracts";
-import { bigint, boolean, check, foreignKey, index, integer, jsonb, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, foreignKey, index, integer, jsonb, numeric, pgEnum, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid, type AnyPgColumn } from "drizzle-orm/pg-core";
 import type { AnalysisExecutionProvenance, AnalysisSessionEventPayload, AnalysisSessionEvidenceCoverage, AnalysisSessionEvidenceReference, AnalysisSessionFindingRelationship, AnalysisSessionOrigin, ApplicationIndexCoverage, ApplicationSymbolKind, ArtifactLink, ArtifactRelationshipType, ArtifactStatus, ArtifactType, ArtifactValidationError, Capability, ContextDraftConflict, DraftArtifactInput } from "@concord/contracts";
 
 export const workspaceRole = pgEnum("workspace_role", ["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
@@ -970,6 +970,21 @@ export const workspaceAgentProfiles = pgTable("workspace_agent_profiles", {
   index("workspace_agent_profile_workspace_scope_idx").on(table.workspaceId, table.scope, table.ownerUserId),
   check("workspace_agent_profile_scope_owner_valid", sql`(${table.scope} = 'workspace_bot' and ${table.ownerUserId} is null) or (${table.scope} = 'user_agent' and ${table.ownerUserId} is not null)`),
 ]);
+
+export const aiUsageCalls = pgTable("ai_usage_calls", {
+  callId: uuid("call_id").primaryKey(),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  runId: uuid("run_id").notNull(),
+  kind: text("kind").$type<import("@concord/contracts").AiUsageKind>().notNull(),
+  profileId: uuid("profile_id").notNull(),
+  ownerUserId: uuid("owner_user_id"),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  inputTokens: bigint("input_tokens", { mode: "number" }),
+  outputTokens: bigint("output_tokens", { mode: "number" }),
+  costUsd: numeric("cost_usd", { mode: "number" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [index("ai_usage_workspace_owner_run_idx").on(t.workspaceId, t.ownerUserId, t.runId)]);
 
 export const revEngineReviews = pgTable("rev_engine_reviews", {
   id: uuid("id").primaryKey().defaultRandom(),

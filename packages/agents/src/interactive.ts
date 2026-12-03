@@ -23,7 +23,7 @@ import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/n
 import { CodingTools, createCodingTools, createReadTool, createWriteTool, createEditTool, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { arr, obj, str } from "@earendil-works/pi-schema";
 import { commandSchema, type Command } from "@concord/contracts";
-import { createConfiguredModelsWithStore, registerConfiguredModel } from "./pi-durable.js";
+import { createConfiguredModelsWithStore, registerConfiguredModel, type ConfiguredModel } from "./pi-durable.js";
 
 export interface RepoDiscoveredSkill {
   name: string;
@@ -350,7 +350,7 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
 export interface InteractiveSessionHandle {
   conversation: Conversation;
   submit(content: string, mode?: "steer" | "follow-up", actorId?: string): Promise<{ submissionId: string }>;
-  setModel(next: { provider: string; model: string; baseUrl?: string | null; apiKey?: string | null }): Promise<void>;
+  setModel(next: ConfiguredModel): Promise<void>;
   getModel(): { provider: string; model: string };
   abort(): Promise<void>;
   compact(instructions?: string): Promise<{ taskId: string }>;
@@ -363,22 +363,13 @@ export function createWorktreeExecutionEnv(cwd: string): ExecutionEnv {
   return new NodeExecutionEnv({ cwd });
 }
 
-export async function openInteractivePiSession(config: {
+export async function openInteractivePiSession(config: ConfiguredModel & {
   storageDir: string;
   closeEnvironment?: () => void;
-  provider: string;
-  model: string;
-  baseUrl?: string | null;
-  apiKey?: string | null;
   systemContext?: string;
   workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
 } & ({ env: ExecutionEnv; worktreeDir?: never; requestCommand?: (command: Command, taskId: string, actorId?: string) => Promise<{ id: string; status: string }> } | { worktreeDir: string; env?: never; requestCommand?: never })): Promise<InteractiveSessionHandle> {
-  const { models, credentials } = await createConfiguredModelsWithStore({
-    provider: config.provider,
-    model: config.model,
-    baseUrl: config.baseUrl,
-    apiKey: config.apiKey,
-  });
+  const { models, credentials } = await createConfiguredModelsWithStore(config);
   let activeModel = { provider: config.provider, model: config.model };
 
   const images = await getImageProcessor();

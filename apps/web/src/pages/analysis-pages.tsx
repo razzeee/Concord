@@ -1,6 +1,7 @@
 import * as concord from "@/api/generated/concord";
 import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { AiUsagePanel } from "./ai-usage";
 import { Link, useNavigate } from "@tanstack/react-router";
 import type {
   AnalysisSession,
@@ -309,6 +310,7 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
     const receive = (message: MessageEvent<string>) => {
       const event = JSON.parse(message.data) as AnalysisSessionEvent;
       setEvents((current) => mergeAnalysisEvents(current, [event]));
+      if (event.type === "lifecycle") void client.invalidateQueries({ queryKey: ["workspaces", workspaceId, "ai-usage"] });
       void client.invalidateQueries({ queryKey: detailKey });
       void client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId), exact: true });
     };
@@ -483,7 +485,7 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
             ) : null}
 
             <Tabs defaultValue="findings" className="flex flex-col gap-5">
-              <TabsList className="w-fit">
+              <TabsList className="max-w-full overflow-x-auto">
                 <TabsTrigger value="findings">
                   Findings
                   <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{findings.length}</Badge>
@@ -496,7 +498,12 @@ export function AnalysisSessionPage({ workspaceId, sessionId }: { workspaceId: s
                   Pinned inputs
                   <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{current.sources.length}</Badge>
                 </TabsTrigger>
+                <TabsTrigger value="usage">Usage</TabsTrigger>
               </TabsList>
+
+              <TabsContent value="usage">
+                <AiUsagePanel workspaceId={workspaceId} runId={sessionId} active={isActive} />
+              </TabsContent>
 
               <TabsContent value="findings" className="mt-0 flex flex-col gap-5">
                 {isActive && findings.length === 0 ? (

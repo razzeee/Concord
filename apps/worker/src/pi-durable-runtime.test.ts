@@ -2,7 +2,7 @@ import { createServer } from "node:http";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { eq } from "drizzle-orm";
-import { analysisSessionAttempts, analysisSessionFindings, analysisSessionSources, analysisSessions, createDatabase, migrateDatabase, piDurableOperations, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
+import { aiUsageCalls, analysisSessionAttempts, analysisSessionFindings, analysisSessionSources, analysisSessions, createDatabase, migrateDatabase, piDurableOperations, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
 import { encryptRepositoryCredential } from "@concord/git";
 import { processAnalysisSession } from "./service.js";
 import { resolvePiDurableAdapter } from "./pi-durable-runtime.js";
@@ -47,6 +47,7 @@ describe.skipIf(!url)("Pi Durable live worker runtime resolution", () => {
         created: Math.floor(Date.now() / 1000),
         model: "test-model",
         choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+        usage: { prompt_tokens: 120, completion_tokens: 21, total_tokens: 141 },
       };
       res.write(`data: ${JSON.stringify(chunk)}\n\n`);
       res.write(`data: ${JSON.stringify(doneChunk)}\n\n`);
@@ -148,6 +149,9 @@ describe.skipIf(!url)("Pi Durable live worker runtime resolution", () => {
     const reopened = await resolvePiDurableAdapter(database.db, job, encryptionKey);
     await processAnalysisSession(database.db, job, "redelivered", reopened!);
     expect(providerCalls).toBe(1);
+    expect(await database.db.select().from(aiUsageCalls).where(eq(aiUsageCalls.runId, sessionId))).toMatchObject([{
+      workspaceId, kind: "analysis", profileId: profile!.id, ownerUserId: null, inputTokens: 120, outputTokens: 21, costUsd: null,
+    }]);
     expect(await database.db.select().from(analysisSessionFindings).where(eq(analysisSessionFindings.analysisSessionId, sessionId))).toHaveLength(1);
     expect(await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, sessionId))).toMatchObject([{ status: "completed" }]);
   });

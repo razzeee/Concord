@@ -1,5 +1,7 @@
 import { reportException } from "@concord/reporting/node";
 import helmet from "@fastify/helmet";
+import { readAiUsage } from "./ai-usage.js";
+import { aiUsageQuerySchema } from "@concord/contracts";
 import { registerApiDocumentation } from "./openapi.js";
 import rateLimit from "@fastify/rate-limit";
 import cookie from "@fastify/cookie";
@@ -2114,6 +2116,15 @@ async function createOwnedApp(options: AppOptions) {
       return { attempts: rows.map(({ version, phase, requestHash, ...attempt }) => ({ ...attempt,
         checkpoint: version === null ? null : { version, phase, requestHash } })), audit: audit.map(event => ({ ...event, at: event.at.toISOString() })) };
     });
+  });
+
+  app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId/usage", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId, sessionId } = request.params as { workspaceId: string; sessionId: string };
+    await loadAnalysisSession(user.id, workspaceId, sessionId, db, false, true);
+    const { scope } = aiUsageQuerySchema.parse(request.query);
+    return readAiUsage(db, workspaceId, scope === "workspace_bot" ? null : user.id, sessionId, "analysis");
   });
 
   app.get("/api/workspaces/:workspaceId/analysis-sessions/:sessionId", async (request, reply) => {
