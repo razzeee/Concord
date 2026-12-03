@@ -1,6 +1,10 @@
 ARG NODE_IMAGE=node:24-alpine
 ARG PLAYWRIGHT_IMAGE=scratch
 ARG PNPM_VERSION=10.33.2
+FROM ${NODE_IMAGE} AS acceptance-artifact-permissions
+RUN apk add --no-cache acl && mkdir -p /var/lib/concord-artifacts && chown 1000:1000 /var/lib/concord-artifacts
+USER 1000:1000
+
 FROM ${NODE_IMAGE} AS build
 ARG PNPM_VERSION=10.33.2
 WORKDIR /app

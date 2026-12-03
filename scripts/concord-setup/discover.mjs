@@ -2,7 +2,7 @@ import { readFile, lstat, realpath } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { availableParallelism, arch, homedir, release as kernelRelease } from 'node:os';
 import { join, resolve } from 'node:path';
-import { bytesDigest, paths } from './plan.mjs';
+import { artifactDirectory, bytesDigest, paths } from './plan.mjs';
 import {openPath,readBounded} from './qualification-files.mjs';
 
 const environment = Object.freeze({ PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: process.env.HOME ?? '', LANG: 'C', LC_ALL: 'C', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_OPTIONAL_LOCKS: '0' });
@@ -40,6 +40,12 @@ export async function discoverHost(dependencies = {}) {
   const facts = { os: os.ID ?? null, release: os.VERSION_ID ?? null, architecture: arch(), cpus: availableParallelism(), systemd: false, cgroupV2: false, selinux: null, packages: [], accounts: null, reserved: [], occupiedPorts: [], docker: null, privilegedInspection: null, blockers };
   facts.operator={uid:process.getuid?.()??null,gid:process.getgid?.()??null,groups:[...new Set([...(process.getgroups?.()??[]),process.getgid?.()].filter(value=>value!==undefined))].sort((a,b)=>a-b),home:homedir(),name:null};
   facts.kernel=kernelRelease();
+  facts.artifactDirectory = await optional('artifact_directory', async () => {
+    const info = await (dependencies.stat ?? lstat)(artifactDirectory);
+    if (!info.isDirectory() || await (dependencies.realpath ?? realpath)(artifactDirectory) !== artifactDirectory) throw Error();
+    const acl = command('/usr/bin/getfacl', ['-cEn', '--', artifactDirectory]);
+    return { owner: info.uid, acl: acl.trim().split('\n') };
+  });
   // Presence of the system manager directory is metadata, not a D-Bus activation.
   facts.systemd = await optional('systemd_directory', async () => (await (dependencies.stat ?? lstat)('/run/systemd/system')).isDirectory(), false);
   facts.cgroupV2 = Boolean(await optional('cgroup', () => read('/sys/fs/cgroup/cgroup.controllers'), ''));

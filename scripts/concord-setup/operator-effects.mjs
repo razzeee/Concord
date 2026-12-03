@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createDockerSession } from './docker-session.mjs';
 import { createProviderExecutor } from './providers.mjs';
-import { digest } from './plan.mjs';
+import { digest, setupSecretNames } from './plan.mjs';
 import { createMaintenanceController } from './maintenance-controller.mjs';
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-5][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -178,7 +178,7 @@ export function createLocalEffects(rawContext, rootRpc, dependencies = {}) {
     if (stage === 'images') return getDocker().verifyImages(receipt);
     if (stage === 'infrastructure') { await getDocker().verifyInfrastructure(); await getDocker().startInfrastructure(); return getDocker().verifyInfrastructure(); }
     if (stage === 'secrets') {
-      for (const name of ['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport']) await root('read-secret', { name });
+      for (const name of setupSecretNames) await root('read-secret', { name });
       return { verified: true };
     }
     if (stage === 'ready') {

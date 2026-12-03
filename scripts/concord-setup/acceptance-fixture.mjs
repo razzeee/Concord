@@ -1,5 +1,5 @@
 import { digest } from './plan.mjs';
-import { parsePilotFixture,fixtureBucketPrefixes } from '../../tests/fixtures/concord-pilot.mjs';
+import { parsePilotFixture } from '../../tests/fixtures/concord-pilot.mjs';
 
 export async function prepareAcceptanceFixture(context, request) {
   const allocation = await request('fixture-prepare', {});
@@ -18,8 +18,6 @@ export async function prepareAcceptanceFixture(context, request) {
     imagesHash: digest(images.loaded), configHash: images.configHash,
     credentials: Object.fromEntries(['administrator', 'reviewer', 'transport'].map(name => [name, `${context.deploymentDir}/credentials/${name}`])),
     workspaces: [browser.desktop.workspaceId, browser.narrow.workspaceId], repositories: [], operations,
-    bucketPrefixes: fixtureBucketPrefixes(allocation.physicalOperationIds,[browser.desktop.workspaceId,browser.narrow.workspaceId]),
-    sharedProbeKey:`runtime-probes/${context.poolId??context.identities.poolId}`,
     transport: { origin: 'http://127.0.0.1:14103', operationIds: operations },
     scopes: { physical: { operationIds: allocation.physicalOperationIds }, browser }, cleanup: [],
   });

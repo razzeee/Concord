@@ -3,7 +3,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { digest } from './plan.mjs';
+import { digest, setupSecretNames } from './plan.mjs';
 import { renderDeployment } from './compose.mjs';
 import { createDockerSession } from './docker-session.mjs';
 import { createLocalEffects } from './operator-effects.mjs';
@@ -83,11 +83,10 @@ function randomSecret() { return randomBytes(32).toString('base64url'); }
 
 async function secretsStage(context, request) {
   const values = {};
-  const names = ['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport'];
-  for (const name of names) values[name] = await existingSecret(request, name, randomSecret);
+  for (const name of setupSecretNames) values[name] = await existingSecret(request, name, randomSecret);
   // The signing key has a separate encoding contract from the other values.
   if (Buffer.from(values.runner_signing, 'base64').length !== 32 && Buffer.from(values.runner_signing, 'base64url').length !== 32) throw Error('deployment_signing_key_invalid');
-  return { names, generated: names.length };
+  return { names: setupSecretNames, generated: setupSecretNames.length };
 }
 
 async function requiredSecret(request, name) {
@@ -171,8 +170,7 @@ async function imagesStage(context, request) {
 
 async function infrastructureStage(context, request) {
   const docker = dockerFor(context, request);
-  const secretNames = ['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport'];
-  const values = Object.fromEntries(await Promise.all(secretNames.map(async name => [name, await existingSecret(request, name, randomSecret)])));
+  const values = Object.fromEntries(await Promise.all(setupSecretNames.map(async name => [name, await existingSecret(request, name, randomSecret)])));
   values.database_admin = values['database-admin'];
   await request('secret', { name: 'services/database-admin', value: values.database_admin });
   for (const [name, consumer] of [['forgejo_secret_key', 'forgejo-secret-key'], ['forgejo_internal', 'forgejo-internal'], ['forgejo_jwt', 'forgejo-jwt']]) {

@@ -1,3 +1,5 @@
+import { artifactDirectory } from './plan.mjs';
+
 const deployment='/etc/concord/deployments/concord-pilot';
 const bind=(source,target=source,read_only=false)=>({type:'bind',source,target,read_only,bind:{create_host_path:false}});
 const health=role=>({test:['CMD','node','scripts/concord-setup/service-health.mjs',role],interval:'3s',timeout:'3s',retries:40});
@@ -14,7 +16,7 @@ export function renderDeployment(input) {
     api:app('api'),worker:app('worker'),runner:app('runner',input.serviceUid,input.serviceGid),
     web:{...common,image:input.images.web,user:'101:101',group_add:[String(input.serviceGid)],entrypoint:['/usr/bin/flock','--shared','--nonblock','--no-fork','/run/concord/control/ownership.lock','/bin/sh','-ec'],command:[`test "$(cat /run/concord/control/startup-web)" = "normal:$(cat /proc/sys/kernel/random/boot_id):${input.installationId}"; exec nginx -c /run/concord/nginx.conf -g 'daemon off;'`],environment:{},ports:['127.0.0.1:14180:8080'],tmpfs:['/tmp:rw,nosuid,nodev,mode=1777'],volumes:[bind(`${deployment}/nginx.conf`,'/run/concord/nginx.conf',true),bind(`${deployment}/maintenance`,'/run/concord/control',true)]},
   };
-  for (const role of ['api','worker','runner']) services[role].volumes.push(bind('/var/lib/concord/app-data/artifacts',storage.CONCORD_ARTIFACT_DIR));
+  for (const role of ['api','worker','runner']) services[role].volumes.push(bind(artifactDirectory,storage.CONCORD_ARTIFACT_DIR));
   Object.assign(services.api.environment,storage,{API_PORT:'4100',RUNNER_URL:'http://runner:4102',PROVISIONING_FORGEJO_URL:'http://forgejo:3000',PUBLIC_API_URL:'http://api:4100',WEB_ORIGIN:'http://127.0.0.1:14180',COOKIE_SECURE:'false'});
   services.web.command[0]='test -f /run/concord/control/emergency/scope.json || exit 1; last=""; for event in /run/concord/control/emergency/stop-*; do if test -f "$event"; then last="${event##*stop-}"; fi; done; if test -n "$last"; then test -f "/run/concord/control/emergency/clear-$last" || exit 1; fi; '+services.web.command[0];
   for (const name of ['forgejo-secret-key', 'forgejo-internal', 'forgejo-jwt']) services.forgejo.volumes.push(bind(`${deployment}/services/${name}`, `/run/concord/${name}`, true));

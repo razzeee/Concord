@@ -17,7 +17,19 @@ export const bytesDigest = value => createHash('sha256').update(value).digest('h
 export const buildSourceHash = manifest => digest(manifest.filter(entry => entry.path !== 'scripts/concord-setup/qualified-fedora.json'));
 export const paths = Object.freeze({ backing: '/var/lib/concord/workspaces.xfs', workspace: '/srv/concord-workspaces', runtime: '/srv/concord-runner', source: '/srv/concord-runner/command-sources', sourceStore: '/var/lib/concord/source-store', home: '/var/lib/concord/runner-home', config: '/etc/concord', deployment: '/etc/concord/deployments/concord-pilot', journal: '/var/lib/concord/install/concord-pilot' });
 export const operationIds = Object.freeze(['revalidate', 'packages', 'account', 'storage', 'mounts', 'configuration', 'images', 'secrets', 'infrastructure', 'stores', 'bootstrap', 'finalize_pool', 'quiesce', 'activate', 'preflight', 'ready', 'physical_acceptance', 'onboarding', 'browser_acceptance']);
-export const secretNames = Object.freeze(['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'forgejo_admin', 'forgejo_provider', 'forgejo_secret_key', 'forgejo_internal', 'forgejo_jwt', 'administrator', 'reviewer', 'transport']);
+export const setupSecretNames = Object.freeze(['database-admin', 'database', 'repository_encryption', 'runner_bearer', 'runner_signing', 'runner_verification', 'administrator', 'reviewer', 'transport']);
+export const secretNames = Object.freeze([...setupSecretNames, 'forgejo_admin', 'forgejo_provider', 'forgejo_secret_key', 'forgejo_internal', 'forgejo_jwt']);
+export const artifactDirectory = '/var/lib/concord/app-data/artifacts';
+
+function hasSharedArtifactAccess(directory, runnerUid) {
+  if (!Array.isArray(directory?.acl)) return false;
+  const entries = new Set(directory.acl);
+  if (!['mask::rwx', 'default:mask::rwx', 'default:user::rwx'].every(entry => entries.has(entry))) return false;
+  return [1000, runnerUid].every(uid => {
+    const user = directory.owner === uid ? '' : uid;
+    return entries.has(`user:${user}:rwx`) && entries.has(`default:user:${uid}:rwx`);
+  });
+}
 
 export function reserveStorage(reservations) {
   const filesystems = new Map();
@@ -100,6 +112,7 @@ export function deriveInstallation(facts, recipe, source) {
   if (facts.occupiedPorts?.some(p => [14180, 13000, 14103].includes(p))) blockers.push('port_conflict');
   let account = null;
   try { account = chooseAccount(facts.accounts); } catch (error) { blockers.push(error.message === 'account_conflict' ? error.message : 'account_allocation_unverified'); }
+  if (account && !hasSharedArtifactAccess(facts.artifactDirectory, account.uid)) blockers.push('artifact_directory_acl_required');
   const packages = recipe ? recipe.packages.filter(p => !(facts.packages ?? []).some(v => v.name === p.name && v.nevra === p.nevra)) : [];
   if (packages.some(p => facts.packages?.some(v => v.name === p.name))) blockers.push('package_replacement_forbidden');
   if (packages.length) blockers.push('package_installation_decision_required');

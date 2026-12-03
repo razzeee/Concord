@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { digest } from './plan.mjs';
+import { artifactDirectory, digest } from './plan.mjs';
 import { containerConfiguration } from './pilot-service.mjs';
 import { renderDeployment } from './compose.mjs';
 import { checkPodmanServiceConfiguration } from '../check-command-runtime-config.mjs';
@@ -168,7 +168,7 @@ export async function inspectDocker(input, dependencies = {}) {
     }
     if (['api','worker','runner'].includes(role)) {
       const mounts = row.Mounts.filter(mount => mount.Destination === '/var/lib/concord-artifacts');
-      if (mounts.length !== 1 || mounts[0].Type !== 'bind' || mounts[0].Source !== '/var/lib/concord/app-data/artifacts' || !mounts[0].RW) throw Error('inspection_artifact_mount_changed');
+      if (mounts.length !== 1 || mounts[0].Type !== 'bind' || mounts[0].Source !== artifactDirectory || !mounts[0].RW) throw Error('inspection_artifact_mount_changed');
     }
     containers.push({id:row.Id,image:row.Image,user:row.Config.User,service:role,configurationHash:containerConfiguration(row)});
     if (['api','worker','runner','web','command-transport'].includes(role)) {

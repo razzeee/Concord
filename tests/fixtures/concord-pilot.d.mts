@@ -14,8 +14,8 @@ export type PilotFixture = {
   workspaces: string[];
   repositories: string[];
   operations: string[];
-  bucketPrefixes: string[];
-  sharedProbeKey: string;
+  bucketPrefixes?: string[];
+  sharedProbeKey?: string;
   transport: { origin: string; operationIds: string[] };
   cleanup: { operationId: string; workspace: string; source: string }[];
   scopes?: { physical: { operationIds: string[] }; browser: { desktop: PilotBrowserScope; narrow: PilotBrowserScope } };

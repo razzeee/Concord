@@ -35,6 +35,7 @@ cleanup() {
 trap cleanup EXIT
 
 docker compose down --volumes --remove-orphans
+docker compose run --rm --build --no-deps artifact-permissions
 docker compose up --wait forgejo
 source scripts/forgejo-acceptance-bootstrap.sh
 export PROVISIONING_FORGEJO_URL="$FORGEJO_INTERNAL_URL"
