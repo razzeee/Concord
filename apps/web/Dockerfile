@@ -1,4 +1,4 @@
-ARG NODE_IMAGE=node:24-alpine
+ARG NODE_IMAGE=node:26-alpine
 ARG NGINX_IMAGE=nginx:1.29-alpine
 ARG PNPM_VERSION=10.33.2
 FROM ${NODE_IMAGE} AS build

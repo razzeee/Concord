@@ -11,7 +11,7 @@ The monorepo contains four apps and their shared packages:
 
 ## Requirements
 
-- Node.js 24
+- Node.js 26
 - pnpm 10
 - Docker with Compose
 
