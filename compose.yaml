@@ -228,7 +228,7 @@ services:
         condition: service_healthy
 
   penpot-frontend:
-    image: penpotapp/frontend:2.17.2
+    image: penpotapp/frontend:2.19.5
     profiles: ["penpot"]
     environment:
       PENPOT_PUBLIC_URI: http://localhost:${PENPOT_PORT:-9090}
