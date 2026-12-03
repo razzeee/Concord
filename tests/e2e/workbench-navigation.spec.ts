@@ -125,3 +125,149 @@ test("workbench rail keeps active sessions open at the top and collapses settled
   await expect(rail.getByText("Validate feasibility of cube story")).toBeVisible();
   await expect(rail.getByText(/node --test/)).toHaveCount(0);
 });
+
+test("workbench docks command approvals above the composer and collapses queued and expired commands", async ({ page }) => {
+  const workspaceId = "7a2be443-babb-4f19-ad45-8d2d18713034";
+  const userId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const sessionId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const now = Date.now();
+  const futureExpiry = new Date(now + 15 * 60_000).toISOString();
+  const pastExpiry = new Date(now - 15 * 60_000).toISOString();
+  const createdAt = new Date(now - 60_000).toISOString();
+  const thread = {
+    id: "11111111-1111-4111-8111-111111111111",
+    title: "Implement: Move cube color selection into settings menu",
+    status: "active",
+    branch: "concord/impl-move-cube-color",
+    baseBranch: "main",
+    updatedAt: createdAt,
+  };
+
+  function makeReceipt(id: string, executable: string, args: string[], status: string, expiresAt: string | null) {
+    return {
+      id,
+      requestedByUserId: userId,
+      generation: 1,
+      digest: "a".repeat(64),
+      status,
+      createdAt,
+      completedAt: null,
+      request: {
+        version: "command-request-v1",
+        workspaceId,
+        analysisSessionId: sessionId,
+        attemptId: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        commandRequestId: id,
+        generation: 1,
+        command: { executable, arguments: args, workingDirectory: "." },
+        sources: [],
+        network: "none",
+        secrets: [],
+        limits: { wallTimeMs: 60000, cpuMs: 60000, memoryBytes: 536870912, outputBytes: 65536, workspaceBytes: 536870912, maxProcesses: 32 },
+        resultContractVersion: "command-result-v1",
+      },
+      decision: {
+        id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+        policy: { outcome: "approval_required", ruleId: "sandboxed-command", policyVersion: "v1", reason: "Requires approval" },
+        limits: { wallTimeMs: 60000, cpuMs: 60000, memoryBytes: 536870912, outputBytes: 65536, workspaceBytes: 536870912, maxProcesses: 32 },
+        expiresAt,
+      },
+      review: null,
+      execution: null,
+      audit: [],
+    };
+  }
+
+  let commands = [
+    makeReceipt("10000000-0000-4000-8000-000000000001", "node", ["--test"], "waiting_for_approval", futureExpiry),
+    makeReceipt("10000000-0000-4000-8000-000000000002", "node", ["--test", "test/cube.test.mjs"], "execution_queued", null),
+    makeReceipt("10000000-0000-4000-8000-000000000003", "git", ["diff", "--check"], "execution_queued", null),
+    makeReceipt("10000000-0000-4000-8000-000000000004", "node", ["--check", "src/main.mjs"], "review_expired", pastExpiry),
+  ];
+  let approvedCommandId: string | null = null;
+
+  await page.route(url => url.pathname.startsWith("/api/"), async route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith("/stream")) return route.fulfill({ status: 204 });
+    if (path.endsWith("/approve") && route.request().method() === "POST") {
+      approvedCommandId = commands[0]!.id;
+      commands = commands.map((cmd, idx) => (idx === 0 ? { ...cmd, status: "execution_queued" } : cmd));
+      return route.fulfill({
+        json: {
+          review: {
+            id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+            commandId: approvedCommandId,
+            policyDecisionId: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            commandDigest: "a".repeat(64),
+            reviewerUserId: userId,
+            outcome: "approved",
+            note: "",
+            decidedAt: new Date().toISOString(),
+          },
+        },
+      });
+    }
+    const responses: Record<string, unknown> = {
+      "/api/account/theme": { themePreference: "system" },
+      "/api/session": { user: { id: userId, name: "Engineer", email: "eng@example.com", themePreference: "system" } },
+      "/api/workspaces": [{ id: workspaceId, name: "Rubix", role: "engineer", actions: ["engineering.use"], capabilities: ["core", "product", "delivery"] }],
+      [`/api/workspaces/${workspaceId}/artifacts`]: { artifacts: [] },
+      [`/api/workspaces/${workspaceId}/workbench/threads`]: [thread],
+      [`/api/workspaces/${workspaceId}/analysis-sessions`]: { sessions: [] },
+      [`/api/workspaces/${workspaceId}/workbench/threads/${thread.id}`]: {
+        thread,
+        view: {
+          busy: false,
+          items: [{ id: "m-1", kind: "assistant", text: "I updated the cube color settings and want to run the test suite." }],
+          activeTools: [],
+          queuedInputs: 0,
+        },
+        diff: { changedFiles: [], diff: "" },
+        commands,
+      },
+    };
+    await route.fulfill({ json: responses[path] ?? [] });
+  });
+
+  await page.goto(`/workspaces/${workspaceId}/workbench`);
+
+  const dock = page.locator('[data-slot="composer-command-dock"]');
+  const approvalBanner = dock.locator('[data-slot="composer-approval-banner"]');
+  const commandsStrip = dock.locator('[data-slot="composer-commands-strip"]');
+  const composer = page.getByPlaceholder("Resolve this approval request to continue");
+
+  await expect(approvalBanner).toBeVisible();
+  await expect(approvalBanner).toContainText("Command approval");
+  await expect(approvalBanner.locator('[data-approval-detail="complete"]')).toHaveText("node --test");
+
+  // Dock sits at the bottom directly above the composer, below the conversation transcript.
+  const transcriptBox = await page.getByText("I updated the cube color settings").boundingBox();
+  const approvalBox = await approvalBanner.boundingBox();
+  const composerBox = await composer.boundingBox();
+  expect(transcriptBox).not.toBeNull();
+  expect(approvalBox).not.toBeNull();
+  expect(composerBox).not.toBeNull();
+  expect(approvalBox!.y).toBeGreaterThan(transcriptBox!.y);
+  expect(approvalBox!.y).toBeLessThan(composerBox!.y);
+
+  // Queued and expired commands stay collapsed into a single summary strip until expanded.
+  const stripToggle = commandsStrip.getByRole("button", { name: /2 queued · 1 expired/ });
+  await expect(stripToggle).toHaveAttribute("aria-expanded", "false");
+  await expect(commandsStrip.getByText("git diff --check")).toHaveCount(0);
+
+  await stripToggle.click();
+  await expect(stripToggle).toHaveAttribute("aria-expanded", "true");
+  await expect(commandsStrip.getByText("git diff --check")).toBeVisible();
+
+  // Details button opens the receipt sheet without stretching the dock.
+  await approvalBanner.getByRole("button", { name: "Details" }).click();
+  await expect(page.getByRole("dialog")).toContainText("Isolated command");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+
+  // Approving inline submits the decision and collapses the approval banner.
+  await approvalBanner.getByRole("button", { name: "Approve" }).click();
+  await expect.poll(() => approvedCommandId).toBe("10000000-0000-4000-8000-000000000001");
+  await expect(approvalBanner).toHaveCount(0);
+  await expect(commandsStrip.getByRole("button", { name: /3 queued · 1 expired/ })).toBeVisible();
+});

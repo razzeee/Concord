@@ -91,9 +91,10 @@ import {
   TraceTitle,
 } from "@/components/ui/trace";
 import { AiPromptSuggestions, ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
-import { CommandReceiptCard } from "@/command-receipts";
+import { ComposerCommandDock, partitionThreadCommands } from "@/components/composer-command-dock";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
+import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { cn } from "@/lib/utils";
 
 
@@ -300,16 +301,12 @@ export function InteractiveWorkbenchPanel({
   const activeId = effectiveSelection?.kind === "thread" ? effectiveSelection.id : null;
   const activeAnalysisId = effectiveSelection?.kind === "analysis" ? effectiveSelection.id : null;
 
-  const [commandsOpen, setCommandsOpen] = useState(true);
-  const [expandedCommandId, setExpandedCommandId] = useState<string | null>(null);
-  const [commandActionId, setCommandActionId] = useState<string | null>(null);
-
   const detailKey = concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(workspaceId, activeId ?? "");
   const detailQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(workspaceId, activeId ?? "", { query: {
     enabled: Boolean(activeId),
     refetchInterval: (q) => (
       q.state.data?.view.busy
-      || q.state.data?.commands?.some((c) => c.status === "waiting_for_approval" || c.status === "execution_queued")
+      || q.state.data?.commands?.some((c) => c.status === "waiting_for_approval" || c.status === "execution_queued" || c.status === "running")
         ? 3_000
         : false
     ),
@@ -328,6 +325,33 @@ export function InteractiveWorkbenchPanel({
   ]);
   const approveCommand = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove({ mutation: { onSettled: () => void refreshAnalysis() } });
   const denyCommand = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDeny({ mutation: { onSettled: () => void refreshAnalysis() } });
+
+  const currentUserId = account.data?.user.id ?? "";
+  const canManageReviews = Boolean(workspace?.actions.includes("reviews.manage"));
+  const canUseEngineering = Boolean(workspace?.actions.includes("engineering.use"));
+
+  async function reviewCommandReceipt(cmd: CommandReceipt, action: "approve" | "deny", note: string) {
+    return (action === "approve" ? approveCommand : denyCommand).mutateAsync({
+      workspaceId,
+      sessionId: cmd.request.analysisSessionId,
+      commandId: cmd.id,
+      data: {
+        note,
+        expectedDigest: cmd.digest,
+        expectedDestination: cmd.requestedDestination,
+        expectedSecretName: cmd.requestedSecretName,
+      },
+    });
+  }
+
+  async function requestCommandAccess(cmd: CommandReceipt, scope: { destination: string } | { secretName: string }) {
+    if ("destination" in scope) {
+      await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination(workspaceId, cmd.request.analysisSessionId, cmd.id, { ...scope, expectedDigest: cmd.digest });
+    } else {
+      await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret(workspaceId, cmd.request.analysisSessionId, cmd.id, { ...scope, expectedDigest: cmd.digest });
+    }
+    await refreshAnalysis();
+  }
 
   useEffect(() => {
     if (initialThreadId) setSelection({ kind: "thread", id: initialThreadId });
@@ -963,148 +987,6 @@ export function InteractiveWorkbenchPanel({
                 </div>
               ) : null}
 
-              {detailQuery.data?.commands && detailQuery.data.commands.length > 0 ? (() => {
-                const commands = detailQuery.data.commands;
-                const pendingApprovalCount = commands.filter((c) => c.status === "waiting_for_approval").length;
-                return (
-                  <div className="shrink-0 border-b bg-muted/20">
-                    <button
-                      type="button"
-                      onClick={() => setCommandsOpen((open) => !open)}
-                      aria-expanded={commandsOpen}
-                      className="flex w-full items-center justify-between gap-2 px-4 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-muted/40 hover:text-foreground"
-                    >
-                      <span className="flex items-center gap-1.5 font-medium">
-                        <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", commandsOpen && "rotate-90")} />
-                        <TerminalIcon className="size-3.5 shrink-0" />
-                        <span>
-                          Commands ({commands.length})
-                          {pendingApprovalCount > 0 ? ` · ${pendingApprovalCount} awaiting approval` : ""}
-                        </span>
-                      </span>
-                      <span className="text-[11px]">{commandsOpen ? "Hide" : "Show"}</span>
-                    </button>
-                    {commandsOpen ? (
-                      <div className={cn("flex flex-col gap-1.5 overflow-y-auto px-4 pb-2.5", expandedCommandId ? "max-h-[55vh]" : "max-h-36")}>
-                        {commands.map((cmd) => {
-                          const expanded = expandedCommandId === cmd.id;
-                          const canReviewCmd = Boolean(
-                            account.data && (
-                              workspace?.actions.includes("reviews.manage")
-                              || (!cmd.requestedDestination && !cmd.requestedSecretName && account.data.user.id === cmd.requestedByUserId && workspace?.actions.includes("engineering.use"))
-                            ),
-                          );
-                          const isExpired = cmd.decision.expiresAt !== null && Date.now() >= Date.parse(cmd.decision.expiresAt);
-                          const quickReviewable = canReviewCmd && cmd.status === "waiting_for_approval" && !cmd.review && !isExpired;
-                          const isBusyCmd = commandActionId === cmd.id;
-                          const runDecision = async (action: "approve" | "deny", note = "") => {
-                            setCommandActionId(cmd.id);
-                            try {
-                              return await (action === "approve" ? approveCommand : denyCommand).mutateAsync({
-                                workspaceId,
-                                sessionId: cmd.request.analysisSessionId,
-                                commandId: cmd.id,
-                                data: {
-                                  note,
-                                  expectedDigest: cmd.digest,
-                                  expectedDestination: cmd.requestedDestination,
-                                  expectedSecretName: cmd.requestedSecretName,
-                                },
-                              });
-                            } finally {
-                              setCommandActionId(null);
-                            }
-                          };
-
-                          return (
-                            <div key={cmd.id} className="overflow-hidden rounded-md border bg-card text-xs">
-                              <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedCommandId(expanded ? null : cmd.id)}
-                                  aria-expanded={expanded}
-                                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                                >
-                                  <ChevronRightIcon className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform", expanded && "rotate-90")} />
-                                  <TerminalIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                                  <code className="truncate font-mono text-foreground">
-                                    {[cmd.request.command.executable, ...cmd.request.command.arguments].join(" ")}
-                                  </code>
-                                  <Badge variant={cmd.status === "waiting_for_approval" ? "default" : cmd.status === "failed" || cmd.status === "policy_denied" || cmd.status === "review_denied" ? "destructive" : "secondary"} className="h-5 shrink-0 px-1.5 text-[10px] capitalize">
-                                    {cmd.status.replaceAll("_", " ")}
-                                  </Badge>
-                                </button>
-                                <div className="flex shrink-0 items-center gap-1.5">
-                                  {quickReviewable ? (
-                                    <>
-                                      <Button
-                                        size="sm"
-                                        className="h-6 px-2 text-xs"
-                                        disabled={isBusyCmd}
-                                        onClick={() => void runDecision("approve").catch((err) => toast.add({ type: "error", title: "Approval failed", description: err instanceof Error ? err.message : "Could not approve command" }))}
-                                      >
-                                        {isBusyCmd ? <Spinner data-icon="inline-start" /> : null}
-                                        Approve
-                                      </Button>
-                                      <Button
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-6 px-2 text-xs"
-                                        disabled={isBusyCmd}
-                                        onClick={() => void runDecision("deny").catch((err) => toast.add({ type: "error", title: "Denial failed", description: err instanceof Error ? err.message : "Could not deny command" }))}
-                                      >
-                                        Deny
-                                      </Button>
-                                    </>
-                                  ) : null}
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
-                                    onClick={() => setExpandedCommandId(expanded ? null : cmd.id)}
-                                  >
-                                    {expanded ? "Hide info" : "Info"}
-                                  </Button>
-                                </div>
-                              </div>
-                              {expanded ? (
-                                <div className="border-t bg-background/60 p-3">
-                                  <CommandReceiptCard
-                                    receipt={cmd}
-                                    userId={account.data?.user.id ?? ""}
-                                    canReview={canReviewCmd}
-                                    stale={false}
-                                    cancelled={false}
-                                    onReview={(_commandId, action, note) => runDecision(action, note)}
-                                    onAccessRequest={async (scope) => {
-                                      if ("destination" in scope) {
-                                        await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination(workspaceId, cmd.request.analysisSessionId, cmd.id, { ...scope, expectedDigest: cmd.digest });
-                                      } else {
-                                        await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret(workspaceId, cmd.request.analysisSessionId, cmd.id, { ...scope, expectedDigest: cmd.digest });
-                                      }
-                                      await refreshAnalysis();
-                                    }}
-                                  />
-                                  <div className="mt-2 flex justify-end">
-                                    <Link
-                                      to="/workspaces/$workspaceId/sessions/$sessionId"
-                                      params={{ workspaceId, sessionId: cmd.request.analysisSessionId }}
-                                      className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
-                                    >
-                                      Open full session
-                                    </Link>
-                                  </div>
-                                </div>
-                              ) : null}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })() : null}
-
               <div className="min-h-0 flex-1">
                 <MessageScrollerProvider autoScroll>
                   <MessageScroller>
@@ -1301,92 +1183,120 @@ export function InteractiveWorkbenchPanel({
                 </MessageScrollerProvider>
               </div>
 
-              {canEdit && thread.status === "active" ? (
-                <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-4 pb-4 pt-2">
-                  {!view?.busy && !composer.trim() ? (
-                    <AiPromptSuggestions
-                      disabled={sendMessage.isPending}
-                      suggestions={[
-                        "Run tests and fix any failures",
-                        "Review the current diff for edge cases",
-                        "Summarize what changed so far",
-                      ]}
-                      onSelect={(prompt) => submitSendMessage({ content: prompt, mode: "follow-up" })}
-                    />
-                  ) : null}
-                  <InputGroup className="rounded-xl bg-card shadow-xs">
-                    <InputGroupTextarea
-                      rows={2}
-                      placeholder={view?.busy ? "Steer the agent or press Stop to interrupt..." : "Ask a follow-up or request changes in this worktree..."}
-                      value={composer}
-                      onChange={(e) => setComposer(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
-                          e.preventDefault();
-                          submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" });
-                        }
-                      }}
-                    />
-                    <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <WorkspaceModelPicker
-                          workspaceId={workspaceId}
-
-                          value={selectedModel}
-                          onChange={setSelectedModel}
-                          variant="composer"
-                          disabled={sendMessage.isPending}
-                        />
-                        <InputGroupText className="font-mono text-[.68rem]">
-                          {view?.queuedInputs
-                            ? `${view.queuedInputs} queued`
-                            : view?.busy
-                              ? composer.trim() ? "Enter to steer" : "Running"
-                              : "Enter to send"}
-                        </InputGroupText>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {view?.busy && composer.trim() ? (
-                          <InputGroupButton
-                            variant="ghost"
-                            size="sm"
-                            disabled={sendMessage.isPending}
-                            onClick={() => submitSendMessage({ content: composer.trim(), mode: "follow-up" })}
-                          >
-                            Queue
-                          </InputGroupButton>
-                        ) : null}
-                        {view?.busy && !composer.trim() ? (
-                          <InputGroupButton
-                            variant="destructive"
-                            size="icon-sm"
-                            className="rounded-full"
-                            aria-label="Stop run"
-                            disabled={abortRun.isPending}
-                            onClick={() => abortRun.mutate({ workspaceId, threadId: activeId ?? "" })}
-                          >
-                            <SquareIcon className="size-3.5" />
-                          </InputGroupButton>
-                        ) : (
-                          <InputGroupButton
-                            variant="default"
-                            size="icon-sm"
-                            className="rounded-full"
-                            aria-label={view?.busy ? "Steer agent" : "Send message"}
-                            disabled={!composer.trim() || sendMessage.isPending}
-                            onClick={() => submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" })}
-                          >
-                            {sendMessage.isPending ? <Spinner /> : <ArrowUpIcon className="size-4" />}
-                          </InputGroupButton>
-                        )}
-                      </div>
-                    </InputGroupAddon>
-                  </InputGroup>
-                  {sendMessage.isError ? (
-                    <p className="text-xs text-destructive">{sendMessage.error.message}</p>
-                  ) : null}
-                </div>
-              ) : null}
+              {(() => {
+                const threadCommands = detailQuery.data?.commands ?? [];
+                const showComposer = canEdit && thread.status === "active";
+                if (!showComposer && threadCommands.length === 0) return null;
+                const hasPendingApproval = partitionThreadCommands(threadCommands, Date.now()).pendingApprovals.length > 0;
+                return (
+                  <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-4 pb-4 pt-2">
+                    {showComposer && !view?.busy && !composer.trim() && !hasPendingApproval ? (
+                      <AiPromptSuggestions
+                        disabled={sendMessage.isPending}
+                        suggestions={[
+                          "Run tests and fix any failures",
+                          "Review the current diff for edge cases",
+                          "Summarize what changed so far",
+                        ]}
+                        onSelect={(prompt) => submitSendMessage({ content: prompt, mode: "follow-up" })}
+                      />
+                    ) : null}
+                    <div className="flex flex-col">
+                      <ComposerCommandDock
+                        key={thread.id}
+                        workspaceId={workspaceId}
+                        commands={threadCommands}
+                        userId={currentUserId}
+                        canManageReviews={canManageReviews}
+                        canUseEngineering={canUseEngineering}
+                        attached={showComposer}
+                        onReview={reviewCommandReceipt}
+                        onAccessRequest={requestCommandAccess}
+                      />
+                      {showComposer ? (
+                        <InputGroup className="rounded-xl bg-card shadow-xs">
+                          <InputGroupTextarea
+                            rows={2}
+                            placeholder={
+                              hasPendingApproval
+                                ? "Resolve this approval request to continue"
+                                : view?.busy
+                                  ? "Steer the agent or press Stop to interrupt..."
+                                  : "Ask a follow-up or request changes in this worktree..."
+                            }
+                            value={composer}
+                            onChange={(e) => setComposer(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
+                                e.preventDefault();
+                                submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" });
+                              }
+                            }}
+                          />
+                          <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <WorkspaceModelPicker
+                                workspaceId={workspaceId}
+                                value={selectedModel}
+                                onChange={setSelectedModel}
+                                variant="composer"
+                                disabled={sendMessage.isPending}
+                              />
+                              <InputGroupText className="font-mono text-[.68rem]">
+                                {view?.queuedInputs
+                                  ? `${view.queuedInputs} queued`
+                                  : hasPendingApproval && !composer.trim()
+                                    ? "Approval needed"
+                                    : view?.busy
+                                      ? composer.trim() ? "Enter to steer" : "Running"
+                                      : "Enter to send"}
+                              </InputGroupText>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {view?.busy && composer.trim() ? (
+                                <InputGroupButton
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={sendMessage.isPending}
+                                  onClick={() => submitSendMessage({ content: composer.trim(), mode: "follow-up" })}
+                                >
+                                  Queue
+                                </InputGroupButton>
+                              ) : null}
+                              {view?.busy && !composer.trim() ? (
+                                <InputGroupButton
+                                  variant="destructive"
+                                  size="icon-sm"
+                                  className="rounded-full"
+                                  aria-label="Stop run"
+                                  disabled={abortRun.isPending}
+                                  onClick={() => abortRun.mutate({ workspaceId, threadId: activeId ?? "" })}
+                                >
+                                  <SquareIcon className="size-3.5" />
+                                </InputGroupButton>
+                              ) : (
+                                <InputGroupButton
+                                  variant="default"
+                                  size="icon-sm"
+                                  className="rounded-full"
+                                  aria-label={view?.busy ? "Steer agent" : "Send message"}
+                                  disabled={!composer.trim() || sendMessage.isPending}
+                                  onClick={() => submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" })}
+                                >
+                                  {sendMessage.isPending ? <Spinner /> : <ArrowUpIcon className="size-4" />}
+                                </InputGroupButton>
+                              )}
+                            </div>
+                          </InputGroupAddon>
+                        </InputGroup>
+                      ) : null}
+                    </div>
+                    {showComposer && sendMessage.isError ? (
+                      <p className="text-xs text-destructive">{sendMessage.error.message}</p>
+                    ) : null}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         ) : activeAnalysisId && analysisDetailQuery.data ? (() => {
@@ -1446,41 +1356,6 @@ export function InteractiveWorkbenchPanel({
                               </MessageContent>
                             </Message>
                           </MessageScrollerItem>
-                          {commands.map((receipt) => (
-                            <MessageScrollerItem key={receipt.id} messageId={`command-${receipt.id}`}>
-                              <CommandReceiptCard
-                                receipt={receipt}
-                                userId={account.data?.user.id ?? ""}
-                                canReview={Boolean(
-                                  account.data && (
-                                    workspace?.actions.includes("reviews.manage")
-                                    || (!receipt.requestedDestination && !receipt.requestedSecretName && account.data.user.id === receipt.requestedByUserId && workspace?.actions.includes("engineering.use"))
-                                  ),
-                                )}
-                                stale={s.stale}
-                                cancelled={Boolean(s.cancellation)}
-                                onReview={(commandId, action, note) => (action === "approve" ? approveCommand : denyCommand).mutateAsync({
-                                  workspaceId,
-                                  sessionId: s.id,
-                                  commandId,
-                                  data: {
-                                    note,
-                                    expectedDigest: receipt.digest,
-                                    expectedDestination: receipt.requestedDestination,
-                                    expectedSecretName: receipt.requestedSecretName,
-                                  },
-                                })}
-                                onAccessRequest={async (scope) => {
-                                  if ("destination" in scope) {
-                                    await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdDestination(workspaceId, s.id, receipt.id, { ...scope, expectedDigest: receipt.digest });
-                                  } else {
-                                    await concord.postApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdSecret(workspaceId, s.id, receipt.id, { ...scope, expectedDigest: receipt.digest });
-                                  }
-                                  await refreshAnalysis();
-                                }}
-                              />
-                            </MessageScrollerItem>
-                          ))}
                           {findings.map((f) => (
                             <MessageScrollerItem key={f.id} messageId={f.id}>
                               <Message align="start">
@@ -1502,38 +1377,59 @@ export function InteractiveWorkbenchPanel({
                   </MessageScrollerProvider>
                 </div>
 
-                {canEdit ? (
-                  <div className="mx-auto w-full max-w-3xl shrink-0">
-                    <InputGroup>
-                      <InputGroupTextarea
-                        rows={2}
-                        placeholder="Continue this analysis session directly in an interactive git worktree..."
-                        value={composer}
-                        onChange={(e) => setComposer(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
-                            e.preventDefault();
-                            submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() });
-                          }
-                        }}
-                      />
-                      <InputGroupAddon align="block-end" className="justify-between">
-                        <InputGroupText className="font-mono text-[.68rem]">
-                          Spawns a git worktree carrying forward this session&apos;s findings
-                        </InputGroupText>
-                        <InputGroupButton
-                          variant="default"
-                          size="sm"
-                          disabled={continueAnalysis.isPending}
-                          onClick={() => submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() || undefined })}
-                        >
-                          {continueAnalysis.isPending ? <Spinner data-icon="inline-start" /> : <ArrowUpIcon data-icon="inline-start" />}
-                          {continueAnalysis.isPending ? "Continuing..." : "Continue in worktree"}
-                        </InputGroupButton>
-                      </InputGroupAddon>
-                    </InputGroup>
-                    {continueAnalysis.isError ? (
-                      <p className="mt-1.5 text-xs text-destructive">{continueAnalysis.error.message}</p>
+                {canEdit || commands.length > 0 ? (
+                  <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col">
+                    <ComposerCommandDock
+                      key={s.id}
+                      workspaceId={workspaceId}
+                      commands={commands}
+                      userId={currentUserId}
+                      canManageReviews={canManageReviews}
+                      canUseEngineering={canUseEngineering}
+                      stale={s.stale}
+                      cancelled={Boolean(s.cancellation)}
+                      attached={canEdit}
+                      onReview={reviewCommandReceipt}
+                      onAccessRequest={requestCommandAccess}
+                    />
+                    {canEdit ? (
+                      <>
+                        <InputGroup className="rounded-xl bg-card shadow-xs">
+                          <InputGroupTextarea
+                            rows={2}
+                            placeholder={
+                              partitionThreadCommands(commands, Date.now(), { stale: s.stale, cancelled: Boolean(s.cancellation) }).pendingApprovals.length > 0
+                                ? "Resolve this approval request to continue"
+                                : "Continue this analysis session directly in an interactive git worktree..."
+                            }
+                            value={composer}
+                            onChange={(e) => setComposer(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
+                                e.preventDefault();
+                                submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() });
+                              }
+                            }}
+                          />
+                          <InputGroupAddon align="block-end" className="justify-between">
+                            <InputGroupText className="font-mono text-[.68rem]">
+                              Spawns a git worktree carrying forward this session&apos;s findings
+                            </InputGroupText>
+                            <InputGroupButton
+                              variant="default"
+                              size="sm"
+                              disabled={continueAnalysis.isPending}
+                              onClick={() => submitContinueAnalysis({ sessionId: s.id, prompt: composer.trim() || undefined })}
+                            >
+                              {continueAnalysis.isPending ? <Spinner data-icon="inline-start" /> : <ArrowUpIcon data-icon="inline-start" />}
+                              {continueAnalysis.isPending ? "Continuing..." : "Continue in worktree"}
+                            </InputGroupButton>
+                          </InputGroupAddon>
+                        </InputGroup>
+                        {continueAnalysis.isError ? (
+                          <p className="mt-1.5 text-xs text-destructive">{continueAnalysis.error.message}</p>
+                        ) : null}
+                      </>
                     ) : null}
                   </div>
                 ) : null}
