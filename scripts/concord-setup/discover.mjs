@@ -41,9 +41,9 @@ export async function discoverHost(dependencies = {}) {
   facts.operator={uid:process.getuid?.()??null,gid:process.getgid?.()??null,groups:[...new Set([...(process.getgroups?.()??[]),process.getgid?.()].filter(value=>value!==undefined))].sort((a,b)=>a-b),home:homedir(),name:null};
   facts.kernel=kernelRelease();
   const filesystemId = path => {
-    const id = command('/usr/bin/stat', ['-f', '-c', '%i', '--', path]).trim();
-    if (!/^[0-9a-f]+$/i.test(id) || /^0+$/.test(id)) throw Error('filesystem_id_unverified');
-    return id;
+    const uuid = command('/usr/bin/findmnt', ['--noheadings', '--output', 'UUID', '--target', path]).trim();
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(uuid) || /^0{8}(?:-0{4}){3}-0{12}$/.test(uuid)) throw Error('filesystem_id_unverified');
+    return uuid.toLowerCase();
   };
   facts.artifactDirectory = await optional('artifact_directory', async () => {
     const info = await (dependencies.stat ?? lstat)(artifactDirectory);
