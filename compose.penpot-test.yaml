@@ -7,7 +7,7 @@ x-penpot: &penpot
 
 services:
   penpot-postgres:
-    image: postgres:15-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_DB: penpot
       POSTGRES_USER: penpot
@@ -61,7 +61,7 @@ services:
     volumes:
       - penpot-assets:/opt/data/assets
   concord-postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_DB: concord_acceptance
       POSTGRES_USER: concord
