@@ -120,6 +120,9 @@ importers:
       '@concord/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@concord/git':
+        specifier: workspace:*
+        version: link:../../packages/git
       '@concord/reporting':
         specifier: workspace:*
         version: link:../../packages/reporting

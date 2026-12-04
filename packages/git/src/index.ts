@@ -4,12 +4,21 @@ import {
   repositoryCredentialSchema,
   runnerDraftPreviewResponseSchema,
   runnerDraftPublicationResponseSchema,
+  runnerImportRepositoryResponseSchema,
+  runnerInspectRefsResponseSchema,
+  runnerPublishBatchResponseSchema,
   runnerResolveResponseSchema,
   runnerSnapshotResponseSchema,
   type ApplicationRepositorySnapshotResponse,
   type RepositoryCredential,
   type RepositorySnapshotFile,
   type RunnerDraftPublication,
+  type RunnerImportRepositoryRequest,
+  type RunnerImportRepositoryResponse,
+  type RunnerInspectRefsRequest,
+  type RunnerInspectRefsResponse,
+  type RunnerPublishBatchRequest,
+  type RunnerPublishBatchResponse,
 } from "@concord/contracts";
 
 import { createForgejoProvider, forgejoWebhookAdapter } from "./forgejo.js";
@@ -21,6 +30,7 @@ import type {
 
 export * from "./forge.js";
 export * from "./forgejo.js";
+export * from "./import-security.js";
 
 const gitForgeRegistry: Record<
   GitForgeProviderType,
@@ -261,4 +271,97 @@ export function createRunnerApplicationSnapshotReader(
       await response.json(),
     );
   };
+}
+
+export type RepositoryRefsInspector = (
+  input: RunnerInspectRefsRequest,
+) => Promise<RunnerInspectRefsResponse>;
+
+export type RepositoryImporter = (
+  input: RunnerImportRepositoryRequest,
+) => Promise<RunnerImportRepositoryResponse>;
+
+export type RepositoryBatchPublisher = (
+  input: RunnerPublishBatchRequest,
+) => Promise<RunnerPublishBatchResponse>;
+
+export class RepositoryImportError extends Error {
+  constructor(public code: string) {
+    super(code);
+    this.name = "RepositoryImportError";
+  }
+}
+
+async function postRunnerJson<T>(
+  runnerUrl: string,
+  token: string,
+  path: string,
+  input: unknown,
+  parse: (data: unknown) => T,
+  onError: (code: string) => Error,
+  fallbackCode: string,
+): Promise<T> {
+  const response = await fetch(new URL(path, runnerUrl), {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: { code?: string };
+    } | null;
+    throw onError(body?.error?.code ?? fallbackCode);
+  }
+  return parse(await response.json());
+}
+
+export function createRunnerRepositoryRefsInspector(
+  runnerUrl: string,
+  token: string,
+): RepositoryRefsInspector {
+  return (input) =>
+    postRunnerJson(
+      runnerUrl,
+      token,
+      "/repositories/inspect-refs",
+      input,
+      (data) => runnerInspectRefsResponseSchema.parse(data),
+      (code) => new RepositoryImportError(code),
+      "repository_unavailable",
+    );
+}
+
+export function createRunnerRepositoryImporter(
+  runnerUrl: string,
+  token: string,
+): RepositoryImporter {
+  return (input) =>
+    postRunnerJson(
+      runnerUrl,
+      token,
+      "/repositories/import",
+      input,
+      (data) => runnerImportRepositoryResponseSchema.parse(data),
+      (code) => new RepositoryImportError(code),
+      "repository_import_failed",
+    );
+}
+
+export function createRunnerBatchPublisher(
+  runnerUrl: string,
+  token: string,
+): RepositoryBatchPublisher {
+  return (input) =>
+    postRunnerJson(
+      runnerUrl,
+      token,
+      "/repositories/publish-batch",
+      input,
+      (data) => runnerPublishBatchResponseSchema.parse(data),
+      (code) => new RepositoryPublicationError(code),
+      "repository_publication_unavailable",
+    );
 }

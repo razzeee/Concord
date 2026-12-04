@@ -123,6 +123,9 @@ const AgentsViewAnalyticsView = lazy(() =>
 const DeliveryHubView = lazy(() =>
   import("@/platform-views").then((m) => ({ default: m.DeliveryHubView })),
 );
+const ImportPageView = lazy(() =>
+  import("@/pages/import-page").then((m) => ({ default: m.ImportPageView })),
+);
 const DraftAiReviewCard = lazy(() =>
   import("@/platform-views").then((m) => ({ default: m.DraftAiReviewCard })),
 );
@@ -793,6 +796,11 @@ const agentsViewRoute = createRoute({
   path: "/agentsview",
   component: AgentsViewPage,
 });
+const importRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/import",
+  component: ImportPage,
+});
 const routeTree = rootRoute.addChildren([
   loginRoute,
   appRoute.addChildren([
@@ -804,6 +812,7 @@ const routeTree = rootRoute.addChildren([
       membersRoute,
       settingsRoute,
       repositoriesRoute,
+      importRoute,
       artifactsRoute,
       codeRoute,
       codeFileRoute,
@@ -1537,6 +1546,36 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       agentsSummary.isError ||
       (hasDesignCapability && penpotConnection.isError));
   const repoList = repositoriesSummary.data ?? [];
+  const canImportCode = Boolean(
+    workspace?.actions.includes("repositories.manage"),
+  );
+  const canImportStories = Boolean(
+    workspace?.capabilities.includes("product") &&
+    workspace?.actions.includes("product.use"),
+  );
+  const canImportAnything = canImportCode || canImportStories;
+  const importDismissKey = `concord.importCalloutDismissed.${workspaceId}`;
+  const [importCalloutDismissed, setImportCalloutDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(importDismissKey) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const codePreflight =
+    concord.useGetApiWorkspacesWorkspaceIdImportsCodePreflight(workspaceId, {
+      query: {
+        enabled:
+          canImportCode && !workspace?.archivedAt && !importCalloutDismissed,
+        retry: false,
+      },
+    });
+  const showImportCallout =
+    canImportAnything &&
+    !workspace?.archivedAt &&
+    !importCalloutDismissed &&
+    ((canImportStories && !storiesSummary.isPending && storyCount === 0) ||
+      (canImportCode && codePreflight.data?.state === "seed_only"));
   const repositoriesSynced =
     repoList.length > 0 && repoList.every((repo) => repo.status === "current");
   const hasEnabledAgent = (agentsSummary.data ?? []).some(
@@ -1633,6 +1672,42 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
         </div>
 
         {/* 4-stage delivery pipeline */}
+        {showImportCallout ? (
+          <Card data-testid="import-onboarding-callout">
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-foreground">
+                  Import existing code or stories
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Bring an existing HTTPS Git repository or Jira/GitHub/GitLab
+                  backlog into this workspace with a one-time import.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  to="/workspaces/$workspaceId/import"
+                  params={{ workspaceId }}
+                  className={buttonVariants({ size: "sm" })}
+                >
+                  Open import
+                </Link>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setImportCalloutDismissed(true);
+                    try {
+                      localStorage.setItem(importDismissKey, "1");
+                    } catch {}
+                  }}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {workspace?.capabilities.includes("product") && (
             <Link
@@ -2636,6 +2711,22 @@ function AnalysisEvidencePage() {
 function RepositoriesPage() {
   const { workspaceId } = repositoriesRoute.useParams();
   return <RepositoriesPageView workspaceId={workspaceId} />;
+}
+
+function ImportPage() {
+  const { workspaceId } = importRoute.useParams();
+  const workspaces = concord.useGetApiWorkspaces();
+  const workspace = workspaces.data?.find((w) => w.id === workspaceId);
+  if (!workspace) return null;
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 text-sm text-muted-foreground">Loading import…</div>
+      }
+    >
+      <ImportPageView key={workspace.id} workspace={workspace} />
+    </Suspense>
+  );
 }
 
 function WorkspaceSettingsPage() {
@@ -6028,19 +6119,28 @@ function ProductStories({
         </Tabs>
 
         {canEdit ? (
-          <Button
-            id="start-story"
-            size="sm"
-            disabled={create.isPending || !session.data || drafts.isError}
-            onClick={submitCreate}
-          >
-            {create.isPending ? (
-              <Spinner data-icon="inline-start" />
-            ) : (
-              <PlusIcon data-icon="inline-start" />
-            )}
-            {create.isPending ? "Creating..." : "New story"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/workspaces/$workspaceId/import"
+              params={{ workspaceId }}
+              className={buttonVariants({ size: "sm", variant: "outline" })}
+            >
+              Import stories
+            </Link>
+            <Button
+              id="start-story"
+              size="sm"
+              disabled={create.isPending || !session.data || drafts.isError}
+              onClick={submitCreate}
+            >
+              {create.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <PlusIcon data-icon="inline-start" />
+              )}
+              {create.isPending ? "Creating..." : "New story"}
+            </Button>
+          </div>
         ) : null}
       </div>
 

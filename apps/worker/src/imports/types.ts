@@ -1,0 +1,52 @@
+import type {
+  ArtifactStatus,
+  WorkspaceImportProvider,
+} from "@concord/contracts";
+
+export type ExternalIssueKind = "feature" | "story" | "subtask";
+
+export interface ExternalIssueRecord {
+  provider: Exclude<WorkspaceImportProvider, "git">;
+  externalId: string;
+  keyPrefix: string;
+  kind: ExternalIssueKind;
+  title: string;
+  bodyMarkdown: string;
+  status: Extract<ArtifactStatus, "proposed" | "archived" | "deprecated">;
+  externalStatus: string;
+  externalUrl: string;
+  labels: string[];
+  milestone: string | null;
+  assignees: string[];
+  reporter: string | null;
+  parentExternalId: string | null;
+  epicExternalId?: string | null;
+}
+
+export interface ProviderFetchOptions {
+  fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
+  assertSafeUrl?: (url: string) => Promise<URL>;
+  isCancelled?: () => Promise<boolean>;
+  onProgress?: (fetchedCount: number) => Promise<void>;
+  maxIssues?: number;
+  budgetMs?: number;
+}
+
+export class StoryImportProviderError extends Error {
+  constructor(
+    public readonly code:
+      | "invalid_source_url"
+      | "blocked_source_host"
+      | "provider_auth_failed"
+      | "provider_not_found"
+      | "provider_unavailable"
+      | "rate_limited"
+      | "issue_limit_exceeded"
+      | "import_cancelled",
+    message?: string,
+  ) {
+    super(message ?? code);
+    this.name = "StoryImportProviderError";
+  }
+}

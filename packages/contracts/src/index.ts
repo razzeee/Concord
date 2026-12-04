@@ -2562,3 +2562,4 @@ export const workbenchSkillSummarySchema = z
 export type WorkbenchSkillSummary = z.infer<typeof workbenchSkillSummarySchema>;
 export * from "./prompts.js";
 export * from "./workbench-question.js";
+export * from "./workspace-imports.js";

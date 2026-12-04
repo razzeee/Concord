@@ -1,13 +1,37 @@
 import { reportException } from "@concord/reporting/node";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import Fastify from "fastify";
-import { registerCommandRoutes, type CommandRunnerOptions } from "./commands.js";
-import { applicationRepositorySnapshotRequestSchema, runnerCheckoutSchema, runnerDraftPreviewSchema, runnerDraftPublicationSchema, runnerRepositorySchema, runnerSnapshotSchema, type ApplicationIndexCoverage, type ApplicationRepositorySnapshotFile, type RepositoryCredential, type RunnerDraftPublication } from "@concord/contracts";
+import {
+  registerCommandRoutes,
+  type CommandRunnerOptions,
+} from "./commands.js";
+import { ImportRunnerError, registerImportRoutes } from "./import.js";
+import {
+  applicationRepositorySnapshotRequestSchema,
+  runnerCheckoutSchema,
+  runnerDraftPreviewSchema,
+  runnerDraftPublicationSchema,
+  runnerRepositorySchema,
+  runnerSnapshotSchema,
+  type ApplicationIndexCoverage,
+  type ApplicationRepositorySnapshotFile,
+  type RepositoryCredential,
+  type RunnerDraftPublication,
+} from "@concord/contracts";
 
 const exec = promisify(execFile);
 const repositoryLocks = new Map<string, Promise<void>>();
@@ -21,16 +45,30 @@ export type RunnerAppOptions = {
 };
 
 class RepositoryError extends Error {
-  constructor(public code: "repository_unavailable" | "revision_not_found" | "snapshot_too_large" | "invalid_snapshot" | "stale_base" | "publication_conflict") {
+  constructor(
+    public code:
+      | "repository_unavailable"
+      | "revision_not_found"
+      | "snapshot_too_large"
+      | "invalid_snapshot"
+      | "stale_base"
+      | "publication_conflict",
+  ) {
     super(code);
   }
 }
 
-async function diffDraft(path: string, baseContent: string | null, content: string) {
+async function diffDraft(
+  path: string,
+  baseContent: string | null,
+  content: string,
+) {
   const directory = await mkdtemp(join(tmpdir(), "concord-draft-preview-"));
   try {
     await git(["init", "--initial-branch=preview", directory]);
-    await git(["config", "user.email", "preview@concord.invalid"], { cwd: directory });
+    await git(["config", "user.email", "preview@concord.invalid"], {
+      cwd: directory,
+    });
     await git(["config", "user.name", "Concord Preview"], { cwd: directory });
     const target = join(directory, path);
     await mkdir(dirname(target), { recursive: true });
@@ -42,9 +80,12 @@ async function diffDraft(path: string, baseContent: string | null, content: stri
       await git(["commit", "--allow-empty", "-m", "base"], { cwd: directory });
     }
     await writeFile(target, content);
-    if (baseContent === null) await git(["add", "--intent-to-add", path], { cwd: directory });
+    if (baseContent === null)
+      await git(["add", "--intent-to-add", path], { cwd: directory });
     try {
-      return (await git(["diff", "--no-ext-diff", "--", path], { cwd: directory })).stdout;
+      return (
+        await git(["diff", "--no-ext-diff", "--", path], { cwd: directory })
+      ).stdout;
     } catch (error) {
       const output = error as { stdout?: string };
       if (typeof output.stdout === "string") return output.stdout;
@@ -55,14 +96,19 @@ async function diffDraft(path: string, baseContent: string | null, content: stri
   }
 }
 
-async function writeRepositoryFile(root: string, path: string, content: string) {
+async function writeRepositoryFile(
+  root: string,
+  path: string,
+  content: string,
+) {
   const parts = path.split("/");
   let parent = root;
   for (const part of parts.slice(0, -1)) {
     parent = join(parent, part);
     try {
       const entry = await lstat(parent);
-      if (!entry.isDirectory() || entry.isSymbolicLink()) throw new RepositoryError("invalid_snapshot");
+      if (!entry.isDirectory() || entry.isSymbolicLink())
+        throw new RepositoryError("invalid_snapshot");
     } catch (error) {
       if (error instanceof RepositoryError) throw error;
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -72,7 +118,8 @@ async function writeRepositoryFile(root: string, path: string, content: string) 
   const target = join(root, path);
   try {
     const entry = await lstat(target);
-    if (!entry.isFile() || entry.isSymbolicLink()) throw new RepositoryError("invalid_snapshot");
+    if (!entry.isFile() || entry.isSymbolicLink())
+      throw new RepositoryError("invalid_snapshot");
   } catch (error) {
     if (error instanceof RepositoryError) throw error;
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
@@ -80,51 +127,148 @@ async function writeRepositoryFile(root: string, path: string, content: string) 
   await writeFile(target, content);
 }
 
-async function publishedBranch(mirror: string, input: RunnerDraftPublication, branch: string) {
+async function publishedBranch(
+  mirror: string,
+  input: RunnerDraftPublication,
+  branch: string,
+) {
   try {
-    await git(["--git-dir", mirror, "fetch", "--force", input.url, `refs/heads/${branch}`], { credential: input.credential });
+    await git(
+      [
+        "--git-dir",
+        mirror,
+        "fetch",
+        "--force",
+        input.url,
+        `refs/heads/${branch}`,
+      ],
+      { credential: input.credential },
+    );
   } catch {
     return null;
   }
-  const { stdout } = await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"]);
+  const { stdout } = await git([
+    "--git-dir",
+    mirror,
+    "rev-parse",
+    "FETCH_HEAD",
+  ]);
   const revision = stdout.trim();
-  const { stdout: parents } = await git(["--git-dir", mirror, "rev-list", "--parents", "-n", "1", revision]);
-  const { stdout: message } = await git(["--git-dir", mirror, "show", "-s", "--format=%B", revision]);
+  const { stdout: parents } = await git([
+    "--git-dir",
+    mirror,
+    "rev-list",
+    "--parents",
+    "-n",
+    "1",
+    revision,
+  ]);
+  const { stdout: message } = await git([
+    "--git-dir",
+    mirror,
+    "show",
+    "-s",
+    "--format=%B",
+    revision,
+  ]);
   let content: string;
   try {
-    content = (await git(["--git-dir", mirror, "show", `${revision}:${input.path}`])).stdout;
+    content = (
+      await git(["--git-dir", mirror, "show", `${revision}:${input.path}`])
+    ).stdout;
   } catch {
     throw new RepositoryError("publication_conflict");
   }
-  const changed = (await git(["--git-dir", mirror, "diff-tree", "--no-commit-id", "--name-only", "-r", "-z", input.revision, revision])).stdout;
-  const baseEntry = (await git(["--git-dir", mirror, "ls-tree", input.revision, "--", input.path])).stdout;
-  const resultEntry = (await git(["--git-dir", mirror, "ls-tree", revision, "--", input.path])).stdout;
+  const changed = (
+    await git([
+      "--git-dir",
+      mirror,
+      "diff-tree",
+      "--no-commit-id",
+      "--name-only",
+      "-r",
+      "-z",
+      input.revision,
+      revision,
+    ])
+  ).stdout;
+  const baseEntry = (
+    await git([
+      "--git-dir",
+      mirror,
+      "ls-tree",
+      input.revision,
+      "--",
+      input.path,
+    ])
+  ).stdout;
+  const resultEntry = (
+    await git(["--git-dir", mirror, "ls-tree", revision, "--", input.path])
+  ).stdout;
   const expectedMode = baseEntry ? baseEntry.split(" ", 1)[0] : "100644";
-  if (parents.trim() !== `${revision} ${input.revision}` || changed !== `${input.path}\0` || !["100644", "100755"].includes(expectedMode!) || !resultEntry.startsWith(`${expectedMode} blob `) || content !== input.content || !message.split("\n").includes(`Concord-Operation: ${input.operationId}`)) throw new RepositoryError("publication_conflict");
+  if (
+    parents.trim() !== `${revision} ${input.revision}` ||
+    changed !== `${input.path}\0` ||
+    !["100644", "100755"].includes(expectedMode!) ||
+    !resultEntry.startsWith(`${expectedMode} blob `) ||
+    content !== input.content ||
+    !message.split("\n").includes(`Concord-Operation: ${input.operationId}`)
+  )
+    throw new RepositoryError("publication_conflict");
   return { branch, revision, path: input.path, content };
 }
 
 async function publishDraft(root: string, input: RunnerDraftPublication) {
   const mirror = await ensureMirror(root, input.url);
   const branch = `concord/drafts/${input.draftId}-${input.operationId}`;
-  async function finish(result: { branch: string; revision: string; path: string; content: string }) {
+  async function finish(result: {
+    branch: string;
+    revision: string;
+    path: string;
+    content: string;
+  }) {
     if (!input.advanceSource) return result;
-    const target = input.ref.startsWith("refs/heads/") ? input.ref : `refs/heads/${input.ref}`;
+    const target = input.ref.startsWith("refs/heads/")
+      ? input.ref
+      : `refs/heads/${input.ref}`;
     try {
       await git(["check-ref-format", target]);
-      await git(["--git-dir", mirror, "fetch", "--force", input.url, target], { credential: input.credential });
-      const current = (await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"])).stdout.trim();
+      await git(["--git-dir", mirror, "fetch", "--force", input.url, target], {
+        credential: input.credential,
+      });
+      const current = (
+        await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"])
+      ).stdout.trim();
       if (current !== result.revision) {
         if (current !== input.revision) throw new RepositoryError("stale_base");
         // Only the validated single-parent commit may replace exactly the pinned base.
         try {
-          await git(["--git-dir", mirror, "push", `--force-with-lease=${target}:${input.revision}`, input.url, `${result.revision}:${target}`], { credential: input.credential });
-        } catch { throw new RepositoryError("stale_base"); }
+          await git(
+            [
+              "--git-dir",
+              mirror,
+              "push",
+              `--force-with-lease=${target}:${input.revision}`,
+              input.url,
+              `${result.revision}:${target}`,
+            ],
+            { credential: input.credential },
+          );
+        } catch {
+          throw new RepositoryError("stale_base");
+        }
       }
-      await git(["--git-dir", mirror, "fetch", "--force", input.url, target], { credential: input.credential });
-      const accepted = (await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"])).stdout.trim();
-      const content = (await git(["--git-dir", mirror, "show", `${accepted}:${input.path}`])).stdout;
-      if (accepted !== result.revision || content !== input.content) throw new RepositoryError("stale_base");
+      await git(["--git-dir", mirror, "fetch", "--force", input.url, target], {
+        credential: input.credential,
+      });
+      const accepted = (
+        await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"])
+      ).stdout.trim();
+      const content = (
+        await git(["--git-dir", mirror, "show", `${accepted}:${input.path}`])
+      ).stdout;
+      if (accepted !== result.revision || content !== input.content)
+        throw new RepositoryError("stale_base");
       return result;
     } catch (error) {
       if (error instanceof RepositoryError) throw error;
@@ -135,8 +279,12 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
   if (existing) return finish(existing);
   let current: string;
   try {
-    await git(["--git-dir", mirror, "fetch", "--force", input.url, input.ref], { credential: input.credential });
-    current = (await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"])).stdout.trim();
+    await git(["--git-dir", mirror, "fetch", "--force", input.url, input.ref], {
+      credential: input.credential,
+    });
+    current = (
+      await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"])
+    ).stdout.trim();
   } catch {
     throw new RepositoryError("repository_unavailable");
   }
@@ -151,19 +299,49 @@ async function publishDraft(root: string, input: RunnerDraftPublication) {
     await git(["config", "user.email", input.authorEmail], { cwd: directory });
     await writeRepositoryFile(directory, input.path, input.content);
     await git(["add", input.path], { cwd: directory });
-    const environment = { ...gitEnvironment(input.credential), GIT_AUTHOR_DATE: input.authoredAt, GIT_COMMITTER_DATE: input.authoredAt };
-    await exec("git", ["commit", "-m", `Publish context draft ${input.draftId}`, "-m", `Concord-Operation: ${input.operationId}`], { cwd: directory, env: environment, maxBuffer: 1024 * 1024 });
-    const revision = (await git(["rev-parse", "HEAD"], { cwd: directory })).stdout.trim();
+    const environment = {
+      ...gitEnvironment(input.credential),
+      GIT_AUTHOR_DATE: input.authoredAt,
+      GIT_COMMITTER_DATE: input.authoredAt,
+    };
+    await exec(
+      "git",
+      [
+        "commit",
+        "-m",
+        `Publish context draft ${input.draftId}`,
+        "-m",
+        `Concord-Operation: ${input.operationId}`,
+      ],
+      { cwd: directory, env: environment, maxBuffer: 1024 * 1024 },
+    );
+    const revision = (
+      await git(["rev-parse", "HEAD"], { cwd: directory })
+    ).stdout.trim();
     try {
-      await git(["push", input.url, `${revision}:refs/heads/${branch}`], { cwd: directory, credential: input.credential });
+      await git(["push", input.url, `${revision}:refs/heads/${branch}`], {
+        cwd: directory,
+        credential: input.credential,
+      });
     } catch {
       const raced = await publishedBranch(mirror, input, branch);
       if (raced) return finish(raced);
       throw new RepositoryError("publication_conflict");
     }
-    await git(["--git-dir", mirror, "fetch", "--force", input.url, `refs/heads/${branch}`], { credential: input.credential });
+    await git(
+      [
+        "--git-dir",
+        mirror,
+        "fetch",
+        "--force",
+        input.url,
+        `refs/heads/${branch}`,
+      ],
+      { credential: input.credential },
+    );
     const result = await publishedBranch(mirror, input, branch);
-    if (!result || result.revision !== revision) throw new RepositoryError("publication_conflict");
+    if (!result || result.revision !== revision)
+      throw new RepositoryError("publication_conflict");
     return finish(result);
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -184,14 +362,27 @@ function gitEnvironment(credential?: RepositoryCredential) {
   };
 }
 
-async function git(args: string[], options: { cwd?: string; credential?: RepositoryCredential; maxBuffer?: number } = {}) {
-  return exec("git", args, { cwd: options.cwd, env: gitEnvironment(options.credential), maxBuffer: options.maxBuffer ?? 1024 * 1024 });
+async function git(
+  args: string[],
+  options: {
+    cwd?: string;
+    credential?: RepositoryCredential;
+    maxBuffer?: number;
+  } = {},
+) {
+  return exec("git", args, {
+    cwd: options.cwd,
+    env: gitEnvironment(options.credential),
+    maxBuffer: options.maxBuffer ?? 1024 * 1024,
+  });
 }
 
 async function withRepositoryLock<T>(url: string, operation: () => Promise<T>) {
   const previous = repositoryLocks.get(url) ?? Promise.resolve();
   let release!: () => void;
-  const current = new Promise<void>((resolveCurrent) => { release = resolveCurrent; });
+  const current = new Promise<void>((resolveCurrent) => {
+    release = resolveCurrent;
+  });
   const queued = previous.then(() => current);
   repositoryLocks.set(url, queued);
   await previous;
@@ -218,16 +409,33 @@ async function makeReadOnly(directory: string) {
 }
 
 function repositoryDirectory(root: string, url: string) {
-  return join(root, "repositories", createHash("sha256").update(url).digest("hex"));
+  return join(
+    root,
+    "repositories",
+    createHash("sha256").update(url).digest("hex"),
+  );
 }
 
-function applicationRepositoryDirectory(root: string, isolationKey: string, url: string) {
-  return join(root, "application-repositories", createHash("sha256").update(isolationKey).update("\0").update(url).digest("hex"));
+function applicationRepositoryDirectory(
+  root: string,
+  isolationKey: string,
+  url: string,
+) {
+  return join(
+    root,
+    "application-repositories",
+    createHash("sha256")
+      .update(isolationKey)
+      .update("\0")
+      .update(url)
+      .digest("hex"),
+  );
 }
 
 function validateRepositoryUrl(url: string, allowLocal: boolean) {
   const scheme = /^[a-z][a-z\d+.-]*:\/\//i.exec(url)?.[0].toLowerCase();
-  if (scheme === "http://" || scheme === "https://" || scheme === "ssh://") return;
+  if (scheme === "http://" || scheme === "https://" || scheme === "ssh://")
+    return;
   if (!scheme && allowLocal && resolve(url) === url) return;
   throw new RepositoryError("repository_unavailable");
 }
@@ -243,7 +451,11 @@ async function ensureMirror(root: string, url: string) {
   return mirror;
 }
 
-async function ensureApplicationMirror(root: string, isolationKey: string, url: string) {
+async function ensureApplicationMirror(
+  root: string,
+  isolationKey: string,
+  url: string,
+) {
   const mirror = applicationRepositoryDirectory(root, isolationKey, url);
   await mkdir(join(root, "application-repositories"), { recursive: true });
   try {
@@ -254,20 +466,47 @@ async function ensureApplicationMirror(root: string, isolationKey: string, url: 
   return mirror;
 }
 
-async function resolveRevision(root: string, url: string, ref: string, credential?: RepositoryCredential) {
+async function resolveRevision(
+  root: string,
+  url: string,
+  ref: string,
+  credential?: RepositoryCredential,
+) {
   const mirror = await ensureMirror(root, url);
   try {
-    await git(["--git-dir", mirror, "fetch", "--force", url, ref], { credential });
-    const { stdout: revisionOutput } = await git(["--git-dir", mirror, "rev-parse", "FETCH_HEAD"]);
+    await git(["--git-dir", mirror, "fetch", "--force", url, ref], {
+      credential,
+    });
+    const { stdout: revisionOutput } = await git([
+      "--git-dir",
+      mirror,
+      "rev-parse",
+      "FETCH_HEAD",
+    ]);
     const revision = revisionOutput.trim();
-    const { stdout: timestampOutput } = await git(["--git-dir", mirror, "show", "-s", "--format=%cI", revision]);
-    return { revision, sourceTimestamp: new Date(timestampOutput.trim()).toISOString() };
+    const { stdout: timestampOutput } = await git([
+      "--git-dir",
+      mirror,
+      "show",
+      "-s",
+      "--format=%cI",
+      revision,
+    ]);
+    return {
+      revision,
+      sourceTimestamp: new Date(timestampOutput.trim()).toISOString(),
+    };
   } catch {
     throw new RepositoryError("repository_unavailable");
   }
 }
 
-async function checkoutRevision(root: string, url: string, revision: string, credential?: RepositoryCredential) {
+async function checkoutRevision(
+  root: string,
+  url: string,
+  revision: string,
+  credential?: RepositoryCredential,
+) {
   const mirror = await ensureMirror(root, url);
   await ensureRevision(mirror, url, revision, credential);
   const checkoutId = crypto.randomUUID();
@@ -278,7 +517,8 @@ async function checkoutRevision(root: string, url: string, revision: string, cre
     await git(["fetch", "--depth=1", mirror, revision], { cwd: directory });
     await git(["checkout", "--detach", revision], { cwd: directory });
     const { stdout } = await git(["rev-parse", "HEAD"], { cwd: directory });
-    if (stdout.trim() !== revision) throw new RepositoryError("revision_not_found");
+    if (stdout.trim() !== revision)
+      throw new RepositoryError("revision_not_found");
     await makeReadOnly(directory);
     return { checkoutId, revision };
   } catch (error) {
@@ -287,7 +527,12 @@ async function checkoutRevision(root: string, url: string, revision: string, cre
   }
 }
 
-async function ensureRevision(mirror: string, url: string, revision: string, credential?: RepositoryCredential) {
+async function ensureRevision(
+  mirror: string,
+  url: string,
+  revision: string,
+  credential?: RepositoryCredential,
+) {
   try {
     await git(["--git-dir", mirror, "cat-file", "-e", `${revision}^{commit}`]);
     return;
@@ -295,36 +540,74 @@ async function ensureRevision(mirror: string, url: string, revision: string, cre
     // Recorded commits may no longer be advertised by the configured ref, so try the commit and then all branches.
   }
   try {
-    await git(["--git-dir", mirror, "fetch", "--force", url, revision], { credential });
+    await git(["--git-dir", mirror, "fetch", "--force", url, revision], {
+      credential,
+    });
     await git(["--git-dir", mirror, "cat-file", "-e", `${revision}^{commit}`]);
     return;
   } catch {
     // Some servers reject fetching a raw object ID.
   }
   try {
-    await git(["--git-dir", mirror, "fetch", "--force", url, "+refs/heads/*:refs/remotes/source/*"], { credential });
+    await git(
+      [
+        "--git-dir",
+        mirror,
+        "fetch",
+        "--force",
+        url,
+        "+refs/heads/*:refs/remotes/source/*",
+      ],
+      { credential },
+    );
     await git(["--git-dir", mirror, "cat-file", "-e", `${revision}^{commit}`]);
   } catch {
     throw new RepositoryError("revision_not_found");
   }
 }
 
-async function readContextSnapshot(root: string, url: string, revision: string, credential?: RepositoryCredential) {
+async function readContextSnapshot(
+  root: string,
+  url: string,
+  revision: string,
+  credential?: RepositoryCredential,
+) {
   const mirror = await ensureMirror(root, url);
   await ensureRevision(mirror, url, revision, credential);
-  const { stdout } = await git(["--git-dir", mirror, "ls-tree", "-r", "-z", revision, "--", "context"]);
-  const entries = stdout.split("\0").filter(Boolean).flatMap((entry) => {
-    const match = /^(\d+) blob ([0-9a-f]+)\t(.+)$/.exec(entry);
-    return match && match[1] !== "120000" && match[3]!.endsWith(".md") ? [{ object: match[2]!, path: match[3]! }] : [];
-  });
+  const { stdout } = await git([
+    "--git-dir",
+    mirror,
+    "ls-tree",
+    "-r",
+    "-z",
+    revision,
+    "--",
+    "context",
+  ]);
+  const entries = stdout
+    .split("\0")
+    .filter(Boolean)
+    .flatMap((entry) => {
+      const match = /^(\d+) blob ([0-9a-f]+)\t(.+)$/.exec(entry);
+      return match && match[1] !== "120000" && match[3]!.endsWith(".md")
+        ? [{ object: match[2]!, path: match[3]! }]
+        : [];
+    });
   if (entries.length > 500) throw new RepositoryError("snapshot_too_large");
   let totalBytes = 0;
   const files = [];
   for (const entry of entries) {
-    const { stdout: content } = await git(["--git-dir", mirror, "cat-file", "blob", entry.object]);
+    const { stdout: content } = await git([
+      "--git-dir",
+      mirror,
+      "cat-file",
+      "blob",
+      entry.object,
+    ]);
     const bytes = Buffer.byteLength(content);
     totalBytes += bytes;
-    if (bytes > 512 * 1024 || totalBytes > 8 * 1024 * 1024) throw new RepositoryError("snapshot_too_large");
+    if (bytes > 512 * 1024 || totalBytes > 8 * 1024 * 1024)
+      throw new RepositoryError("snapshot_too_large");
     if (content.includes("\0")) throw new RepositoryError("invalid_snapshot");
     files.push({ path: entry.path, content });
   }
@@ -332,68 +615,129 @@ async function readContextSnapshot(root: string, url: string, revision: string, 
 }
 
 const languageByExtension: Record<string, string> = {
-  ".bash": "shell", ".c": "c", ".cc": "cpp", ".cjs": "javascript", ".cpp": "cpp", ".cts": "typescript", ".cxx": "cpp",
-  ".go": "go", ".h": "c", ".hh": "cpp", ".hpp": "cpp",
-  ".java": "java", ".js": "javascript", ".json": "json", ".jsx": "javascript", ".md": "markdown", ".markdown": "markdown",
-  ".mjs": "javascript", ".mts": "typescript", ".py": "python", ".rs": "rust", ".sh": "shell", ".ts": "typescript",
-  ".tsx": "typescript", ".yaml": "yaml", ".yml": "yaml", ".zsh": "shell",
+  ".bash": "shell",
+  ".c": "c",
+  ".cc": "cpp",
+  ".cjs": "javascript",
+  ".cpp": "cpp",
+  ".cts": "typescript",
+  ".cxx": "cpp",
+  ".go": "go",
+  ".h": "c",
+  ".hh": "cpp",
+  ".hpp": "cpp",
+  ".java": "java",
+  ".js": "javascript",
+  ".json": "json",
+  ".jsx": "javascript",
+  ".md": "markdown",
+  ".markdown": "markdown",
+  ".mjs": "javascript",
+  ".mts": "typescript",
+  ".py": "python",
+  ".rs": "rust",
+  ".sh": "shell",
+  ".ts": "typescript",
+  ".tsx": "typescript",
+  ".yaml": "yaml",
+  ".yml": "yaml",
+  ".zsh": "shell",
 };
 
-type ApplicationExclusionReason = keyof ApplicationIndexCoverage["exclusionCounts"];
+type ApplicationExclusionReason =
+  keyof ApplicationIndexCoverage["exclusionCounts"];
 
 function generatedPath(path: string) {
-  return /(^|\/)(?:node_modules|vendor|dist|build|generated)(?:\/|$)/i.test(path) || /\.min\.(?:js|css)$/i.test(path);
+  return (
+    /(^|\/)(?:node_modules|vendor|dist|build|generated)(?:\/|$)/i.test(path) ||
+    /\.min\.(?:js|css)$/i.test(path)
+  );
 }
 
 function policyDeniedPath(path: string) {
   const name = basename(path).toLowerCase();
-  return /^\.env(?:\..+)?$/.test(name)
-    || /\.(?:pem|key|p12|pfx)$/i.test(name)
-    || /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?$/i.test(name)
-    || /(?:^|[._-])(?:credentials?|secrets?)(?:[._-]|$)/i.test(name);
+  return (
+    /^\.env(?:\..+)?$/.test(name) ||
+    /\.(?:pem|key|p12|pfx)$/i.test(name) ||
+    /^id_(?:rsa|dsa|ecdsa|ed25519)(?:\.pub)?$/i.test(name) ||
+    /(?:^|[._-])(?:credentials?|secrets?)(?:[._-]|$)/i.test(name)
+  );
 }
 
 function policyDeniedContent(content: string) {
-  return /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/.test(content.slice(0, 4096));
+  return /-----BEGIN (?:[A-Z0-9]+ )?PRIVATE KEY-----/.test(
+    content.slice(0, 4096),
+  );
 }
 
 async function gitAttributes(directory: string, path: string) {
-  const { stdout } = await git(["check-attr", "-z", "binary", "linguist-generated", "--", path], { cwd: directory });
+  const { stdout } = await git(
+    ["check-attr", "-z", "binary", "linguist-generated", "--", path],
+    { cwd: directory },
+  );
   const fields = stdout.split("\0");
-  const enabled = (value: string | undefined) => value === "set" || value === "true";
+  const enabled = (value: string | undefined) =>
+    value === "set" || value === "true";
   return { binary: enabled(fields[2]), generated: enabled(fields[5]) };
 }
 
 async function ignoredPath(directory: string, path: string) {
   try {
-    await git(["check-ignore", "--no-index", "--quiet", "--", path], { cwd: directory });
+    await git(["check-ignore", "--no-index", "--quiet", "--", path], {
+      cwd: directory,
+    });
     return true;
   } catch {
     return false;
   }
 }
 
-async function readApplicationSnapshot(root: string, url: string, revision: string, isolationKey: string, credential?: RepositoryCredential) {
+async function readApplicationSnapshot(
+  root: string,
+  url: string,
+  revision: string,
+  isolationKey: string,
+  credential?: RepositoryCredential,
+) {
   const mirror = await ensureApplicationMirror(root, isolationKey, url);
   await ensureRevision(mirror, url, revision, credential);
   await mkdir(join(root, "application-checkouts"), { recursive: true });
-  const directory = await mkdtemp(join(root, "application-checkouts", "snapshot-"));
+  const directory = await mkdtemp(
+    join(root, "application-checkouts", "snapshot-"),
+  );
   try {
     await git(["init", directory]);
     await git(["fetch", "--depth=1", mirror, revision], { cwd: directory });
     await git(["checkout", "--detach", revision], { cwd: directory });
-    const actualRevision = (await git(["rev-parse", "HEAD"], { cwd: directory })).stdout.trim();
-    if (actualRevision !== revision) throw new RepositoryError("revision_not_found");
+    const actualRevision = (
+      await git(["rev-parse", "HEAD"], { cwd: directory })
+    ).stdout.trim();
+    if (actualRevision !== revision)
+      throw new RepositoryError("revision_not_found");
 
-    const { stdout } = await git(["ls-files", "--stage", "-z"], { cwd: directory, maxBuffer: 64 * 1024 * 1024 });
-    const entries = stdout.split("\0").filter(Boolean).map((entry) => {
-      const match = /^(\d+) [0-9a-f]+ \d+\t(.+)$/.exec(entry);
-      if (!match) throw new RepositoryError("invalid_snapshot");
-      return { mode: match[1]!, path: match[2]! };
+    const { stdout } = await git(["ls-files", "--stage", "-z"], {
+      cwd: directory,
+      maxBuffer: 64 * 1024 * 1024,
     });
-    if (entries.length > 10_000) throw new RepositoryError("snapshot_too_large");
+    const entries = stdout
+      .split("\0")
+      .filter(Boolean)
+      .map((entry) => {
+        const match = /^(\d+) [0-9a-f]+ \d+\t(.+)$/.exec(entry);
+        if (!match) throw new RepositoryError("invalid_snapshot");
+        return { mode: match[1]!, path: match[2]! };
+      });
+    if (entries.length > 10_000)
+      throw new RepositoryError("snapshot_too_large");
 
-    const exclusionCounts: ApplicationIndexCoverage["exclusionCounts"] = { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 };
+    const exclusionCounts: ApplicationIndexCoverage["exclusionCounts"] = {
+      binary: 0,
+      oversized: 0,
+      generated: 0,
+      ignored: 0,
+      policyDenied: 0,
+      symlink: 0,
+    };
     const files: ApplicationRepositorySnapshotFile[] = [];
     let totalBytes = 0;
     for (const entry of entries) {
@@ -404,7 +748,8 @@ async function readApplicationSnapshot(root: string, url: string, revision: stri
       else if (await ignoredPath(directory, entry.path)) reason = "ignored";
       else {
         const attributes = await gitAttributes(directory, entry.path);
-        if (generatedPath(entry.path) || attributes.generated) reason = "generated";
+        if (generatedPath(entry.path) || attributes.generated)
+          reason = "generated";
         else {
           const content = await readFile(join(directory, entry.path));
           if (content.byteLength > 1024 * 1024) reason = "oversized";
@@ -412,15 +757,26 @@ async function readApplicationSnapshot(root: string, url: string, revision: stri
           else {
             let decoded: string | null = null;
             try {
-              decoded = new TextDecoder("utf-8", { fatal: true }).decode(content);
+              decoded = new TextDecoder("utf-8", { fatal: true }).decode(
+                content,
+              );
             } catch {
               reason = "binary";
             }
-            if (decoded !== null && policyDeniedContent(decoded)) reason = "policyDenied";
+            if (decoded !== null && policyDeniedContent(decoded))
+              reason = "policyDenied";
             else if (decoded !== null) {
               totalBytes += content.byteLength;
-              if (totalBytes > 32 * 1024 * 1024) throw new RepositoryError("snapshot_too_large");
-              files.push({ path: entry.path, content: decoded, byteCount: content.byteLength, language: languageByExtension[extname(entry.path).toLowerCase()] ?? null });
+              if (totalBytes > 32 * 1024 * 1024)
+                throw new RepositoryError("snapshot_too_large");
+              files.push({
+                path: entry.path,
+                content: decoded,
+                byteCount: content.byteLength,
+                language:
+                  languageByExtension[extname(entry.path).toLowerCase()] ??
+                  null,
+              });
             }
           }
         }
@@ -430,7 +786,12 @@ async function readApplicationSnapshot(root: string, url: string, revision: stri
     return {
       revision: actualRevision,
       files,
-      coverage: { totalFileCount: entries.length, indexedFileCount: files.length, excludedFileCount: entries.length - files.length, exclusionCounts },
+      coverage: {
+        totalFileCount: entries.length,
+        indexedFileCount: files.length,
+        excludedFileCount: entries.length - files.length,
+        exclusionCounts,
+      },
     };
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -438,52 +799,157 @@ async function readApplicationSnapshot(root: string, url: string, revision: stri
 }
 
 export async function createRunnerApp(options: RunnerAppOptions) {
-  if (options.token.length < 24) throw new Error("Runner token must contain at least 24 characters");
-  const app = Fastify({ logger: options.logger ?? true, genReqId: () => crypto.randomUUID() });
+  if (options.token.length < 24)
+    throw new Error("Runner token must contain at least 24 characters");
+  const app = Fastify({
+    logger: options.logger ?? true,
+    genReqId: () => crypto.randomUUID(),
+  });
   app.addHook("onRequest", async (request, reply) => {
     const authorization = request.headers.authorization;
-    const supplied = authorization?.startsWith("Bearer ") ? authorization.slice(7) : "";
-    const valid = Buffer.byteLength(supplied) === Buffer.byteLength(options.token) && timingSafeEqual(Buffer.from(supplied), Buffer.from(options.token));
-    if (!valid) return reply.code(401).send({ error: { code: "unauthorized", message: "Runner authentication failed", requestId: request.id } });
+    const supplied = authorization?.startsWith("Bearer ")
+      ? authorization.slice(7)
+      : "";
+    const valid =
+      Buffer.byteLength(supplied) === Buffer.byteLength(options.token) &&
+      timingSafeEqual(Buffer.from(supplied), Buffer.from(options.token));
+    if (!valid)
+      return reply.code(401).send({
+        error: {
+          code: "unauthorized",
+          message: "Runner authentication failed",
+          requestId: request.id,
+        },
+      });
   });
   app.setErrorHandler((error, request, reply) => {
     const errorName = error instanceof Error ? error.name : "UnknownError";
-    const code = error instanceof RepositoryError ? error.code : errorName === "ZodError" ? "invalid_request" : "internal_error";
-    const status = error instanceof RepositoryError ? error.code === "stale_base" || error.code === "publication_conflict" ? 409 : 422 : errorName === "ZodError" ? 400 : 500;
+    if (error instanceof ImportRunnerError) {
+      const status =
+        error.code === "stale_base" ||
+        error.code === "publication_conflict" ||
+        error.code === "repository_not_empty"
+          ? 409
+          : error.code === "invalid_source_url" ||
+              error.code === "blocked_source_host"
+            ? 400
+            : 422;
+      return reply.code(status).send({
+        error: {
+          code: error.code,
+          message: "The import request could not be completed",
+          requestId: request.id,
+        },
+      });
+    }
+    const code =
+      error instanceof RepositoryError
+        ? error.code
+        : errorName === "ZodError"
+          ? "invalid_request"
+          : "internal_error";
+    const status =
+      error instanceof RepositoryError
+        ? error.code === "stale_base" || error.code === "publication_conflict"
+          ? 409
+          : 422
+        : errorName === "ZodError"
+          ? 400
+          : 500;
     if (status >= 500) reportException(error, { requestId: request.id });
-    reply.code(status).send({ error: { code, message: code === "revision_not_found" ? "The recorded revision is unavailable" : code === "repository_unavailable" ? "Repository access could not be verified" : "The request could not be completed", requestId: request.id } });
+    reply.code(status).send({
+      error: {
+        code,
+        message:
+          code === "revision_not_found"
+            ? "The recorded revision is unavailable"
+            : code === "repository_unavailable"
+              ? "Repository access could not be verified"
+              : "The request could not be completed",
+        requestId: request.id,
+      },
+    });
   });
   app.get("/health", async () => ({ status: "ok", service: "runner" }));
   await registerCommandRoutes(app, options.checkoutRoot, options.commands);
+  registerImportRoutes(
+    app,
+    options.checkoutRoot,
+    options.allowLocalRepositories ?? false,
+    withRepositoryLock,
+  );
   app.post("/repositories/resolve", async (request) => {
     const input = runnerRepositorySchema.parse(request.body);
     validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
-    return withRepositoryLock(input.url, () => resolveRevision(options.checkoutRoot, input.url, input.ref, input.credential));
+    return withRepositoryLock(input.url, () =>
+      resolveRevision(
+        options.checkoutRoot,
+        input.url,
+        input.ref,
+        input.credential,
+      ),
+    );
   });
   app.post("/repositories/checkout", async (request, reply) => {
     const input = runnerCheckoutSchema.parse(request.body);
     validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
-    return reply.code(201).send(await withRepositoryLock(input.url, () => checkoutRevision(options.checkoutRoot, input.url, input.revision, input.credential)));
+    return reply
+      .code(201)
+      .send(
+        await withRepositoryLock(input.url, () =>
+          checkoutRevision(
+            options.checkoutRoot,
+            input.url,
+            input.revision,
+            input.credential,
+          ),
+        ),
+      );
   });
   app.post("/repositories/snapshot", async (request) => {
     const input = runnerSnapshotSchema.parse(request.body);
     validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
-    return withRepositoryLock(input.url, () => readContextSnapshot(options.checkoutRoot, input.url, input.revision, input.credential));
+    return withRepositoryLock(input.url, () =>
+      readContextSnapshot(
+        options.checkoutRoot,
+        input.url,
+        input.revision,
+        input.credential,
+      ),
+    );
   });
   app.post("/repositories/application-snapshot", async (request) => {
-    const input = applicationRepositorySnapshotRequestSchema.parse(request.body);
+    const input = applicationRepositorySnapshotRequestSchema.parse(
+      request.body,
+    );
     validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
     const isolation = `${input.isolationKey}\0${input.url}`;
-    return withRepositoryLock(isolation, () => readApplicationSnapshot(options.checkoutRoot, input.url, input.revision, input.isolationKey, input.credential));
+    return withRepositoryLock(isolation, () =>
+      readApplicationSnapshot(
+        options.checkoutRoot,
+        input.url,
+        input.revision,
+        input.isolationKey,
+        input.credential,
+      ),
+    );
   });
   app.post("/repositories/draft-preview", async (request) => {
     const input = runnerDraftPreviewSchema.parse(request.body);
-    return { diff: await diffDraft(input.path, input.baseContent, input.content) };
+    return {
+      diff: await diffDraft(input.path, input.baseContent, input.content),
+    };
   });
   app.post("/repositories/publish-draft", async (request, reply) => {
     const input = runnerDraftPublicationSchema.parse(request.body);
     validateRepositoryUrl(input.url, options.allowLocalRepositories ?? false);
-    return reply.code(201).send(await withRepositoryLock(input.url, () => publishDraft(options.checkoutRoot, input)));
+    return reply
+      .code(201)
+      .send(
+        await withRepositoryLock(input.url, () =>
+          publishDraft(options.checkoutRoot, input),
+        ),
+      );
   });
   return app;
 }

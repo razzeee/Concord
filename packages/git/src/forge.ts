@@ -145,6 +145,18 @@ export interface GitForgeCoreProvider {
   ensurePullRequest(
     input: GitForgePullRequestInput,
   ): Promise<GitForgePullRequest>;
+  updateRepositoryDefaultBranch?(
+    fullName: string,
+    defaultBranch: string,
+  ): Promise<void>;
+  listRepositoryBranches?(
+    fullName: string,
+  ): Promise<Array<{ name: string; revision: string }>>;
+  listRepositoryTags?(
+    fullName: string,
+  ): Promise<Array<{ name: string; revision: string }>>;
+  deleteRepositoryBranch?(fullName: string, branch: string): Promise<void>;
+  deleteRepositoryTag?(fullName: string, tag: string): Promise<void>;
 }
 
 export interface GitForgeProvider extends GitForgeCoreProvider {
