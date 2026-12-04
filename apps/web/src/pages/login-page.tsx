@@ -200,7 +200,6 @@ export function LoginPage({
                     name="password"
                     type="password"
                     autoComplete="current-password"
-                    minLength={12}
                     required
                   />
                 </Field>

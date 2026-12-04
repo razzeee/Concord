@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { adminUserOidcIdentitySchema } from "./admin.js";
 import {
   commandDestinationSchema,
   commandSecretNameSchema,
@@ -56,9 +57,26 @@ export const updateAvatarSchema = z
       .nullable(),
   })
   .strict();
+export const updateAccountProfileSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+  })
+  .strict();
+export const changeAccountPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(256),
+    newPassword: z.string().min(12).max(256),
+  })
+  .strict();
+export const accountIdentitiesResponseSchema = z
+  .object({
+    hasLocalPassword: z.boolean(),
+    oidcIdentities: z.array(adminUserOidcIdentitySchema),
+  })
+  .strict();
 export const loginSchema = z.object({
   email: z.string().email(),
-  password: z.string().min(12).max(256),
+  password: z.string().min(1).max(256),
 });
 
 export const capabilitySchema = z.enum([
@@ -160,7 +178,7 @@ export const updateWorkspaceSchema = z
   );
 
 export const workspaceMemberSchema = userSchema
-  .pick({ id: true, email: true, name: true })
+  .pick({ id: true, email: true, name: true, avatarUrl: true })
   .extend({ role: workspaceRoleSchema, aiValidationEnabled: z.boolean() });
 export const addWorkspaceMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email(),

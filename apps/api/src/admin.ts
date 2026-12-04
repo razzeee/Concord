@@ -285,7 +285,9 @@ export function registerAdminRoutes(
           id: users.id,
           email: users.email,
           name: users.name,
+          avatarDataUrl: users.avatarDataUrl,
           isAdministrator: users.isAdministrator,
+          deactivatedAt: users.deactivatedAt,
           createdAt: users.createdAt,
         })
         .from(users)
@@ -322,7 +324,9 @@ export function registerAdminRoutes(
         id: row.id,
         email: row.email,
         name: row.name,
+        avatarUrl: row.avatarDataUrl ?? null,
         isAdministrator: row.isAdministrator,
+        deactivatedAt: row.deactivatedAt?.toISOString() ?? null,
         createdAt: row.createdAt.toISOString(),
         oidcIdentities: identitiesByUser.get(row.id) ?? [],
       })),
@@ -372,7 +376,9 @@ export function registerAdminRoutes(
           id: created.id,
           email: created.email,
           name: created.name,
+          avatarUrl: null,
           isAdministrator: created.isAdministrator,
+          deactivatedAt: null,
           createdAt: created.createdAt.toISOString(),
           oidcIdentities: [],
         }),
@@ -398,114 +404,177 @@ export function registerAdminRoutes(
       input.password !== undefined
         ? await hashPassword(input.password)
         : undefined;
-    const updated = await db.transaction(async (tx) => {
-      await tx.execute(
-        sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
-      );
-      const [currentActor] = await tx
-        .select({ isAdministrator: users.isAdministrator })
-        .from(users)
-        .where(eq(users.id, actor.id))
-        .limit(1);
-      if (!currentActor?.isAdministrator)
-        throw new AdminHttpError(
-          403,
-          "role_forbidden",
-          "Administrator access is required",
+    let updated;
+    try {
+      updated = await db.transaction(async (tx) => {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
         );
-      const [target] = await tx
-        .select({
-          id: users.id,
-          email: users.email,
-          name: users.name,
-          isAdministrator: users.isAdministrator,
-          createdAt: users.createdAt,
-        })
-        .from(users)
-        .where(eq(users.id, userId))
-        .limit(1);
-      if (!target)
-        throw new AdminHttpError(404, "user_not_found", "User was not found");
-      if (input.isAdministrator === false && target.isAdministrator) {
-        const admins = await tx.execute<{ count: string }>(
-          sql`select count(*)::text as count from ${users} where ${users.isAdministrator} = true`,
-        );
-        if (Number(admins.rows[0]?.count) <= 1) {
+        const [currentActor] = await tx
+          .select({
+            isAdministrator: users.isAdministrator,
+            deactivatedAt: users.deactivatedAt,
+          })
+          .from(users)
+          .where(eq(users.id, actor.id))
+          .limit(1);
+        if (
+          !currentActor?.isAdministrator ||
+          currentActor.deactivatedAt !== null
+        )
+          throw new AdminHttpError(
+            403,
+            "role_forbidden",
+            "Administrator access is required",
+          );
+        const [target] = await tx
+          .select({
+            id: users.id,
+            email: users.email,
+            name: users.name,
+            avatarDataUrl: users.avatarDataUrl,
+            isAdministrator: users.isAdministrator,
+            deactivatedAt: users.deactivatedAt,
+            createdAt: users.createdAt,
+          })
+          .from(users)
+          .where(eq(users.id, userId))
+          .limit(1);
+        if (!target)
+          throw new AdminHttpError(404, "user_not_found", "User was not found");
+        if (input.deactivated === true && userId === actor.id) {
           throw new AdminHttpError(
             409,
-            "last_administrator",
-            "Concord must retain at least one administrator",
+            "cannot_deactivate_self",
+            "You cannot deactivate your own account",
           );
         }
-      }
-      const nextIsAdministrator =
-        input.isAdministrator ?? target.isAdministrator;
-      const updates: Partial<typeof users.$inferInsert> = {};
-      if (
-        input.isAdministrator !== undefined &&
-        input.isAdministrator !== target.isAdministrator
-      ) {
-        updates.isAdministrator = input.isAdministrator;
-      }
-      if (passwordHash !== undefined) {
-        updates.passwordHash = passwordHash;
-      }
-      if (Object.keys(updates).length > 0) {
-        await tx.update(users).set(updates).where(eq(users.id, userId));
-      }
-      if (passwordHash !== undefined) {
-        await revokeUserSessions(
-          tx,
-          userId,
-          userId === actor.id ? request.cookies[sessionCookieName] : undefined,
-        );
-        await recordAudit(tx, {
-          workspaceId: null,
-          actorId: actor.id,
-          action: "admin.user_password_reset",
-          targetType: "user",
-          targetId: userId,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: { email: target.email },
-        });
-      }
-      if (
-        input.isAdministrator !== undefined &&
-        input.isAdministrator !== target.isAdministrator
-      ) {
-        await recordAudit(tx, {
-          workspaceId: null,
-          actorId: actor.id,
-          action: "admin.user_role_changed",
-          targetType: "user",
-          targetId: userId,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: {
-            email: target.email,
+        const removingActiveAdmin =
+          target.isAdministrator &&
+          target.deactivatedAt === null &&
+          (input.isAdministrator === false || input.deactivated === true);
+        if (removingActiveAdmin) {
+          const admins = await tx.execute<{ count: string }>(
+            sql`select count(*)::text as count from ${users} where ${users.isAdministrator} = true and ${users.deactivatedAt} is null`,
+          );
+          if (Number(admins.rows[0]?.count) <= 1) {
+            throw new AdminHttpError(
+              409,
+              "last_administrator",
+              "Concord must retain at least one active administrator",
+            );
+          }
+        }
+        const deactivating =
+          input.deactivated === true && target.deactivatedAt === null;
+        const reactivating =
+          input.deactivated === false && target.deactivatedAt !== null;
+        const nextName = input.name ?? target.name;
+        const nextEmail = input.email ?? target.email;
+        const nextIsAdministrator =
+          input.isAdministrator ?? target.isAdministrator;
+        const nextDeactivatedAt = deactivating
+          ? new Date()
+          : reactivating
+            ? null
+            : target.deactivatedAt;
+        const updates: Partial<typeof users.$inferInsert> = {};
+        if (input.name !== undefined && input.name !== target.name) {
+          updates.name = input.name;
+        }
+        if (input.email !== undefined && input.email !== target.email) {
+          updates.email = input.email;
+        }
+        if (
+          input.isAdministrator !== undefined &&
+          input.isAdministrator !== target.isAdministrator
+        ) {
+          updates.isAdministrator = input.isAdministrator;
+        }
+        if (deactivating) {
+          updates.deactivatedAt = nextDeactivatedAt;
+        } else if (reactivating) {
+          updates.deactivatedAt = null;
+        }
+        if (passwordHash !== undefined) {
+          updates.passwordHash = passwordHash;
+        }
+        if (Object.keys(updates).length > 0) {
+          await tx.update(users).set(updates).where(eq(users.id, userId));
+        }
+        const auditUser = (action: string, metadata: Record<string, unknown>) =>
+          recordAudit(tx, {
+            workspaceId: null,
+            actorId: actor.id,
+            action,
+            targetType: "user",
+            targetId: userId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata,
+          });
+        if (updates.name !== undefined || updates.email !== undefined) {
+          await auditUser("admin.user_updated", {
+            oldEmail: target.email,
+            newEmail: nextEmail,
+            oldName: target.name,
+            newName: nextName,
+          });
+        }
+        if (deactivating) {
+          await revokeUserSessions(tx, userId);
+          await auditUser("admin.user_deactivated", { email: nextEmail });
+        } else if (reactivating) {
+          await auditUser("admin.user_reactivated", { email: nextEmail });
+        }
+        if (passwordHash !== undefined) {
+          if (!deactivating) {
+            await revokeUserSessions(
+              tx,
+              userId,
+              userId === actor.id
+                ? request.cookies[sessionCookieName]
+                : undefined,
+            );
+          }
+          await auditUser("admin.user_password_reset", { email: nextEmail });
+        }
+        if (updates.isAdministrator !== undefined) {
+          await auditUser("admin.user_role_changed", {
+            email: nextEmail,
             oldIsAdministrator: target.isAdministrator,
-            newIsAdministrator: input.isAdministrator,
-          },
-        });
+            newIsAdministrator: updates.isAdministrator,
+          });
+        }
+        const identities = await tx
+          .select({
+            issuer: oidcIdentities.issuer,
+            subject: oidcIdentities.subject,
+          })
+          .from(oidcIdentities)
+          .where(eq(oidcIdentities.userId, userId))
+          .orderBy(asc(oidcIdentities.issuer), asc(oidcIdentities.subject));
+        return {
+          id: target.id,
+          email: nextEmail,
+          name: nextName,
+          avatarUrl: target.avatarDataUrl ?? null,
+          isAdministrator: nextIsAdministrator,
+          deactivatedAt: nextDeactivatedAt?.toISOString() ?? null,
+          createdAt: target.createdAt.toISOString(),
+          oidcIdentities: identities,
+        };
+      });
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new AdminHttpError(
+          409,
+          "email_already_exists",
+          "A local account with that email address already exists",
+        );
       }
-      const identities = await tx
-        .select({
-          issuer: oidcIdentities.issuer,
-          subject: oidcIdentities.subject,
-        })
-        .from(oidcIdentities)
-        .where(eq(oidcIdentities.userId, userId))
-        .orderBy(asc(oidcIdentities.issuer), asc(oidcIdentities.subject));
-      return {
-        id: target.id,
-        email: target.email,
-        name: target.name,
-        isAdministrator: nextIsAdministrator,
-        createdAt: target.createdAt.toISOString(),
-        oidcIdentities: identities,
-      };
-    });
+      throw error;
+    }
     return adminUserSchema.parse(updated);
   });
 

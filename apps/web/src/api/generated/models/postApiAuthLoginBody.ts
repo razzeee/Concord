@@ -9,7 +9,7 @@ export type PostApiAuthLoginBody = {
   /** @pattern ^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$ */
   email: string;
   /**
-     * @minLength 12
+     * @minLength 1
      * @maxLength 256
      */
   password: string;

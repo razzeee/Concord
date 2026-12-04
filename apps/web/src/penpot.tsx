@@ -24,6 +24,16 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -33,6 +43,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
+import { Trash2Icon, UnlinkIcon } from "lucide-react";
 
 const statusLabels = {
   current: "Current",
@@ -667,6 +678,32 @@ function UserPenpotCounterpartCard({
   );
 }
 
+function useRemovePenpotSource(
+  workspaceId: string,
+  callbacks?: {
+    onSuccess?: () => void;
+    onError?: (error: Error) => void;
+  },
+) {
+  const client = useQueryClient();
+  return concord.useDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId({
+    mutation: {
+      onSuccess: async () => {
+        callbacks?.onSuccess?.();
+        await client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
+              workspaceId,
+            ),
+        });
+      },
+      onError: (err) => {
+        callbacks?.onError?.(err);
+      },
+    },
+  });
+}
+
 function ConnectionControls({
   workspaceId,
   connection,
@@ -682,6 +719,51 @@ function ConnectionControls({
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
+
+  const sources = concord.useGetApiWorkspacesWorkspaceIdPenpotSources(
+    workspaceId,
+    {
+      query: {
+        enabled: Boolean(connection),
+      },
+    },
+  );
+  const removeSource = useRemovePenpotSource(workspaceId, {
+    onSuccess: () => toast.add({ title: "Design file source removed" }),
+    onError: (err) =>
+      setError(err.message || "Could not remove design file source."),
+  });
+  const disconnectPenpot = concord.useDeleteApiWorkspacesWorkspaceIdPenpot({
+    mutation: {
+      onSuccess: async () => {
+        setDisconnectOpen(false);
+        setBaseUrl("");
+        setToken("");
+        setCallback("");
+        setMessage("Penpot disconnected.");
+        toast.add({ title: "Penpot disconnected" });
+        await Promise.all([
+          client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdPenpotQueryKey(workspaceId),
+          }),
+          client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryKey(
+                workspaceId,
+              ),
+          }),
+        ]);
+      },
+      onError: (err) => {
+        setDisconnectOpen(false);
+        setError(
+          err instanceof Error ? err.message : "Could not disconnect Penpot.",
+        );
+      },
+    },
+  });
   async function act(action: "built-in" | "test" | "save" | "add" | "webhook") {
     if (busy) return;
     setMessage("");
@@ -969,6 +1051,107 @@ function ConnectionControls({
             </form>
           </div>
         ) : null}
+        {connection && sources.data && sources.data.sources.length > 0 ? (
+          <div className="space-y-2 border-t border-border/70 pt-4">
+            <p className="text-xs font-medium text-muted-foreground">
+              Imported design files ({sources.data.sources.length})
+            </p>
+            <ul className="divide-y divide-border/70 rounded-md border border-border/80">
+              {sources.data.sources.map((source) => {
+                const removingThis =
+                  removeSource.isPending &&
+                  removeSource.variables?.sourceId === source.id;
+                return (
+                  <li
+                    key={source.id}
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium text-foreground">
+                        {source.name}
+                      </p>
+                      <p className="truncate font-mono text-[0.7rem] text-muted-foreground">
+                        {source.fileId}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost-destructive"
+                      disabled={removeSource.isPending || Boolean(busy)}
+                      onClick={() =>
+                        removeSource.mutate({
+                          workspaceId,
+                          sourceId: source.id,
+                        })
+                      }
+                    >
+                      {removingThis ? (
+                        <Spinner data-icon="inline-start" />
+                      ) : (
+                        <Trash2Icon className="size-3.5" />
+                      )}
+                      Remove
+                    </Button>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
+        {connection ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 pt-4">
+            <p className="text-xs text-muted-foreground">
+              Disconnecting removes this workspace&apos;s Penpot credentials,
+              webhooks, and imported file sources.
+            </p>
+            <Dialog open={disconnectOpen} onOpenChange={setDisconnectOpen}>
+              <DialogTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost-destructive"
+                    disabled={disconnectPenpot.isPending || Boolean(busy)}
+                  />
+                }
+              >
+                <UnlinkIcon className="size-3.5" />
+                Disconnect Penpot
+              </DialogTrigger>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle>Disconnect Penpot?</DialogTitle>
+                  <DialogDescription>
+                    This removes the workspace&apos;s Penpot connection,
+                    invalidates webhook callbacks, and deletes imported file
+                    sources and snapshots. You can reconnect Penpot at any time.
+                  </DialogDescription>
+                </DialogHeader>
+                <DialogFooter>
+                  <DialogClose
+                    render={
+                      <Button type="button" variant="outline" size="sm" />
+                    }
+                  >
+                    Cancel
+                  </DialogClose>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={disconnectPenpot.isPending}
+                    onClick={() => disconnectPenpot.mutate({ workspaceId })}
+                  >
+                    {disconnectPenpot.isPending
+                      ? "Disconnecting..."
+                      : "Disconnect Penpot"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
+        ) : null}
       </div>
       {message ? (
         <p role="status" className="text-sm font-medium text-success">
@@ -995,6 +1178,7 @@ function Source({
   canManage: boolean;
 }) {
   const client = useQueryClient();
+  const [removeOpen, setRemoveOpen] = useState(false);
   const sync =
     concord.usePostApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSynchronize({
       mutation: {
@@ -1007,6 +1191,12 @@ function Source({
           }),
       },
     });
+  const remove = useRemovePenpotSource(workspaceId, {
+    onSuccess: () => {
+      setRemoveOpen(false);
+      toast.add({ title: `Removed ${source.name}` });
+    },
+  });
   const snapshots =
     concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
       workspaceId,
@@ -1072,18 +1262,71 @@ function Source({
           </Alert>
         ) : null}
         {canManage ? (
-          <Button
-            className="w-fit"
-            variant="outline"
-            disabled={sync.isPending}
-            onClick={synchronize}
-          >
-            {sync.isPending
-              ? "Requesting synchronization..."
-              : source.status === "failed" || source.status === "unavailable"
-                ? "Retry synchronization"
-                : "Synchronize now"}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              className="w-fit"
+              variant="outline"
+              disabled={sync.isPending || remove.isPending}
+              onClick={synchronize}
+            >
+              {sync.isPending
+                ? "Requesting synchronization..."
+                : source.status === "failed" || source.status === "unavailable"
+                  ? "Retry synchronization"
+                  : "Synchronize now"}
+            </Button>
+            <Dialog open={removeOpen} onOpenChange={setRemoveOpen}>
+              <DialogTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost-destructive"
+                    className="w-fit"
+                    disabled={sync.isPending || remove.isPending}
+                  />
+                }
+              >
+                <Trash2Icon className="size-3.5" />
+                Remove source
+              </DialogTrigger>
+              <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                  <DialogTitle>Remove {source.name}?</DialogTitle>
+                  <DialogDescription>
+                    This removes the imported Penpot file source and its saved
+                    snapshots from this workspace. The file in Penpot is not
+                    affected.
+                  </DialogDescription>
+                </DialogHeader>
+                {remove.isError ? (
+                  <Alert variant="destructive">
+                    <AlertTitle>Could not remove source</AlertTitle>
+                    <AlertDescription>{remove.error.message}</AlertDescription>
+                  </Alert>
+                ) : null}
+                <DialogFooter>
+                  <DialogClose
+                    render={
+                      <Button type="button" variant="outline" size="sm" />
+                    }
+                  >
+                    Cancel
+                  </DialogClose>
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    disabled={remove.isPending}
+                    onClick={() =>
+                      remove.mutate({ workspaceId, sourceId: source.id })
+                    }
+                  >
+                    {remove.isPending ? "Removing..." : "Remove source"}
+                  </Button>
+                </DialogFooter>
+              </DialogContent>
+            </Dialog>
+          </div>
         ) : null}
         {sync.isSuccess ? (
           <p role="status">

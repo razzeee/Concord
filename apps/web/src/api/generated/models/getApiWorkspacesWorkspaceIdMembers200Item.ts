@@ -13,6 +13,8 @@ export type GetApiWorkspacesWorkspaceIdMembers200Item = {
   email: string;
   /** @minLength 1 */
   name: string;
+  /** @nullable */
+  avatarUrl?: string | null;
   role: GetApiWorkspacesWorkspaceIdMembers200ItemRole;
   aiValidationEnabled: boolean;
 };

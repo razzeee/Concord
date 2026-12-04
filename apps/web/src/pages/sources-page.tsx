@@ -6,11 +6,9 @@ import {
   CheckIcon,
   CopyIcon,
   FolderGit2Icon,
-  GitBranchIcon,
   GitCommitHorizontalIcon,
   RefreshCwIcon,
   ServerIcon,
-  ShieldCheckIcon,
   Trash2Icon,
 } from "lucide-react";
 import type {
@@ -18,7 +16,6 @@ import type {
   ForgejoRepositorySummary,
   RepositoryConnection,
   RepositoryKind,
-  Workspace,
 } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -29,12 +26,7 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import {
-  NativeSelect,
-  NativeSelectOption,
-} from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
-import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api-client";
 import {
@@ -176,7 +168,13 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
     workspaceId,
     {
       query: {
-        refetchInterval: 2_000,
+        refetchInterval: (query) => {
+          const data = query.state.data;
+          if (!data || data.length === 0) return false;
+          return data.every((repo) => repo.status === "current")
+            ? false
+            : 2_000;
+        },
       },
     },
   );
@@ -258,17 +256,6 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
         },
       },
     });
-  const savePublicationMode = concord.usePatchApiWorkspacesWorkspaceId({
-    mutation: {
-      onSuccess: async () => {
-        toast.add({ title: "Publication policy saved" });
-        await client.invalidateQueries({
-          queryKey: concord.getGetApiWorkspacesQueryKey(),
-        });
-      },
-    },
-  });
-
   const error =
     repositories.error ?? save.error ?? synchronize.error ?? remove.error;
   const forgejoMissing =
@@ -277,7 +264,10 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   const syncedCount = repoList.filter(
     (repo) => repo.status === "current",
   ).length;
-  const currentMode = workspace?.contextPublicationMode ?? "direct";
+  const loadAccessibleRepositories = async () => {
+    await accessibleRepositories.refetch();
+    await client.invalidateQueries({ queryKey: forgejoKey });
+  };
 
   return (
     <WorkspaceShell workspace={workspace} active="repositories">
@@ -302,12 +292,6 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                 {syncedCount}/{repositoryKinds.length} synced
               </span>
             </span>
-            <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground">
-              <GitBranchIcon className="size-3.5" />
-              {currentMode === "forgejo_review"
-                ? "Forgejo review"
-                : "Direct publish"}
-            </span>
           </div>
         </header>
 
@@ -329,8 +313,22 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
           </div>
         ) : null}
 
-        {/* Hero Section: Connected Repositories */}
-        <div className="mb-8">
+        <ForgejoSection
+          workspaceId={workspaceId}
+          connection={forgejo.data}
+          managedRepositories={repoList.filter(
+            (repo) => repo.provider?.type === "forgejo",
+          )}
+          loadError={!forgejoMissing ? forgejo.error : null}
+          canManage={canManage}
+          loading={forgejo.isPending}
+          test={testForgejo}
+          save={saveForgejo}
+          repositories={accessibleRepositories}
+          onLoadRepositories={loadAccessibleRepositories}
+        />
+
+        <section className="border-t border-border/80 py-8">
           <div className="mb-4 flex items-baseline justify-between gap-4">
             <h2 className="text-[0.9375rem] font-semibold tracking-tight text-foreground">
               Connected repositories
@@ -478,6 +476,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         repositories={accessibleRepositories.data}
                         loading={accessibleRepositories.isFetching}
                         connect={connectForgejo}
+                        onLoadRepositories={loadAccessibleRepositories}
                       />
                     ) : null}
 
@@ -534,44 +533,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
               );
             })}
           </div>
-        </div>
-
-        {/* Section: Forgejo Host */}
-        <ForgejoSection
-          workspaceId={workspaceId}
-          connection={forgejo.data}
-          managedRepositories={repoList.filter(
-            (repo) => repo.provider?.type === "forgejo",
-          )}
-          loadError={!forgejoMissing ? forgejo.error : null}
-          canManage={canManage}
-          loading={forgejo.isPending}
-          test={testForgejo}
-          save={saveForgejo}
-          repositories={accessibleRepositories}
-          onLoadRepositories={async () => {
-            await accessibleRepositories.refetch();
-            await client.invalidateQueries({ queryKey: forgejoKey });
-          }}
-        />
-
-        {/* Section: Draft Publication Policy */}
-        <PublicationPolicySection
-          workspaceId={workspaceId}
-          workspace={workspace}
-          forgejo={forgejo.data}
-          contextRepository={repoList.find((item) => item.kind === "context")}
-          save={savePublicationMode}
-        />
-
-        {/* Section: Command Access Policy */}
-        {workspace?.actions.includes("workspace.setup") ? (
-          <CommandAccessPolicySection
-            key={workspaceId}
-            workspaceId={workspaceId}
-            isArchived={isArchived}
-          />
-        ) : null}
+        </section>
 
         {/* Section: Penpot Design Studio */}
         {workspace?.capabilities.includes("design") ? (
@@ -837,7 +799,7 @@ function ForgejoSection({
                       {repositories.data.length === 1
                         ? "repository"
                         : "repositories"}{" "}
-                      loaded. Select one in the repository cards above.
+                      loaded. Select one in the repository cards below.
                     </p>
                   ) : null}
                 </FieldGroup>
@@ -850,247 +812,13 @@ function ForgejoSection({
   );
 }
 
-function PublicationPolicySection({
-  workspaceId,
-  workspace,
-  forgejo,
-  contextRepository,
-  save,
-}: {
-  workspaceId: string;
-  workspace: Workspace | undefined;
-  forgejo: ForgejoConnection | undefined;
-  contextRepository: RepositoryConnection | undefined;
-  save: ReturnType<typeof concord.usePatchApiWorkspacesWorkspaceId<ApiError>>;
-}) {
-  const reviewAvailable =
-    forgejo?.status === "current" &&
-    contextRepository?.status === "current" &&
-    Boolean(contextRepository.revision) &&
-    contextRepository.provider?.connectionId === forgejo.id;
-  const currentMode = workspace?.contextPublicationMode ?? "direct";
-  const isArchived = Boolean(workspace?.archivedAt);
-  const canChange =
-    !isArchived && Boolean(workspace?.actions.includes("workspace.setup"));
-
-  return (
-    <SettingsSection
-      title="Draft publication"
-      description="Control whether validated context drafts commit straight to the branch or require a merged Forgejo pull request."
-      badge={
-        <StatusPill
-          tone={currentMode === "forgejo_review" ? "healthy" : "neutral"}
-        >
-          {currentMode === "forgejo_review" ? "Review" : "Direct"}
-        </StatusPill>
-      }
-    >
-      <div className="rounded-lg border border-border bg-card p-5">
-        <div className="mb-4">
-          <h3 className="text-sm font-semibold text-foreground">
-            {currentMode === "forgejo_review"
-              ? "Forgejo review required"
-              : "Direct publication"}
-          </h3>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            {currentMode === "forgejo_review"
-              ? "Validated drafts create a branch and pull request. Context becomes authoritative only after Forgejo reports the merge."
-              : "Checked drafts are committed straight to the context repository."}
-          </p>
-        </div>
-        {canChange ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              save.mutate({
-                workspaceId,
-                data: {
-                  contextPublicationMode: String(
-                    new FormData(event.currentTarget).get(
-                      "contextPublicationMode",
-                    ),
-                  ) as Workspace["contextPublicationMode"],
-                },
-              });
-            }}
-            className="space-y-2.5"
-          >
-            <div className="flex flex-wrap items-end gap-3">
-              <Field className="w-full sm:w-72">
-                <FieldLabel
-                  htmlFor="context-publication-mode"
-                  className="text-xs text-muted-foreground"
-                >
-                  How drafts are published
-                </FieldLabel>
-                <NativeSelect
-                  id="context-publication-mode"
-                  name="contextPublicationMode"
-                  defaultValue={currentMode}
-                  key={currentMode}
-                  className="w-full"
-                >
-                  <NativeSelectOption value="direct">
-                    Publish directly
-                  </NativeSelectOption>
-                  <NativeSelectOption
-                    value="forgejo_review"
-                    disabled={!reviewAvailable}
-                  >
-                    Require Forgejo review
-                  </NativeSelectOption>
-                </NativeSelect>
-              </Field>
-              <Button type="submit" disabled={save.isPending}>
-                {save.isPending ? "Saving..." : "Save policy"}
-              </Button>
-            </div>
-            <p className="text-xs leading-5 text-muted-foreground">
-              {reviewAvailable
-                ? "Forgejo review is available for the connected context repository."
-                : "Connect the context repository through Forgejo to enable pull-request review."}
-            </p>
-            {save.isError ? (
-              <div className="mt-3">
-                <RequestErrorAlert error={save.error} />
-              </div>
-            ) : null}
-          </form>
-        ) : (
-          <p className="text-xs text-muted-foreground">
-            {isArchived
-              ? "Publication policy cannot be changed while this workspace is archived."
-              : "Only a workspace admin can change this policy."}
-          </p>
-        )}
-      </div>
-    </SettingsSection>
-  );
-}
-
-function CommandAccessPolicySection({
-  workspaceId,
-  isArchived,
-}: {
-  workspaceId: string;
-  isArchived: boolean;
-}) {
-  const client = useQueryClient();
-  const key =
-    concord.getGetApiWorkspacesWorkspaceIdCommandAccessPolicyQueryKey(
-      workspaceId,
-    );
-  const policy =
-    concord.useGetApiWorkspacesWorkspaceIdCommandAccessPolicy(workspaceId);
-  const save = concord.usePutApiWorkspacesWorkspaceIdCommandAccessPolicy({
-    mutation: {
-      onSuccess: (data) => {
-        client.setQueryData(key, data);
-        toast.add({ title: "Command access policy saved" });
-      },
-    },
-  });
-
-  const destCount = policy.data?.destinations.length ?? 0;
-  const secretCount = policy.data?.secretNames.length ?? 0;
-
-  return (
-    <SettingsSection
-      title="Command access policy"
-      description="Allow-list the HTTPS origins and secret names that commands may request. Listing an entry does not automatically grant access."
-      badge={
-        policy.data ? (
-          <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
-            <ShieldCheckIcon className="size-3" />
-            {destCount + secretCount} rules
-          </span>
-        ) : null
-      }
-    >
-      <div className="rounded-lg border border-border bg-card p-5">
-        {policy.data ? (
-          <form
-            onSubmit={(event) => {
-              event.preventDefault();
-              const form = new FormData(event.currentTarget);
-              const lines = (name: string) =>
-                String(form.get(name))
-                  .split("\n")
-                  .map((line) => line.trim())
-                  .filter(Boolean);
-              save.mutate({
-                workspaceId,
-                data: {
-                  destinations: lines("destinations"),
-                  secretNames: lines("secretNames"),
-                },
-              });
-            }}
-          >
-            <FieldGroup>
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <Field>
-                  <FieldLabel htmlFor="command-destinations">
-                    HTTPS origins (one per line)
-                  </FieldLabel>
-                  <Textarea
-                    id="command-destinations"
-                    name="destinations"
-                    rows={4}
-                    disabled={isArchived}
-                    defaultValue={policy.data.destinations.join("\n")}
-                    placeholder="https://packages.example.org"
-                    className="font-mono text-xs"
-                  />
-                </Field>
-                <Field>
-                  <FieldLabel htmlFor="command-secrets">
-                    Secret names (one per line, never values)
-                  </FieldLabel>
-                  <Textarea
-                    id="command-secrets"
-                    name="secretNames"
-                    rows={4}
-                    disabled={isArchived}
-                    defaultValue={policy.data.secretNames.join("\n")}
-                    placeholder="PACKAGE_READ_TOKEN"
-                    className="font-mono text-xs"
-                  />
-                </Field>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                <p className="text-xs text-muted-foreground">
-                  {isArchived
-                    ? "Restore this workspace in Settings to edit command access policy."
-                    : "Leave a list empty to disallow all requests of that kind."}
-                </p>
-                {!isArchived ? (
-                  <Button type="submit" size="sm" disabled={save.isPending}>
-                    {save.isPending
-                      ? "Saving..."
-                      : "Save command access policy"}
-                  </Button>
-                ) : null}
-              </div>
-            </FieldGroup>
-          </form>
-        ) : null}
-        {policy.error || save.error ? (
-          <div className="mt-4">
-            <RequestErrorAlert error={(policy.error ?? save.error)!} />
-          </div>
-        ) : null}
-      </div>
-    </SettingsSection>
-  );
-}
-
 function ForgejoRepositoryForm({
   workspaceId,
   kind,
   repositories,
   loading,
   connect,
+  onLoadRepositories,
 }: {
   workspaceId: string;
   kind: RepositoryKind;
@@ -1099,6 +827,7 @@ function ForgejoRepositoryForm({
   connect: ReturnType<
     typeof concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories<ApiError>
   >;
+  onLoadRepositories: () => Promise<void>;
 }) {
   const [selectedRepositoryId, setSelectedRepositoryId] = useState("");
   const validSelectedRepositoryId = repositories?.some(
@@ -1152,7 +881,7 @@ function ForgejoRepositoryForm({
                   ? "Loading repositories…"
                   : repositories
                     ? "Choose a repository…"
-                    : "Load accessible repositories below"
+                    : "Load accessible repositories above"
               }
               searchPlaceholder="Search repositories by name or branch…"
               emptyText="No matching repositories."
@@ -1160,20 +889,32 @@ function ForgejoRepositoryForm({
               className="w-full"
             />
           </Field>
-          <Button
-            type="submit"
-            size="sm"
-            variant="outline"
-            disabled={
-              connect.isPending ||
-              !repositories?.length ||
-              !validSelectedRepositoryId
-            }
-          >
-            {connect.isPending && connect.variables?.data.kind === kind
-              ? "Connecting..."
-              : "Connect Forgejo repository"}
-          </Button>
+          {repositories ? (
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              disabled={
+                connect.isPending ||
+                !repositories.length ||
+                !validSelectedRepositoryId
+              }
+            >
+              {connect.isPending && connect.variables?.data.kind === kind
+                ? "Connecting..."
+                : "Connect Forgejo repository"}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={loading}
+              onClick={() => void onLoadRepositories()}
+            >
+              {loading ? "Loading..." : "Load repositories"}
+            </Button>
+          )}
         </div>
         {connect.isError && connect.variables?.data.kind === kind ? (
           <RequestErrorAlert error={connect.error} />

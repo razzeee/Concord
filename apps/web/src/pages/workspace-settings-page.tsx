@@ -1,8 +1,14 @@
+import { forgejoConnectionSchema } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArchiveIcon, ArchiveRestoreIcon } from "lucide-react";
-import type { Capability } from "@concord/contracts";
+import { ArchiveIcon, ArchiveRestoreIcon, ShieldCheckIcon } from "lucide-react";
+import type {
+  Capability,
+  ForgejoConnection,
+  RepositoryConnection,
+  Workspace,
+} from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,8 +25,14 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { RelativeTime } from "@/components/relative-time";
+import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import type { ApiError } from "@/lib/api-client";
 import {
   pagePad,
   pageTitle,
@@ -144,6 +156,30 @@ export function WorkspaceSettingsPage({
     },
   });
 
+  const savePublicationMode = concord.usePatchApiWorkspacesWorkspaceId({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "Publication policy saved" });
+        await invalidateWorkspaces();
+      },
+    },
+  });
+
+  const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+    workspaceId,
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+  const forgejo = concord.useGetApiWorkspacesWorkspaceIdForgejo(workspaceId, {
+    query: {
+      select: (connection) => forgejoConnectionSchema.parse(connection),
+      retry: false,
+    },
+  });
+
   const toggleCapability = (
     cap: Exclude<Capability, "core">,
     checked: boolean,
@@ -180,8 +216,8 @@ export function WorkspaceSettingsPage({
             {isArchived ? <Badge variant="secondary">Archived</Badge> : null}
           </div>
           <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
-            Manage workspace identity, enabled capabilities, and lifecycle
-            state.
+            Manage workspace identity, enabled capabilities, policies, and
+            lifecycle state.
           </p>
         </header>
 
@@ -395,6 +431,25 @@ export function WorkspaceSettingsPage({
           </div>
         </SettingsSection>
 
+        <PublicationPolicySection
+          workspaceId={workspaceId}
+          workspace={workspace}
+          forgejo={forgejo.data}
+          contextRepository={repositories.data?.find(
+            (item) => item.kind === "context",
+          )}
+          isArchived={isArchived}
+          save={savePublicationMode}
+        />
+
+        {canSetup ? (
+          <CommandAccessPolicySection
+            key={workspaceId}
+            workspaceId={workspaceId}
+            isArchived={isArchived}
+          />
+        ) : null}
+
         <SettingsSection
           title="Workspace lifecycle"
           description="Archive a workspace to freeze all changes while preserving history, or restore it to resume work."
@@ -520,5 +575,239 @@ export function WorkspaceSettingsPage({
         </SettingsSection>
       </section>
     </WorkspaceShell>
+  );
+}
+
+function PublicationPolicySection({
+  workspaceId,
+  workspace,
+  forgejo,
+  contextRepository,
+  isArchived,
+  save,
+}: {
+  workspaceId: string;
+  workspace: Workspace | undefined;
+  forgejo: ForgejoConnection | undefined;
+  contextRepository: RepositoryConnection | undefined;
+  isArchived: boolean;
+  save: ReturnType<typeof concord.usePatchApiWorkspacesWorkspaceId<ApiError>>;
+}) {
+  const reviewAvailable =
+    forgejo?.status === "current" &&
+    contextRepository?.status === "current" &&
+    Boolean(contextRepository.revision) &&
+    contextRepository.provider?.connectionId === forgejo.id;
+  const currentMode = workspace?.contextPublicationMode ?? "direct";
+  const canChange = workspace?.actions.includes("workspace.setup") ?? false;
+
+  return (
+    <SettingsSection
+      title="Draft publication"
+      description="Control whether validated context drafts commit straight to the branch or require a merged Forgejo pull request."
+      badge={
+        <Badge
+          variant={currentMode === "forgejo_review" ? "default" : "outline"}
+        >
+          {currentMode === "forgejo_review" ? "Review" : "Direct"}
+        </Badge>
+      }
+    >
+      <div className="rounded-lg border border-border bg-card p-5">
+        <div className="mb-4">
+          <h3 className="text-sm font-semibold text-foreground">
+            {currentMode === "forgejo_review"
+              ? "Forgejo review required"
+              : "Direct publication"}
+          </h3>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
+            {currentMode === "forgejo_review"
+              ? "Validated drafts create a branch and pull request. Context becomes authoritative only after Forgejo reports the merge."
+              : "Checked drafts are committed straight to the context repository."}
+          </p>
+        </div>
+        {canChange ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (isArchived) return;
+              save.mutate({
+                workspaceId,
+                data: {
+                  contextPublicationMode: String(
+                    new FormData(event.currentTarget).get(
+                      "contextPublicationMode",
+                    ),
+                  ) as Workspace["contextPublicationMode"],
+                },
+              });
+            }}
+            className="space-y-2.5"
+          >
+            <div className="flex flex-wrap items-end gap-3">
+              <Field className="w-full sm:w-72">
+                <FieldLabel
+                  htmlFor="context-publication-mode"
+                  className="text-xs text-muted-foreground"
+                >
+                  How drafts are published
+                </FieldLabel>
+                <NativeSelect
+                  id="context-publication-mode"
+                  name="contextPublicationMode"
+                  defaultValue={currentMode}
+                  key={currentMode}
+                  disabled={isArchived || save.isPending}
+                  className="w-full"
+                >
+                  <NativeSelectOption value="direct">
+                    Publish directly
+                  </NativeSelectOption>
+                  <NativeSelectOption
+                    value="forgejo_review"
+                    disabled={!reviewAvailable}
+                  >
+                    Require Forgejo review
+                  </NativeSelectOption>
+                </NativeSelect>
+              </Field>
+              <Button type="submit" disabled={isArchived || save.isPending}>
+                {save.isPending ? "Saving..." : "Save policy"}
+              </Button>
+            </div>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {reviewAvailable
+                ? "Forgejo review is available for the connected context repository."
+                : "Connect the context repository through Forgejo in Sources to enable pull-request review."}
+            </p>
+            {save.isError ? (
+              <div className="mt-3">
+                <RequestErrorAlert error={save.error} />
+              </div>
+            ) : null}
+          </form>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Only a workspace admin can change this policy.
+          </p>
+        )}
+      </div>
+    </SettingsSection>
+  );
+}
+
+function CommandAccessPolicySection({
+  workspaceId,
+  isArchived,
+}: {
+  workspaceId: string;
+  isArchived: boolean;
+}) {
+  const client = useQueryClient();
+  const key =
+    concord.getGetApiWorkspacesWorkspaceIdCommandAccessPolicyQueryKey(
+      workspaceId,
+    );
+  const policy =
+    concord.useGetApiWorkspacesWorkspaceIdCommandAccessPolicy(workspaceId);
+  const save = concord.usePutApiWorkspacesWorkspaceIdCommandAccessPolicy({
+    mutation: {
+      onSuccess: (data) => {
+        client.setQueryData(key, data);
+        toast.add({ title: "Command access policy saved" });
+      },
+    },
+  });
+
+  const destCount = policy.data?.destinations.length ?? 0;
+  const secretCount = policy.data?.secretNames.length ?? 0;
+
+  return (
+    <SettingsSection
+      title="Command access policy"
+      description="Allow-list the HTTPS origins and secret names that commands may request. Listing an entry does not automatically grant access."
+      badge={
+        policy.data ? (
+          <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-[0.7rem] font-medium text-muted-foreground tabular-nums">
+            <ShieldCheckIcon className="size-3" />
+            {destCount + secretCount} rules
+          </span>
+        ) : null
+      }
+    >
+      <div className="rounded-lg border border-border bg-card p-5">
+        {policy.data ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (isArchived) return;
+              const form = new FormData(event.currentTarget);
+              const lines = (name: string) =>
+                String(form.get(name))
+                  .split("\n")
+                  .map((line) => line.trim())
+                  .filter(Boolean);
+              save.mutate({
+                workspaceId,
+                data: {
+                  destinations: lines("destinations"),
+                  secretNames: lines("secretNames"),
+                },
+              });
+            }}
+          >
+            <FieldGroup>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <Field>
+                  <FieldLabel htmlFor="command-destinations">
+                    HTTPS origins (one per line)
+                  </FieldLabel>
+                  <Textarea
+                    id="command-destinations"
+                    name="destinations"
+                    rows={4}
+                    defaultValue={policy.data.destinations.join("\n")}
+                    placeholder="https://packages.example.org"
+                    disabled={isArchived || save.isPending}
+                    className="font-mono text-xs"
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="command-secrets">
+                    Secret names (one per line, never values)
+                  </FieldLabel>
+                  <Textarea
+                    id="command-secrets"
+                    name="secretNames"
+                    rows={4}
+                    defaultValue={policy.data.secretNames.join("\n")}
+                    placeholder="PACKAGE_READ_TOKEN"
+                    disabled={isArchived || save.isPending}
+                    className="font-mono text-xs"
+                  />
+                </Field>
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs text-muted-foreground">
+                  Leave a list empty to disallow all requests of that kind.
+                </p>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={isArchived || save.isPending}
+                >
+                  {save.isPending ? "Saving..." : "Save command access policy"}
+                </Button>
+              </div>
+            </FieldGroup>
+          </form>
+        ) : null}
+        {policy.error || save.error ? (
+          <div className="mt-4">
+            <RequestErrorAlert error={(policy.error ?? save.error)!} />
+          </div>
+        ) : null}
+      </div>
+    </SettingsSection>
   );
 }

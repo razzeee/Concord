@@ -41,7 +41,9 @@ export const adminUserSchema = z
     id: uuidSchema,
     email: z.string().email(),
     name: z.string().min(1),
+    avatarUrl: z.string().nullable().optional(),
     isAdministrator: z.boolean(),
+    deactivatedAt: z.string().datetime().nullable().default(null),
     createdAt: z.string().datetime(),
     oidcIdentities: z.array(adminUserOidcIdentitySchema),
   })
@@ -65,14 +67,21 @@ export const createAdminUserSchema = z
 
 export const updateAdminUserSchema = z
   .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    email: normalizedEmailSchema.optional(),
     isAdministrator: z.boolean().optional(),
+    deactivated: z.boolean().optional(),
     password: z.string().min(12).max(256).optional(),
   })
   .strict()
   .refine(
     (value) =>
-      value.isAdministrator !== undefined || value.password !== undefined,
-    { message: "Provide a password reset or administrator status update" },
+      value.name !== undefined ||
+      value.email !== undefined ||
+      value.isAdministrator !== undefined ||
+      value.deactivated !== undefined ||
+      value.password !== undefined,
+    { message: "Provide at least one account update" },
   );
 
 export const linkOidcIdentitySchema = z

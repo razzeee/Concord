@@ -148,7 +148,7 @@ export const users = pgTable(
     id: uuid("id").primaryKey().defaultRandom(),
     email: text("email").notNull(),
     name: text("name").notNull(),
-    passwordHash: text("password_hash").notNull(),
+    passwordHash: text("password_hash"),
     isAdministrator: boolean("is_administrator").notNull().default(false),
     themePreference: themePreference("theme_preference")
       .notNull()
@@ -158,6 +158,7 @@ export const users = pgTable(
       .notNull()
       .default(DEFAULT_THEME_CONFIG),
     avatarDataUrl: text("avatar_data_url"),
+    deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

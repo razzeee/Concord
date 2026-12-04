@@ -173,6 +173,16 @@ export const publicContracts: Record<string, HttpContract> = {
     object({ avatarUrl: nullableString }),
     c.updateAvatarSchema,
   ),
+  "PATCH /api/account/profile": response(
+    200,
+    object({ name: string }),
+    c.updateAccountProfileSchema,
+  ),
+  "POST /api/account/password": {
+    ...noContent,
+    body: c.changeAccountPasswordSchema,
+  },
+  "GET /api/account/identities": read(c.accountIdentitiesResponseSchema),
   "GET /api/account/penpot": read(
     c.userPenpotAccountResponseSchema,
     accountQuery,
@@ -471,6 +481,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.penpotConnectionResponseSchema,
     c.savePenpotConnectionSchema,
   ),
+  "DELETE /penpot": noContent,
   "POST /penpot/built-in": response(200, c.penpotConnectionResponseSchema),
   "POST /penpot/test": response(
     200,
@@ -483,6 +494,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
     sourceResponse,
     c.addPenpotSourceSchema,
   ),
+  "DELETE /penpot/sources/:sourceId": noContent,
   "POST /penpot/sources/:sourceId/synchronize": response(202, sourceResponse),
   "GET /penpot/sources/:sourceId/snapshots": read(
     c.penpotSnapshotsResponseSchema,

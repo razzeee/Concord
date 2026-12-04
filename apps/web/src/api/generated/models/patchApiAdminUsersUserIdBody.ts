@@ -6,7 +6,18 @@
  */
 
 export type PatchApiAdminUsersUserIdBody = {
+  /**
+     * @minLength 1
+     * @maxLength 120
+     */
+  name?: string;
+  /**
+     * @maxLength 320
+     * @pattern ^(?!\.)(?!.*\.\.)([A-Za-z0-9_'+\-\.]*)[A-Za-z0-9_+-]@([A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+     */
+  email?: string;
   isAdministrator?: boolean;
+  deactivated?: boolean;
   /**
      * @minLength 12
      * @maxLength 256

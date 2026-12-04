@@ -11,8 +11,16 @@ import {
 } from "lucide-react";
 import type { WorkspaceRole } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -100,6 +108,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const [inviteRole, setInviteRole] = useState<WorkspaceRole>("viewer");
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<WorkspaceRole | "all">("all");
+  const [confirmSelfRemove, setConfirmSelfRemove] = useState(false);
 
   const refreshMembers = () =>
     client.invalidateQueries({
@@ -153,6 +162,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const remove = concord.useDeleteApiWorkspacesWorkspaceIdMembersMemberId({
     mutation: {
       onSuccess: async (_result, { memberId }) => {
+        setConfirmSelfRemove(false);
         toast.add({ title: "Member removed" });
         await refreshAccess();
         if (memberId === session.data?.user.id) await navigate({ to: "/" });
@@ -176,11 +186,15 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     });
   }, [memberList, searchQuery, roleFilter]);
 
-  const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
+  const error =
+    members.error ??
+    add.error ??
+    changeRole.error ??
+    (!confirmSelfRemove ? remove.error : null);
+  const isUserNotFound =
+    add.error instanceof ApiError && add.error.code === "user_not_found";
   const isAdminUserNotFound =
-    Boolean(session.data?.user.isAdministrator) &&
-    add.error instanceof ApiError &&
-    add.error.code === "user_not_found";
+    Boolean(session.data?.user.isAdministrator) && isUserNotFound;
 
   return (
     <WorkspaceShell workspace={workspace} active="members">
@@ -244,6 +258,16 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                     Create a local account in Admin → Users
                   </Link>
                   <span> first, then add them to this workspace.</span>
+                </AlertDescription>
+              </Alert>
+            ) : isUserNotFound ? (
+              <Alert variant="destructive">
+                <AlertTitle>User not found</AlertTitle>
+                <AlertDescription>
+                  No Concord account exists for that email address yet. Ask a
+                  system administrator to create an account for them, or have
+                  them sign in with single sign-on first, then add them to this
+                  workspace.
                 </AlertDescription>
               </Alert>
             ) : (
@@ -417,6 +441,8 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                   <div className="divide-y divide-border/80">
                     {filteredMembers.map((member) => {
                       const isSelf = member.id === currentUserId;
+                      const isLastAdmin =
+                        member.role === "admin" && adminCount <= 1;
                       return (
                         <article
                           key={member.id}
@@ -424,6 +450,12 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                         >
                           <div className="flex min-w-0 items-center gap-3">
                             <Avatar className="size-8 shrink-0">
+                              {member.avatarUrl ? (
+                                <AvatarImage
+                                  src={member.avatarUrl}
+                                  alt={member.name}
+                                />
+                              ) : null}
                               <AvatarFallback className="bg-muted text-xs font-medium text-foreground">
                                 {initialsFor(member.name, member.email)}
                               </AvatarFallback>
@@ -456,7 +488,12 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                               id={`role-${member.id}`}
                               aria-label={`Role for ${member.email}`}
                               value={member.role}
-                              disabled={changeRole.isPending}
+                              disabled={changeRole.isPending || isLastAdmin}
+                              title={
+                                isLastAdmin
+                                  ? "Workspaces must retain at least one admin"
+                                  : undefined
+                              }
                               onChange={(event) =>
                                 submitChangeRole({
                                   userId: member.id,
@@ -472,15 +509,26 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                           <div className="flex md:justify-end">
                             <Button
                               size="sm"
-                              variant="ghost"
-                              className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                              disabled={remove.isPending}
-                              onClick={() =>
-                                remove.mutate({
-                                  workspaceId,
-                                  memberId: member.id,
-                                })
+                              variant="ghost-destructive"
+                              disabled={remove.isPending || isLastAdmin}
+                              title={
+                                isLastAdmin
+                                  ? "Workspaces must retain at least one admin"
+                                  : isSelf
+                                    ? "Leave this workspace"
+                                    : `Remove ${member.name}`
                               }
+                              onClick={() => {
+                                if (isSelf) {
+                                  remove.reset();
+                                  setConfirmSelfRemove(true);
+                                } else {
+                                  remove.mutate({
+                                    workspaceId,
+                                    memberId: member.id,
+                                  });
+                                }
+                              }}
                             >
                               <Trash2Icon className="size-3.5" />
                               Remove
@@ -495,6 +543,57 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
             </section>
           </div>
         ) : null}
+        <Dialog
+          open={confirmSelfRemove}
+          onOpenChange={(nextOpen) => {
+            if (!nextOpen) setConfirmSelfRemove(false);
+          }}
+        >
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>
+                Remove yourself from {workspace?.name ?? "this workspace"}?
+              </DialogTitle>
+              <DialogDescription>
+                You will immediately lose access to this workspace and its
+                repositories, stories, and threads unless another workspace
+                admin adds you back.
+              </DialogDescription>
+            </DialogHeader>
+            {remove.isError ? (
+              <Alert variant="destructive">
+                <AlertTitle>Could not remove member</AlertTitle>
+                <AlertDescription>{remove.error.message}</AlertDescription>
+              </Alert>
+            ) : null}
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setConfirmSelfRemove(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                disabled={remove.isPending || !currentUserId}
+                onClick={() => {
+                  if (currentUserId) {
+                    remove.mutate({
+                      workspaceId,
+                      memberId: currentUserId,
+                    });
+                  }
+                }}
+              >
+                {remove.isPending ? "Removing..." : "Remove myself"}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </section>
     </WorkspaceShell>
   );
