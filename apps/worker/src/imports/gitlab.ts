@@ -124,7 +124,6 @@ export async function fetchGitLabIssues(
     }
   };
 
-  // Prefer keyset pagination; automatically fall back to offset pagination if unsupported
   const keysetInitialUrl = `${apiBase}/projects/${projectRef}/issues?pagination=keyset&order_by=id&sort=asc&per_page=100`;
   const firstRes = await fetchJson(keysetInitialUrl, {
     method: "GET",
@@ -157,7 +156,6 @@ export async function fetchGitLabIssues(
     firstRes.status === 405 ||
     firstRes.status === 422
   ) {
-    // Fallback to offset pagination (Link rel="next" or x-next-page)
     let page = 1;
     let nextUrl: string | null =
       `${apiBase}/projects/${projectRef}/issues?per_page=100&page=1`;

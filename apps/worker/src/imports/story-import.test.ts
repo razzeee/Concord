@@ -258,14 +258,13 @@ describe("deterministic canonical-context batch mapper", () => {
 
     expect(result.skippedExistingCount).toBe(1);
     expect(result.importedFeatureCount).toBe(1);
-    expect(result.importedStoryCount).toBe(2); // PROJ-2 (with folded PROJ-3) + PROJ-4
+    expect(result.importedStoryCount).toBe(2);
     expect(
       result.warnings.some(
         (w) => w.externalId === "PROJ-4" && w.code === "missing_parent_feature",
       ),
     ).toBe(true);
 
-    // Validate combined snapshot with parseContextSnapshot — must have 0 errors!
     const parsed = parseContextSnapshot(
       [...existingSnapshot, ...result.files],
       ["core", "product"],
@@ -386,8 +385,8 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       },
     );
 
-    expect(calls).toBe(3); // 1 rate-limited + 2 pages
-    expect(issues).toHaveLength(2); // PR #3 excluded
+    expect(calls).toBe(3);
+    expect(issues).toHaveLength(2);
     expect(issues[0]).toMatchObject({
       externalId: "#1",
       kind: "feature",
@@ -603,7 +602,6 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
         ],
       ).toBe("gl-pat");
       if (url.includes("pagination=keyset")) {
-        // Simulate older self-hosted GitLab rejecting keyset pagination
         return new Response(
           JSON.stringify({ message: "Keyset pagination not supported" }),
           { status: 400 },
@@ -674,7 +672,6 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       },
     );
     expect(sawOffsetFallback).toBe(true);
-    // 1 synthesized epic feature + 2 issues
     expect(
       issues.some((i) => i.kind === "feature" && i.title === "Payments Epic"),
     ).toBe(true);

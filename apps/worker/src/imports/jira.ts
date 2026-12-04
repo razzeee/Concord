@@ -84,14 +84,31 @@ function mapJiraRecord(
     : [];
 
   let parentExternalId: string | null = null;
-  if (isRecord(f.parent) && typeof f.parent.key === "string") {
-    parentExternalId = f.parent.key;
-  } else if (
+  let epicExternalId: string | null = null;
+  if (
     epicLinkFieldId &&
     typeof f[epicLinkFieldId] === "string" &&
     f[epicLinkFieldId].trim()
   ) {
-    parentExternalId = (f[epicLinkFieldId] as string).trim();
+    epicExternalId = (f[epicLinkFieldId] as string).trim();
+  }
+  if (isRecord(f.parent) && typeof f.parent.key === "string") {
+    parentExternalId = f.parent.key;
+    const parentFields = isRecord(f.parent.fields) ? f.parent.fields : null;
+    const parentType =
+      parentFields && isRecord(parentFields.issuetype)
+        ? parentFields.issuetype
+        : null;
+    if (
+      parentType &&
+      (parentType.hierarchyLevel === 1 ||
+        (typeof parentType.name === "string" &&
+          parentType.name.toLowerCase() === "epic"))
+    ) {
+      epicExternalId = f.parent.key;
+    }
+  } else if (epicExternalId) {
+    parentExternalId = epicExternalId;
   }
 
   const assignee = extractUser(f.assignee);
@@ -115,6 +132,7 @@ function mapJiraRecord(
     assignees: assignee ? [assignee] : [],
     reporter,
     parentExternalId: isEpic ? null : parentExternalId,
+    epicExternalId: isEpic ? null : epicExternalId,
   };
 }
 
@@ -196,7 +214,6 @@ export async function fetchJiraIssues(
     return records;
   }
 
-  // Jira Data Center / Server (v2): discover dynamic gh-epic-link field
   let epicLinkFieldId: string | null = null;
   const fieldRes = await fetchJson(`${baseUrl}/rest/api/2/field`, {
     method: "GET",

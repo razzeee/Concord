@@ -5781,6 +5781,10 @@ async function startOwnedWorker(
           throw new Error("workspace_import_dependencies_unavailable");
         }
         for (const job of jobs) {
+          const retryCount =
+            "retryCount" in job && typeof job.retryCount === "number"
+              ? job.retryCount
+              : 0;
           await processWorkspaceImport(db, job.data, {
             encryptionKey: repositoryOptions.encryptionKey,
             forgejoProviderFactory: repositoryOptions.forgejoProviderFactory,
@@ -5788,6 +5792,7 @@ async function startOwnedWorker(
             refsInspector: repositoryOptions.refsInspector,
             snapshotReader: repositoryOptions.snapshotReader,
             batchPublisher: repositoryOptions.batchPublisher,
+            canRetryTransient: retryCount < 1,
           });
         }
       },

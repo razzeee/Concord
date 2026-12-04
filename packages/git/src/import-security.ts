@@ -1,5 +1,6 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { hasUnsafeUrlChar } from "@concord/contracts";
 
 export type ImportSecurityErrorCode =
   "invalid_source_url" | "blocked_source_host";
@@ -75,7 +76,6 @@ function ipv4InCidr(ipNum: number, base: number, prefix: number): boolean {
 
 function normalizeIpv6(ip: string): string {
   const clean = ip.toLowerCase().replace(/^\[|\]$/g, "");
-  // Strip zone index if present
   const zoneIdx = clean.indexOf("%");
   return zoneIdx >= 0 ? clean.slice(0, zoneIdx) : clean;
 }
@@ -93,6 +93,36 @@ function extractMappedIpv4(ip: string): string | null {
   return null;
 }
 
+const IPV4_UNSPECIFIED = { base: 0x00000000, prefix: 8 } as const;
+const IPV4_LOOPBACK = { base: 0x7f000000, prefix: 8 } as const;
+const IPV4_LINK_LOCAL_METADATA = { base: 0xa9fe0000, prefix: 16 } as const;
+const IPV4_MULTICAST = { base: 0xe0000000, prefix: 4 } as const;
+const IPV4_RESERVED = { base: 0xf0000000, prefix: 4 } as const;
+
+const IPV4_RFC1918_10 = { base: 0x0a000000, prefix: 8 } as const;
+const IPV4_RFC1918_172 = { base: 0xac100000, prefix: 12 } as const;
+const IPV4_RFC1918_192 = { base: 0xc0a80000, prefix: 16 } as const;
+const IPV4_CGNAT = { base: 0x64400000, prefix: 10 } as const;
+
+const IPV4_ALWAYS_BLOCKED_CIDRS = [
+  IPV4_UNSPECIFIED,
+  IPV4_LOOPBACK,
+  IPV4_LINK_LOCAL_METADATA,
+  IPV4_MULTICAST,
+  IPV4_RESERVED,
+] as const;
+
+const IPV4_PRIVATE_CIDRS = [
+  IPV4_RFC1918_10,
+  IPV4_RFC1918_172,
+  IPV4_RFC1918_192,
+  IPV4_CGNAT,
+] as const;
+
+const IPV6_LINK_LOCAL_PATTERN = /^fe[89ab][0-9a-f]:/;
+const IPV6_MULTICAST_PATTERN = /^ff[0-9a-f]{2}:/;
+const IPV6_ULA_PATTERN = /^f[cd][0-9a-f]{2}:/;
+
 type IpClassification = "public" | "private" | "always_blocked";
 
 function classifyIp(rawIp: string): IpClassification {
@@ -103,24 +133,12 @@ function classifyIp(rawIp: string): IpClassification {
   if (family === 4) {
     const num = parseIpv4(effective);
     if (num === null) return "always_blocked";
-    // Always blocked: 0.0.0.0/8 (unspecified), 127.0.0.0/8 (loopback), 169.254.0.0/16 (link-local / cloud metadata),
-    // 224.0.0.0/4 (multicast), 240.0.0.0/4 (reserved/broadcast)
     if (
-      ipv4InCidr(num, 0x00000000, 8) ||
-      ipv4InCidr(num, 0x7f000000, 8) ||
-      ipv4InCidr(num, 0xa9fe0000, 16) ||
-      ipv4InCidr(num, 0xe0000000, 4) ||
-      ipv4InCidr(num, 0xf0000000, 4)
+      IPV4_ALWAYS_BLOCKED_CIDRS.some((c) => ipv4InCidr(num, c.base, c.prefix))
     ) {
       return "always_blocked";
     }
-    // Private RFC 1918 + CGNAT (100.64.0.0/10)
-    if (
-      ipv4InCidr(num, 0x0a000000, 8) ||
-      ipv4InCidr(num, 0xac100000, 12) ||
-      ipv4InCidr(num, 0xc0a80000, 16) ||
-      ipv4InCidr(num, 0x64400000, 10)
-    ) {
+    if (IPV4_PRIVATE_CIDRS.some((c) => ipv4InCidr(num, c.base, c.prefix))) {
       return "private";
     }
     return "public";
@@ -128,17 +146,15 @@ function classifyIp(rawIp: string): IpClassification {
 
   if (family === 6) {
     const norm = normalizeIpv6(effective);
-    // Unspecified ::, Loopback ::1, Link-local fe80::/10, Multicast ff00::/8
     if (
       norm === "::" ||
       norm === "::1" ||
-      /^fe[89ab][0-9a-f]:/.test(norm) ||
-      /^ff[0-9a-f]{2}:/.test(norm)
+      IPV6_LINK_LOCAL_PATTERN.test(norm) ||
+      IPV6_MULTICAST_PATTERN.test(norm)
     ) {
       return "always_blocked";
     }
-    // Unique local fc00::/7 (fc.. or fd..)
-    if (/^f[cd][0-9a-f]{2}:/.test(norm)) {
+    if (IPV6_ULA_PATTERN.test(norm)) {
       return "private";
     }
     return "public";
@@ -204,15 +220,6 @@ function isPrivateIpAllowlisted(
   }
   if (isIP(effective) === 6) {
     return allowlist.ipv6Ips.has(normalizeIpv6(effective));
-  }
-  return false;
-}
-
-function hasUnsafeUrlChar(value: string): boolean {
-  if (/[\s\\]/.test(value)) return true;
-  for (let i = 0; i < value.length; i += 1) {
-    const code = value.charCodeAt(i);
-    if (code <= 0x1f || code === 0x7f) return true;
   }
   return false;
 }
@@ -300,7 +307,6 @@ export async function assertSafeExternalUrl(
     );
   }
 
-  // Reject single-label hostnames (typical internal Docker/Compose service names) unless explicitly allowlisted as private
   const hostIpFamily = isIP(hostname);
   if (
     hostIpFamily === 0 &&

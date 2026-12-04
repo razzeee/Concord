@@ -168,7 +168,6 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       callOrder.push("updateDefaultBranch");
     });
     const deleteBranch = vi.fn(async (_fullName: string, branch: string) => {
-      // Verify repository_connections.ref is ALREADY updated before deleting orphaned seed main
       const [conn] = await database.db
         .select({ ref: repositoryConnections.ref })
         .from(repositoryConnections)
@@ -276,7 +275,6 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
   });
 
   test("executes Story import in forgejo_review mode (single PR) and direct mode (atomic commit + context-reindex) and sweeps expired credentials", async () => {
-    // Switch workspace to forgejo_review mode
     await database.db
       .update(workspaces)
       .set({ contextPublicationMode: "forgejo_review" })
@@ -376,7 +374,6 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
     expect(done?.summary?.pullRequestNumber).toBe(7);
     expect(done?.summary?.importedStoryCount).toBe(1);
 
-    // Verify expired credential sweep
     const [expired] = await database.db
       .insert(workspaceImports)
       .values({
@@ -409,7 +406,6 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
     const deleteBranch = vi.fn(async () => {});
     const deleteTag = vi.fn(async () => {});
 
-    // 1. Mid-push failure records pushStarted: true
     const [midFail] = await database.db
       .insert(workspaceImports)
       .values({
@@ -471,7 +467,6 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
     expect(failedRow?.summary?.pushStarted).toBe(true);
     expect(failedRow?.credentialEncrypted).toBeNull();
 
-    // 2. replaceExisting: true prunes stale branches & tags not in source
     const [replaceImp] = await database.db
       .insert(workspaceImports)
       .values({
@@ -535,7 +530,6 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
     expect(deleteBranch).toHaveBeenCalledWith("concord/app", "stale-branch");
     expect(deleteTag).toHaveBeenCalledWith("concord/app", "v0.1-old");
 
-    // 3. Direct Story import + idempotent re-import
     const batchPublisher = vi.fn(async () => ({
       branch: "main",
       revision: BATCH_SHA,
@@ -612,7 +606,6 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
     const outbox = await database.db.select().from(jobOutbox);
     expect(outbox.some((j) => j.queue === "context-reindex")).toBe(true);
 
-    // Re-import when #55 already exists in snapshot -> skippedExistingCount: 1, no new batch publish
     batchPublisher.mockClear();
     const [reimp] = await database.db
       .insert(workspaceImports)

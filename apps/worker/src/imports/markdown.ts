@@ -166,7 +166,6 @@ export function convertJiraWikiToMarkdown(
 ): string {
   if (!raw) return "";
   let text = raw.replace(/\r\n/g, "\n");
-  // Convert {code:lang}...{code} and {noformat}...{noformat}
   text = text.replace(
     /\{code(?::([^}\n]+))?\}\n?([\s\S]*?)\n?\{code\}/g,
     (_m, lang, body) => {
@@ -196,7 +195,6 @@ export function convertJiraWikiToMarkdown(
       continue;
     }
     let next = line;
-    // Headings h1. .. h6. -> demoted to ###+
     const headingMatch = /^h([1-6])\.\s+(.*)$/.exec(next);
     if (headingMatch) {
       const level = Math.min(6, Math.max(3, Number(headingMatch[1]) + 2));
@@ -212,12 +210,9 @@ export function convertJiraWikiToMarkdown(
     } else if (/^bq\.\s+(.*)$/.test(next)) {
       next = `> ${next.slice(4)}`;
     }
-    // Inline links [label|https://...] or [https://...]
     next = next.replace(/\[([^\]|]+)\|(https?:\/\/[^\]]+)\]/g, "[$1]($2)");
     next = next.replace(/\[(https?:\/\/[^\]]+)\]/g, "[$1]($1)");
-    // Inline monospace {{code}}
     next = next.replace(/\{\{([^}]+)\}\}/g, "`$1`");
-    // Inline bold *text*
     next = next.replace(
       /(^|[\s(])\*([^*\n]+)\*(?=[\s.,;:!?)']|$)/g,
       "$1**$2**",
@@ -227,24 +222,38 @@ export function convertJiraWikiToMarkdown(
   return out.join("\n").trim();
 }
 
+interface FenceState {
+  char: string;
+  len: number;
+}
+
+function updateFenceState(
+  line: string,
+  activeFence: FenceState | null,
+): { fence: FenceState | null; isFenceLine: boolean } {
+  const match = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+  if (!match) return { fence: activeFence, isFenceLine: false };
+  const token = match[1]!;
+  if (!activeFence) {
+    return { fence: { char: token[0]!, len: token.length }, isFenceLine: true };
+  }
+  if (
+    token[0] === activeFence.char &&
+    token.length >= activeFence.len &&
+    new RegExp(`^ {0,3}${activeFence.char}{${activeFence.len},}\\s*$`).test(
+      line,
+    )
+  ) {
+    return { fence: null, isFenceLine: true };
+  }
+  return { fence: activeFence, isFenceLine: true };
+}
+
 export function closeUnclosedFences(markdown: string): string {
   const lines = markdown.split("\n");
-  let activeFence: { char: string; len: number } | null = null;
+  let activeFence: FenceState | null = null;
   for (const line of lines) {
-    const match = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (!match) continue;
-    const token = match[1]!;
-    if (!activeFence) {
-      activeFence = { char: token[0]!, len: token.length };
-    } else if (
-      token[0] === activeFence.char &&
-      token.length >= activeFence.len &&
-      new RegExp(`^ {0,3}${activeFence.char}{${activeFence.len},}\\s*$`).test(
-        line,
-      )
-    ) {
-      activeFence = null;
-    }
+    activeFence = updateFenceState(line, activeFence).fence;
   }
   if (activeFence) {
     return `${markdown}\n${activeFence.char.repeat(activeFence.len)}`;
@@ -254,22 +263,12 @@ export function closeUnclosedFences(markdown: string): string {
 
 export function demoteTopLevelHeadings(markdown: string): string {
   const lines = markdown.split("\n");
-  let activeFence: { char: string; len: number } | null = null;
+  let activeFence: FenceState | null = null;
   const out: string[] = [];
   for (const line of lines) {
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      const token = fence[1]!;
-      if (!activeFence) activeFence = { char: token[0]!, len: token.length };
-      else if (
-        token[0] === activeFence.char &&
-        token.length >= activeFence.len &&
-        new RegExp(`^ {0,3}${activeFence.char}{${activeFence.len},}\\s*$`).test(
-          line,
-        )
-      ) {
-        activeFence = null;
-      }
+    const next = updateFenceState(line, activeFence);
+    activeFence = next.fence;
+    if (next.isFenceLine) {
       out.push(line);
       continue;
     }
@@ -296,7 +295,6 @@ function truncateBody(
   let sliced = Buffer.from(text, "utf8")
     .subarray(0, Math.max(0, maxBytes))
     .toString("utf8");
-  // Drop any trailing incomplete UTF-8 replacement char
   sliced = sliced.replace(/\uFFFD+$/, "");
   sliced = closeUnclosedFences(sliced);
   return { text: `${sliced}${notice}`, truncated: true };
@@ -316,30 +314,16 @@ export function normalizeImportedStoryBody(
     meta.externalUrl,
   );
 
-  // Look for an explicit Acceptance criteria heading (outside code fences)
   const lines = bounded.split("\n");
-  let activeFence: { char: string; len: number } | null = null;
+  let activeFence: FenceState | null = null;
   let acHeadingIndex = -1;
   let acHeadingLevel = 0;
 
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i]!;
-    const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence) {
-      const token = fence[1]!;
-      if (!activeFence) activeFence = { char: token[0]!, len: token.length };
-      else if (
-        token[0] === activeFence.char &&
-        token.length >= activeFence.len &&
-        new RegExp(`^ {0,3}${activeFence.char}{${activeFence.len},}\\s*$`).test(
-          line,
-        )
-      ) {
-        activeFence = null;
-      }
-      continue;
-    }
-    if (activeFence) continue;
+    const next = updateFenceState(line, activeFence);
+    activeFence = next.fence;
+    if (next.isFenceLine || activeFence) continue;
     const h = /^(#{1,6})\s+acceptance\s+criteria\s*$/i.exec(line.trim());
     if (h) {
       acHeadingIndex = i;
@@ -352,20 +336,13 @@ export function normalizeImportedStoryBody(
   let rawAc = "";
 
   if (acHeadingIndex >= 0) {
-    // Collect until next heading of <= acHeadingLevel
     let endIdx = lines.length;
-    let fenceState: { char: string; len: number } | null = null;
+    let fenceState: FenceState | null = null;
     for (let i = acHeadingIndex + 1; i < lines.length; i += 1) {
       const line = lines[i]!;
-      const fence = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-      if (fence) {
-        const token = fence[1]!;
-        if (!fenceState) fenceState = { char: token[0]!, len: token.length };
-        else if (token[0] === fenceState.char && token.length >= fenceState.len)
-          fenceState = null;
-        continue;
-      }
-      if (fenceState) continue;
+      const next = updateFenceState(line, fenceState);
+      fenceState = next.fence;
+      if (next.isFenceLine || fenceState) continue;
       const h = /^(#{1,6})\s+/.exec(line.trim());
       if (h && h[1]!.length <= acHeadingLevel) {
         endIdx = i;

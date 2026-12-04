@@ -292,83 +292,76 @@ export class RepositoryImportError extends Error {
   }
 }
 
+async function postRunnerJson<T>(
+  runnerUrl: string,
+  token: string,
+  path: string,
+  input: unknown,
+  parse: (data: unknown) => T,
+  onError: (code: string) => Error,
+  fallbackCode: string,
+): Promise<T> {
+  const response = await fetch(new URL(path, runnerUrl), {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${token}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify(input),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as {
+      error?: { code?: string };
+    } | null;
+    throw onError(body?.error?.code ?? fallbackCode);
+  }
+  return parse(await response.json());
+}
+
 export function createRunnerRepositoryRefsInspector(
   runnerUrl: string,
   token: string,
 ): RepositoryRefsInspector {
-  return async (input) => {
-    const response = await fetch(
-      new URL("/repositories/inspect-refs", runnerUrl),
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(input),
-      },
+  return (input) =>
+    postRunnerJson(
+      runnerUrl,
+      token,
+      "/repositories/inspect-refs",
+      input,
+      (data) => runnerInspectRefsResponseSchema.parse(data),
+      (code) => new RepositoryImportError(code),
+      "repository_unavailable",
     );
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as {
-        error?: { code?: string };
-      } | null;
-      throw new RepositoryImportError(
-        body?.error?.code ?? "repository_unavailable",
-      );
-    }
-    return runnerInspectRefsResponseSchema.parse(await response.json());
-  };
 }
 
 export function createRunnerRepositoryImporter(
   runnerUrl: string,
   token: string,
 ): RepositoryImporter {
-  return async (input) => {
-    const response = await fetch(new URL("/repositories/import", runnerUrl), {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${token}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(input),
-    });
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as {
-        error?: { code?: string };
-      } | null;
-      throw new RepositoryImportError(
-        body?.error?.code ?? "repository_import_failed",
-      );
-    }
-    return runnerImportRepositoryResponseSchema.parse(await response.json());
-  };
+  return (input) =>
+    postRunnerJson(
+      runnerUrl,
+      token,
+      "/repositories/import",
+      input,
+      (data) => runnerImportRepositoryResponseSchema.parse(data),
+      (code) => new RepositoryImportError(code),
+      "repository_import_failed",
+    );
 }
 
 export function createRunnerBatchPublisher(
   runnerUrl: string,
   token: string,
 ): RepositoryBatchPublisher {
-  return async (input) => {
-    const response = await fetch(
-      new URL("/repositories/publish-batch", runnerUrl),
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(input),
-      },
+  return (input) =>
+    postRunnerJson(
+      runnerUrl,
+      token,
+      "/repositories/publish-batch",
+      input,
+      (data) => runnerPublishBatchResponseSchema.parse(data),
+      (code) => new RepositoryPublicationError(code),
+      "repository_publication_unavailable",
     );
-    if (!response.ok) {
-      const body = (await response.json().catch(() => null)) as {
-        error?: { code?: string };
-      } | null;
-      throw new RepositoryPublicationError(
-        body?.error?.code ?? "repository_publication_unavailable",
-      );
-    }
-    return runnerPublishBatchResponseSchema.parse(await response.json());
-  };
 }

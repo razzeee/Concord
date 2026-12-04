@@ -107,26 +107,22 @@ test.describe("Workspace Import", () => {
       },
     );
 
-    // 1. Overview shows dismissible callout
     await page.goto(`/workspaces/${WORKSPACE_ID}`);
     const callout = page.getByTestId("import-onboarding-callout");
     await expect(callout).toBeVisible();
     await callout.getByRole("button", { name: "Dismiss" }).click();
     await expect(callout).toHaveCount(0);
 
-    // 2. Sources has Import entry point
     await page.goto(`/workspaces/${WORKSPACE_ID}/repositories`);
     await expect(
       page.getByRole("link", { name: /Import existing sources/i }),
     ).toBeVisible();
 
-    // 3. Stories has Import stories entry point
     await page.goto(`/workspaces/${WORKSPACE_ID}/modules/product`);
     await expect(
       page.getByRole("link", { name: /Import stories/i }),
     ).toBeVisible();
 
-    // 4. Cmd+K / Ctrl+K lists Import code & Import stories
     await page.keyboard.press("Control+k");
     await expect(
       page.getByRole("option", { name: "Import code" }),
@@ -136,7 +132,6 @@ test.describe("Workspace Import", () => {
     ).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // 5. RBAC gating: product_owner sees only Import Stories, not Import Code
     role = "product_owner";
     await page.goto(`/workspaces/${WORKSPACE_ID}/import`);
     await expect(
@@ -269,7 +264,6 @@ test.describe("Workspace Import", () => {
         }
         if (path === `${BASE}/imports` && req.method() === "GET") {
           pollCount += 1;
-          // Advance running story import to succeeded with warnings & PR link on subsequent poll
           const runningStory = imports.find(
             (i) =>
               i.id === "dddddddd-dddd-4ddd-8ddd-dddddddddddd" &&
@@ -332,7 +326,6 @@ test.describe("Workspace Import", () => {
 
     await page.goto(`/workspaces/${WORKSPACE_ID}/import`);
 
-    // Verify pre-push failure distinction and Retry pre-fill
     await expect(
       page.getByText(/Failure occurred before pushing/i),
     ).toBeVisible();
@@ -343,7 +336,6 @@ test.describe("Workspace Import", () => {
     await expect(page.locator("#code-username")).toHaveValue("octocat");
     await expect(page.locator("#code-token")).toHaveValue("");
 
-    // Destructive replace confirmation required before submit is enabled
     const codeSubmit = page.getByRole("button", {
       name: /Replace & import code/i,
     });
@@ -353,13 +345,11 @@ test.describe("Workspace Import", () => {
     await expect(codeSubmit).toBeEnabled();
     await codeSubmit.click();
 
-    // Token input must be immediately cleared on submit, and decoupled indexing limit visible
     await expect(page.locator("#code-token")).toHaveValue("");
     await expect(
       page.getByText(/exceeds size limit \(code import succeeded\)/i),
     ).toBeVisible();
 
-    // Start Story import, verify token cleared, live polling transitions to succeeded with PR link & expandable warning
     await page.locator("#story-repo").fill("acme/app");
     await page.locator("#story-token").fill("ghp_ephemeral_story_token");
     await page.getByRole("button", { name: "Start story import" }).click();
@@ -375,7 +365,6 @@ test.describe("Workspace Import", () => {
       page.getByText(/Parent feature #10 was not found/i),
     ).toBeVisible();
 
-    // Start a second Story import and cooperatively cancel it while running
     pollCount = 0;
     await page.locator("#story-repo").fill("acme/cancel-me");
     await page.locator("#story-token").fill("ghp_cancel_token");

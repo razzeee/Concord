@@ -13,7 +13,11 @@ import {
   RefreshCwIcon,
   XCircleIcon,
 } from "lucide-react";
-import type { Workspace, WorkspaceImportRun } from "@concord/contracts";
+import type {
+  Workspace,
+  WorkspaceImportRun,
+  WorkspaceImportStage,
+} from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,7 +42,7 @@ import { pagePad, pageTitle, WorkspaceShell } from "@/lib/page-primitives";
 
 type StoryProviderOption = "github" | "jira_cloud" | "jira_dc" | "gitlab";
 
-const STAGE_LABELS: Record<string, string> = {
+const STAGE_LABELS: Record<WorkspaceImportStage, string> = {
   queued: "Queued",
   validating: "Validating",
   fetching: "Fetching repository",
@@ -82,7 +86,6 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
     workspace.capabilities.includes("product") &&
     workspace.actions.includes("product.use");
 
-  // Code import form state (token kept strictly in mounted local state)
   const [sourceUrl, setSourceUrl] = useState("");
   const [codeUsername, setCodeUsername] = useState("");
   const [codeToken, setCodeToken] = useState("");
@@ -91,7 +94,6 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
   const [codeError, setCodeError] = useState<string | null>(null);
   const codeTokenRef = useRef<HTMLInputElement>(null);
 
-  // Story import form state (token kept strictly in mounted local state)
   const [storyProvider, setStoryProvider] =
     useState<StoryProviderOption>("github");
   const [storyBaseUrl, setStoryBaseUrl] = useState("https://api.github.com");
@@ -103,7 +105,6 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
   const [storyError, setStoryError] = useState<string | null>(null);
   const storyTokenRef = useRef<HTMLInputElement>(null);
 
-  // Expanded warnings per run
   const [expandedWarnings, setExpandedWarnings] = useState<
     Record<string, boolean>
   >({});
@@ -157,7 +158,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
       },
     });
 
-  const imports = (importsQuery.data?.imports ?? []) as WorkspaceImportRun[];
+  const imports = importsQuery.data?.imports ?? [];
   const preflight = preflightQuery.data;
   const activeCodeRun = imports.find(
     (r) =>
@@ -184,7 +185,6 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
       return;
     }
     const tokenToSend = codeToken.trim();
-    // Clear token from React state immediately before network request
     setCodeToken("");
     setCodeSubmitting(true);
     try {
@@ -238,7 +238,6 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
       setStoryError("Enter a one-time access token or API token.");
       return;
     }
-    // Clear token from React state immediately before network request
     setStoryToken("");
     setStorySubmitting(true);
     try {
@@ -312,6 +311,12 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
       setCodeToken("");
       setConfirmReplace(false);
       setCodeError(null);
+      void queryClient.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdImportsCodePreflightQueryKey(
+            workspace.id,
+          ),
+      });
       codeTokenRef.current?.focus();
       toast.add({
         title:
@@ -873,9 +878,11 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
 
                     {run.warnings.length > 0 && (
                       <div className="pt-1">
-                        <button
+                        <Button
                           type="button"
-                          className="inline-flex items-center gap-1 text-xs font-medium text-amber-700 dark:text-amber-400"
+                          variant="ghost"
+                          size="sm"
+                          className="h-auto px-1 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400"
                           onClick={() =>
                             setExpandedWarnings((prev) => ({
                               ...prev,
@@ -890,7 +897,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                           )}
                           {run.warnings.length} warning
                           {run.warnings.length === 1 ? "" : "s"}
-                        </button>
+                        </Button>
                         {warningsOpen && (
                           <ul className="mt-2 space-y-1 rounded-md border bg-muted/40 p-2 text-xs">
                             {run.warnings.map((w, i) => (

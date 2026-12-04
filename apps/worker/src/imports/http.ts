@@ -10,7 +10,7 @@ import {
 
 export const DEFAULT_MAX_ISSUES = 5_000;
 const MAX_SINGLE_PAUSE_MS = 60_000;
-const DEFAULT_BUDGET_MS = 10 * 60 * 1_000; // 10 minutes
+const DEFAULT_BUDGET_MS = 10 * 60 * 1_000;
 const REQUEST_TIMEOUT_MS = 30_000;
 
 function defaultSleep(ms: number): Promise<void> {

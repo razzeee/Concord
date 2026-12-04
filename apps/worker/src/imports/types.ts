@@ -20,6 +20,7 @@ export interface ExternalIssueRecord {
   assignees: string[];
   reporter: string | null;
   parentExternalId: string | null;
+  epicExternalId?: string | null;
 }
 
 export interface ProviderFetchOptions {

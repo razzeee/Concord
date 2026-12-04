@@ -155,7 +155,6 @@ export function mapExternalIssuesToContextBatch(
     }
   }
 
-  // Separate features, stories, and subtasks
   const rawFeatures: ExternalIssueRecord[] = [];
   const rawStories: ExternalIssueRecord[] = [];
   const rawSubtasks: ExternalIssueRecord[] = [];
@@ -170,7 +169,6 @@ export function mapExternalIssuesToContextBatch(
     }
   }
 
-  // Group subtasks under their parent story when present; orphan subtasks become stories
   const subtasksByParent = new Map<string, ExternalIssueRecord[]>();
   for (const sub of rawSubtasks) {
     if (sub.parentExternalId && storyByExternalId.has(sub.parentExternalId)) {
@@ -178,8 +176,13 @@ export function mapExternalIssuesToContextBatch(
       list.push(sub);
       subtasksByParent.set(sub.parentExternalId, list);
     } else {
-      rawStories.push({ ...sub, kind: "story" });
-      storyByExternalId.set(sub.externalId, sub);
+      const promoted: ExternalIssueRecord = {
+        ...sub,
+        kind: "story",
+        parentExternalId: sub.epicExternalId ?? null,
+      };
+      rawStories.push(promoted);
+      storyByExternalId.set(sub.externalId, promoted);
     }
   }
 
@@ -194,7 +197,6 @@ export function mapExternalIssuesToContextBatch(
     externalId: string;
   }> = [];
 
-  // 1. Map Features first
   for (const feature of rawFeatures) {
     const key = `${feature.provider}\0${feature.externalId}`;
     if (existingExternalKeys.has(key)) {
@@ -235,7 +237,6 @@ export function mapExternalIssuesToContextBatch(
     });
   }
 
-  // 2. Map Stories (folding subtasks into description)
   for (const story of rawStories) {
     const key = `${story.provider}\0${story.externalId}`;
     if (existingExternalKeys.has(key)) {
@@ -310,10 +311,58 @@ export function mapExternalIssuesToContextBatch(
     });
   }
 
-  // 3. Validate full batch via parseContextSnapshot; if a Feature fails validation,
-  // unlink its child Stories with a warning instead of dropping them, and skip irredeemable items.
-  let validCandidates = [...candidates];
-  for (let pass = 0; pass < 4; pass += 1) {
+  const featureCandidates = candidates.filter((c) => c.kind === "feature");
+  let storyCandidates = candidates.filter((c) => c.kind === "story");
+
+  const droppedFeatureIds = new Set<string>();
+  const validFeatures: typeof candidates = [];
+  if (featureCandidates.length > 0) {
+    const featureByPath = new Map(featureCandidates.map((c) => [c.path, c]));
+    const parsedFeatures = parseContextSnapshot(
+      [...options.existingFiles, ...featureCandidates],
+      options.enabledCapabilities,
+    ).artifacts;
+    const invalidFeaturePaths = new Set<string>();
+    for (const artifact of parsedFeatures) {
+      if (!featureByPath.has(artifact.path)) continue;
+      if (artifact.errors.length > 0) {
+        invalidFeaturePaths.add(artifact.path);
+        if (artifact.id) droppedFeatureIds.add(artifact.id);
+        const item = featureByPath.get(artifact.path)!;
+        warnings.push({
+          externalId: item.externalId,
+          code: artifact.errors[0]?.code ?? "invalid_artifact",
+          message: artifact.errors.map((e) => e.message).join("; "),
+        });
+      }
+    }
+    for (const f of featureCandidates) {
+      if (!invalidFeaturePaths.has(f.path)) validFeatures.push(f);
+    }
+  }
+
+  if (droppedFeatureIds.size > 0) {
+    storyCandidates = storyCandidates.map((c) => {
+      let updated = c.content;
+      for (const fid of droppedFeatureIds) {
+        const pattern = new RegExp(
+          `relationships:\\n  - type: part-of\\n    target: ${fid}\\n`,
+        );
+        if (pattern.test(updated)) {
+          updated = updated.replace(pattern, "relationships: []\n");
+          warnings.push({
+            externalId: c.externalId,
+            code: "missing_parent_feature",
+            message: `Parent feature ${fid} failed validation; imported as an unlinked story.`,
+          });
+        }
+      }
+      return updated === c.content ? c : { ...c, content: updated };
+    });
+  }
+
+  let validCandidates = [...validFeatures, ...storyCandidates];
+  for (let pass = 0; pass < 3; pass += 1) {
     if (validCandidates.length === 0) break;
     const candidateByPath = new Map(validCandidates.map((c) => [c.path, c]));
     const parsed = parseContextSnapshot(
@@ -321,58 +370,20 @@ export function mapExternalIssuesToContextBatch(
       options.enabledCapabilities,
     ).artifacts;
     const invalidPaths = new Set<string>();
-    const droppedFeatureIds = new Set<string>();
     for (const artifact of parsed) {
       if (!candidateByPath.has(artifact.path)) continue;
       if (artifact.errors.length > 0) {
+        invalidPaths.add(artifact.path);
         const item = candidateByPath.get(artifact.path)!;
-        // On pass 0, collect invalid features first so child stories can be unlinked instead of dropped
-        if (item.kind === "feature") {
-          invalidPaths.add(artifact.path);
-          if (artifact.id) droppedFeatureIds.add(artifact.id);
-          warnings.push({
-            externalId: item.externalId,
-            code: artifact.errors[0]?.code ?? "invalid_artifact",
-            message: artifact.errors.map((e) => e.message).join("; "),
-          });
-        } else {
-          const onlyParentErrors = artifact.errors.every(
-            (e) =>
-              e.code === "unresolved_relationship" ||
-              e.code === "invalid_story_parent",
-          );
-          if (!onlyParentErrors || droppedFeatureIds.size === 0) {
-            invalidPaths.add(artifact.path);
-            warnings.push({
-              externalId: item.externalId,
-              code: artifact.errors[0]?.code ?? "invalid_artifact",
-              message: artifact.errors.map((e) => e.message).join("; "),
-            });
-          }
-        }
+        warnings.push({
+          externalId: item.externalId,
+          code: artifact.errors[0]?.code ?? "invalid_artifact",
+          message: artifact.errors.map((e) => e.message).join("; "),
+        });
       }
     }
     if (invalidPaths.size === 0) break;
-    validCandidates = validCandidates
-      .filter((c) => !invalidPaths.has(c.path))
-      .map((c) => {
-        if (c.kind !== "story" || droppedFeatureIds.size === 0) return c;
-        let updated = c.content;
-        for (const fid of droppedFeatureIds) {
-          const pattern = new RegExp(
-            `relationships:\\n  - type: part-of\\n    target: ${fid}\\n`,
-          );
-          if (pattern.test(updated)) {
-            updated = updated.replace(pattern, "relationships: []\n");
-            warnings.push({
-              externalId: c.externalId,
-              code: "missing_parent_feature",
-              message: `Parent feature ${fid} failed validation; imported as an unlinked story.`,
-            });
-          }
-        }
-        return updated === c.content ? c : { ...c, content: updated };
-      });
+    validCandidates = validCandidates.filter((c) => !invalidPaths.has(c.path));
   }
 
   return {

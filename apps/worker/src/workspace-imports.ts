@@ -49,6 +49,7 @@ export interface WorkspaceImportWorkerDeps {
     ProviderFetchOptions,
     "isCancelled" | "onProgress"
   >;
+  canRetryTransient?: boolean;
 }
 
 function deterministicOperationId(
@@ -67,7 +68,6 @@ export async function sweepExpiredImportCredentials(
   db: Database,
 ): Promise<number> {
   const now = new Date();
-  // First mark queued/running imports whose credentials expired as failed
   await db
     .update(workspaceImports)
     .set({
@@ -88,7 +88,6 @@ export async function sweepExpiredImportCredentials(
       ),
     );
 
-  // Null any lingering credentials on terminal rows or expired rows
   const cleared = await db
     .update(workspaceImports)
     .set({
@@ -293,7 +292,6 @@ async function runCodeImport(
     }
   }
 
-  // Re-verify live Forgejo/Git refs fail-closed under advisory lock
   let existingBranches: Array<{ name: string; revision: string }> = [];
   let existingTags: Array<{ name: string; revision: string }> = [];
 
@@ -365,8 +363,6 @@ async function runCodeImport(
     return;
   }
 
-  // Do not mark pushStarted until the runner actually begins/fails pushing;
-  // pre-push failures (invalid URL, SSRF, empty repo, lease mismatch, fetch error) leave the managed repo untouched.
   const prePushSummary: WorkspaceImportSummary = {
     sourceUrl,
     replaceExisting,
@@ -395,18 +391,11 @@ async function runCodeImport(
       seedRevision,
     });
   } catch (error) {
-    const errCode =
-      error instanceof RepositoryImportError
-        ? error.code
-        : "repository_import_failed";
-    const isPrePushError =
-      errCode === "invalid_source_url" ||
-      errCode === "blocked_source_host" ||
-      errCode === "empty_source_repository" ||
-      errCode === "repository_not_empty" ||
-      errCode === "repository_unavailable" ||
-      errCode === "source_capacity_exhausted";
-    if (!isPrePushError) {
+    const pushFailed =
+      !(error instanceof RepositoryImportError) ||
+      error.code === "repository_push_failed" ||
+      error.code === "repository_import_failed";
+    if (pushFailed) {
       await db
         .update(workspaceImports)
         .set({
@@ -422,6 +411,7 @@ async function runCodeImport(
     .update(workspaceImports)
     .set({
       stage: "updating_repository",
+      summary: { ...prePushSummary, pushStarted: true },
       progress: {
         branchCount: imported.branchCount,
         tagCount: imported.tagCount,
@@ -430,7 +420,6 @@ async function runCodeImport(
     })
     .where(eq(workspaceImports.id, row.id));
 
-  // Update Forgejo default_branch if changed
   if (
     forgejoProvider?.updateRepositoryDefaultBranch &&
     repo.fullName &&
@@ -442,7 +431,6 @@ async function runCodeImport(
     );
   }
 
-  // Atomically update repository_connections, insert repository_revisions, and enqueue application-reindex
   const now = new Date();
   let nextSourceGeneration = repo.sourceGeneration + 1;
   await db.transaction(async (tx) => {
@@ -522,7 +510,6 @@ async function runCodeImport(
       });
   });
 
-  // Only AFTER repository_connections.ref is updated, prune orphaned seed branch and stale refs
   if (repo.fullName && forgejoProvider) {
     const importedBranchSet = new Set(imported.branches);
     const importedTagSet = new Set(imported.tags);
@@ -1129,6 +1116,11 @@ export async function processWorkspaceImport(
       error instanceof RepositoryPublicationError
         ? error.code
         : "import_failed";
+    const isTransient =
+      code === "provider_unavailable" || code === "repository_unavailable";
+    if (deps.canRetryTransient && isTransient) {
+      throw error;
+    }
     const safeMessage =
       error instanceof ImportProcessingError ||
       error instanceof StoryImportProviderError
@@ -1136,7 +1128,6 @@ export async function processWorkspaceImport(
         : `Import failed (${code})`;
     await failImport(db, row, code, safeMessage);
   } finally {
-    // Crash-safety guard: ensure terminal rows never retain encrypted credentials
     await db
       .update(workspaceImports)
       .set({ credentialEncrypted: null, updatedAt: new Date() })

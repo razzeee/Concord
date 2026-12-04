@@ -66,7 +66,6 @@ async function createExternalSourceRepo(
   await exec("git", ["push", "origin", defaultBranch, "develop", "v1.0.0"], {
     cwd: work,
   });
-  // Add a provider-internal PR ref that must be excluded from import
   await exec("git", [
     "--git-dir",
     bare,
@@ -180,7 +179,6 @@ describe("runner workspace import endpoints", () => {
     });
     const headers = { authorization: `Bearer ${token}` };
 
-    // Inspect target refs before import
     const inspected = await app.inject({
       method: "POST",
       url: "/repositories/inspect-refs",
@@ -193,7 +191,6 @@ describe("runner workspace import endpoints", () => {
       tags: [],
     });
 
-    // Import from master-default source into main-seeded target
     const imported = await app.inject({
       method: "POST",
       url: "/repositories/import",
@@ -214,7 +211,6 @@ describe("runner workspace import endpoints", () => {
     expect(body.branchCount).toBe(2);
     expect(body.tagCount).toBe(1);
 
-    // Verify refs/pull/42/head was NOT pushed
     const targetRefs = (
       await exec("git", [
         "--git-dir",
@@ -269,7 +265,6 @@ describe("runner workspace import endpoints", () => {
       () => rm(source.dir, { recursive: true, force: true }),
       () => rm(root, { recursive: true, force: true }),
     );
-    // Advance target main beyond recorded seedRevision
     await writeFile(join(target.work, "extra.txt"), "concurrent push\n");
     await exec("git", ["add", "."], { cwd: target.work });
     await exec("git", ["commit", "-m", "concurrent"], { cwd: target.work });
@@ -352,7 +347,6 @@ describe("runner workspace import endpoints", () => {
     const expectedAuth = `Basic ${Buffer.from(`x-access-token:${secretToken}`).toString("base64")}`;
     expect(httpServer.seenAuthHeaders).toContain(expectedAuth);
 
-    // Redirect must fail closed and never leak the secret token
     const redirected = await app.inject({
       method: "POST",
       url: "/repositories/import",
@@ -384,7 +378,6 @@ describe("runner workspace import endpoints", () => {
     const headers = { authorization: `Bearer ${token}` };
     const operationId = crypto.randomUUID();
 
-    // 1. Publish to review branch (advanceSource: false)
     const reviewRes = await app.inject({
       method: "POST",
       url: "/repositories/publish-batch",
@@ -416,7 +409,6 @@ describe("runner workspace import endpoints", () => {
     expect(reviewBody.filesWritten).toBe(2);
     expect(reviewBody.branch).toBe(`concord/imports/${operationId}`);
 
-    // Verify commit trailer and both files in one commit on the review branch
     const msg = (
       await exec("git", [
         "--git-dir",
@@ -448,7 +440,6 @@ describe("runner workspace import endpoints", () => {
       "context/product/stories/gh-2-login.md",
     ]);
 
-    // 2. Direct advance (advanceSource: true)
     const directOp = crypto.randomUUID();
     const directRes = await app.inject({
       method: "POST",
@@ -483,7 +474,6 @@ describe("runner workspace import endpoints", () => {
     ).stdout.trim();
     expect(mainHead).toBe(directRes.json().revision);
 
-    // 3. Stale base fails with 409 stale_base
     const staleRes = await app.inject({
       method: "POST",
       url: "/repositories/publish-batch",

@@ -1698,9 +1698,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                     setImportCalloutDismissed(true);
                     try {
                       localStorage.setItem(importDismissKey, "1");
-                    } catch {
-                      // Ignore storage restrictions
-                    }
+                    } catch {}
                   }}
                 >
                   Dismiss

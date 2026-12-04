@@ -35,7 +35,7 @@ import { decideWorkspaceAction } from "@concord/policy";
 
 type Database = ReturnType<typeof createDatabase>["db"];
 
-const CREDENTIAL_TTL_MS = 30 * 60 * 1_000; // 30 minutes
+const CREDENTIAL_TTL_MS = 30 * 60 * 1_000;
 
 export interface WorkspaceImportApiOptions {
   encryptionKey: string;
@@ -217,7 +217,6 @@ export function registerWorkspaceImportRoutes(
         .orderBy(desc(workspaceImports.createdAt))
         .limit(50);
 
-      // Load decoupled application_index_runs status for code imports
       const indexRuns = canCode
         ? await db
             .select({
@@ -641,6 +640,35 @@ export function registerWorkspaceImportRoutes(
         const workspaceId = idSchema.parse(params.workspaceId);
         const importId = idSchema.parse(params.importId);
 
+        const access = await loadWorkspaceAccess(db, user.id, workspaceId);
+        if (!access)
+          throw new ImportHttpError(
+            404,
+            "workspace_not_found",
+            "Workspace not found",
+          );
+        const canCode =
+          decideWorkspaceAction(
+            access.role,
+            access.capabilities,
+            "repositories.manage",
+            access.archived,
+          ).outcome === "allow";
+        const canStories =
+          decideWorkspaceAction(
+            access.role,
+            access.capabilities,
+            "product.use",
+            access.archived,
+          ).outcome === "allow";
+        if (!canCode && !canStories) {
+          throw new ImportHttpError(
+            403,
+            "role_forbidden",
+            "You do not have permission to cancel workspace imports",
+          );
+        }
+
         const [existing] = await db
           .select()
           .from(workspaceImports)
@@ -658,12 +686,16 @@ export function registerWorkspaceImportRoutes(
             "Import run not found",
           );
 
-        await authorize(
-          db,
-          user.id,
-          workspaceId,
-          existing.kind === "code" ? "repositories.manage" : "product.use",
-        );
+        if (
+          (existing.kind === "code" && !canCode) ||
+          (existing.kind === "stories" && !canStories)
+        ) {
+          throw new ImportHttpError(
+            403,
+            "role_forbidden",
+            "You do not have permission to cancel this import",
+          );
+        }
 
         if (
           existing.status === "succeeded" ||
@@ -720,7 +752,6 @@ export function registerWorkspaceImportRoutes(
           return serializeImportRow(updated);
         }
 
-        // Running: request cooperative cancellation
         const [updated] = await db
           .update(workspaceImports)
           .set({

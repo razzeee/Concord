@@ -5,7 +5,7 @@ const uuidSchema = z.string().uuid();
 const revisionSchema = z.string().regex(/^[0-9a-f]{40,64}$/);
 const branchNameSchema = z.string().trim().min(1).max(255);
 
-function hasUnsafeUrlChar(value: string): boolean {
+export function hasUnsafeUrlChar(value: string): boolean {
   if (/[\s\\]/.test(value)) return true;
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
@@ -265,8 +265,6 @@ export const workspaceImportListResponseSchema = z
     imports: z.array(workspaceImportRunSchema),
   })
   .strict();
-
-// Runner contracts for Code import, ref inspection, and atomic multi-file Story batch publication
 
 export const runnerInspectRefsRequestSchema = z
   .object({

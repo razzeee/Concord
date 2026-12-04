@@ -102,7 +102,6 @@ describe("import URL and SSRF validation", () => {
       }),
     ).resolves.toBeInstanceOf(URL);
 
-    // Even for an allowlisted hostname, DNS resolving to loopback or cloud metadata must be rejected
     await expect(
       assertSafeExternalUrl("https://git.corp.example/acme/app.git", {
         allowedPrivateHosts: allowlist,

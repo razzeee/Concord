@@ -229,7 +229,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
   test("enforces RBAC and capability gating across Code and Story import endpoints", async () => {
     await seedReadyWorkspaceRepos();
 
-    // Viewer denied everywhere
     const viewerList = await app.inject({
       method: "GET",
       url: `/api/workspaces/${workspaceId}/imports`,
@@ -237,7 +236,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     });
     expect(viewerList.statusCode).toBe(403);
 
-    // PO cannot access Code preflight or start Code import
     const poPreflight = await app.inject({
       method: "GET",
       url: `/api/workspaces/${workspaceId}/imports/code/preflight`,
@@ -253,7 +251,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     });
     expect(poCode.statusCode).toBe(403);
 
-    // PO can start Story import
     const poStories = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/imports/stories`,
@@ -267,7 +264,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     expect(poStories.statusCode).toBe(202);
     expect(poStories.body).not.toContain("ghp_secret_123");
 
-    // Disabling product capability blocks Story import fail-closed
     await database.db
       .update(workspaces)
       .set({ capabilities: ["core"] })
@@ -288,7 +284,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
   });
 
   test("enforces preconditions, live preflight, concurrency, credential-free outbox, and cancellation wipe", async () => {
-    // Before provisioning is ready, preflight reports provisioning_not_ready and POST returns 409
     const preNotReady = await app.inject({
       method: "GET",
       url: `/api/workspaces/${workspaceId}/imports/code/preflight`,
@@ -311,7 +306,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
 
     await seedReadyWorkspaceRepos();
 
-    // Preflight detects seed_only vs has_existing_commits
     const preSeed = await app.inject({
       method: "GET",
       url: `/api/workspaces/${workspaceId}/imports/code/preflight`,
@@ -336,7 +330,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
       state: "has_existing_commits",
     });
 
-    // Start Code import with one-time token
     const secret = "ghp_one_time_code_secret_999";
     const started = await app.inject({
       method: "POST",
@@ -348,7 +341,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     const importId = started.json().id as string;
     expect(started.body).not.toContain(secret);
 
-    // Outbox payload must carry ONLY { workspaceId, importId }
     const [outboxRow] = await database.db
       .select()
       .from(jobOutbox)
@@ -356,7 +348,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     expect(outboxRow?.payload).toEqual({ workspaceId, importId });
     expect(JSON.stringify(outboxRow?.payload)).not.toContain(secret);
 
-    // Second concurrent Code import returns 409 import_already_running
     const dup = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/imports/code`,
@@ -366,7 +357,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     expect(dup.statusCode).toBe(409);
     expect(dup.json().error.code).toBe("import_already_running");
 
-    // Story import can still start concurrently with Code import
     const storyRes = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/imports/stories`,
@@ -379,7 +369,6 @@ describe.skipIf(!url)("Workspace Imports API", () => {
     });
     expect(storyRes.statusCode).toBe(202);
 
-    // Cancelling queued Code import immediately cancels and wipes credentialEncrypted
     const cancelled = await app.inject({
       method: "POST",
       url: `/api/workspaces/${workspaceId}/imports/${importId}/cancel`,

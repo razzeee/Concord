@@ -32,8 +32,8 @@ import {
 
 const IMPORT_TIMEOUT_MS = 600_000;
 const GIT_SHORT_TIMEOUT_MS = 60_000;
-const MAX_MIRROR_BYTES = 4 * 1024 * 1024 * 1024; // 4 GiB
-const MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB
+const MAX_MIRROR_BYTES = 4 * 1024 * 1024 * 1024;
+const MIN_FREE_BYTES = 2 * 1024 * 1024 * 1024;
 const MAX_STDERR_BYTES = 64 * 1024;
 const DISK_POLL_MS = 250;
 
@@ -43,6 +43,7 @@ export type ImportRunnerErrorCode =
   | "empty_source_repository"
   | "repository_not_empty"
   | "repository_unavailable"
+  | "repository_push_failed"
   | "repository_import_failed"
   | "source_capacity_exhausted"
   | "import_timeout"
@@ -120,9 +121,7 @@ async function directoryUsageBytes(root: string): Promise<number> {
         if (st.isDirectory() && !st.isSymbolicLink()) {
           stack.push(full);
         }
-      } catch {
-        // Ignore transient files during git repack/gc
-      }
+      } catch {}
     }
   }
   return total;
@@ -204,16 +203,12 @@ async function runHardenedGit(
     if (!child.pid) return;
     try {
       process.kill(-child.pid, "SIGTERM");
-    } catch {
-      // Process may already have exited
-    }
+    } catch {}
     setTimeout(() => {
       if (!child.pid) return;
       try {
         process.kill(-child.pid, "SIGKILL");
-      } catch {
-        // Already exited
-      }
+      } catch {}
     }, 2_000).unref();
   };
 
@@ -304,9 +299,7 @@ function targetProtocols(
     const parsed = new URL(targetUrl);
     if (parsed.protocol === "http:") return "http:https";
     if (parsed.protocol === "https:") return "https";
-  } catch {
-    // Fall through
-  }
+  } catch {}
   throw new ImportRunnerError(
     "invalid_source_url",
     "Invalid target repository URL",
@@ -380,7 +373,6 @@ export async function importExternalRepository(
   await mkdir(importsRoot, { recursive: true });
   await assertMinimumFreeSpace(importsRoot);
 
-  // Discover source HEAD symref and branches before creating a mirror
   const headProbe = await runHardenedGit(
     ["ls-remote", "--symref", input.sourceUrl, "HEAD"],
     {
@@ -505,7 +497,6 @@ export async function importExternalRepository(
       ["http.postBuffer", "524288000"],
     ];
 
-    // If seed-only import (replaceExisting === false), guard overwriting the seed branch with --force-with-lease
     if (!input.replaceExisting && input.seedBranch && input.seedRevision) {
       if (branches.includes(input.seedBranch)) {
         const leasePush = await runHardenedGit(
@@ -534,7 +525,6 @@ export async function importExternalRepository(
           throw new ImportRunnerError("repository_import_failed");
         }
       } else {
-        // Verify seed branch still matches seedRevision before pushing other branches
         const targetRefs = await inspectRepositoryRefs(
           { url: input.targetUrl, credential: input.targetCredential },
           allowLocalRepositories,
@@ -552,7 +542,6 @@ export async function importExternalRepository(
       }
     }
 
-    // Push all branches and tags
     const refspecs: string[] = [];
     if (branches.length > 0) refspecs.push("+refs/heads/*:refs/heads/*");
     if (tags.length > 0) refspecs.push("+refs/tags/*:refs/tags/*");
@@ -571,7 +560,7 @@ export async function importExternalRepository(
         },
       );
       if (pushRes.exitCode !== 0) {
-        throw new ImportRunnerError("repository_import_failed");
+        throw new ImportRunnerError("repository_push_failed");
       }
     }
 
@@ -655,7 +644,6 @@ export async function publishContextBatch(
       throw new ImportRunnerError("repository_unavailable");
   }
 
-  // Fetch targetRef and verify baseRevision
   const fetchBase = await runHardenedGit(
     ["--git-dir", mirror, "fetch", "--force", input.url, targetRef],
     {
