@@ -1,6 +1,6 @@
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
@@ -136,8 +136,21 @@ import {
   useCommandExpiryClock,
 } from "@/components/composer-command-dock";
 import { WorkbenchSkillComposer } from "@/components/workbench-skill-composer";
+import {
+  WorkbenchImageLightbox,
+  type LightboxImageItem,
+} from "@/components/workbench-image-lightbox";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { parseInvokedSkillBlocks } from "@/lib/composer-skills";
+import {
+  hasDraggedFiles,
+  mergeStagedWorkbenchImages,
+  revokeStagedWorkbenchImages,
+  stageWorkbenchImageFiles,
+  totalStagedImageBytes,
+  toWorkbenchImageInputs,
+  type StagedWorkbenchImage,
+} from "@/lib/workbench-images";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { cn } from "@/lib/utils";
@@ -502,6 +515,19 @@ export function InteractiveWorkbenchPanel({
       ? { kind: "analysis" as const, id: search.session }
       : null;
   const [composer, setComposer] = useState("");
+  const [stagedImageDraft, setStagedImageDraft] = useState<{
+    threadId: string | null;
+    images: StagedWorkbenchImage[];
+    error: string | null;
+  }>({ threadId: null, images: [], error: null });
+  const [threadDragActive, setThreadDragActive] = useState(false);
+  const [transcriptLightbox, setTranscriptLightbox] = useState<{
+    images: LightboxImageItem[];
+    index: number;
+  } | null>(null);
+  const stagedImageDraftRef = useRef(stagedImageDraft);
+  stagedImageDraftRef.current = stagedImageDraft;
+  const threadDragDepthRef = useRef(0);
   const [liveView, setLiveView] = useState<{
     threadId: string;
     view: InteractiveThreadView;
@@ -1201,11 +1227,30 @@ export function InteractiveWorkbenchPanel({
     Boolean(s.id),
   );
 
+  const composerImages =
+    stagedImageDraft.threadId === activeId ? stagedImageDraft.images : [];
+  const composerImageError =
+    stagedImageDraft.threadId === activeId ? stagedImageDraft.error : null;
+
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
+
+  useEffect(() => {
+    return () => {
+      revokeStagedWorkbenchImages(stagedImageDraftRef.current.images);
+    };
+  }, []);
+
   const sendMessage =
     concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages({
       mutation: {
-        onSuccess: async () => {
+        onSuccess: async (_data, variables) => {
           setComposer("");
+          setStagedImageDraft((prev) => {
+            if (prev.threadId !== variables.threadId) return prev;
+            revokeStagedWorkbenchImages(prev.images);
+            return { threadId: variables.threadId, images: [], error: null };
+          });
           await Promise.all([
             client.invalidateQueries({ queryKey: detailKey }),
             client.invalidateQueries({ queryKey: threadsKey }),
@@ -1213,6 +1258,69 @@ export function InteractiveWorkbenchPanel({
         },
       },
     });
+
+  const isSendingRef = useRef(sendMessage.isPending);
+  isSendingRef.current = sendMessage.isPending;
+
+  const addComposerImages = async (files: File[]) => {
+    threadDragDepthRef.current = 0;
+    setThreadDragActive(false);
+    const targetThreadId = activeIdRef.current;
+    if (files.length === 0 || !targetThreadId || isSendingRef.current) return;
+    if (sendMessage.isError) sendMessage.reset();
+    const currentImages =
+      stagedImageDraftRef.current.threadId === targetThreadId
+        ? stagedImageDraftRef.current.images
+        : [];
+    const { accepted, errors } = await stageWorkbenchImageFiles(
+      files,
+      currentImages.length,
+      totalStagedImageBytes(currentImages),
+    );
+    if (activeIdRef.current !== targetThreadId || isSendingRef.current) {
+      revokeStagedWorkbenchImages(accepted);
+      return;
+    }
+    setStagedImageDraft((prev) => {
+      const baseImages = prev.threadId === targetThreadId ? prev.images : [];
+      if (prev.threadId !== targetThreadId && prev.images.length > 0) {
+        revokeStagedWorkbenchImages(prev.images);
+      }
+      const merged = mergeStagedWorkbenchImages(baseImages, accepted);
+      if (merged.rejected.length > 0) {
+        revokeStagedWorkbenchImages(merged.rejected);
+      }
+      const allErrors = [...errors, ...merged.errors];
+      return {
+        threadId: targetThreadId,
+        images: merged.next,
+        error: allErrors.length > 0 ? allErrors.join(" ") : null,
+      };
+    });
+  };
+
+  const removeComposerImage = (id: string) => {
+    if (sendMessage.isError) sendMessage.reset();
+    setStagedImageDraft((prev) => {
+      if (prev.threadId !== activeId) return prev;
+      const target = prev.images.find((img) => img.id === id);
+      if (target) URL.revokeObjectURL(target.previewUrl);
+      return {
+        threadId: prev.threadId,
+        images: prev.images.filter((img) => img.id !== id),
+        error: null,
+      };
+    });
+  };
+
+  const canDropImages = (dataTransfer: DataTransfer | null | undefined) =>
+    Boolean(
+      canEdit &&
+      thread?.status === "active" &&
+      !sendMessage.isPending &&
+      hasDraggedFiles(dataTransfer),
+    );
+
   function submitSendMessage({
     content,
     mode,
@@ -1220,11 +1328,17 @@ export function InteractiveWorkbenchPanel({
     content: string;
     mode: "steer" | "follow-up";
   }) {
+    const activeImages =
+      stagedImageDraftRef.current.threadId === activeId
+        ? stagedImageDraftRef.current.images
+        : [];
+    const images = toWorkbenchImageInputs(activeImages);
     sendMessage.mutate({
       workspaceId,
       threadId: activeId ?? "",
       data: {
-        content,
+        ...(content ? { content } : {}),
+        ...(images.length > 0 ? { images } : {}),
         mode,
         ...(selectedModel
           ? {
@@ -2126,7 +2240,45 @@ export function InteractiveWorkbenchPanel({
               </div>
             </header>
 
-            <div className="flex min-h-0 flex-1 flex-col">
+            <div
+              className="relative flex min-h-0 flex-1 flex-col"
+              onDragEnter={(e) => {
+                if (!canDropImages(e.dataTransfer)) return;
+                e.preventDefault();
+                threadDragDepthRef.current += 1;
+                setThreadDragActive(true);
+              }}
+              onDragOver={(e) => {
+                if (!canDropImages(e.dataTransfer)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "copy";
+              }}
+              onDragLeave={(e) => {
+                if (!hasDraggedFiles(e.dataTransfer)) return;
+                e.preventDefault();
+                threadDragDepthRef.current = Math.max(
+                  0,
+                  threadDragDepthRef.current - 1,
+                );
+                if (threadDragDepthRef.current === 0)
+                  setThreadDragActive(false);
+              }}
+              onDrop={(e) => {
+                if (!canDropImages(e.dataTransfer)) return;
+                e.preventDefault();
+                threadDragDepthRef.current = 0;
+                setThreadDragActive(false);
+                const files = Array.from(e.dataTransfer.files);
+                if (files.length > 0) void addComposerImages(files);
+              }}
+            >
+              {threadDragActive ? (
+                <div className="pointer-events-none absolute inset-3 z-30 flex items-center justify-center rounded-xl border-2 border-dashed border-primary/60 bg-background/80 backdrop-blur-[2px]">
+                  <span className="rounded-full bg-card px-4 py-1.5 text-sm font-medium text-foreground shadow-sm ring-1 ring-border">
+                    Drop images to attach
+                  </span>
+                </div>
+              ) : null}
               {streamState === "reconnecting" ? (
                 <div
                   role="status"
@@ -2200,6 +2352,17 @@ export function InteractiveWorkbenchPanel({
                               const { displayText, loadedSkills } =
                                 parseInvokedSkillBlocks(turn.item.text);
                               const author = turn.item.author;
+                              const turnImages = (turn.item.images ?? []).map(
+                                (img, idx) => ({
+                                  src: concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexUrl(
+                                    workspaceId,
+                                    thread.id,
+                                    turn.item.id,
+                                    String(img.index),
+                                  ),
+                                  alt: `Attached image ${idx + 1}`,
+                                }),
+                              );
                               return (
                                 <MessageScrollerItem
                                   key={turn.item.id}
@@ -2234,6 +2397,36 @@ export function InteractiveWorkbenchPanel({
                                         className="rounded-2xl px-4 py-2.5 text-sm"
                                       >
                                         <BubbleContent>
+                                          {turnImages.length > 0 ? (
+                                            <div
+                                              className={cn(
+                                                "flex flex-wrap gap-2",
+                                                displayText && "mb-2",
+                                              )}
+                                            >
+                                              {turnImages.map((img, idx) => (
+                                                <button
+                                                  key={`${turn.item.id}-img-${idx}`}
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setTranscriptLightbox({
+                                                      images: turnImages,
+                                                      index: idx,
+                                                    })
+                                                  }
+                                                  aria-label={`View ${img.alt}`}
+                                                  className="group relative overflow-hidden rounded-lg border bg-background/60 transition-opacity hover:opacity-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                                >
+                                                  <img
+                                                    src={img.src}
+                                                    alt={img.alt}
+                                                    loading="lazy"
+                                                    className="max-h-48 max-w-[220px] cursor-zoom-in object-cover"
+                                                  />
+                                                </button>
+                                              ))}
+                                            </div>
+                                          ) : null}
                                           {displayText ? (
                                             <FormattedMessage
                                               text={displayText}
@@ -2243,7 +2436,9 @@ export function InteractiveWorkbenchPanel({
                                             <div
                                               className={cn(
                                                 "flex flex-wrap items-center gap-1.5",
-                                                displayText && "mt-2",
+                                                (displayText ||
+                                                  turnImages.length > 0) &&
+                                                  "mt-2",
                                               )}
                                             >
                                               {loadedSkills.map((sk) => (
@@ -2628,6 +2823,13 @@ export function InteractiveWorkbenchPanel({
                     workspaceId={workspaceId}
                     value={composer}
                     onChange={setComposer}
+                    images={composerImages}
+                    onAddImages={(files) => {
+                      void addComposerImages(files);
+                    }}
+                    onRemoveImage={removeComposerImage}
+                    imageError={composerImageError}
+                    dragActive={threadDragActive}
                     skills={threadSkills}
                     busy={Boolean(view?.busy)}
                     hasPendingApproval={hasPendingApproval}
@@ -2646,6 +2848,7 @@ export function InteractiveWorkbenchPanel({
                     {showComposer &&
                     !view?.busy &&
                     !composer.trim() &&
+                    composerImages.length === 0 &&
                     !hasPendingApproval ? (
                       <AiPromptSuggestions
                         disabled={sendMessage.isPending}
@@ -3069,6 +3272,17 @@ export function InteractiveWorkbenchPanel({
           </Dialog>
         </>
       ) : null}
+
+      <WorkbenchImageLightbox
+        images={transcriptLightbox?.images ?? []}
+        index={transcriptLightbox?.index ?? null}
+        onIndexChange={(nextIndex) =>
+          setTranscriptLightbox((prev) =>
+            prev ? { ...prev, index: nextIndex } : null,
+          )
+        }
+        onClose={() => setTranscriptLightbox(null)}
+      />
     </div>
   );
 }

@@ -77,6 +77,7 @@ const view = z.looseObject({
       kind: z.enum(["user", "assistant", "tool_call", "tool_result", "system"]),
       text: string,
       author: actor.optional(),
+      images: z.array(c.workbenchTranscriptImageSchema).optional(),
       toolName: optionalString,
       toolCallId: optionalString,
       isError: boolean.optional(),
@@ -866,6 +867,14 @@ export const workspaceContracts: Record<string, HttpContract> = {
     object({ responded: boolean }),
     c.questionResponseSchema,
   ),
+  "GET /workbench/threads/:threadId/entries/:entryId/images/:imageIndex": {
+    response: {
+      200: {
+        content: { "application/octet-stream": { schema: string } },
+        description: "Workbench message image bytes",
+      },
+    },
+  },
   "POST /workbench/threads/:threadId/messages": response(
     202,
     object({
@@ -875,7 +884,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
       model: nullableString,
     }),
     object({
-      content: string,
+      content: optionalString,
+      images: c.workbenchImagesInputSchema.optional(),
       mode: z.enum(["steer", "follow-up"]).optional(),
       agentProfileId: optionalString,
       model: optionalString,

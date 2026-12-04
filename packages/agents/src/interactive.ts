@@ -10,6 +10,7 @@ import {
   createRegistry,
   defineExtension,
   defineSignal,
+  type EntryId,
   type SignalResult,
   type TaskId,
   type ToolTaskInput,
@@ -23,9 +24,13 @@ import {
   type ConversationView,
   type Extension,
 } from "@earendil-works/pi-durable";
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
+import {
+  createFitImagesExtension,
+  fitImage,
+} from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import {
@@ -34,6 +39,8 @@ import {
   createReadTool,
   createWriteTool,
   createEditTool,
+  DEFAULT_IMAGE_LIMITS,
+  imageLimits,
   type ImageProcessor,
 } from "@earendil-works/pi-durable/tools";
 import { arr, obj, str } from "@earendil-works/pi-schema";
@@ -44,11 +51,17 @@ import {
   pendingQuestionSchema,
   questionParametersSchema,
   questionResponseSchema,
+  WORKBENCH_MAX_IMAGE_BYTES,
+  workbenchImageMimeTypeSchema,
+  workbenchNonNegativeIntParamSchema,
   type Actor,
   type Command,
   type PendingQuestion,
   type QuestionResponse,
+  type WorkbenchImageInput,
+  type WorkbenchImageMimeType,
   type WorkbenchSkillSummary,
+  type WorkbenchTranscriptImage,
 } from "@concord/contracts";
 import {
   createConfiguredModelsWithStore,
@@ -297,11 +310,70 @@ function getImageProcessor(): Promise<ImageProcessor | null> {
   return cachedImageProcessor;
 }
 
+function detectImageMimeFromMagicBytes(
+  bytes: Uint8Array,
+): WorkbenchImageMimeType | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return "image/gif";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+export class WorkbenchImageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkbenchImageError";
+  }
+}
+
 export interface NormalizedTranscriptItem {
   id: string;
   kind: "user" | "assistant" | "tool_call" | "tool_result" | "system";
   text: string;
   author?: Actor;
+  images?: WorkbenchTranscriptImage[];
   toolName?: string;
   toolCallId?: string;
   isError?: boolean;
@@ -344,6 +416,47 @@ function extractModelText(blocks: unknown): string {
   return parts.join("\n").trim();
 }
 
+function extractModelImageBlocks(
+  blocks: unknown,
+): Array<{ data: string; mimeType: string }> {
+  if (!Array.isArray(blocks)) return [];
+  const found: Array<{ data: string; mimeType: string }> = [];
+  for (const b of blocks) {
+    if (!b || typeof b !== "object") continue;
+    const objBlock = b as Record<string, unknown>;
+    if (
+      objBlock.type === "image" &&
+      typeof objBlock.data === "string" &&
+      objBlock.data.length > 0 &&
+      typeof objBlock.mimeType === "string" &&
+      objBlock.mimeType.length > 0
+    ) {
+      found.push({ data: objBlock.data, mimeType: objBlock.mimeType });
+    }
+  }
+  return found;
+}
+
+function extractEntryImages(
+  entry: Record<string, unknown>,
+): Array<{ data: string; mimeType: string }> {
+  const modelMessages = Array.isArray(entry.model)
+    ? (entry.model as Array<Record<string, unknown>>)
+    : [];
+  const collected: Array<{ data: string; mimeType: string }> = [];
+  for (const msg of modelMessages) {
+    collected.push(...extractModelImageBlocks(msg.content ?? msg));
+  }
+  if (collected.length === 0) {
+    collected.push(
+      ...extractModelImageBlocks(
+        (entry.data as Record<string, unknown> | undefined)?.content,
+      ),
+    );
+  }
+  return collected;
+}
+
 export function normalizeConversationView(
   view: ConversationView,
 ): InteractiveThreadView {
@@ -379,14 +492,19 @@ export function normalizeConversationView(
       const parsedAuthor = actorSchema.safeParse(entryData?.author);
       const author = parsedAuthor.success ? parsedAuthor.data : undefined;
       const text = textParts.join("\n\n").trim();
-      if (text)
+      const images: WorkbenchTranscriptImage[] = extractEntryImages(entry).map(
+        (img, index) => ({ index, mimeType: img.mimeType }),
+      );
+      if (text || images.length > 0) {
         items.push({
           id,
           kind: "user",
           text,
           ...(author ? { author } : {}),
+          ...(images.length > 0 ? { images } : {}),
           timestamp,
         });
+      }
     } else if (kind === "pi.compaction") {
       const summary =
         modelMessages
@@ -594,7 +712,13 @@ export interface InteractiveSessionHandle {
     content: string,
     mode?: "steer" | "follow-up",
     actor?: string | Actor,
+    submittedImages?: readonly WorkbenchImageInput[],
+    nextModel?: ConfiguredModel,
   ): Promise<{ submissionId: string }>;
+  getEntryImage(
+    entryId: string,
+    imageIndex: number,
+  ): Promise<{ data: Buffer; mimeType: string } | null>;
   setModel(next: ConfiguredModel): Promise<void>;
   getModel(): { provider: string; model: string };
   abort(): Promise<void>;
@@ -685,7 +809,7 @@ export async function openInteractivePiSession(
   const { models, credentials } = await createConfiguredModelsWithStore(config);
   let activeModel = { provider: config.provider, model: config.model };
 
-  const images = await getImageProcessor();
+  const imageProcessor = await getImageProcessor();
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
   const registry = createRegistry();
   const requestCommand = config.requestCommand;
@@ -694,7 +818,7 @@ export async function openInteractivePiSession(
       defineExtension({
         name: "coding-tools",
         tools: [
-          createReadTool(images ? { images } : {}),
+          createReadTool(imageProcessor ? { images: imageProcessor } : {}),
           createWriteTool(),
           createEditTool(),
           defineTool({
@@ -733,9 +857,14 @@ export async function openInteractivePiSession(
       }),
     );
   } else {
-    registry.install(images ? createCodingTools({ images }) : CodingTools);
+    registry.install(
+      imageProcessor
+        ? createCodingTools({ images: imageProcessor })
+        : CodingTools,
+    );
   }
-  if (images) registry.install(createFitImagesExtension(images));
+  if (imageProcessor)
+    registry.install(createFitImagesExtension(imageProcessor));
   registry.install(createCodemodeExtension({ sandbox }));
   registry.install(createConcordGuardExtension());
   registry.install(questionExtension);
@@ -840,22 +969,108 @@ export async function openInteractivePiSession(
       content: string,
       mode: "steer" | "follow-up" = "follow-up",
       actor?: string | Actor,
+      submittedImages?: readonly WorkbenchImageInput[],
+      nextModel?: ConfiguredModel,
     ) {
-      const availableSkills = await resolveAvailableSkills(
-        config.loadWorkspaceSkills,
-        env,
-        BACKGROUND_CONTEXT,
-      );
-      const { expanded } = expandInvokedSkills(content, availableSkills);
+      if (nextModel) {
+        await registerConfiguredModel(models, credentials, nextModel);
+      }
+      const targetModelRef = nextModel
+        ? { provider: nextModel.provider, model: nextModel.model }
+        : activeModel;
+
+      const trimmedContent = content.trim();
+      const expanded = trimmedContent
+        ? expandInvokedSkills(
+            trimmedContent,
+            await resolveAvailableSkills(
+              config.loadWorkspaceSkills,
+              env,
+              BACKGROUND_CONTEXT,
+            ),
+          ).expanded
+        : "";
       const actorId = typeof actor === "string" ? actor : actor?.id;
       const author =
         typeof actor === "object" && actor !== null
           ? { id: actor.id, name: actor.name, email: actor.email }
           : undefined;
+
+      let submissionContent: string | (TextContent | ImageContent)[] = expanded;
+      if (submittedImages && submittedImages.length > 0) {
+        const targetModel = models.getModel(
+          targetModelRef.provider,
+          targetModelRef.model,
+        );
+        if (targetModel && !targetModel.input.includes("image")) {
+          throw new WorkbenchImageError(
+            "The active model does not support image inputs",
+          );
+        }
+        const limits = targetModel
+          ? imageLimits(targetModel)
+          : DEFAULT_IMAGE_LIMITS;
+        const blocks: (TextContent | ImageContent)[] = [];
+        if (expanded) {
+          blocks.push({ type: "text", text: expanded });
+        }
+        for (const image of submittedImages) {
+          const bytes = Buffer.from(image.data, "base64");
+          if (bytes.byteLength === 0) {
+            throw new WorkbenchImageError("Attached image is empty");
+          }
+          if (bytes.byteLength > WORKBENCH_MAX_IMAGE_BYTES) {
+            throw new WorkbenchImageError(
+              `Attached image exceeds the ${Math.round(WORKBENCH_MAX_IMAGE_BYTES / (1024 * 1024))} MB size limit`,
+            );
+          }
+          if (imageProcessor) {
+            const fitted = await fitImage(
+              bytes,
+              image.mimeType,
+              limits,
+              imageProcessor,
+            );
+            if (fitted.kind === "omitted") {
+              throw new WorkbenchImageError(
+                fitted.note || "Attached image could not be decoded",
+              );
+            }
+            blocks.push(fitted.image);
+          } else {
+            const detectedMime = detectImageMimeFromMagicBytes(bytes);
+            if (!detectedMime) {
+              throw new WorkbenchImageError(
+                "Attached image could not be decoded",
+              );
+            }
+            if (image.data.length > limits.maxBytes) {
+              throw new WorkbenchImageError(
+                "Attached image exceeds the model image size limit",
+              );
+            }
+            blocks.push({
+              type: "image",
+              data: image.data,
+              mimeType: detectedMime,
+            });
+          }
+        }
+        submissionContent = blocks;
+      }
+
+      if (nextModel) {
+        await conversation.configure(
+          { model: { provider: nextModel.provider, modelId: nextModel.model } },
+          BACKGROUND_CONTEXT,
+        );
+        activeModel = { provider: nextModel.provider, model: nextModel.model };
+      }
+
       const sub = await conversation.submit(
         {
           type: "input",
-          content: expanded,
+          content: submissionContent,
           ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
           ...(actorId
             ? { requestId: `${actorId}:${crypto.randomUUID()}` }
@@ -867,6 +1082,34 @@ export async function openInteractivePiSession(
         BACKGROUND_CONTEXT,
       );
       return { submissionId: String(sub.id) };
+    },
+    async getEntryImage(entryId: string, imageIndex: number) {
+      if (!Number.isInteger(imageIndex) || imageIndex < 0) return null;
+      const parsedEntryId =
+        workbenchNonNegativeIntParamSchema.safeParse(entryId);
+      if (!parsedEntryId.success) return null;
+      const found = await storage.entry(
+        conversation.id,
+        parsedEntryId.data as unknown as EntryId,
+        BACKGROUND_CONTEXT,
+      );
+      if (
+        !found ||
+        (found.entry.kind !== "pi.user" && found.entry.kind !== "concord.user")
+      ) {
+        return null;
+      }
+      const entryImages = extractEntryImages(
+        found.entry as unknown as Record<string, unknown>,
+      );
+      const target = entryImages[imageIndex];
+      if (!target) return null;
+      const safeMime = workbenchImageMimeTypeSchema.safeParse(target.mimeType);
+      if (!safeMime.success) return null;
+      return {
+        data: Buffer.from(target.data, "base64"),
+        mimeType: safeMime.data,
+      };
     },
     async setModel(next) {
       await registerConfiguredModel(models, credentials, next);

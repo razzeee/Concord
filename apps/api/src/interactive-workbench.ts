@@ -546,6 +546,11 @@ export function syncThreadToAgentsView(input: {
     for (const item of input.view.items) {
       const ts = item.timestamp ?? now;
       if (item.kind === "user") {
+        const imageNote =
+          item.images && item.images.length > 0
+            ? `[${item.images.length} ${item.images.length === 1 ? "image" : "images"} attached]`
+            : "";
+        const userText = [item.text, imageNote].filter(Boolean).join("\n");
         lines.push(
           JSON.stringify({
             type: "message",
@@ -554,7 +559,7 @@ export function syncThreadToAgentsView(input: {
             timestamp: ts,
             message: {
               role: "user",
-              content: [{ type: "text", text: item.text }],
+              content: [{ type: "text", text: userText }],
             },
           }),
         );

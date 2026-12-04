@@ -52,6 +52,9 @@ import {
   updateAgentProfileSchema,
   updateAgentSkillSchema,
   updateWorkspacePromptSchema,
+  WORKBENCH_MESSAGE_BODY_LIMIT_BYTES,
+  workbenchImagesInputSchema,
+  workbenchNonNegativeIntParamSchema,
   workbenchSkillSummarySchema,
   workspacePromptKeySchema,
   type AgentSkillUseCase,
@@ -141,6 +144,7 @@ import {
 import {
   createWorktreeExecutionEnv,
   listWorktreeSkills,
+  WorkbenchImageError,
 } from "@concord/agents/interactive";
 import {
   createConfiguredModels,
@@ -6333,6 +6337,27 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
+  async function findWorkspaceThread(workspaceId: string, rawThreadId: string) {
+    const threadId = idSchema.parse(rawThreadId);
+    const [thread] = await db
+      .select()
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.id, threadId),
+          eq(interactiveThreads.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!thread)
+      throw new ExtensionHttpError(
+        404,
+        "thread_not_found",
+        "Interactive thread not found",
+      );
+    return thread;
+  }
+
   async function requireEngineeringThread(
     request: FastifyRequest,
     reply: FastifyReply,
@@ -6351,30 +6376,64 @@ export function registerPlatformExtensionRoutes(
     ) {
       throw new ExtensionHttpError(403, "role_forbidden", forbiddenMessage);
     }
-    const threadId = idSchema.parse(
+    const thread = await findWorkspaceThread(
+      ctx.workspaceId,
       (request.params as { threadId: string }).threadId,
     );
-    const [thread] = await db
-      .select()
-      .from(interactiveThreads)
-      .where(
-        and(
-          eq(interactiveThreads.id, threadId),
-          eq(interactiveThreads.workspaceId, ctx.workspaceId),
-        ),
-      )
-      .limit(1);
-    if (!thread)
-      throw new ExtensionHttpError(
-        404,
-        "thread_not_found",
-        "Interactive thread not found",
-      );
     return { ctx, thread };
   }
 
+  app.get(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId/entries/:entryId/images/:imageIndex",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const params = request.params as {
+        threadId: string;
+        entryId: string;
+        imageIndex: string;
+      };
+      const parsedIndex = workbenchNonNegativeIntParamSchema.safeParse(
+        params.imageIndex,
+      );
+      if (!parsedIndex.success) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          "Invalid image index",
+        );
+      }
+      const thread = await findWorkspaceThread(
+        ctx.workspaceId,
+        params.threadId,
+      );
+
+      const handle = await getOrOpenInteractiveSession(thread.id, () =>
+        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+      );
+      const image = await handle.getEntryImage(
+        params.entryId,
+        parsedIndex.data,
+      );
+      if (!image) {
+        throw new ExtensionHttpError(
+          404,
+          "image_not_found",
+          "Message image not found",
+        );
+      }
+
+      return reply
+        .header("Content-Type", image.mimeType)
+        .header("X-Content-Type-Options", "nosniff")
+        .header("Cache-Control", "private, max-age=31536000, immutable")
+        .send(image.data);
+    },
+  );
+
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/messages",
+    { bodyLimit: WORKBENCH_MESSAGE_BODY_LIMIT_BYTES },
     async (request, reply) => {
       const access = await requireEngineeringThread(
         request,
@@ -6386,19 +6445,22 @@ export function registerPlatformExtensionRoutes(
 
       const body = (request.body ?? {}) as {
         content?: string;
+        images?: unknown;
         mode?: "steer" | "follow-up";
         agentProfileId?: string;
         model?: string;
       };
       const content =
-        typeof body.content === "string" && body.content.trim()
-          ? body.content.trim()
-          : null;
-      if (!content)
+        typeof body.content === "string" ? body.content.trim() : "";
+      const images =
+        body.images === undefined
+          ? []
+          : workbenchImagesInputSchema.parse(body.images);
+      if (!content && images.length === 0)
         throw new ExtensionHttpError(
           400,
           "invalid_request",
-          "Message content is required",
+          "Message content or at least one image is required",
         );
       const mode = body.mode === "steer" ? "steer" : "follow-up";
       const requestedProfileId =
@@ -6415,6 +6477,12 @@ export function registerPlatformExtensionRoutes(
       );
       let activeProvider = handle.getModel().provider;
       let activeModel = handle.getModel().model;
+
+      let pendingNextModel: Parameters<typeof handle.setModel>[0] | undefined;
+      let pendingModelUpdate: {
+        agentProfileId: string;
+        modelOverride: string | null;
+      } | null = null;
 
       if (requestedProfileId || requestedModel) {
         const targetProfileId = requestedProfileId ?? thread.agentProfileId;
@@ -6452,7 +6520,7 @@ export function registerPlatformExtensionRoutes(
                 options.encryptionKey,
               ).token
             : null;
-          await handle.setModel({
+          pendingNextModel = {
             recordUsage: recordProfileUsage(
               db,
               profile,
@@ -6463,28 +6531,37 @@ export function registerPlatformExtensionRoutes(
             model: nextModel,
             baseUrl: profile.baseUrl,
             apiKey,
-          });
+          };
           activeProvider = profile.provider;
           activeModel = nextModel;
-          await db
-            .update(interactiveThreads)
-            .set({
-              agentProfileId: profile.id,
-              modelOverride: nextModel === profile.model ? null : nextModel,
-              updatedAt: new Date(),
-            })
-            .where(eq(interactiveThreads.id, thread.id));
+          pendingModelUpdate = {
+            agentProfileId: profile.id,
+            modelOverride: nextModel === profile.model ? null : nextModel,
+          };
         }
       }
 
-      const result = await handle.submit(
-        content,
-        mode,
-        actorFromUser(ctx.user),
-      );
+      let result: { submissionId: string };
+      try {
+        result = await handle.submit(
+          content,
+          mode,
+          actorFromUser(ctx.user),
+          images,
+          pendingNextModel,
+        );
+      } catch (err) {
+        if (err instanceof WorkbenchImageError) {
+          throw new ExtensionHttpError(400, "invalid_image", err.message);
+        }
+        throw err;
+      }
       await db
         .update(interactiveThreads)
-        .set({ updatedAt: new Date() })
+        .set({
+          ...pendingModelUpdate,
+          updatedAt: new Date(),
+        })
         .where(eq(interactiveThreads.id, thread.id));
       return reply.code(202).send({
         submissionId: result.submissionId,

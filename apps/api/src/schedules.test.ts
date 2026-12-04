@@ -79,6 +79,9 @@ function makeFakeSessionHandle(initial?: Partial<InteractiveThreadView>) {
       this.submitted.push(content);
       return { submissionId: randomUUID() };
     },
+    async getEntryImage() {
+      return null;
+    },
     async respond(taskId, _response) {
       const idx = view.pendingQuestions.findIndex((q) => q.taskId === taskId);
       if (idx === -1) return "not_found";
