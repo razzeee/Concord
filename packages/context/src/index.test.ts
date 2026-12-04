@@ -1,5 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { createContextTargetResolver, mergeContextDraft, parseContextSnapshot, projectStoryMarkdown, updateStoryMarkdown, renderContextArtifact, validateContextDraft } from "./index.js";
+import {
+  createContextTargetResolver,
+  mergeContextDraft,
+  parseContextSnapshot,
+  projectStoryMarkdown,
+  updateStoryMarkdown,
+  renderContextArtifact,
+  validateContextDraft,
+} from "./index.js";
 
 const canonicalPaths = {
   "context/product/initiatives/initiative.md": "initiative",
@@ -23,152 +31,441 @@ function artifact(path: string, type: string, extra = "") {
 }
 
 describe("parseContextSnapshot", () => {
-  test.each(["feature-parent", "../features/parent.md^block", "../features/parent#Heading", "parent", "Parent capability", "/context/product/features/parent.md"])("form target resolution agrees with canonical snapshot references for %s", (target) => {
-    const path = "context/product/stories/outcome.md";
-    const parentPath = "context/product/features/parent.md";
-    const parent = artifact(parentPath, "feature").replace("feature-1", "feature-parent").replace("feature title", "Parent capability");
-    const content = artifact(path, "story", `relationships:\n  - type: part-of\n    target: ${JSON.stringify(target)}\n`) + "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n";
-    const snapshot = parseContextSnapshot([{ path, content }, { path: parentPath, content: parent }], ["core", "product"]);
-    expect(snapshot.artifacts[0]!.relationships[0]!.targetPath).toBe(parentPath);
-    const resolve = createContextTargetResolver(snapshot.artifacts);
-    expect(resolve(path, target)).toBe(parentPath);
-    expect(resolve(path, "absent")).toBeNull();
-    expect(resolve(path, "../features/parent.md/")).toBeNull();
-  });
+  test.each([
+    "feature-parent",
+    "../features/parent.md^block",
+    "../features/parent#Heading",
+    "parent",
+    "Parent capability",
+    "/context/product/features/parent.md",
+  ])(
+    "form target resolution agrees with canonical snapshot references for %s",
+    (target) => {
+      const path = "context/product/stories/outcome.md";
+      const parentPath = "context/product/features/parent.md";
+      const parent = artifact(parentPath, "feature")
+        .replace("feature-1", "feature-parent")
+        .replace("feature title", "Parent capability");
+      const content =
+        artifact(
+          path,
+          "story",
+          `relationships:\n  - type: part-of\n    target: ${JSON.stringify(target)}\n`,
+        ) + "## Description\nOutcome\n\n## Acceptance criteria\n- Condition\n";
+      const snapshot = parseContextSnapshot(
+        [
+          { path, content },
+          { path: parentPath, content: parent },
+        ],
+        ["core", "product"],
+      );
+      expect(snapshot.artifacts[0]!.relationships[0]!.targetPath).toBe(
+        parentPath,
+      );
+      const resolve = createContextTargetResolver(snapshot.artifacts);
+      expect(resolve(path, target)).toBe(parentPath);
+      expect(resolve(path, "absent")).toBeNull();
+      expect(resolve(path, "../features/parent.md/")).toBeNull();
+    },
+  );
   test("form target resolution considers non-feature identities and ambiguous names in the full snapshot", () => {
     const resolve = createContextTargetResolver([
-      { path: "context/product/features/parent.md", id: "feature-parent", title: "Shared name" },
-      { path: "context/product/requirements/parent.md", id: "requirement-parent", title: "Shared name" },
+      {
+        path: "context/product/features/parent.md",
+        id: "feature-parent",
+        title: "Shared name",
+      },
+      {
+        path: "context/product/requirements/parent.md",
+        id: "requirement-parent",
+        title: "Shared name",
+      },
     ]);
     expect(resolve("context/product/stories/outcome.md", "parent")).toBeNull();
-    expect(resolve("context/product/stories/outcome.md", "Shared name")).toBeNull();
-    expect(resolve("context/product/stories/outcome.md", "requirement-parent")).toBe("context/product/requirements/parent.md");
+    expect(
+      resolve("context/product/stories/outcome.md", "Shared name"),
+    ).toBeNull();
+    expect(
+      resolve("context/product/stories/outcome.md", "requirement-parent"),
+    ).toBe("context/product/requirements/parent.md");
   });
   test("consecutive field changes cannot duplicate a section boundary and explicit raw repair keeps the latest buffer", () => {
-    let source = "Preamble\n\n## Description\nOld outcome\n\n## Acceptance criteria\n- Condition\n\n## Appendix\nKeep\n";
+    let source =
+      "Preamble\n\n## Description\nOld outcome\n\n## Acceptance criteria\n- Condition\n\n## Appendix\nKeep\n";
     const original = source;
     let latest = "";
     for (const suffix of ["", " a", " ap", " appended"]) {
       latest = `Outcome\n\n## Notes\nKeep${suffix}`;
-      expect(() => { source = updateStoryMarkdown(source, { description: latest, acceptanceCriteria: "- Condition" }); }).toThrow("Your input is preserved");
+      expect(() => {
+        source = updateStoryMarkdown(source, {
+          description: latest,
+          acceptanceCriteria: "- Condition",
+        });
+      }).toThrow("Your input is preserved");
       expect(source).toBe(original);
     }
-    const repaired = updateStoryMarkdown(source, { description: latest, acceptanceCriteria: "- Condition" }, { allowSectionBreaks: true });
+    const repaired = updateStoryMarkdown(
+      source,
+      { description: latest, acceptanceCriteria: "- Condition" },
+      { allowSectionBreaks: true },
+    );
     expect(repaired.split("## Notes")).toHaveLength(2);
     expect(repaired).toContain("Keep appended");
     expect(repaired).toContain("## Appendix\nKeep\n");
   });
   test("story edits retain imported source through repeated no-op and targeted round trips", () => {
-    const markdown = "Preamble\r\n\r\n## Description\r\n\r\nOriginal **outcome**.\r\n\r\n```md\r\n## Acceptance criteria\r\n```\r\n\r\n## Notes\r\nKeep ![[feature-1]] and [reference][ref].\r\n\r\n## Acceptance criteria\r\n- Observable\r\n\r\n# Appendix\r\n[ref]: https://example.com\r\n";
+    const markdown =
+      "Preamble\r\n\r\n## Description\r\n\r\nOriginal **outcome**.\r\n\r\n```md\r\n## Acceptance criteria\r\n```\r\n\r\n## Notes\r\nKeep ![[feature-1]] and [reference][ref].\r\n\r\n## Acceptance criteria\r\n- Observable\r\n\r\n# Appendix\r\n[ref]: https://example.com\r\n";
     const projection = projectStoryMarkdown(markdown);
     expect(projection.errors).toEqual([]);
     expect(projection.acceptanceCriteria).toBe("- Observable");
     expect(updateStoryMarkdown(markdown, projection)).toBe(markdown);
-    const updated = updateStoryMarkdown(markdown, { ...projection, acceptanceCriteria: "- Changed" });
-    expect(updated).toContain("## Notes\r\nKeep ![[feature-1]] and [reference][ref].\r\n\r\n");
+    const updated = updateStoryMarkdown(markdown, {
+      ...projection,
+      acceptanceCriteria: "- Changed",
+    });
+    expect(updated).toContain(
+      "## Notes\r\nKeep ![[feature-1]] and [reference][ref].\r\n\r\n",
+    );
     expect(updated).toContain("# Appendix\r\n[ref]: https://example.com\r\n");
-    expect(updated.slice(0, updated.indexOf("## Acceptance criteria\r\n-"))).toContain("Original **outcome**.");
-    expect(updateStoryMarkdown(updated, projectStoryMarkdown(updated))).toBe(updated);
-    const base = "---\n# Imported\nid: story-imported\ntype: story\ntitle: Original # title note\nstatus: proposed\nowners: [one, two] # shared ownership\ncapabilities: [product, core]\nrelationships: []\ncustom: retained\n---\n" + markdown;
-    const parsed = parseContextSnapshot([{ path: "context/product/stories/imported.md", content: base }], ["core", "product"]).artifacts[0]!;
-    const rendered = renderContextArtifact(base, { id: parsed.id!, type: "story", title: parsed.title!, status: parsed.status!, owners: parsed.owners, capabilities: parsed.capabilities, relationships: [], markdown: updated });
+    expect(
+      updated.slice(0, updated.indexOf("## Acceptance criteria\r\n-")),
+    ).toContain("Original **outcome**.");
+    expect(updateStoryMarkdown(updated, projectStoryMarkdown(updated))).toBe(
+      updated,
+    );
+    const base =
+      "---\n# Imported\nid: story-imported\ntype: story\ntitle: Original # title note\nstatus: proposed\nowners: [one, two] # shared ownership\ncapabilities: [product, core]\nrelationships: []\ncustom: retained\n---\n" +
+      markdown;
+    const parsed = parseContextSnapshot(
+      [{ path: "context/product/stories/imported.md", content: base }],
+      ["core", "product"],
+    ).artifacts[0]!;
+    const rendered = renderContextArtifact(base, {
+      id: parsed.id!,
+      type: "story",
+      title: parsed.title!,
+      status: parsed.status!,
+      owners: parsed.owners,
+      capabilities: parsed.capabilities,
+      relationships: [],
+      markdown: updated,
+    });
     expect(rendered).toContain("# shared ownership");
     expect(rendered).toContain("# title note");
     expect(rendered).toContain("custom: retained");
-    const relatedBase = base.replace("relationships: []", "relationships:\n  - type: depends-on # relationship comment\n    target: feature-existing\n    note: retained relationship metadata");
-    const relatedInput = { id: parsed.id!, type: "story" as const, title: parsed.title!, status: parsed.status!, owners: parsed.owners, capabilities: parsed.capabilities, relationships: [{ type: "depends-on" as const, target: "feature-existing" }], markdown: updated };
-    for (const relationships of [relatedInput.relationships, [...relatedInput.relationships, { type: "part-of" as const, target: "feature-parent" }]]) {
-      const related = renderContextArtifact(relatedBase, { ...relatedInput, relationships });
+    const relatedBase = base.replace(
+      "relationships: []",
+      "relationships:\n  - type: depends-on # relationship comment\n    target: feature-existing\n    note: retained relationship metadata",
+    );
+    const relatedInput = {
+      id: parsed.id!,
+      type: "story" as const,
+      title: parsed.title!,
+      status: parsed.status!,
+      owners: parsed.owners,
+      capabilities: parsed.capabilities,
+      relationships: [
+        { type: "depends-on" as const, target: "feature-existing" },
+      ],
+      markdown: updated,
+    };
+    for (const relationships of [
+      relatedInput.relationships,
+      [
+        ...relatedInput.relationships,
+        { type: "part-of" as const, target: "feature-parent" },
+      ],
+    ]) {
+      const related = renderContextArtifact(relatedBase, {
+        ...relatedInput,
+        relationships,
+      });
       expect(related).toContain("# relationship comment");
       expect(related).toContain("note: retained relationship metadata");
     }
-    for (const ambiguous of [markdown + "\r\n## Description\r\nDuplicate", markdown.replace("## Description", "# Description"), "## Description\n```md\n## Acceptance criteria\nunfinished"] ) {
-      expect(() => updateStoryMarkdown(ambiguous, { description: "Replace", acceptanceCriteria: "Keep" })).toThrow("Repair the Markdown");
+    for (const ambiguous of [
+      markdown + "\r\n## Description\r\nDuplicate",
+      markdown.replace("## Description", "# Description"),
+      "## Description\n```md\n## Acceptance criteria\nunfinished",
+    ]) {
+      expect(() =>
+        updateStoryMarkdown(ambiguous, {
+          description: "Replace",
+          acceptanceCriteria: "Keep",
+        }),
+      ).toThrow("Repair the Markdown");
     }
   });
   test("a story parent must be a valid feature in the pinned snapshot", () => {
     const path = "context/product/stories/story.md";
-    const content = artifact(path, "story", "relationships:\n  - type: part-of\n    target: ../features/feature.md\n") + "## Description\nOutcome\n\n## Acceptance criteria\nCondition\n";
+    const content =
+      artifact(
+        path,
+        "story",
+        "relationships:\n  - type: part-of\n    target: ../features/feature.md\n",
+      ) + "## Description\nOutcome\n\n## Acceptance criteria\nCondition\n";
     const featurePath = "context/product/features/feature.md";
-    const snapshot = parseContextSnapshot([{ path, content }, { path: featurePath, content: artifact(featurePath, "feature", "relationships:\n  - type: implements\n    target: absent\n") }], ["core", "product"]);
-    expect(snapshot.artifacts[0]!.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "invalid_story_parent" })]));
+    const snapshot = parseContextSnapshot(
+      [
+        { path, content },
+        {
+          path: featurePath,
+          content: artifact(
+            featurePath,
+            "feature",
+            "relationships:\n  - type: implements\n    target: absent\n",
+          ),
+        },
+      ],
+      ["core", "product"],
+    );
+    expect(snapshot.artifacts[0]!.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "invalid_story_parent" }),
+      ]),
+    );
   });
   test("recognizes stories and validates their owned sections and typed feature parent", () => {
     const path = "context/product/stories/story-1.md";
     const feature = "context/product/features/feature.md";
-    const content = artifact(path, "story", "relationships:\n  - type: part-of\n    target: feature-1\n") + "\n## Description\nAn outcome.\n\n## Acceptance criteria\n- An observable condition.\n";
-    const files = [{ path, content }, { path: feature, content: artifact(feature, "feature") }];
-    expect(parseContextSnapshot(files, ["core", "product"]).artifacts[0]).toMatchObject({ type: "story", authoritative: true, relationships: [{ type: "part-of", targetPath: feature }] });
-    expect(parseContextSnapshot([{ path, content: content.replace("target: feature-1", "target: ../features/feature.md") }, files[1]!], ["core", "product"]).artifacts[0]!.authoritative).toBe(true);
-    expect(validateContextDraft(files, "context/product/stories/duplicate.md", content, ["core", "product"]).filter((item) => item.code === "duplicate_id")).toHaveLength(2);
-    const invalid = parseContextSnapshot([{ path, content: content.replace("## Description", "## Notes") }], ["core", "product"]).artifacts[0]!;
-    expect(invalid.errors).toEqual(expect.arrayContaining([expect.objectContaining({ field: "description" }), expect.objectContaining({ code: "unresolved_relationship" })]));
+    const content =
+      artifact(
+        path,
+        "story",
+        "relationships:\n  - type: part-of\n    target: feature-1\n",
+      ) +
+      "\n## Description\nAn outcome.\n\n## Acceptance criteria\n- An observable condition.\n";
+    const files = [
+      { path, content },
+      { path: feature, content: artifact(feature, "feature") },
+    ];
+    expect(
+      parseContextSnapshot(files, ["core", "product"]).artifacts[0],
+    ).toMatchObject({
+      type: "story",
+      authoritative: true,
+      relationships: [{ type: "part-of", targetPath: feature }],
+    });
+    expect(
+      parseContextSnapshot(
+        [
+          {
+            path,
+            content: content.replace(
+              "target: feature-1",
+              "target: ../features/feature.md",
+            ),
+          },
+          files[1]!,
+        ],
+        ["core", "product"],
+      ).artifacts[0]!.authoritative,
+    ).toBe(true);
+    expect(
+      validateContextDraft(
+        files,
+        "context/product/stories/duplicate.md",
+        content,
+        ["core", "product"],
+      ).filter((item) => item.code === "duplicate_id"),
+    ).toHaveLength(2);
+    const invalid = parseContextSnapshot(
+      [{ path, content: content.replace("## Description", "## Notes") }],
+      ["core", "product"],
+    ).artifacts[0]!;
+    expect(invalid.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: "description" }),
+        expect.objectContaining({ code: "unresolved_relationship" }),
+      ]),
+    );
   });
   test.each([
-    { target: "story-1", type: "story", duplicate: false, code: "invalid_story_parent" },
-    { target: "requirement-1", type: "requirement", duplicate: false, code: "invalid_story_parent" },
-    { target: "missing", type: "feature", duplicate: false, code: "unresolved_relationship" },
-    { target: "feature-1", type: "feature", duplicate: true, code: "duplicate_story_parent" },
-  ])("rejects invalid story parent $target duplicate=$duplicate", ({ target, type, duplicate, code }) => {
-    const path = "context/product/stories/story.md";
-    const parent = "  - type: part-of\n    target: " + target + "\n";
-    const content = artifact(path, "story", `relationships:\n${parent}${duplicate ? parent : ""}`) + "\n## Description\nOutcome\n\n## Acceptance criteria\nCondition\n";
-    const targetPath = `context/product/${type === "requirement" ? "requirements" : "features"}/target.md`;
-    const files = [{ path, content }, ...(type === "story" ? [] : [{ path: targetPath, content: artifact(targetPath, type) }])];
-    expect(parseContextSnapshot(files, ["core", "product"]).artifacts[0]!.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code })]));
-  });
+    {
+      target: "story-1",
+      type: "story",
+      duplicate: false,
+      code: "invalid_story_parent",
+    },
+    {
+      target: "requirement-1",
+      type: "requirement",
+      duplicate: false,
+      code: "invalid_story_parent",
+    },
+    {
+      target: "missing",
+      type: "feature",
+      duplicate: false,
+      code: "unresolved_relationship",
+    },
+    {
+      target: "feature-1",
+      type: "feature",
+      duplicate: true,
+      code: "duplicate_story_parent",
+    },
+  ])(
+    "rejects invalid story parent $target duplicate=$duplicate",
+    ({ target, type, duplicate, code }) => {
+      const path = "context/product/stories/story.md";
+      const parent = "  - type: part-of\n    target: " + target + "\n";
+      const content =
+        artifact(
+          path,
+          "story",
+          `relationships:\n${parent}${duplicate ? parent : ""}`,
+        ) + "\n## Description\nOutcome\n\n## Acceptance criteria\nCondition\n";
+      const targetPath = `context/product/${type === "requirement" ? "requirements" : "features"}/target.md`;
+      const files = [
+        { path, content },
+        ...(type === "story"
+          ? []
+          : [{ path: targetPath, content: artifact(targetPath, type) }]),
+      ];
+      expect(
+        parseContextSnapshot(files, ["core", "product"]).artifacts[0]!.errors,
+      ).toEqual(expect.arrayContaining([expect.objectContaining({ code })]));
+    },
+  );
   test("recognizes and validates every V1 canonical artifact type", () => {
-    const files = Object.entries(canonicalPaths).map(([path, type]) => ({ path, content: artifact(path, type) }));
-    const snapshot = parseContextSnapshot(files, ["core", "product", "design", "delivery"]);
+    const files = Object.entries(canonicalPaths).map(([path, type]) => ({
+      path,
+      content: artifact(path, type),
+    }));
+    const snapshot = parseContextSnapshot(files, [
+      "core",
+      "product",
+      "design",
+      "delivery",
+    ]);
 
     expect(snapshot.artifacts).toHaveLength(Object.keys(canonicalPaths).length);
-    expect(snapshot.artifacts.map(({ type }) => type)).toEqual(Object.values(canonicalPaths));
-    expect(snapshot.artifacts.every(({ authoritative }) => authoritative)).toBe(true);
+    expect(snapshot.artifacts.map(({ type }) => type)).toEqual(
+      Object.values(canonicalPaths),
+    );
+    expect(snapshot.artifacts.every(({ authoritative }) => authoritative)).toBe(
+      true,
+    );
   });
 
   test("resolves every relationship type plus Markdown links, wikilinks, and embeds", () => {
     const targetPath = "context/product/requirements/checkout.md";
     const sourcePath = "context/product/features/payments.md";
-    const relationships = ["implements", "verified-by", "represented-by", "depends-on", "supersedes"]
+    const relationships = [
+      "implements",
+      "verified-by",
+      "represented-by",
+      "depends-on",
+      "supersedes",
+    ]
       .map((type) => `  - type: ${type}\n    target: requirement-checkout`)
       .join("\n");
-    const snapshot = parseContextSnapshot([
-      { path: targetPath, content: artifact(targetPath, "requirement").replace("requirement-1", "requirement-checkout") },
-      { path: sourcePath, content: artifact(sourcePath, "feature", `relationships:\n${relationships}\n`).replace("# feature title", "[Requirement](../requirements/checkout.md) [[requirement-checkout|Checkout]] ![[requirement-checkout]]") },
-    ], ["core", "product"]);
+    const snapshot = parseContextSnapshot(
+      [
+        {
+          path: targetPath,
+          content: artifact(targetPath, "requirement").replace(
+            "requirement-1",
+            "requirement-checkout",
+          ),
+        },
+        {
+          path: sourcePath,
+          content: artifact(
+            sourcePath,
+            "feature",
+            `relationships:\n${relationships}\n`,
+          ).replace(
+            "# feature title",
+            "[Requirement](../requirements/checkout.md) [[requirement-checkout|Checkout]] ![[requirement-checkout]]",
+          ),
+        },
+      ],
+      ["core", "product"],
+    );
     const source = snapshot.artifacts.find(({ path }) => path === sourcePath)!;
 
-    expect(source.relationships.map(({ type }) => type)).toEqual(["implements", "verified-by", "represented-by", "depends-on", "supersedes"]);
-    expect(source.relationships.every(({ targetPath: path }) => path === targetPath)).toBe(true);
-    expect(source.links).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: "markdown", targetPath }),
-      expect.objectContaining({ kind: "wikilink", targetPath }),
-      expect.objectContaining({ kind: "embed", targetPath }),
-    ]));
+    expect(source.relationships.map(({ type }) => type)).toEqual([
+      "implements",
+      "verified-by",
+      "represented-by",
+      "depends-on",
+      "supersedes",
+    ]);
+    expect(
+      source.relationships.every(({ targetPath: path }) => path === targetPath),
+    ).toBe(true);
+    expect(source.links).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "markdown", targetPath }),
+        expect.objectContaining({ kind: "wikilink", targetPath }),
+        expect.objectContaining({ kind: "embed", targetPath }),
+      ]),
+    );
     expect(source.markdown).toContain("![[requirement-checkout]]");
   });
 
   test("keeps invalid canonical artifacts visible with actionable errors", () => {
     const malformed = "context/design/screens/broken.md";
     const disabled = "context/delivery/plans/disabled.md";
-    const snapshot = parseContextSnapshot([
-      { path: malformed, content: "---\nid: [unterminated\n---\nBroken" },
-      { path: disabled, content: artifact(disabled, "plan", "relationships:\n  - type: unknown\n    target: missing\n") },
-    ], ["core", "design"]);
+    const snapshot = parseContextSnapshot(
+      [
+        { path: malformed, content: "---\nid: [unterminated\n---\nBroken" },
+        {
+          path: disabled,
+          content: artifact(
+            disabled,
+            "plan",
+            "relationships:\n  - type: unknown\n    target: missing\n",
+          ),
+        },
+      ],
+      ["core", "design"],
+    );
 
-    expect(snapshot.artifacts.map(({ path }) => path)).toEqual([malformed, disabled]);
-    expect(snapshot.artifacts[0]).toMatchObject({ authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "invalid_front_matter" })]) });
-    expect(snapshot.artifacts[1]).toMatchObject({ authoritative: false, errors: expect.arrayContaining([
-      expect.objectContaining({ code: "capability_disabled", field: "capabilities" }),
-      expect.objectContaining({ code: "invalid_relationship_type", field: "relationships.0.type" }),
-    ]) });
+    expect(snapshot.artifacts.map(({ path }) => path)).toEqual([
+      malformed,
+      disabled,
+    ]);
+    expect(snapshot.artifacts[0]).toMatchObject({
+      authoritative: false,
+      errors: expect.arrayContaining([
+        expect.objectContaining({ code: "invalid_front_matter" }),
+      ]),
+    });
+    expect(snapshot.artifacts[1]).toMatchObject({
+      authoritative: false,
+      errors: expect.arrayContaining([
+        expect.objectContaining({
+          code: "capability_disabled",
+          field: "capabilities",
+        }),
+        expect.objectContaining({
+          code: "invalid_relationship_type",
+          field: "relationships.0.type",
+        }),
+      ]),
+    });
   });
 
   test("keeps files in invalid context-domain paths visible", () => {
     const path = "context/product/misc/misplaced.md";
-    const snapshot = parseContextSnapshot([{ path, content: artifact(path, "feature") }], ["core", "product"]);
+    const snapshot = parseContextSnapshot(
+      [{ path, content: artifact(path, "feature") }],
+      ["core", "product"],
+    );
 
-    expect(snapshot.artifacts).toMatchObject([{ path, authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "invalid_path", field: "path" })]) }]);
+    expect(snapshot.artifacts).toMatchObject([
+      {
+        path,
+        authoritative: false,
+        errors: expect.arrayContaining([
+          expect.objectContaining({ code: "invalid_path", field: "path" }),
+        ]),
+      },
+    ]);
   });
 
   test.each([
@@ -177,54 +474,118 @@ describe("parseContextSnapshot", () => {
     { capabilities: ["core", "design"] as const, authoritative: 4 },
     { capabilities: ["core", "delivery"] as const, authoritative: 3 },
     { capabilities: ["core", "product", "design"] as const, authoritative: 10 },
-    { capabilities: ["core", "product", "delivery"] as const, authoritative: 9 },
+    {
+      capabilities: ["core", "product", "delivery"] as const,
+      authoritative: 9,
+    },
     { capabilities: ["core", "design", "delivery"] as const, authoritative: 7 },
-    { capabilities: ["core", "product", "design", "delivery"] as const, authoritative: 13 },
-  ])("validates canonical fixtures against $capabilities workspace capabilities", ({ capabilities, authoritative }) => {
-    const files = Object.entries(canonicalPaths).map(([path, type]) => ({ path, content: artifact(path, type) }));
-    const snapshot = parseContextSnapshot(files, capabilities);
-    expect(snapshot.artifacts.filter((item) => item.authoritative)).toHaveLength(authoritative);
-  });
+    {
+      capabilities: ["core", "product", "design", "delivery"] as const,
+      authoritative: 13,
+    },
+  ])(
+    "validates canonical fixtures against $capabilities workspace capabilities",
+    ({ capabilities, authoritative }) => {
+      const files = Object.entries(canonicalPaths).map(([path, type]) => ({
+        path,
+        content: artifact(path, type),
+      }));
+      const snapshot = parseContextSnapshot(files, capabilities);
+      expect(
+        snapshot.artifacts.filter((item) => item.authoritative),
+      ).toHaveLength(authoritative);
+    },
+  );
 
   test("accepts CRLF front matter and rejects trailing text on a closing delimiter", () => {
     const path = "context/product/features/line-endings.md";
     const valid = artifact(path, "feature").replaceAll("\n", "\r\n");
-    const invalid = artifact(path, "feature").replace("\n---\n#", "\n---garbage\n#");
+    const invalid = artifact(path, "feature").replace(
+      "\n---\n#",
+      "\n---garbage\n#",
+    );
 
-    expect(parseContextSnapshot([{ path, content: valid }], ["core", "product"]).artifacts[0]?.authoritative).toBe(true);
-    expect(parseContextSnapshot([{ path, content: invalid }], ["core", "product"]).artifacts[0]?.errors).toEqual(expect.arrayContaining([expect.objectContaining({ code: "invalid_front_matter" })]));
+    expect(
+      parseContextSnapshot([{ path, content: valid }], ["core", "product"])
+        .artifacts[0]?.authoritative,
+    ).toBe(true);
+    expect(
+      parseContextSnapshot([{ path, content: invalid }], ["core", "product"])
+        .artifacts[0]?.errors,
+    ).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "invalid_front_matter" }),
+      ]),
+    );
   });
 
   test("does not treat standard Markdown images as artifact embeds", () => {
     const path = "context/product/features/images.md";
-    const content = artifact(path, "feature").replace("# feature title", "![Diagram](../assets/diagram.png)");
-    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+    const content = artifact(path, "feature").replace(
+      "# feature title",
+      "![Diagram](../assets/diagram.png)",
+    );
+    const [parsed] = parseContextSnapshot(
+      [{ path, content }],
+      ["core", "product"],
+    ).artifacts;
 
     expect(parsed?.authoritative).toBe(true);
-    expect(parsed?.links).toMatchObject([{ kind: "markdown-image", target: "../assets/diagram.png", targetPath: null }]);
+    expect(parsed?.links).toMatchObject([
+      {
+        kind: "markdown-image",
+        target: "../assets/diagram.png",
+        targetPath: null,
+      },
+    ]);
   });
 
   test("leaves link syntax in code examples untouched", () => {
     const path = "context/product/features/examples.md";
-    const content = artifact(path, "feature").replace("# feature title", "`[[missing-inline]]`\n\n```md\n[[missing-fenced]]\n```\n\n[[feature-1]]");
-    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+    const content = artifact(path, "feature").replace(
+      "# feature title",
+      "`[[missing-inline]]`\n\n```md\n[[missing-fenced]]\n```\n\n[[feature-1]]",
+    );
+    const [parsed] = parseContextSnapshot(
+      [{ path, content }],
+      ["core", "product"],
+    ).artifacts;
 
     expect(parsed?.authoritative).toBe(true);
-    expect(parsed?.links).toMatchObject([{ kind: "wikilink", target: "feature-1", targetPath: path }]);
+    expect(parsed?.links).toMatchObject([
+      { kind: "wikilink", target: "feature-1", targetPath: path },
+    ]);
   });
 
   test("reports malformed percent-encoded links without failing the snapshot", () => {
     const path = "context/product/features/malformed-link.md";
-    const content = artifact(path, "feature").replace("# feature title", "[Malformed](bad%url)");
-    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+    const content = artifact(path, "feature").replace(
+      "# feature title",
+      "[Malformed](bad%url)",
+    );
+    const [parsed] = parseContextSnapshot(
+      [{ path, content }],
+      ["core", "product"],
+    ).artifacts;
 
-    expect(parsed).toMatchObject({ authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "unresolved_link" })]) });
+    expect(parsed).toMatchObject({
+      authoritative: false,
+      errors: expect.arrayContaining([
+        expect.objectContaining({ code: "unresolved_link" }),
+      ]),
+    });
   });
 
   test("resolves Obsidian heading and block references without discarding their source target", () => {
     const path = "context/product/features/fragments.md";
-    const content = artifact(path, "feature").replace("# feature title", "[[feature-1#Decisions]] [[feature-1^evidence]]");
-    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+    const content = artifact(path, "feature").replace(
+      "# feature title",
+      "[[feature-1#Decisions]] [[feature-1^evidence]]",
+    );
+    const [parsed] = parseContextSnapshot(
+      [{ path, content }],
+      ["core", "product"],
+    ).artifacts;
 
     expect(parsed?.links).toMatchObject([
       { target: "feature-1#Decisions", targetPath: path },
@@ -234,8 +595,14 @@ describe("parseContextSnapshot", () => {
 
   test("preserves non-Markdown repository links as unsupported content", () => {
     const path = "context/product/features/assets.md";
-    const content = artifact(path, "feature").replace("# feature title", "[Research](../research/report.pdf) ![[../assets/mockup.png]]");
-    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+    const content = artifact(path, "feature").replace(
+      "# feature title",
+      "[Research](../research/report.pdf) ![[../assets/mockup.png]]",
+    );
+    const [parsed] = parseContextSnapshot(
+      [{ path, content }],
+      ["core", "product"],
+    ).artifacts;
 
     expect(parsed?.authoritative).toBe(true);
     expect(parsed?.links.every((link) => link.targetPath === null)).toBe(true);
@@ -243,51 +610,99 @@ describe("parseContextSnapshot", () => {
 
   test("rejects circular YAML aliases without failing the snapshot", () => {
     const path = "context/product/features/circular.md";
-    const content = artifact(path, "feature").replace("status: approved", "status: approved\ncycle: &cycle\n  self: *cycle");
-    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+    const content = artifact(path, "feature").replace(
+      "status: approved",
+      "status: approved\ncycle: &cycle\n  self: *cycle",
+    );
+    const [parsed] = parseContextSnapshot(
+      [{ path, content }],
+      ["core", "product"],
+    ).artifacts;
 
-    expect(parsed).toMatchObject({ authoritative: false, errors: expect.arrayContaining([expect.objectContaining({ code: "invalid_front_matter" })]) });
+    expect(parsed).toMatchObject({
+      authoritative: false,
+      errors: expect.arrayContaining([
+        expect.objectContaining({ code: "invalid_front_matter" }),
+      ]),
+    });
     expect(() => JSON.stringify(parsed)).not.toThrow();
   });
 
   test("resolves reference-style links and same-document fragments", () => {
     const path = "context/product/features/references.md";
-    const content = artifact(path, "feature").replace("# feature title", "[Requirement][self] [[#Decisions]]\n\n[self]: references.md#Decisions");
-    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+    const content = artifact(path, "feature").replace(
+      "# feature title",
+      "[Requirement][self] [[#Decisions]]\n\n[self]: references.md#Decisions",
+    );
+    const [parsed] = parseContextSnapshot(
+      [{ path, content }],
+      ["core", "product"],
+    ).artifacts;
 
     expect(parsed?.links).toMatchObject([
-      { kind: "markdown", label: "Requirement", target: "references.md#Decisions", targetPath: path },
+      {
+        kind: "markdown",
+        label: "Requirement",
+        target: "references.md#Decisions",
+        targetPath: path,
+      },
       { kind: "wikilink", target: "#Decisions", targetPath: path },
     ]);
   });
 
   test("rejects undefined statuses and disabled secondary capabilities", () => {
     const path = "context/product/features/payments.md";
-    const content = artifact(path, "feature").replace("status: approved", "status: invented").replace("capabilities:\n  - product", "capabilities:\n  - product\n  - design");
-    const [parsed] = parseContextSnapshot([{ path, content }], ["core", "product"]).artifacts;
+    const content = artifact(path, "feature")
+      .replace("status: approved", "status: invented")
+      .replace(
+        "capabilities:\n  - product",
+        "capabilities:\n  - product\n  - design",
+      );
+    const [parsed] = parseContextSnapshot(
+      [{ path, content }],
+      ["core", "product"],
+    ).artifacts;
 
-    expect(parsed?.errors).toEqual(expect.arrayContaining([
-      expect.objectContaining({ code: "invalid_status", field: "status" }),
-      expect.objectContaining({ code: "capability_disabled", field: "capabilities" }),
-    ]));
+    expect(parsed?.errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: "invalid_status", field: "status" }),
+        expect.objectContaining({
+          code: "capability_disabled",
+          field: "capabilities",
+        }),
+      ]),
+    );
   });
 
   test("marks every artifact sharing a duplicate stable ID as non-authoritative", () => {
     const files = [
-      { path: "context/product/features/one.md", content: artifact("context/product/features/one.md", "feature") },
-      { path: "context/product/features/two.md", content: artifact("context/product/features/two.md", "feature") },
+      {
+        path: "context/product/features/one.md",
+        content: artifact("context/product/features/one.md", "feature"),
+      },
+      {
+        path: "context/product/features/two.md",
+        content: artifact("context/product/features/two.md", "feature"),
+      },
     ];
     const snapshot = parseContextSnapshot(files, ["core", "product"]);
 
     expect(snapshot.artifacts).toHaveLength(2);
-    expect(snapshot.artifacts.every(({ authoritative }) => !authoritative)).toBe(true);
-    expect(snapshot.artifacts.every(({ errors }) => errors.some(({ code }) => code === "duplicate_id"))).toBe(true);
+    expect(
+      snapshot.artifacts.every(({ authoritative }) => !authoritative),
+    ).toBe(true);
+    expect(
+      snapshot.artifacts.every(({ errors }) =>
+        errors.some(({ code }) => code === "duplicate_id"),
+      ),
+    ).toBe(true);
   });
 });
 
 describe("renderContextArtifact", () => {
   test("updates canonical fields while preserving unowned front matter and Markdown bytes", () => {
-    const original = "---\n# keep this comment\nid: feature-old\ntype: feature\ntitle: Old title\nstatus: proposed\nowners: [old@example.com]\ncapabilities: [product]\ncustom:\n  nested: value\n---\n# Body\n\nKeep **all** of this.\n";
+    const original =
+      "---\n# keep this comment\nid: feature-old\ntype: feature\ntitle: Old title\nstatus: proposed\nowners: [old@example.com]\ncapabilities: [product]\ncustom:\n  nested: value\n---\n# Body\n\nKeep **all** of this.\n";
 
     const rendered = renderContextArtifact(original, {
       id: "feature-checkout",
@@ -302,9 +717,18 @@ describe("renderContextArtifact", () => {
 
     expect(rendered).toContain("# keep this comment");
     expect(rendered).toContain("custom:\n  nested: value");
-    expect(rendered).toContain("relationships:\n  - type: implements\n    target: requirement-checkout");
-    expect(rendered.endsWith("---\n# Body\n\nKeep **all** of this.\n")).toBe(true);
-    expect(parseContextSnapshot([{ path: "context/product/features/checkout.md", content: rendered }], ["core", "product"]).artifacts[0]).toMatchObject({ id: "feature-checkout", authoritative: false });
+    expect(rendered).toContain(
+      "relationships:\n  - type: implements\n    target: requirement-checkout",
+    );
+    expect(rendered.endsWith("---\n# Body\n\nKeep **all** of this.\n")).toBe(
+      true,
+    );
+    expect(
+      parseContextSnapshot(
+        [{ path: "context/product/features/checkout.md", content: rendered }],
+        ["core", "product"],
+      ).artifacts[0],
+    ).toMatchObject({ id: "feature-checkout", authoritative: false });
   });
 
   test("creates canonical front matter for a new artifact", () => {
@@ -319,73 +743,185 @@ describe("renderContextArtifact", () => {
       markdown: "Describe checkout.\n",
     });
 
-    expect(rendered).toBe("---\nconcord_version: 1\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: proposed\nowners:\n  - product@example.com\ncapabilities:\n  - product\nrelationships: []\n---\nDescribe checkout.\n");
+    expect(rendered).toBe(
+      "---\nconcord_version: 1\nid: requirement-checkout\ntype: requirement\ntitle: Checkout\nstatus: proposed\nowners:\n  - product@example.com\ncapabilities:\n  - product\nrelationships: []\n---\nDescribe checkout.\n",
+    );
   });
 });
 
 describe("validateContextDraft", () => {
   test("reports errors introduced anywhere in the snapshot without inheriting unrelated errors", () => {
-    const requirement = artifact("context/product/requirements/checkout.md", "requirement").replace("id: requirement-1", "id: requirement-checkout");
-    const feature = artifact("context/product/features/payments.md", "feature", "relationships:\n  - type: implements\n    target: requirement-checkout\n");
-    const invalid = { path: "context/product/features/legacy.md", content: "Legacy content without front matter.\n" };
+    const requirement = artifact(
+      "context/product/requirements/checkout.md",
+      "requirement",
+    ).replace("id: requirement-1", "id: requirement-checkout");
+    const feature = artifact(
+      "context/product/features/payments.md",
+      "feature",
+      "relationships:\n  - type: implements\n    target: requirement-checkout\n",
+    );
+    const invalid = {
+      path: "context/product/features/legacy.md",
+      content: "Legacy content without front matter.\n",
+    };
 
-    const errors = validateContextDraft([
-      { path: "context/product/requirements/checkout.md", content: requirement },
-      { path: "context/product/features/payments.md", content: feature },
-      invalid,
-    ], "context/product/requirements/checkout.md", requirement.replace("id: requirement-checkout", "id: requirement-renamed"), ["core", "product"]);
+    const errors = validateContextDraft(
+      [
+        {
+          path: "context/product/requirements/checkout.md",
+          content: requirement,
+        },
+        { path: "context/product/features/payments.md", content: feature },
+        invalid,
+      ],
+      "context/product/requirements/checkout.md",
+      requirement.replace(
+        "id: requirement-checkout",
+        "id: requirement-renamed",
+      ),
+      ["core", "product"],
+    );
 
-    expect(errors).toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: "context/product/features/payments.md", code: "unresolved_relationship" }),
-    ]));
-    expect(errors).not.toEqual(expect.arrayContaining([
-      expect.objectContaining({ path: invalid.path, code: "missing_front_matter" }),
-    ]));
+    expect(errors).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: "context/product/features/payments.md",
+          code: "unresolved_relationship",
+        }),
+      ]),
+    );
+    expect(errors).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: invalid.path,
+          code: "missing_front_matter",
+        }),
+      ]),
+    );
   });
 });
 
 describe("mergeContextDraft", () => {
   const path = "context/product/features/payments.md";
-  const base = artifact(path, "feature", "relationships:\n  - type: implements\n    target: requirement-old\n").replace("# feature title", "Original body.\n");
+  const base = artifact(
+    path,
+    "feature",
+    "relationships:\n  - type: implements\n    target: requirement-old\n",
+  ).replace("# feature title", "Original body.\n");
 
   test("combines independent canonical and Markdown changes", () => {
-    const draft = parseContextSnapshot([{ path, content: base }], ["core", "product"]).artifacts[0]!;
-    const current = base.replace("title: feature title", "title: Upstream title").replace("status: approved", "status: active");
+    const draft = parseContextSnapshot(
+      [{ path, content: base }],
+      ["core", "product"],
+    ).artifacts[0]!;
+    const current = base
+      .replace("title: feature title", "title: Upstream title")
+      .replace("status: approved", "status: active");
 
-    const result = mergeContextDraft(path, base, {
-      id: draft.id!, type: draft.type!, title: draft.title!, status: draft.status!, owners: draft.owners,
-      capabilities: draft.capabilities, relationships: draft.relationships.map(({ type, target }) => ({ type, target })), markdown: "Contributor body.\n",
-    }, current, ["core", "product"]);
+    const result = mergeContextDraft(
+      path,
+      base,
+      {
+        id: draft.id!,
+        type: draft.type!,
+        title: draft.title!,
+        status: draft.status!,
+        owners: draft.owners,
+        capabilities: draft.capabilities,
+        relationships: draft.relationships.map(({ type, target }) => ({
+          type,
+          target,
+        })),
+        markdown: "Contributor body.\n",
+      },
+      current,
+      ["core", "product"],
+    );
 
     expect(result.conflicts).toEqual([]);
-    expect(result.artifact).toMatchObject({ title: "Upstream title", status: "active", markdown: "Contributor body.\n" });
+    expect(result.artifact).toMatchObject({
+      title: "Upstream title",
+      status: "active",
+      markdown: "Contributor body.\n",
+    });
     expect(result.markdown).toContain("title: Upstream title");
     expect(result.markdown).toContain("Contributor body.");
   });
 
   test("reports overlapping Markdown and relationship changes without choosing a side", () => {
-    const parsed = parseContextSnapshot([{ path, content: base }], ["core", "product"]).artifacts[0]!;
-    const current = base.replace("title: feature title", "title: Upstream title").replace("Original body.\n", "Upstream body.\n").replace("requirement-old", "requirement-upstream");
-    const result = mergeContextDraft(path, base, {
-      id: parsed.id!, type: parsed.type!, title: parsed.title!, status: parsed.status!, owners: parsed.owners,
-      capabilities: parsed.capabilities, relationships: [{ type: "implements", target: "requirement-draft" }], markdown: "Contributor body.\n",
-    }, current, ["core", "product"]);
+    const parsed = parseContextSnapshot(
+      [{ path, content: base }],
+      ["core", "product"],
+    ).artifacts[0]!;
+    const current = base
+      .replace("title: feature title", "title: Upstream title")
+      .replace("Original body.\n", "Upstream body.\n")
+      .replace("requirement-old", "requirement-upstream");
+    const result = mergeContextDraft(
+      path,
+      base,
+      {
+        id: parsed.id!,
+        type: parsed.type!,
+        title: parsed.title!,
+        status: parsed.status!,
+        owners: parsed.owners,
+        capabilities: parsed.capabilities,
+        relationships: [{ type: "implements", target: "requirement-draft" }],
+        markdown: "Contributor body.\n",
+      },
+      current,
+      ["core", "product"],
+    );
 
-    expect(result.artifact).toMatchObject({ title: "Upstream title", relationships: [{ target: "requirement-draft" }], markdown: "Contributor body.\n" });
+    expect(result.artifact).toMatchObject({
+      title: "Upstream title",
+      relationships: [{ target: "requirement-draft" }],
+      markdown: "Contributor body.\n",
+    });
     expect(result.markdown).toBeNull();
     expect(result.conflicts).toMatchObject([
-      { field: "relationships", base: [{ target: "requirement-old" }], draft: [{ target: "requirement-draft" }], current: [{ target: "requirement-upstream" }] },
-      { field: "markdown", base: "Original body.\n\n", draft: "Contributor body.\n", current: "Upstream body.\n\n" },
+      {
+        field: "relationships",
+        base: [{ target: "requirement-old" }],
+        draft: [{ target: "requirement-draft" }],
+        current: [{ target: "requirement-upstream" }],
+      },
+      {
+        field: "markdown",
+        base: "Original body.\n\n",
+        draft: "Contributor body.\n",
+        current: "Upstream body.\n\n",
+      },
     ]);
   });
 
   test("reports an upstream deletion instead of recreating the artifact silently", () => {
-    const parsed = parseContextSnapshot([{ path, content: base }], ["core", "product"]).artifacts[0]!;
-    const result = mergeContextDraft(path, base, {
-      id: parsed.id!, type: parsed.type!, title: parsed.title!, status: parsed.status!, owners: parsed.owners,
-      capabilities: parsed.capabilities, relationships: [], markdown: "Contributor body.\n",
-    }, null, ["core", "product"]);
+    const parsed = parseContextSnapshot(
+      [{ path, content: base }],
+      ["core", "product"],
+    ).artifacts[0]!;
+    const result = mergeContextDraft(
+      path,
+      base,
+      {
+        id: parsed.id!,
+        type: parsed.type!,
+        title: parsed.title!,
+        status: parsed.status!,
+        owners: parsed.owners,
+        capabilities: parsed.capabilities,
+        relationships: [],
+        markdown: "Contributor body.\n",
+      },
+      null,
+      ["core", "product"],
+    );
 
-    expect(result).toMatchObject({ artifact: { markdown: "Contributor body.\n" }, markdown: null, conflicts: [{ field: "artifact", current: null }] });
+    expect(result).toMatchObject({
+      artifact: { markdown: "Contributor body.\n" },
+      markdown: null,
+      conflicts: [{ field: "artifact", current: null }],
+    });
   });
 });

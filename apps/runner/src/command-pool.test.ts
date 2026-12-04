@@ -19,13 +19,30 @@ test("a quota slot is exclusive across restart and cannot be reused before verif
     expect(await pool.lease("two")).toBeNull();
     const script = `import {createCommandPool} from ${JSON.stringify(new URL("./command-pool.ts", import.meta.url).href)}; const pool=await createCommandPool(${JSON.stringify(root)},${JSON.stringify(inventory)},async()=>{throw Error("unexpected revalidation")}); console.log(JSON.stringify([await pool.lease("one"),await pool.lease("other")]));pool.close();`;
     const output = await new Promise<string>((resolve, reject) => {
-      const child = spawn(process.execPath, ["--import", createRequire(import.meta.url).resolve("tsx"), "--input-type=module", "-e", script], { stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(
+        process.execPath,
+        [
+          "--import",
+          createRequire(import.meta.url).resolve("tsx"),
+          "--input-type=module",
+          "-e",
+          script,
+        ],
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
       let stdout = "";
-      child.stdout.on("data", (bytes) => { stdout += bytes; }); child.stderr.on("data", () => {});
-      child.once("error", reject); child.once("close", (code) => code === 0 ? resolve(stdout) : reject(new Error("pool child failed")));
+      child.stdout.on("data", (bytes) => {
+        stdout += bytes;
+      });
+      child.stderr.on("data", () => {});
+      child.once("error", reject);
+      child.once("close", (code) =>
+        code === 0 ? resolve(stdout) : reject(new Error("pool child failed")),
+      );
     });
     expect(JSON.parse(output)).toMatchObject([{ id: "slot-01" }, null]);
-    pool.close(); pool = await open();
+    pool.close();
+    pool = await open();
     expect((await pool.lease("one"))?.id).toBe("slot-01");
     expect(await pool.lease("two")).toBeNull();
     verified = false;
@@ -34,7 +51,10 @@ test("a quota slot is exclusive across restart and cannot be reused before verif
     verified = true;
     expect(await pool.release("one")).toBe(true);
     expect((await pool.lease("two"))?.id).toBe("slot-01");
-  } finally { pool.close(); await rm(root, { recursive: true, force: true }); }
+  } finally {
+    pool.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("allocation intent and quota ownership commit together or neither is retained", async () => {
@@ -42,7 +62,14 @@ test("allocation intent and quota ownership commit together or neither is retain
   const pool = await createCommandPool(root, inventory, async () => true);
   try {
     await pool.verify();
-    await expect(pool.lease("failed", () => { throw new Error("intent write failed"); })).rejects.toThrow("intent write failed");
+    await expect(
+      pool.lease("failed", () => {
+        throw new Error("intent write failed");
+      }),
+    ).rejects.toThrow("intent write failed");
     expect((await pool.lease("next"))?.id).toBe("slot-01");
-  } finally { pool.close(); await rm(root, { recursive: true, force: true }); }
+  } finally {
+    pool.close();
+    await rm(root, { recursive: true, force: true });
+  }
 });

@@ -6,16 +6,47 @@ import { projectStoryMarkdown } from "./story.js";
 import { createContextTargetResolver } from "./targets.js";
 export { createContextTargetResolver } from "./targets.js";
 export { projectStoryMarkdown, updateStoryMarkdown } from "./story.js";
-import { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema, capabilitySchema, type ArtifactLink, type ArtifactRelationship, type ArtifactRelationshipType, type ArtifactStatus, type ArtifactType, type ArtifactValidationError, type Capability, type ContextArtifact, type ContextDraftConflict, type DraftArtifactInput } from "@concord/contracts";
+import {
+  artifactRelationshipTypeSchema,
+  artifactStatusSchema,
+  artifactTypeSchema,
+  capabilitySchema,
+  type ArtifactLink,
+  type ArtifactRelationship,
+  type ArtifactRelationshipType,
+  type ArtifactStatus,
+  type ArtifactType,
+  type ArtifactValidationError,
+  type Capability,
+  type ContextArtifact,
+  type ContextDraftConflict,
+  type DraftArtifactInput,
+} from "@concord/contracts";
 
-export { artifactRelationshipTypeSchema, artifactStatusSchema, artifactTypeSchema } from "@concord/contracts";
-export type { ArtifactRelationshipType, ArtifactStatus, ArtifactType, ContextArtifact, ContextDraftConflict } from "@concord/contracts";
+export {
+  artifactRelationshipTypeSchema,
+  artifactStatusSchema,
+  artifactTypeSchema,
+} from "@concord/contracts";
+export type {
+  ArtifactRelationshipType,
+  ArtifactStatus,
+  ArtifactType,
+  ContextArtifact,
+  ContextDraftConflict,
+} from "@concord/contracts";
 
-const canonicalDirectories: Record<string, { type: ArtifactType; capability: Exclude<Capability, "core"> }> = {
+const canonicalDirectories: Record<
+  string,
+  { type: ArtifactType; capability: Exclude<Capability, "core"> }
+> = {
   "context/product/initiatives": { type: "initiative", capability: "product" },
   "context/product/features": { type: "feature", capability: "product" },
   "context/product/stories": { type: "story", capability: "product" },
-  "context/product/requirements": { type: "requirement", capability: "product" },
+  "context/product/requirements": {
+    type: "requirement",
+    capability: "product",
+  },
   "context/product/decisions": { type: "decision", capability: "product" },
   "context/product/personas": { type: "persona", capability: "product" },
   "context/product/journeys": { type: "journey", capability: "product" },
@@ -24,36 +55,61 @@ const canonicalDirectories: Record<string, { type: ArtifactType; capability: Exc
   "context/design/components": { type: "component", capability: "design" },
   "context/design/research": { type: "research", capability: "design" },
   "context/delivery/plans": { type: "plan", capability: "delivery" },
-  "context/delivery/impact-reviews": { type: "impact-review", capability: "delivery" },
-  "context/delivery/acceptance-evidence": { type: "acceptance-evidence", capability: "delivery" },
+  "context/delivery/impact-reviews": {
+    type: "impact-review",
+    capability: "delivery",
+  },
+  "context/delivery/acceptance-evidence": {
+    type: "acceptance-evidence",
+    capability: "delivery",
+  },
 };
 
 const capabilityValues = new Set<string>(capabilitySchema.options);
-const relationshipValues = new Set<string>(artifactRelationshipTypeSchema.options);
+const relationshipValues = new Set<string>(
+  artifactRelationshipTypeSchema.options,
+);
 const statusValues = new Set<string>(artifactStatusSchema.options);
 const artifactTypeValues = new Set<string>(artifactTypeSchema.options);
 
-function error(errors: ArtifactValidationError[], code: string, message: string, field?: string) {
+function error(
+  errors: ArtifactValidationError[],
+  code: string,
+  message: string,
+  field?: string,
+) {
   errors.push({ code, message, ...(field ? { field } : {}) });
 }
 
 function frontMatter(content: string, errors: ArtifactValidationError[]) {
   const opening = /^---\r?\n/.exec(content);
   if (!opening) {
-    error(errors, "missing_front_matter", "Canonical artifacts must begin with YAML front matter");
+    error(
+      errors,
+      "missing_front_matter",
+      "Canonical artifacts must begin with YAML front matter",
+    );
     return { properties: {} as Record<string, unknown>, markdown: content };
   }
   const remainder = content.slice(opening[0].length);
   const closing = /\r?\n---(?:\r?\n|$)/.exec(remainder);
   if (!closing) {
-    error(errors, "invalid_front_matter", "YAML front matter is missing its closing delimiter");
+    error(
+      errors,
+      "invalid_front_matter",
+      "YAML front matter is missing its closing delimiter",
+    );
     return { properties: {} as Record<string, unknown>, markdown: content };
   }
   const source = remainder.slice(0, closing.index);
   const markdown = remainder.slice(closing.index + closing[0].length);
   const document = parseDocument(source);
   if (document.errors.length > 0) {
-    error(errors, "invalid_front_matter", document.errors[0]?.message ?? "YAML front matter is invalid");
+    error(
+      errors,
+      "invalid_front_matter",
+      document.errors[0]?.message ?? "YAML front matter is invalid",
+    );
     return { properties: {} as Record<string, unknown>, markdown };
   }
   const parsed = document.toJS() as unknown;
@@ -61,59 +117,99 @@ function frontMatter(content: string, errors: ArtifactValidationError[]) {
   try {
     value = JSON.parse(JSON.stringify(parsed)) as unknown;
   } catch {
-    error(errors, "invalid_front_matter", "YAML front matter must not contain circular aliases");
+    error(
+      errors,
+      "invalid_front_matter",
+      "YAML front matter must not contain circular aliases",
+    );
     return { properties: {} as Record<string, unknown>, markdown };
   }
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    error(errors, "invalid_front_matter", "YAML front matter must be a mapping");
+    error(
+      errors,
+      "invalid_front_matter",
+      "YAML front matter must be a mapping",
+    );
     return { properties: {} as Record<string, unknown>, markdown };
   }
   return { properties: value as Record<string, unknown>, markdown };
 }
 
-export function renderContextArtifact(baseContent: string, input: DraftArtifactInput) {
+export function renderContextArtifact(
+  baseContent: string,
+  input: DraftArtifactInput,
+) {
   const opening = /^---\r?\n/.exec(baseContent);
   const remainder = opening ? baseContent.slice(opening[0].length) : "";
   const closing = opening ? /\r?\n---(?:\r?\n|$)/.exec(remainder) : null;
   const source = closing ? remainder.slice(0, closing.index) : "";
   const document = parseDocument(source);
   const value = document.toJS();
-  if (document.errors.length > 0 || (value !== null && (typeof value !== "object" || Array.isArray(value)))) {
+  if (
+    document.errors.length > 0 ||
+    (value !== null && (typeof value !== "object" || Array.isArray(value)))
+  ) {
     throw new Error("Base artifact front matter is invalid");
   }
   if (value?.concord_version === undefined) {
     document.set("concord_version", 1);
   }
-  for (const field of ["id", "type", "title", "status", "owners", "capabilities", "relationships"] as const) {
+  for (const field of [
+    "id",
+    "type",
+    "title",
+    "status",
+    "owners",
+    "capabilities",
+    "relationships",
+  ] as const) {
     if (field === "relationships") {
       const sequence = document.get(field, true);
       if (isSeq(sequence)) {
         const remaining = [...sequence.items];
         sequence.items = input.relationships.map((relationship) => {
-          const index = remaining.findIndex((node) => isMap(node) && node.get("type") === relationship.type && node.get("target") === relationship.target);
-          return index < 0 ? document.createNode(relationship) : remaining.splice(index, 1)[0];
+          const index = remaining.findIndex(
+            (node) =>
+              isMap(node) &&
+              node.get("type") === relationship.type &&
+              node.get("target") === relationship.target,
+          );
+          return index < 0
+            ? document.createNode(relationship)
+            : remaining.splice(index, 1)[0];
         });
         continue;
       }
     }
-    if (JSON.stringify(value?.[field]) !== JSON.stringify(input[field])) document.set(field, input[field]);
+    if (JSON.stringify(value?.[field]) !== JSON.stringify(input[field]))
+      document.set(field, input[field]);
   }
   return `---\n${document.toString()}---\n${input.markdown}`;
 }
 
 function strings(value: unknown) {
-  return Array.isArray(value) && value.every((item) => typeof item === "string" && item.trim().length > 0)
-    ? value as string[]
+  return Array.isArray(value) &&
+    value.every((item) => typeof item === "string" && item.trim().length > 0)
+    ? (value as string[])
     : null;
 }
 
 function unresolvedLinks(markdown: string): ArtifactLink[] {
   const links: ArtifactLink[] = [];
-  type MarkdownNode = { type: string; value?: string; url?: string; alt?: string; identifier?: string; children?: MarkdownNode[]; position?: { start: { offset?: number }; end: { offset?: number } } };
+  type MarkdownNode = {
+    type: string;
+    value?: string;
+    url?: string;
+    alt?: string;
+    identifier?: string;
+    children?: MarkdownNode[];
+    position?: { start: { offset?: number }; end: { offset?: number } };
+  };
   const tree = fromMarkdown(markdown) as MarkdownNode;
   const definitions = new Map<string, string>();
   function collectDefinitions(node: MarkdownNode) {
-    if (node.type === "definition" && node.identifier && node.url) definitions.set(node.identifier.toLowerCase(), node.url);
+    if (node.type === "definition" && node.identifier && node.url)
+      definitions.set(node.identifier.toLowerCase(), node.url);
     node.children?.forEach(collectDefinitions);
   }
   function text(node: MarkdownNode): string {
@@ -122,21 +218,63 @@ function unresolvedLinks(markdown: string): ArtifactLink[] {
   function visit(node: MarkdownNode) {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if ((node.type === "link" || node.type === "image") && typeof node.url === "string" && start !== undefined && end !== undefined) {
-      const label = node.type === "image" ? node.alt ?? "" : markdown.slice(start, end).replace(/^\[/, "").replace(/\]\([\s\S]*$/, "");
-      links.push({ kind: node.type === "image" ? "markdown-image" : "markdown", label, target: node.url.trim(), targetPath: null, start, end });
+    if (
+      (node.type === "link" || node.type === "image") &&
+      typeof node.url === "string" &&
+      start !== undefined &&
+      end !== undefined
+    ) {
+      const label =
+        node.type === "image"
+          ? (node.alt ?? "")
+          : markdown
+              .slice(start, end)
+              .replace(/^\[/, "")
+              .replace(/\]\([\s\S]*$/, "");
+      links.push({
+        kind: node.type === "image" ? "markdown-image" : "markdown",
+        label,
+        target: node.url.trim(),
+        targetPath: null,
+        start,
+        end,
+      });
       return;
     }
-    if ((node.type === "linkReference" || node.type === "imageReference") && node.identifier && start !== undefined && end !== undefined) {
+    if (
+      (node.type === "linkReference" || node.type === "imageReference") &&
+      node.identifier &&
+      start !== undefined &&
+      end !== undefined
+    ) {
       const target = definitions.get(node.identifier.toLowerCase());
-      if (target) links.push({ kind: node.type === "imageReference" ? "markdown-image" : "markdown", label: text(node), target, targetPath: null, start, end });
+      if (target)
+        links.push({
+          kind: node.type === "imageReference" ? "markdown-image" : "markdown",
+          label: text(node),
+          target,
+          targetPath: null,
+          start,
+          end,
+        });
       return;
     }
-    if (node.type === "text" && typeof node.value === "string" && start !== undefined) {
+    if (
+      node.type === "text" &&
+      typeof node.value === "string" &&
+      start !== undefined
+    ) {
       const obsidian = /(!?)\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
       for (const match of node.value.matchAll(obsidian)) {
         const linkStart = start + match.index;
-        links.push({ kind: match[1] ? "embed" : "wikilink", target: match[2]!.trim(), label: (match[3] ?? match[2])!.trim(), targetPath: null, start: linkStart, end: linkStart + match[0].length });
+        links.push({
+          kind: match[1] ? "embed" : "wikilink",
+          target: match[2]!.trim(),
+          label: (match[3] ?? match[2])!.trim(),
+          targetPath: null,
+          start: linkStart,
+          end: linkStart + match[0].length,
+        });
       }
     }
     node.children?.forEach(visit);
@@ -153,77 +291,205 @@ function pathType(path: string) {
 
 function pathCapability(path: string): Exclude<Capability, "core"> | null {
   const match = /^context\/(product|design|delivery)\//.exec(path);
-  return match?.[1] as Exclude<Capability, "core"> | undefined ?? null;
+  return (match?.[1] as Exclude<Capability, "core"> | undefined) ?? null;
 }
 
-function parseArtifact(path: string, content: string, enabledCapabilities: Set<Capability>): ContextArtifact | null {
+function parseArtifact(
+  path: string,
+  content: string,
+  enabledCapabilities: Set<Capability>,
+): ContextArtifact | null {
   const expected = pathType(path);
   const domainCapability = pathCapability(path);
   if (!domainCapability || !path.endsWith(".md")) return null;
   const errors: ArtifactValidationError[] = [];
   const { properties, markdown } = frontMatter(content, errors);
-  const id = typeof properties.id === "string" && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(properties.id) ? properties.id : null;
-  const declaredType = typeof properties.type === "string" && artifactTypeValues.has(properties.type) ? properties.type as ArtifactType : null;
-  const title = typeof properties.title === "string" && properties.title.trim() ? properties.title.trim() : null;
-  const status = typeof properties.status === "string" && statusValues.has(properties.status) ? properties.status as ArtifactStatus : null;
+  const id =
+    typeof properties.id === "string" &&
+    /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(properties.id)
+      ? properties.id
+      : null;
+  const declaredType =
+    typeof properties.type === "string" &&
+    artifactTypeValues.has(properties.type)
+      ? (properties.type as ArtifactType)
+      : null;
+  const title =
+    typeof properties.title === "string" && properties.title.trim()
+      ? properties.title.trim()
+      : null;
+  const status =
+    typeof properties.status === "string" && statusValues.has(properties.status)
+      ? (properties.status as ArtifactStatus)
+      : null;
   const owners = strings(properties.owners) ?? [];
   const declaredCapabilities = strings(properties.capabilities);
-  const capabilities = declaredCapabilities?.filter((item): item is Capability => capabilityValues.has(item)) ?? [];
+  const capabilities =
+    declaredCapabilities?.filter((item): item is Capability =>
+      capabilityValues.has(item),
+    ) ?? [];
 
-  if (!id) error(errors, "invalid_id", "id must be a lowercase, hyphenated stable identifier", "id");
-  if (!expected) error(errors, "invalid_path", "Artifact is not stored in a canonical artifact directory", "path");
-  else if (declaredType !== expected.type) error(errors, "type_path_mismatch", `type must be ${expected.type} for this path`, "type");
-  if (!title) error(errors, "invalid_title", "title must be a non-empty string", "title");
-  if (!status) error(errors, "invalid_status", `status must be one of: ${artifactStatusSchema.options.join(", ")}`, "status");
-  if (owners.length === 0) error(errors, "invalid_owners", "owners must contain at least one owner", "owners");
-  if (!declaredCapabilities || capabilities.length !== declaredCapabilities.length || new Set(capabilities).size !== capabilities.length) {
-    error(errors, "invalid_capabilities", "capabilities must contain known capability names", "capabilities");
+  if (!id)
+    error(
+      errors,
+      "invalid_id",
+      "id must be a lowercase, hyphenated stable identifier",
+      "id",
+    );
+  if (!expected)
+    error(
+      errors,
+      "invalid_path",
+      "Artifact is not stored in a canonical artifact directory",
+      "path",
+    );
+  else if (declaredType !== expected.type)
+    error(
+      errors,
+      "type_path_mismatch",
+      `type must be ${expected.type} for this path`,
+      "type",
+    );
+  if (!title)
+    error(errors, "invalid_title", "title must be a non-empty string", "title");
+  if (!status)
+    error(
+      errors,
+      "invalid_status",
+      `status must be one of: ${artifactStatusSchema.options.join(", ")}`,
+      "status",
+    );
+  if (owners.length === 0)
+    error(
+      errors,
+      "invalid_owners",
+      "owners must contain at least one owner",
+      "owners",
+    );
+  if (
+    !declaredCapabilities ||
+    capabilities.length !== declaredCapabilities.length ||
+    new Set(capabilities).size !== capabilities.length
+  ) {
+    error(
+      errors,
+      "invalid_capabilities",
+      "capabilities must contain known capability names",
+      "capabilities",
+    );
   }
   if (!capabilities.includes(domainCapability)) {
-    error(errors, "capability_path_mismatch", `capabilities must include ${domainCapability} for this path`, "capabilities");
+    error(
+      errors,
+      "capability_path_mismatch",
+      `capabilities must include ${domainCapability} for this path`,
+      "capabilities",
+    );
   }
   for (const capability of capabilities) {
-    if (capability !== "core" && !enabledCapabilities.has(capability)) error(errors, "capability_disabled", `The workspace does not enable the ${capability} capability`, "capabilities");
+    if (capability !== "core" && !enabledCapabilities.has(capability))
+      error(
+        errors,
+        "capability_disabled",
+        `The workspace does not enable the ${capability} capability`,
+        "capabilities",
+      );
   }
 
   if (declaredType === "story") {
     const story = projectStoryMarkdown(markdown);
     errors.push(...story.errors);
     for (const field of ["description", "acceptanceCriteria"] as const) {
-      if (!story[field].trim() && !story.errors.some((item) => item.field === field)) error(errors, "missing_story_section", `Fill in the ${field === "description" ? "Description" : "Acceptance criteria"} section before publication`, field);
+      if (
+        !story[field].trim() &&
+        !story.errors.some((item) => item.field === field)
+      )
+        error(
+          errors,
+          "missing_story_section",
+          `Fill in the ${field === "description" ? "Description" : "Acceptance criteria"} section before publication`,
+          field,
+        );
     }
   }
   const relationships: ArtifactRelationship[] = [];
-  if (properties.relationships !== undefined && !Array.isArray(properties.relationships)) {
-    error(errors, "invalid_relationships", "relationships must be a list", "relationships");
+  if (
+    properties.relationships !== undefined &&
+    !Array.isArray(properties.relationships)
+  ) {
+    error(
+      errors,
+      "invalid_relationships",
+      "relationships must be a list",
+      "relationships",
+    );
   }
-  if (Array.isArray(properties.relationships)) properties.relationships.forEach((value, index) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) {
-      error(errors, "invalid_relationship", "relationship must contain type and target", `relationships.${index}`);
-      return;
-    }
-    const item = value as Record<string, unknown>;
-    if (typeof item.type !== "string" || !relationshipValues.has(item.type)) {
-      error(errors, "invalid_relationship_type", "relationship type is not supported", `relationships.${index}.type`);
-      return;
-    }
-    if (typeof item.target !== "string" || !item.target.trim()) {
-      error(errors, "invalid_relationship_target", "relationship target must be a stable ID or path", `relationships.${index}.target`);
-      return;
-    }
-    relationships.push({ type: item.type as ArtifactRelationshipType, target: item.target.trim(), targetPath: null });
-  });
+  if (Array.isArray(properties.relationships))
+    properties.relationships.forEach((value, index) => {
+      if (!value || typeof value !== "object" || Array.isArray(value)) {
+        error(
+          errors,
+          "invalid_relationship",
+          "relationship must contain type and target",
+          `relationships.${index}`,
+        );
+        return;
+      }
+      const item = value as Record<string, unknown>;
+      if (typeof item.type !== "string" || !relationshipValues.has(item.type)) {
+        error(
+          errors,
+          "invalid_relationship_type",
+          "relationship type is not supported",
+          `relationships.${index}.type`,
+        );
+        return;
+      }
+      if (typeof item.target !== "string" || !item.target.trim()) {
+        error(
+          errors,
+          "invalid_relationship_target",
+          "relationship target must be a stable ID or path",
+          `relationships.${index}.target`,
+        );
+        return;
+      }
+      relationships.push({
+        type: item.type as ArtifactRelationshipType,
+        target: item.target.trim(),
+        targetPath: null,
+      });
+    });
 
-  return { path, id, type: expected?.type ?? declaredType, title, status, owners, capabilities, properties, markdown, links: unresolvedLinks(markdown), relationships, errors, authoritative: false };
+  return {
+    path,
+    id,
+    type: expected?.type ?? declaredType,
+    title,
+    status,
+    owners,
+    capabilities,
+    properties,
+    markdown,
+    links: unresolvedLinks(markdown),
+    relationships,
+    errors,
+    authoritative: false,
+  };
 }
 
-export function parseContextSnapshot(files: readonly { path: string; content: string }[], capabilities: readonly Capability[]) {
+export function parseContextSnapshot(
+  files: readonly { path: string; content: string }[],
+  capabilities: readonly Capability[],
+) {
   const enabled = new Set(capabilities);
   const artifacts = files.flatMap(({ path, content }) => {
     const artifact = parseArtifact(posix.normalize(path), content, enabled);
     return artifact ? [artifact] : [];
   });
-  const byPath = new Map(artifacts.map((artifact) => [artifact.path, artifact]));
+  const byPath = new Map(
+    artifacts.map((artifact) => [artifact.path, artifact]),
+  );
   const byId = new Map<string, ContextArtifact[]>();
   for (const artifact of artifacts) {
     if (!artifact.id) continue;
@@ -233,26 +499,78 @@ export function parseContextSnapshot(files: readonly { path: string; content: st
   }
   for (const [id, matches] of byId) {
     if (matches.length < 2) continue;
-    for (const artifact of matches) error(artifact.errors, "duplicate_id", `Stable ID ${id} is used by more than one artifact`, "id");
+    for (const artifact of matches)
+      error(
+        artifact.errors,
+        "duplicate_id",
+        `Stable ID ${id} is used by more than one artifact`,
+        "id",
+      );
   }
 
   const resolveTarget = createContextTargetResolver(artifacts);
 
   for (const artifact of artifacts) {
-    if (artifact.relationships.filter((item) => item.type === "part-of").length > 1) error(artifact.errors, "duplicate_story_parent", "A story can have at most one parent feature", "relationships");
-    artifact.relationships = artifact.relationships.map((relationship, index) => {
-      if (relationship.type === "represented-by" && parsePenpotReviewTarget(relationship.target)) return relationship;
-      const targetPath = resolveTarget(artifact.path, relationship.target);
-      if (!targetPath) error(artifact.errors, "unresolved_relationship", `Relationship target ${relationship.target} could not be resolved`, `relationships.${index}.target`);
-      if (relationship.type === "part-of" && (artifact.type !== "story" || targetPath === artifact.path || (targetPath && byPath.get(targetPath)?.type !== "feature"))) error(artifact.errors, "invalid_story_parent", "part-of must link a story to a different feature in this snapshot", `relationships.${index}.target`);
-      return { ...relationship, targetPath };
-    });
+    if (
+      artifact.relationships.filter((item) => item.type === "part-of").length >
+      1
+    )
+      error(
+        artifact.errors,
+        "duplicate_story_parent",
+        "A story can have at most one parent feature",
+        "relationships",
+      );
+    artifact.relationships = artifact.relationships.map(
+      (relationship, index) => {
+        if (
+          relationship.type === "represented-by" &&
+          parsePenpotReviewTarget(relationship.target)
+        )
+          return relationship;
+        const targetPath = resolveTarget(artifact.path, relationship.target);
+        if (!targetPath)
+          error(
+            artifact.errors,
+            "unresolved_relationship",
+            `Relationship target ${relationship.target} could not be resolved`,
+            `relationships.${index}.target`,
+          );
+        if (
+          relationship.type === "part-of" &&
+          (artifact.type !== "story" ||
+            targetPath === artifact.path ||
+            (targetPath && byPath.get(targetPath)?.type !== "feature"))
+        )
+          error(
+            artifact.errors,
+            "invalid_story_parent",
+            "part-of must link a story to a different feature in this snapshot",
+            `relationships.${index}.target`,
+          );
+        return { ...relationship, targetPath };
+      },
+    );
     artifact.links = artifact.links.map((link, index) => {
-      const external = /^[a-z][a-z\d+.-]*:/i.test(link.target) || link.target.startsWith("//");
-      const extension = posix.extname(link.target.split(/[#^]/, 1)[0] ?? "").toLowerCase();
-      const artifactReference = link.kind !== "markdown-image" && (extension === "" || extension === ".md");
-      const targetPath = external || !artifactReference ? null : resolveTarget(artifact.path, link.target);
-      if (!external && artifactReference && !targetPath) error(artifact.errors, "unresolved_link", `Link target ${link.target} could not be resolved`, `links.${index}`);
+      const external =
+        /^[a-z][a-z\d+.-]*:/i.test(link.target) || link.target.startsWith("//");
+      const extension = posix
+        .extname(link.target.split(/[#^]/, 1)[0] ?? "")
+        .toLowerCase();
+      const artifactReference =
+        link.kind !== "markdown-image" &&
+        (extension === "" || extension === ".md");
+      const targetPath =
+        external || !artifactReference
+          ? null
+          : resolveTarget(artifact.path, link.target);
+      if (!external && artifactReference && !targetPath)
+        error(
+          artifact.errors,
+          "unresolved_link",
+          `Link target ${link.target} could not be resolved`,
+          `links.${index}`,
+        );
       return { ...link, targetPath };
     });
   }
@@ -260,7 +578,13 @@ export function parseContextSnapshot(files: readonly { path: string; content: st
     artifact.relationships.forEach((relationship, index) => {
       if (relationship.type === "part-of" && relationship.targetPath) {
         const target = byPath.get(relationship.targetPath);
-        if (target?.type === "feature" && target.errors.length > 0) error(artifact.errors, "invalid_story_parent", "Repair the parent feature's validation errors before linking this story", `relationships.${index}.target`);
+        if (target?.type === "feature" && target.errors.length > 0)
+          error(
+            artifact.errors,
+            "invalid_story_parent",
+            "Repair the parent feature's validation errors before linking this story",
+            `relationships.${index}.target`,
+          );
       }
     });
     artifact.authoritative = artifact.errors.length === 0;
@@ -268,19 +592,45 @@ export function parseContextSnapshot(files: readonly { path: string; content: st
   return { artifacts };
 }
 
-export function validateContextDraft(files: readonly { path: string; content: string }[], path: string, content: string, capabilities: readonly Capability[]) {
+export function validateContextDraft(
+  files: readonly { path: string; content: string }[],
+  path: string,
+  content: string,
+  capabilities: readonly Capability[],
+) {
   const baseline = parseContextSnapshot(files, capabilities);
-  const proposed = parseContextSnapshot(files.filter((file) => file.path !== path).concat({ path, content }), capabilities);
-  const baselineErrors = new Set(baseline.artifacts.flatMap((artifact) => artifact.errors.map((item) => JSON.stringify([artifact.path, item.code, item.field, item.message]))));
-  return proposed.artifacts.flatMap((artifact) => artifact.errors.flatMap((item) => {
-    const existed = baselineErrors.has(JSON.stringify([artifact.path, item.code, item.field, item.message]));
-    return artifact.path === path || !existed ? [{ ...item, path: artifact.path }] : [];
-  }));
+  const proposed = parseContextSnapshot(
+    files.filter((file) => file.path !== path).concat({ path, content }),
+    capabilities,
+  );
+  const baselineErrors = new Set(
+    baseline.artifacts.flatMap((artifact) =>
+      artifact.errors.map((item) =>
+        JSON.stringify([artifact.path, item.code, item.field, item.message]),
+      ),
+    ),
+  );
+  return proposed.artifacts.flatMap((artifact) =>
+    artifact.errors.flatMap((item) => {
+      const existed = baselineErrors.has(
+        JSON.stringify([artifact.path, item.code, item.field, item.message]),
+      );
+      return artifact.path === path || !existed
+        ? [{ ...item, path: artifact.path }]
+        : [];
+    }),
+  );
 }
 
-function editableArtifact(path: string, content: string, capabilities: readonly Capability[]): DraftArtifactInput | null {
-  const parsed = parseContextSnapshot([{ path, content }], capabilities).artifacts[0];
-  if (!parsed?.id || !parsed.type || !parsed.title || !parsed.status) return null;
+function editableArtifact(
+  path: string,
+  content: string,
+  capabilities: readonly Capability[],
+): DraftArtifactInput | null {
+  const parsed = parseContextSnapshot([{ path, content }], capabilities)
+    .artifacts[0];
+  if (!parsed?.id || !parsed.type || !parsed.title || !parsed.status)
+    return null;
   return {
     id: parsed.id,
     type: parsed.type,
@@ -288,7 +638,10 @@ function editableArtifact(path: string, content: string, capabilities: readonly 
     status: parsed.status,
     owners: parsed.owners,
     capabilities: parsed.capabilities,
-    relationships: parsed.relationships.map(({ type, target }) => ({ type, target })),
+    relationships: parsed.relationships.map(({ type, target }) => ({
+      type,
+      target,
+    })),
     markdown: parsed.markdown,
   };
 }
@@ -297,15 +650,33 @@ function same(left: unknown, right: unknown) {
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-export function mergeContextDraft(path: string, baseContent: string | null, draft: DraftArtifactInput, currentContent: string | null, capabilities: readonly Capability[], draftContent = "") {
+export function mergeContextDraft(
+  path: string,
+  baseContent: string | null,
+  draft: DraftArtifactInput,
+  currentContent: string | null,
+  capabilities: readonly Capability[],
+  draftContent = "",
+) {
   if (baseContent === null && currentContent === null) {
-    return { artifact: draft, markdown: renderContextArtifact(draftContent, draft), conflicts: [] };
+    return {
+      artifact: draft,
+      markdown: renderContextArtifact(draftContent, draft),
+      conflicts: [],
+    };
   }
   if (baseContent === null || currentContent === null) {
     return {
       artifact: draft,
       markdown: null,
-      conflicts: [{ field: "artifact", base: baseContent, draft, current: currentContent }] satisfies ContextDraftConflict[],
+      conflicts: [
+        {
+          field: "artifact",
+          base: baseContent,
+          draft,
+          current: currentContent,
+        },
+      ] satisfies ContextDraftConflict[],
     };
   }
   const base = editableArtifact(path, baseContent, capabilities);
@@ -314,19 +685,49 @@ export function mergeContextDraft(path: string, baseContent: string | null, draf
     return {
       artifact: draft,
       markdown: null,
-      conflicts: [{ field: "artifact", base: baseContent, draft, current: currentContent }] satisfies ContextDraftConflict[],
+      conflicts: [
+        {
+          field: "artifact",
+          base: baseContent,
+          draft,
+          current: currentContent,
+        },
+      ] satisfies ContextDraftConflict[],
     };
   }
 
   const merged = { ...draft };
   const conflicts: ContextDraftConflict[] = [];
-  const fields = ["id", "type", "title", "status", "owners", "capabilities", "relationships", "markdown"] as const;
+  const fields = [
+    "id",
+    "type",
+    "title",
+    "status",
+    "owners",
+    "capabilities",
+    "relationships",
+    "markdown",
+  ] as const;
   for (const field of fields) {
-    if (same(draft[field], base[field])) merged[field] = current[field] as never;
-    else if (!same(current[field], base[field]) && !same(draft[field], current[field])) {
-      conflicts.push({ field, base: base[field], draft: draft[field], current: current[field] });
+    if (same(draft[field], base[field]))
+      merged[field] = current[field] as never;
+    else if (
+      !same(current[field], base[field]) &&
+      !same(draft[field], current[field])
+    ) {
+      conflicts.push({
+        field,
+        base: base[field],
+        draft: draft[field],
+        current: current[field],
+      });
     }
   }
-  if (conflicts.length > 0) return { artifact: merged, markdown: null, conflicts };
-  return { artifact: merged, markdown: renderContextArtifact(currentContent, merged), conflicts };
+  if (conflicts.length > 0)
+    return { artifact: merged, markdown: null, conflicts };
+  return {
+    artifact: merged,
+    markdown: renderContextArtifact(currentContent, merged),
+    conflicts,
+  };
 }

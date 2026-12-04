@@ -23,14 +23,14 @@ Evidence combines official documentation/source inspection with the local observ
 
 Official rolling documentation was read on the report date. Source citations pin the upstream revisions resolved during research:
 
-| Project | Revision |
-| --- | --- |
-| Podman | `7d39ce8fe43f7d400dc3decc0c5961c18857ee55` |
-| containers/container-libs, current storage/common source | `23a7a2a4a5034db45a3e6c11071701ef89e648eb` |
-| Linux mainline | `28924df2a08f440c73991b83028032c901de2ae4` |
-| Version-matched Podman | `v5.8.4`, including vendored common/subscription and OCI-generator source |
-| Version-matched crun | `1.28` |
-| Matching common documentation | `common/v0.67.1`, as required by Podman 5.8.4's `go.mod` |
+| Project                                                  | Revision                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------- |
+| Podman                                                   | `7d39ce8fe43f7d400dc3decc0c5961c18857ee55`                                |
+| containers/container-libs, current storage/common source | `23a7a2a4a5034db45a3e6c11071701ef89e648eb`                                |
+| Linux mainline                                           | `28924df2a08f440c73991b83028032c901de2ae4`                                |
+| Version-matched Podman                                   | `v5.8.4`, including vendored common/subscription and OCI-generator source |
+| Version-matched crun                                     | `1.28`                                                                    |
+| Matching common documentation                            | `common/v0.67.1`, as required by Podman 5.8.4's `go.mod`                  |
 
 These are research reference points, not recommended deployment versions. Mainline Btrfs behavior must not be assumed for the installed kernel 7.1.13. Release-tag source matches the reported Podman/crun versions; Fedora downstream patches and build options were not compared. The older `containers/storage` repository is still linked from Podman documentation; its driver was compared with current `container-libs/storage` rather than treated as the sole current implementation. [S2][S5][P15]
 
@@ -38,25 +38,25 @@ These are research reference points, not recommended deployment versions. Mainli
 
 Inspection and probes on 2026-09-08 established:
 
-| Item | Observed result |
-| --- | --- |
-| Host | Fedora 44, kernel `7.1.13` |
-| Engine/runtime | Rootless Podman `5.8.4`, crun `1.28` |
-| Cgroups | v2, systemd manager; `cpu`, `io`, `memory`, `pids` controllers reported |
-| Storage | Rootless `overlay` driver on Btrfs, not the native Btrfs graph driver |
-| Identity | Current login user, not a dedicated Concord service account; subordinate UID range starts at `524288`, size `65536` |
-| Probe image | Existing local Node 22 full image, ID `c5602f2ebc084a8e7e1fb08f993c842c4667f50fd93af7da35a40096f0c0ee11`; no pulls |
-| CLI parsing | Two create requests using that exact known image rejected `--mount` options `rro` and `bind-recursive=readonly` as invalid mount options. Neither parser-test container started. |
+| Item                | Observed result                                                                                                                                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Host                | Fedora 44, kernel `7.1.13`                                                                                                                                                                                            |
+| Engine/runtime      | Rootless Podman `5.8.4`, crun `1.28`                                                                                                                                                                                  |
+| Cgroups             | v2, systemd manager; `cpu`, `io`, `memory`, `pids` controllers reported                                                                                                                                               |
+| Storage             | Rootless `overlay` driver on Btrfs, not the native Btrfs graph driver                                                                                                                                                 |
+| Identity            | Current login user, not a dedicated Concord service account; subordinate UID range starts at `524288`, size `65536`                                                                                                   |
+| Probe image         | Existing local Node 22 full image, ID `c5602f2ebc084a8e7e1fb08f993c842c4667f50fd93af7da35a40096f0c0ee11`; no pulls                                                                                                    |
+| CLI parsing         | Two create requests using that exact known image rejected `--mount` options `rro` and `bind-recursive=readonly` as invalid mount options. Neither parser-test container started.                                      |
 | Btrfs quota queries | `btrfs qgroup show /home` failed with `Operation not permitted`. A subsequent unprivileged `btrfs quota status /home` reported `Enabled: no`; filesystem quotas are currently disabled. No quota setting was changed. |
 
 One `--rm` configuration probe requested no host mounts and used `--cpus=1 --memory=512m --memory-swap=512m --pids-limit=128 --user=1000 --cap-drop=ALL --security-opt=no-new-privileges --network=none --ipc=none --read-only --read-only-tmpfs=false`. Reading its effective cgroup files returned:
 
-| File | Value |
-| --- | --- |
-| `cpu.max` | `100000 100000` |
-| `memory.max` | `536870912` |
-| `memory.swap.max` | `0` |
-| `pids.max` | `128` |
+| File              | Value           |
+| ----------------- | --------------- |
+| `cpu.max`         | `100000 100000` |
+| `memory.max`      | `536870912`     |
+| `memory.swap.max` | `0`             |
+| `pids.max`        | `128`           |
 
 Mountinfo showed read-only root, `/dev` and `/sys`, with no `/tmp` tmpfs. `/proc` and `/dev/pts` were writable pseudo-filesystems. An automatic `/run/secrets` mount was present; its contents were not read. No write tests were performed, including at `/tmp`. Mount attributes establish configuration, not successful write-denial tests or recursive input protection.
 
@@ -68,13 +68,13 @@ The [approved design](../superpowers/specs/2026-09-05-isolated-command-approval-
 
 The integration points that matter are:
 
-| Repository reference | Current assumption | High-level adaptation only |
-| --- | --- | --- |
-| `apps/runner/src/command-docker.ts:31-55` | Absolute Docker executable, scrubbed environment, explicit `/run/user/<uid>/docker.sock`, Docker `info` identity/schema | Choose a Podman-native remote client or explicitly verified compatibility API; normalize engine identity and rootless/cgroup evidence. Do not merely alias the binary. |
-| `command-docker.ts:63-101` | Docker name filters/inspect fields, fixed security flags, writable `/workspace` bind, recursively read-only inputs, separate control UID | Translate and verify mount/resource semantics and inspect results; preserve bounded stdin/stdout and conservative unknown-create handling. |
-| `apps/runner/src/command-pool.ts:10-28,44-68,73-101` | Root-owned inventory, exact socket/UID mapping, filesystem UUID, per-slot project ID and 1 GiB limit, leases/quarantine | Preserve durable leasing and quarantine. Change filesystem identity/probe data only if the storage backend changes. |
-| `apps/runner/src/command-runtime.ts:19-44,79-94,273` | Persistent journal and engine identity, Docker-shaped inspection, `rootless-docker` receipt provenance, project identity passed at create | Preserve allocation/fencing/recovery semantics; make provenance truthful and engine identity durable across API-service restarts. |
-| `docs/runner-host.md:120-128,217-225` | Native XFS UUID/project checks, real recursive mount canary, resource probes, host preflight and physical acceptance | An engine swap still requires equivalent probes. A filesystem swap additionally requires native identity/enforcement/cleanup verification, not merely a new inventory label. |
+| Repository reference                                 | Current assumption                                                                                                                        | High-level adaptation only                                                                                                                                                   |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apps/runner/src/command-docker.ts:31-55`            | Absolute Docker executable, scrubbed environment, explicit `/run/user/<uid>/docker.sock`, Docker `info` identity/schema                   | Choose a Podman-native remote client or explicitly verified compatibility API; normalize engine identity and rootless/cgroup evidence. Do not merely alias the binary.       |
+| `command-docker.ts:63-101`                           | Docker name filters/inspect fields, fixed security flags, writable `/workspace` bind, recursively read-only inputs, separate control UID  | Translate and verify mount/resource semantics and inspect results; preserve bounded stdin/stdout and conservative unknown-create handling.                                   |
+| `apps/runner/src/command-pool.ts:10-28,44-68,73-101` | Root-owned inventory, exact socket/UID mapping, filesystem UUID, per-slot project ID and 1 GiB limit, leases/quarantine                   | Preserve durable leasing and quarantine. Change filesystem identity/probe data only if the storage backend changes.                                                          |
+| `apps/runner/src/command-runtime.ts:19-44,79-94,273` | Persistent journal and engine identity, Docker-shaped inspection, `rootless-docker` receipt provenance, project identity passed at create | Preserve allocation/fencing/recovery semantics; make provenance truthful and engine identity durable across API-service restarts.                                            |
+| `docs/runner-host.md:120-128,217-225`                | Native XFS UUID/project checks, real recursive mount canary, resource probes, host preflight and physical acceptance                      | An engine swap still requires equivalent probes. A filesystem swap additionally requires native identity/enforcement/cleanup verification, not merely a new inventory label. |
 
 Podman's API service offers Docker v1.40 compatibility and a native Libpod API. Compatibility is not a promise that Concord's newer Docker flags, inspect comparisons or daemon identity semantics match. Its rootless socket defaults to `$XDG_RUNTIME_DIR/podman/podman.sock`; the API service may exit when idle and be socket-activated again. A service PID or socket inode is therefore not a durable engine-store identity. [P2]
 
@@ -82,15 +82,15 @@ Keep the existing application Compose stack separate. A host Podman user service
 
 ## Rootless runtime constraints
 
-| Requirement | Evidence and constraint |
-| --- | --- |
-| One CPU | `--cpus=1` expresses a CPU quota/period ratio, not CPU affinity or a reservation. Rootless cgroup v1 is unsupported. Verify delegated `cpu`, effective `cpu.max`, and throttling with the existing multi-CPU probe. [P1][K1] |
-| 512 MiB memory | `--memory=536870912` requests the limit. Verify effective `memory.max=536870912` and OOM behavior; ancestors can impose tighter limits. The kernel documents circumstances where usage temporarily exceeds `memory.max`, so do not describe it as an instantaneous byte-perfect ceiling. [P1][K1] |
+| Requirement       | Evidence and constraint                                                                                                                                                                                                                                                                                    |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| One CPU           | `--cpus=1` expresses a CPU quota/period ratio, not CPU affinity or a reservation. Rootless cgroup v1 is unsupported. Verify delegated `cpu`, effective `cpu.max`, and throttling with the existing multi-CPU probe. [P1][K1]                                                                               |
+| 512 MiB memory    | `--memory=536870912` requests the limit. Verify effective `memory.max=536870912` and OOM behavior; ancestors can impose tighter limits. The kernel documents circumstances where usage temporarily exceeds `memory.max`, so do not describe it as an instantaneous byte-perfect ceiling. [P1][K1]          |
 | No swap extension | `--memory-swap` means memory plus swap, not swap alone. Although the rolling man page says the combined value must be larger, local Podman 5.8.4 accepted equal `512m` values and exposed `memory.swap.max=0`. This resolves the configuration question on this stack, not OOM/stress acceptance. [P1][K1] |
-| 128 processes | Use the cgroup PID controller, not a host-user-wide `RLIMIT_NPROC` substitute. Kernel `pids.max` counts tasks, including threads, and constrains fork/clone hierarchically. Verify `pids.max=128` and actual denial. [P1][K1] |
-| Rootless identity | Retain a dedicated account and explicit subordinate UID/GID mappings. Podman rootless support does not justify collapsing image ownership with `ignore_chown_errors`, which removes UID separation. Verify workload `1000` and control `1001` mappings and host bind ownership. [P5][S1] |
-| Read-only root | Podman defaults to adding writable tmpfs mounts for read-only containers. `--read-only-tmpfs=false` is relevant to Concord's single writable-workspace policy. Inspect the actual mount set rather than assuming Docker defaults. [P1] |
-| SELinux | Storage and bind labels need to permit the dedicated service/workload access. `:U` changes source ownership recursively; `:z`/`:Z` relabel source content. They are host mutations, not harmless compatibility switches. This spike performs neither and does not recommend disabling SELinux. [P1][S1] |
+| 128 processes     | Use the cgroup PID controller, not a host-user-wide `RLIMIT_NPROC` substitute. Kernel `pids.max` counts tasks, including threads, and constrains fork/clone hierarchically. Verify `pids.max=128` and actual denial. [P1][K1]                                                                              |
+| Rootless identity | Retain a dedicated account and explicit subordinate UID/GID mappings. Podman rootless support does not justify collapsing image ownership with `ignore_chown_errors`, which removes UID separation. Verify workload `1000` and control `1001` mappings and host bind ownership. [P5][S1]                   |
+| Read-only root    | Podman defaults to adding writable tmpfs mounts for read-only containers. `--read-only-tmpfs=false` is relevant to Concord's single writable-workspace policy. Inspect the actual mount set rather than assuming Docker defaults. [P1]                                                                     |
+| SELinux           | Storage and bind labels need to permit the dedicated service/workload access. `:U` changes source ownership recursively; `:z`/`:Z` relabel source content. They are host mutations, not harmless compatibility switches. This spike performs neither and does not recommend disabling SELinux. [P1][S1]    |
 
 The 1 GiB disk requirement cannot be met by a 1 GiB tmpfs under the independent 512 MiB/no-swap memory policy. Tmpfs/shmem consumes memory-controller-accounted storage. A successful memory-limit failure before reaching the disk limit would not prove disk enforcement. Disk tests must stream and synchronize more than 512 MiB with bounded memory, then prove the independent quota failure. Disk-backed writes also use page cache; independence does not mean zero interaction with memory accounting. [K1]
 
@@ -130,14 +130,14 @@ Writable `/proc` and `/dev/pts` match the vendored OCI generator's defaults. Wit
 
 Podman's `--storage-opt` is documented as a global storage-driver configuration option. It is not a portable per-bind-mount size declaration. Current `DefineCreateFlags` has no separate container-create `storage-opt` registration; driver defaults and the storage library's per-layer `CreateOpts.StorageOpt` are distinct interfaces. Remote clients do not apply arbitrary local global storage options to the server. Version-specific syntax must be checked before proposing a command. [P5][P6]
 
-| Storage choice | Size semantics | Relevance to this host |
-| --- | --- | --- |
-| Overlay, native or fuse-overlayfs | Current driver rejects configured size/inode quotas unless backing filesystem is XFS and project-quota control initializes. Per-layer quota targets the writable layer directory, not lower image layers or external binds. [S3] | Btrfs backing does not acquire an overlay size quota just because Podman is rootless-capable. |
-| Native Btrfs driver | Creates a subvolume or snapshot of the parent; `subvolLimitQgroup` sets `BTRFS_QGROUP_LIMIT_MAX_RFER`. Current driver default `size` applies to writable-layer creation, with per-layer options able to supply a size. [S2] | Driver support and quota-management privileges are separate. See below. |
-| VFS | Listed as rootless-capable, but no VFS size option is documented in the current storage man page. [S1] | No evidence here for using VFS to satisfy the hard limit. |
-| ZFS | Has a documented size option but is not in the documented rootless-driver list. [S1] | Not an existing Fedora/Btrfs solution. |
-| Bind-mounted workspace | A bind exposes the backing filesystem's objects. Container-layer quotas do not assign or limit the bound directory. [P1][S2][U1] | Concord needs an independently provisioned quota on the slot's filesystem. |
-| Ordinary named volume | Local driver defaults to a directory. Built-in disk size/inode quota support uses XFS project quotas; `o=size` is documented for tmpfs and XFS, not Btrfs. Local-driver options beyond UID/GID require root privileges. [P7] | A Btrfs graphroot or a volume name is not a Btrfs quota provisioner. An externally quota-limited backing directory remains an external provisioning solution. |
+| Storage choice                    | Size semantics                                                                                                                                                                                                                   | Relevance to this host                                                                                                                                        |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Overlay, native or fuse-overlayfs | Current driver rejects configured size/inode quotas unless backing filesystem is XFS and project-quota control initializes. Per-layer quota targets the writable layer directory, not lower image layers or external binds. [S3] | Btrfs backing does not acquire an overlay size quota just because Podman is rootless-capable.                                                                 |
+| Native Btrfs driver               | Creates a subvolume or snapshot of the parent; `subvolLimitQgroup` sets `BTRFS_QGROUP_LIMIT_MAX_RFER`. Current driver default `size` applies to writable-layer creation, with per-layer options able to supply a size. [S2]      | Driver support and quota-management privileges are separate. See below.                                                                                       |
+| VFS                               | Listed as rootless-capable, but no VFS size option is documented in the current storage man page. [S1]                                                                                                                           | No evidence here for using VFS to satisfy the hard limit.                                                                                                     |
+| ZFS                               | Has a documented size option but is not in the documented rootless-driver list. [S1]                                                                                                                                             | Not an existing Fedora/Btrfs solution.                                                                                                                        |
+| Bind-mounted workspace            | A bind exposes the backing filesystem's objects. Container-layer quotas do not assign or limit the bound directory. [P1][S2][U1]                                                                                                 | Concord needs an independently provisioned quota on the slot's filesystem.                                                                                    |
+| Ordinary named volume             | Local driver defaults to a directory. Built-in disk size/inode quota support uses XFS project quotas; `o=size` is documented for tmpfs and XFS, not Btrfs. Local-driver options beyond UID/GID require root privileges. [P7]     | A Btrfs graphroot or a volume name is not a Btrfs quota provisioner. An externally quota-limited backing directory remains an external provisioning solution. |
 
 ### Btrfs driver size and inherited image content
 
@@ -177,15 +177,15 @@ A possible future design is fixed administrator-created slots plus a verified wo
 
 ## Options and tradeoffs
 
-| Option | Benefit | Cost / decision |
-| --- | --- | --- |
-| Podman on Btrfs, ordinary workspace binds | Avoids replacing the host's existing Docker packages for command execution | Does not meet hard per-slot disk isolation. Reject as issue-14 completion. |
-| Podman with Btrfs driver size | Built-in snapshot-layer quota mechanism | Wrong quota target for current workspace binds; host privilege barrier; accounting differs by quota mode. Reject as the proposed shortcut. |
-| Podman with administrator-created Btrfs quota slots | Uses existing filesystem without repartitioning | New native quota/identity/cleanup backend, subvolume-creation containment, quota-mode and consistency decisions, shared-host effects. Conditional research candidate only. |
-| Podman with administrator-mounted XFS loop pool on Btrfs | Keeps existing XFS project IDs, slot layout and native checks while avoiding a new partition | Administrator creates/formats/mounts a backing image and sets persistent quotas. Mount ordering, backing-file ownership, free space, crash recovery and SELinux need acceptance. Closest disk adaptation to current code. |
-| Podman with ext4 project-quota pool, separate device or loop-backed | Kernel/filesystem supports inherited project accounting | Requires `project` feature, `prjquota`, administrator quota setup and ext4-specific native verification. Not Podman's built-in overlay/volume size mechanism. More code adaptation than keeping XFS. [E1][E2][S3] |
-| Separate fixed-size ext4/XFS filesystem per slot | Filesystem capacity provides a separate disk-backed boundary | More mounts/devices and lifecycle work. A 1 GiB image has less than 1 GiB usable file space after filesystem overhead; it is not the current exact 1 GiB project-quota contract. |
-| Rootless Docker with existing XFS model | Leaves engine/provider assumptions unchanged | Still needs compatible tooling and administrator storage provisioning. No evidence here that Podman is required for the disk solution. |
+| Option                                                              | Benefit                                                                                      | Cost / decision                                                                                                                                                                                                           |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Podman on Btrfs, ordinary workspace binds                           | Avoids replacing the host's existing Docker packages for command execution                   | Does not meet hard per-slot disk isolation. Reject as issue-14 completion.                                                                                                                                                |
+| Podman with Btrfs driver size                                       | Built-in snapshot-layer quota mechanism                                                      | Wrong quota target for current workspace binds; host privilege barrier; accounting differs by quota mode. Reject as the proposed shortcut.                                                                                |
+| Podman with administrator-created Btrfs quota slots                 | Uses existing filesystem without repartitioning                                              | New native quota/identity/cleanup backend, subvolume-creation containment, quota-mode and consistency decisions, shared-host effects. Conditional research candidate only.                                                |
+| Podman with administrator-mounted XFS loop pool on Btrfs            | Keeps existing XFS project IDs, slot layout and native checks while avoiding a new partition | Administrator creates/formats/mounts a backing image and sets persistent quotas. Mount ordering, backing-file ownership, free space, crash recovery and SELinux need acceptance. Closest disk adaptation to current code. |
+| Podman with ext4 project-quota pool, separate device or loop-backed | Kernel/filesystem supports inherited project accounting                                      | Requires `project` feature, `prjquota`, administrator quota setup and ext4-specific native verification. Not Podman's built-in overlay/volume size mechanism. More code adaptation than keeping XFS. [E1][E2][S3]         |
+| Separate fixed-size ext4/XFS filesystem per slot                    | Filesystem capacity provides a separate disk-backed boundary                                 | More mounts/devices and lifecycle work. A 1 GiB image has less than 1 GiB usable file space after filesystem overhead; it is not the current exact 1 GiB project-quota contract.                                          |
+| Rootless Docker with existing XFS model                             | Leaves engine/provider assumptions unchanged                                                 | Still needs compatible tooling and administrator storage provisioning. No evidence here that Podman is required for the disk solution.                                                                                    |
 
 A loop device maps a regular file as a block device; the inner XFS/ext4 quota operates independently of the outer filesystem's quota implementation. This is a design inference from loop mounts and filesystem quota support, not measured Concord acceptance. Prefer a pool sized for all admitted slots plus filesystem overhead/headroom and use exact project quotas inside it, rather than equating image length with usable workspace bytes. Sparse backing files do not reserve their apparent capacity. Btrfs COW/snapshots can retain old backing-file extents; no claim is made that an inner quota caps all outer physical growth. Keep image files and loop devices outside both runner authority and workload mounts. [U1][B3][E1][K5]
 

@@ -17,10 +17,20 @@ test("local filesystem artifact store stores complete binary output and rejects 
   const checksum = createHash("sha256").update(bytes).digest("hex");
   try {
     await store.put(key, bytes, checksum);
-    const artifact = { bucket: store.bucket, key, bytes: bytes.length, checksum, mediaType: "application/octet-stream" as const };
+    const artifact = {
+      bucket: store.bucket,
+      key,
+      bytes: bytes.length,
+      checksum,
+      mediaType: "application/octet-stream" as const,
+    };
     expect(await store.get(artifact)).toEqual(bytes);
-    await expect(store.get({ ...artifact, checksum: "a".repeat(64) })).rejects.toThrow("command_artifact_invalid");
-    await expect(store.put("../escape", bytes, checksum)).rejects.toThrow("command_artifact_invalid");
+    await expect(
+      store.get({ ...artifact, checksum: "a".repeat(64) }),
+    ).rejects.toThrow("command_artifact_invalid");
+    await expect(store.put("../escape", bytes, checksum)).rejects.toThrow(
+      "command_artifact_invalid",
+    );
   } finally {
     store.close();
     await rm(rootDir, { recursive: true, force: true });

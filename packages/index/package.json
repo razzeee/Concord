@@ -2,8 +2,22 @@
   "name": "@concord/index",
   "version": "0.0.0",
   "type": "module",
-  "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
-  "scripts": { "build": "tsc -p tsconfig.json", "check": "tsc -p tsconfig.json --noEmit", "test": "vitest run" },
-  "dependencies": { "@concord/contracts": "workspace:*", "typescript": "^5.9.2" },
-  "devDependencies": { "vitest": "^3.2.4" }
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "check": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@concord/contracts": "workspace:*",
+    "typescript": "^5.9.2"
+  },
+  "devDependencies": {
+    "vitest": "^3.2.4"
+  }
 }

@@ -4,7 +4,9 @@ import { bootstrapAdministrator } from "./bootstrap-administrator.js";
 const email = process.env.BOOTSTRAP_EMAIL?.trim().toLowerCase();
 const password = process.env.BOOTSTRAP_PASSWORD;
 if (!email || !password || password.length < 12) {
-  throw new Error("BOOTSTRAP_EMAIL and BOOTSTRAP_PASSWORD of at least 12 characters are required");
+  throw new Error(
+    "BOOTSTRAP_EMAIL and BOOTSTRAP_PASSWORD of at least 12 characters are required",
+  );
 }
 
 const { db, pool } = createDatabase();

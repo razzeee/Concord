@@ -8,6 +8,7 @@ Status: resolved
 What are the exact primary-source API contracts needed to bulk-import all issues from a Jira project, GitHub repository, or GitLab project across both cloud and self-hosted instances?
 
 Specifically, investigate against official first-party documentation:
+
 1. **Authentication & base URLs**:
    - Jira Cloud (REST API v3, Basic auth with email + API token, Atlassian domain URL) vs. Jira Data Center / Server (REST API v2, Bearer PAT, self-hosted base URL).
    - GitHub.com + GitHub Enterprise Server (REST API / GraphQL, Bearer PAT, `/api/v3` base URL).

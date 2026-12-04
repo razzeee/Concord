@@ -11,12 +11,19 @@ export class ApiError extends Error {
 
 export type ErrorType<_Response> = ApiError;
 
-export async function concordFetch<T>(path: string, init?: RequestInit): Promise<T> {
+export async function concordFetch<T>(
+  path: string,
+  init?: RequestInit,
+): Promise<T> {
   const headers = new Headers(init?.headers);
   if (init?.body && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const response = await fetch(path, { ...init, credentials: "include", headers });
+  const response = await fetch(path, {
+    ...init,
+    credentials: "include",
+    headers,
+  });
   if (!response.ok) {
     const body = (await response.json().catch(() => null)) as {
       error?: { code?: string; message?: string; requestId?: string };
@@ -28,5 +35,7 @@ export async function concordFetch<T>(path: string, init?: RequestInit): Promise
       body?.error?.requestId,
     );
   }
-  return response.status === 204 ? (undefined as T) : (response.json() as Promise<T>);
+  return response.status === 204
+    ? (undefined as T)
+    : (response.json() as Promise<T>);
 }

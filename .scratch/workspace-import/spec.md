@@ -9,6 +9,7 @@ Glossary: [packages/context/GLOSSARY.md](../../packages/context/GLOSSARY.md), [G
 Wayfinder map: [.scratch/workspace-import/map.md](./map.md)
 
 Research:
+
 - [Forgejo & Git import mechanics](../../docs/research/2026-12-04-forgejo-git-import-mechanics.md)
 - [Jira, GitHub, and GitLab issue APIs](../../docs/research/2026-12-04-issue-tracker-apis-jira-github-gitlab.md)
 
@@ -77,12 +78,12 @@ Teams adopting Concord on existing projects need a one-time way to populate any 
 
 ### Supported Providers & API Contracts
 
-| Provider | Base URL | Auth Header | List Endpoint & Pagination | Hierarchy & Body |
-| --- | --- | --- | --- | --- |
-| **Jira Cloud (v3)** | `https://<site>.atlassian.net/rest/api/3` | `Authorization: Basic base64(email:api_token)` | `POST /search/jql` (explicit `fields` required; cursor `nextPageToken` + `isLast`) | `fields.parent` (unified); ADF JSON (`fields.description`) |
-| **Jira Data Center / Server (v2)** | `https://<host>[/<ctx>]/rest/api/2` | `Authorization: Bearer <PAT>` | `POST /search` (offset `startAt` / `maxResults` / `total`) | `fields.parent` (subtasks) + dynamic `com.pyxis.greenhopper.jira:gh-epic-link` custom field via `GET /field`; Wiki Markup |
-| **GitHub (.com / GHES)** | `https://api.github.com` or `https://<host>/api/v3` | `Authorization: Bearer <token>` + `X-GitHub-Api-Version: 2022-11-28` | `GET /repos/{owner}/{repo}/issues?state=all&per_page=100` (exclude `pull_request !== undefined`; follow `Link` `rel="next"`) | `type`, `parent_issue_url`, `sub_issues_summary`; GFM Markdown (`body`) |
-| **GitLab (.com / Self-Managed)** | `https://gitlab.com/api/v4` or `https://<host>/api/v4` | `PRIVATE-TOKEN: <token>` | `GET /projects/:id/issues?per_page=100` (prefer keyset `pagination=keyset&order_by=id&sort=asc`, fallback to offset `Link` / `x-next-page`) | `epic` (Premium/Ultimate); GLFM Markdown (`description`) |
+| Provider                           | Base URL                                               | Auth Header                                                          | List Endpoint & Pagination                                                                                                                  | Hierarchy & Body                                                                                                          |
+| ---------------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| **Jira Cloud (v3)**                | `https://<site>.atlassian.net/rest/api/3`              | `Authorization: Basic base64(email:api_token)`                       | `POST /search/jql` (explicit `fields` required; cursor `nextPageToken` + `isLast`)                                                          | `fields.parent` (unified); ADF JSON (`fields.description`)                                                                |
+| **Jira Data Center / Server (v2)** | `https://<host>[/<ctx>]/rest/api/2`                    | `Authorization: Bearer <PAT>`                                        | `POST /search` (offset `startAt` / `maxResults` / `total`)                                                                                  | `fields.parent` (subtasks) + dynamic `com.pyxis.greenhopper.jira:gh-epic-link` custom field via `GET /field`; Wiki Markup |
+| **GitHub (.com / GHES)**           | `https://api.github.com` or `https://<host>/api/v3`    | `Authorization: Bearer <token>` + `X-GitHub-Api-Version: 2022-11-28` | `GET /repos/{owner}/{repo}/issues?state=all&per_page=100` (exclude `pull_request !== undefined`; follow `Link` `rel="next"`)                | `type`, `parent_issue_url`, `sub_issues_summary`; GFM Markdown (`body`)                                                   |
+| **GitLab (.com / Self-Managed)**   | `https://gitlab.com/api/v4` or `https://<host>/api/v4` | `PRIVATE-TOKEN: <token>`                                             | `GET /projects/:id/issues?per_page=100` (prefer keyset `pagination=keyset&order_by=id&sort=asc`, fallback to offset `Link` / `x-next-page`) | `epic` (Premium/Ultimate); GLFM Markdown (`description`)                                                                  |
 
 ### Deterministic Mapping into Canonical Context
 

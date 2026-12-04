@@ -1,6 +1,17 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { parsePatchFiles } from "@pierre/diffs";
-import { FileDiff, type DiffLineAnnotation, type FileDiffMetadata, type SelectedLineRange } from "@pierre/diffs/react";
+import {
+  FileDiff,
+  type DiffLineAnnotation,
+  type FileDiffMetadata,
+  type SelectedLineRange,
+} from "@pierre/diffs/react";
 import {
   CheckCircle2Icon,
   ChevronDownIcon,
@@ -29,7 +40,10 @@ export type { DiffReviewFinding, ReviewFindingDecision, ReviewFindingSeverity };
 
 function subscribeTheme(update: () => void) {
   const observer = new MutationObserver(update);
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["class"],
+  });
   return () => observer.disconnect();
 }
 
@@ -115,8 +129,12 @@ function InlineDiffFindingCard({
           ) : (
             <MinusCircleIcon className="size-3.5 shrink-0 text-muted-foreground" />
           )}
-          <span className="shrink-0 font-medium capitalize text-foreground/75">{finding.decision}</span>
-          <span className="truncate line-through decoration-muted-foreground/50">{finding.title}</span>
+          <span className="shrink-0 font-medium capitalize text-foreground/75">
+            {finding.decision}
+          </span>
+          <span className="truncate line-through decoration-muted-foreground/50">
+            {finding.title}
+          </span>
           <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
             {formatLineRange(finding.startLine, finding.endLine)}
           </span>
@@ -144,24 +162,42 @@ function InlineDiffFindingCard({
       onClick={() => onSelect?.(finding.id)}
       className={cn(
         "relative overflow-hidden rounded-md border bg-card font-sans text-card-foreground transition-shadow",
-        isActive ? "border-primary/55 ring-1 ring-primary/30 shadow-xs" : "border-border/85",
+        isActive
+          ? "border-primary/55 ring-1 ring-primary/30 shadow-xs"
+          : "border-border/85",
         isResolved && "opacity-85",
       )}
     >
-      <div className={cn("absolute inset-y-0 left-0 w-[3px]", isResolved ? "bg-muted-foreground/40" : style.rail)} aria-hidden="true" />
+      <div
+        className={cn(
+          "absolute inset-y-0 left-0 w-[3px]",
+          isResolved ? "bg-muted-foreground/40" : style.rail,
+        )}
+        aria-hidden="true"
+      />
       <div className="flex flex-col gap-2 py-2.5 pr-3.5 pl-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span
               className={cn(
                 "inline-flex shrink-0 items-center gap-1.5 rounded-sm border px-1.5 py-0.5 text-[11px] font-medium leading-none",
-                isResolved ? "border-border bg-muted text-muted-foreground" : style.badge,
+                isResolved
+                  ? "border-border bg-muted text-muted-foreground"
+                  : style.badge,
               )}
             >
-              <span className={cn("size-1.5 rounded-full", isResolved ? "bg-muted-foreground/60" : style.dot)} aria-hidden="true" />
+              <span
+                className={cn(
+                  "size-1.5 rounded-full",
+                  isResolved ? "bg-muted-foreground/60" : style.dot,
+                )}
+                aria-hidden="true"
+              />
               {style.label}
             </span>
-            <span className="text-[13px] font-semibold leading-snug text-foreground">{finding.title}</span>
+            <span className="text-[13px] font-semibold leading-snug text-foreground">
+              {finding.title}
+            </span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -203,7 +239,8 @@ function InlineDiffFindingCard({
             {finding.verifiersConfirmed && finding.verifiersConfirmed > 0 ? (
               <span className="inline-flex items-center gap-1">
                 <ShieldCheckIcon className="size-3 text-success" />
-                Verified by {finding.verifiersConfirmed} {finding.verifiersConfirmed === 1 ? "pass" : "passes"}
+                Verified by {finding.verifiersConfirmed}{" "}
+                {finding.verifiersConfirmed === 1 ? "pass" : "passes"}
               </span>
             ) : (
               <span>AI code review</span>
@@ -303,7 +340,10 @@ export default function UnifiedDiffViewer({
   showFindings?: boolean;
   canDecide?: boolean;
   deciding?: boolean;
-  onDecideFinding?: (findingId: string, decision: ReviewFindingDecision) => void;
+  onDecideFinding?: (
+    findingId: string,
+    decision: ReviewFindingDecision,
+  ) => void;
   onSelectFinding?: (findingId: string) => void;
   onAskAgent?: (finding: DiffReviewFinding) => void;
 }) {
@@ -315,20 +355,32 @@ export default function UnifiedDiffViewer({
       return [];
     }
   }, [diff]);
-  const dark = useSyncExternalStore(subscribeTheme, () => document.documentElement.classList.contains("dark"));
+  const dark = useSyncExternalStore(subscribeTheme, () =>
+    document.documentElement.classList.contains("dark"),
+  );
   const [wrap, setWrap] = useState(false);
 
-  const normalizedSelectedFile = selectedFile ? normalizeDiffPath(selectedFile) : null;
+  const normalizedSelectedFile = selectedFile
+    ? normalizeDiffPath(selectedFile)
+    : null;
   const visible = normalizedSelectedFile
     ? files.filter(
         (file) =>
           normalizeDiffPath(file.name) === normalizedSelectedFile ||
-          (file.prevName ? normalizeDiffPath(file.prevName) === normalizedSelectedFile : false),
+          (file.prevName
+            ? normalizeDiffPath(file.prevName) === normalizedSelectedFile
+            : false),
       )
     : files;
 
   const { byFile, unmatchedFindings } = useMemo(() => {
-    const fileMap = new Map<string, { annotations: DiffLineAnnotation<AnnotationGroup>[]; anchored: AnchoredDiffFinding[] }>();
+    const fileMap = new Map<
+      string,
+      {
+        annotations: DiffLineAnnotation<AnnotationGroup>[];
+        anchored: AnchoredDiffFinding[];
+      }
+    >();
     if (!showFindings || !findings?.length) {
       return { byFile: fileMap, unmatchedFindings: [] as DiffReviewFinding[] };
     }
@@ -337,25 +389,42 @@ export default function UnifiedDiffViewer({
     for (const file of files) {
       const fileFindings = findings
         .filter((finding) => findingMatchesFile(finding, file))
-        .sort((a, b) => a.startLine - b.startLine || compareSeverity(a.severity, b.severity));
+        .sort(
+          (a, b) =>
+            a.startLine - b.startLine ||
+            compareSeverity(a.severity, b.severity),
+        );
 
       const anchoredList = fileFindings.map((finding) => {
         matchedIds.add(finding.id);
         return anchorFindingToFileDiff(finding, file);
       });
 
-      const grouped = new Map<string, { side: "additions" | "deletions"; lineNumber: number; items: AnchoredDiffFinding[] }>();
+      const grouped = new Map<
+        string,
+        {
+          side: "additions" | "deletions";
+          lineNumber: number;
+          items: AnchoredDiffFinding[];
+        }
+      >();
       for (const anchored of anchoredList) {
         const key = `${anchored.side}:${anchored.lineNumber}`;
         const bucket = grouped.get(key);
         if (bucket) {
           bucket.items.push(anchored);
         } else {
-          grouped.set(key, { side: anchored.side, lineNumber: anchored.lineNumber, items: [anchored] });
+          grouped.set(key, {
+            side: anchored.side,
+            lineNumber: anchored.lineNumber,
+            items: [anchored],
+          });
         }
       }
 
-      const annotations: DiffLineAnnotation<AnnotationGroup>[] = Array.from(grouped.values()).map((bucket) => ({
+      const annotations: DiffLineAnnotation<AnnotationGroup>[] = Array.from(
+        grouped.values(),
+      ).map((bucket) => ({
         side: bucket.side,
         lineNumber: bucket.lineNumber,
         metadata: { items: bucket.items },
@@ -370,21 +439,36 @@ export default function UnifiedDiffViewer({
 
   useEffect(() => {
     if (!activeFindingId || !containerRef.current) return;
-    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(activeFindingId) : activeFindingId;
-    const target = containerRef.current.querySelector<HTMLElement>(`[data-finding-id="${escaped}"]`);
+    const escaped =
+      typeof CSS !== "undefined" && CSS.escape
+        ? CSS.escape(activeFindingId)
+        : activeFindingId;
+    const target = containerRef.current.querySelector<HTMLElement>(
+      `[data-finding-id="${escaped}"]`,
+    );
     if (target) {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [activeFindingId, selectedFile]);
 
   if (!visible.length) {
-    return <pre className="overflow-auto whitespace-pre-wrap text-xs">{diff || "No byte changes."}</pre>;
+    return (
+      <pre className="overflow-auto whitespace-pre-wrap text-xs">
+        {diff || "No byte changes."}
+      </pre>
+    );
   }
 
   return (
     <div ref={containerRef} className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 items-center justify-end gap-2">
-        <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" aria-pressed={wrap} onClick={() => setWrap(!wrap)}>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 px-2 text-xs"
+          aria-pressed={wrap}
+          onClick={() => setWrap(!wrap)}
+        >
           Wrap lines
         </Button>
         <CodeBlockCopyButton value={diff} aria-label="Copy patch" />
@@ -400,9 +484,16 @@ export default function UnifiedDiffViewer({
           <div className="flex flex-col gap-2">
             {unmatchedFindings.map((finding) => (
               <div key={finding.id} className="flex flex-col gap-1">
-                <code className="font-mono text-[11px] text-muted-foreground">{finding.filePath}</code>
+                <code className="font-mono text-[11px] text-muted-foreground">
+                  {finding.filePath}
+                </code>
                 <InlineDiffFindingCard
-                  item={{ finding, side: "additions", lineNumber: 0, outsideHunk: true }}
+                  item={{
+                    finding,
+                    side: "additions",
+                    lineNumber: 0,
+                    outsideHunk: true,
+                  }}
                   isActive={activeFindingId === finding.id}
                   canDecide={canDecide}
                   deciding={deciding}
@@ -421,28 +512,40 @@ export default function UnifiedDiffViewer({
         const fileAnnotations = entry?.annotations;
         const anchoredList = entry?.anchored ?? [];
         const activeAnchored = activeFindingId
-          ? anchoredList.find((item) => item.finding.id === activeFindingId && !item.outsideHunk)
+          ? anchoredList.find(
+              (item) =>
+                item.finding.id === activeFindingId && !item.outsideHunk,
+            )
           : undefined;
         const selectedLines: SelectedLineRange | null = activeAnchored
           ? {
               start: activeAnchored.finding.startLine,
-              end: Math.max(activeAnchored.finding.startLine, activeAnchored.finding.endLine),
+              end: Math.max(
+                activeAnchored.finding.startLine,
+                activeAnchored.finding.endLine,
+              ),
               side: activeAnchored.side,
               endSide: activeAnchored.side,
             }
           : null;
 
-        const openCount = anchoredList.filter((item) => item.finding.decision === "open").length;
+        const openCount = anchoredList.filter(
+          (item) => item.finding.decision === "open",
+        ).length;
         const resolvedCount = anchoredList.length - openCount;
         const highestOpen = anchoredList
           .filter((item) => item.finding.decision === "open")
-          .sort((a, b) => compareSeverity(a.finding.severity, b.finding.severity))[0]?.finding.severity;
+          .sort((a, b) =>
+            compareSeverity(a.finding.severity, b.finding.severity),
+          )[0]?.finding.severity;
 
         return (
           <FileDiff<AnnotationGroup>
             key={file.name}
             fileDiff={file}
-            lineAnnotations={fileAnnotations?.length ? fileAnnotations : undefined}
+            lineAnnotations={
+              fileAnnotations?.length ? fileAnnotations : undefined
+            }
             selectedLines={selectedLines}
             options={{
               diffStyle: split ? "split" : "unified",
@@ -462,7 +565,13 @@ export default function UnifiedDiffViewer({
                             SEVERITY_STYLE[highestOpen].badge,
                           )}
                         >
-                          <span className={cn("size-1.5 rounded-full", SEVERITY_STYLE[highestOpen].dot)} aria-hidden="true" />
+                          <span
+                            className={cn(
+                              "size-1.5 rounded-full",
+                              SEVERITY_STYLE[highestOpen].dot,
+                            )}
+                            aria-hidden="true"
+                          />
                           {openCount} {openCount === 1 ? "finding" : "findings"}
                         </span>
                       ) : resolvedCount > 0 ? (

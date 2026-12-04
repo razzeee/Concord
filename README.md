@@ -127,7 +127,7 @@ pnpm test
 pnpm build
 ```
 
-Prettier and Oxlint check tracked files changed since the branch diverged from `origin/main`. Stage new files to include them in local checks. Pass a base ref as an argument to either command to compare directly against a different revision. Use `pnpm exec prettier --write <file>` to fix formatting.
+`pnpm format:check` checks formatting across the repository with Prettier; run `pnpm format` to fix formatting. Oxlint checks tracked files changed since the branch diverged from `origin/main`. Stage new files to include them in local lint checks, or pass a base ref as an argument to `pnpm lint` to compare directly against a different revision.
 
 When API schemas change, regenerate the OpenAPI document and web client with `pnpm api:generate`.
 

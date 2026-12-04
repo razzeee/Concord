@@ -9,4 +9,5 @@ relationships:
   - type: depends-on
     target: refund-rollout
 ---
+
 The second refund must respect the remaining balance.

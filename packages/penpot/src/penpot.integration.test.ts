@@ -18,7 +18,10 @@ integration("disposable Penpot 2.17.2 deployment", () => {
     expect(current.version).toBe(current.document.vern);
     expect(current.document.data).toBeTruthy();
     const history = await provider.listSnapshots(fileId!);
-    expect(history.length, "The disposable test file must have at least one saved version").toBeGreaterThan(0);
+    expect(
+      history.length,
+      "The disposable test file must have at least one saved version",
+    ).toBeGreaterThan(0);
     const saved = history[0]!;
     const first = await provider.readSnapshot(fileId!, saved.id);
     const second = await provider.readSnapshot(fileId!, saved.id);

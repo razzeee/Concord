@@ -12,15 +12,15 @@ driver with each backup. This procedure covers local named volumes, not
 external database clusters, object stores, Git hosts, or dedicated command
 hosts. Back those up with their owners before claiming installation recovery.
 
-| State | Owner | Restore verification |
-| --- | --- | --- |
-| `postgres-data`: identities, encrypted credentials, drafts, mappings, audit, sessions, outbox, evidence references | Concord database operator | Sign in; inspect a retained draft, mapping, session, audit event and pinned evidence. |
+| State                                                                                                                  | Owner                       | Restore verification                                                                                                                                  |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `postgres-data`: identities, encrypted credentials, drafts, mappings, audit, sessions, outbox, evidence references     | Concord database operator   | Sign in; inspect a retained draft, mapping, session, audit event and pinned evidence.                                                                 |
 | `artifact-data`: Penpot snapshot documents, frozen command worktrees and retained outputs under `CONCORD_ARTIFACT_DIR` | Concord deployment operator | Follow a pinned design mapping and a command request. Compare the snapshot and both capture archives with their recorded sizes and SHA-256 checksums. |
-| `forgejo-data`: Forgejo database, context and application repositories, reviews | Forgejo administrator | Inspect a restored review and run `git fsck --full` on its repository; verify pinned commit IDs. |
-| `penpot-db` and `penpot-assets`: design data and corresponding files | Penpot administrator | Open a known design and read a referenced asset. Both volumes must be present when Penpot is enabled. |
-| `worktree-data`, `agentsview-data`: uncommitted work, conversations and views | Workspace operator | Reopen a retained thread and compare its edits and conversation. |
-| `runner-cache`: checkout and execution receipts | Runner operator | Reconcile outstanding commands against recorded receipts before allowing dispatch. |
-| Deployment environment: connector encryption key, signing keys, service configuration | Installation administrator | Verify a restored connector authenticates without printing its credential. Escrow secrets supplied outside this file separately. |
+| `forgejo-data`: Forgejo database, context and application repositories, reviews                                        | Forgejo administrator       | Inspect a restored review and run `git fsck --full` on its repository; verify pinned commit IDs.                                                      |
+| `penpot-db` and `penpot-assets`: design data and corresponding files                                                   | Penpot administrator        | Open a known design and read a referenced asset. Both volumes must be present when Penpot is enabled.                                                 |
+| `worktree-data`, `agentsview-data`: uncommitted work, conversations and views                                          | Workspace operator          | Reopen a retained thread and compare its edits and conversation.                                                                                      |
+| `runner-cache`: checkout and execution receipts                                                                        | Runner operator             | Reconcile outstanding commands against recorded receipts before allowing dispatch.                                                                    |
+| Deployment environment: connector encryption key, signing keys, service configuration                                  | Installation administrator  | Verify a restored connector authenticates without printing its credential. Escrow secrets supplied outside this file separately.                      |
 
 Keep every category above from the **same stopped interval**. A suggested
 retention is seven daily and four weekly complete bundles, plus the last

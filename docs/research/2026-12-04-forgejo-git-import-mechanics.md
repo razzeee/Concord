@@ -48,6 +48,7 @@ Do **not** use Forgejo's `POST /api/v1/repos/migrate` endpoint (it cannot target
 ### Critical Concord architecture constraint: `apps/worker` has no `git` binary
 
 In `Dockerfile:41-49`:
+
 - `FROM runtime AS worker` does **not** install `git`.
 - `FROM runtime AS runner` installs `git` and `util-linux` (`RUN apk add --no-cache git util-linux`) and owns `/var/lib/concord-runner`.
 - `packages/git/src/index.ts` is an HTTP client facade that delegates all Git operations (`/repositories/resolve`, `/repositories/snapshot`, `/repositories/application-snapshot`, `/repositories/draft-preview`, `/repositories/publish-draft`) to `apps/runner`.
@@ -72,14 +73,14 @@ Verified directly against Forgejo `v17.0.2` source code:
 
 ### Option B: Runner-Side Git Fetch + Push (Explicit Refspecs vs. `--mirror`)
 
-| Aspect | Blind `git clone --mirror` + `git push --mirror` | Explicit refspec `git fetch` + `git push` (Recommended) |
-| --- | --- | --- |
-| **Targets existing provisioned repo** | Yes (keeps `externalRepositoryId`, webhook, `marker` description) | Yes (keeps `externalRepositoryId`, webhook, `marker` description) |
-| **Provider-internal refs (`refs/pull/*`, `refs/merge-requests/*`, `refs/for/*`)** | Fetched and pushed; Forgejo rejects hidden/PR refs or pollutes the repo | Excluded by fetching only `+refs/heads/*:refs/heads/*` and `+refs/tags/*:refs/tags/*` |
-| **Default branch mismatch (e.g., external `master` vs. provisioned `main`)** | `git push --mirror` implies `--prune` and tries to delete Forgejo's current `HEAD` (`main`), which Forgejo rejects | Push all branches & tags first -> `PATCH /api/v1/repos/{owner}/{repo}` to set `default_branch` -> optionally delete orphaned seed `main` branch afterward |
-| **Empty external repo (0 commits)** | Fails or leaves broken state | Detected cleanly after `ls-remote` / `fetch` (reject or treat as no-op with clear error code) |
-| **TOCTOU guard against concurrent push to managed repo** | Blindly overwrites everything (`--mirror` force-updates and prunes) | Can guard overwriting `main` with `--force-with-lease=refs/heads/main:<seedRevision>` (when `main` exists in source) and advisory-lock the connection |
-| **Disk, timeout & transport hardening** | Needs custom wrapper | Directly reuses `apps/runner/src/command-sources.ts` patterns (`GIT_CONFIG_NOSYSTEM`, `http.followRedirects=false`, scoped `http.<url>.extraHeader`, bounded disk/time, zeroed stderr) |
+| Aspect                                                                            | Blind `git clone --mirror` + `git push --mirror`                                                                   | Explicit refspec `git fetch` + `git push` (Recommended)                                                                                                                                |
+| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Targets existing provisioned repo**                                             | Yes (keeps `externalRepositoryId`, webhook, `marker` description)                                                  | Yes (keeps `externalRepositoryId`, webhook, `marker` description)                                                                                                                      |
+| **Provider-internal refs (`refs/pull/*`, `refs/merge-requests/*`, `refs/for/*`)** | Fetched and pushed; Forgejo rejects hidden/PR refs or pollutes the repo                                            | Excluded by fetching only `+refs/heads/*:refs/heads/*` and `+refs/tags/*:refs/tags/*`                                                                                                  |
+| **Default branch mismatch (e.g., external `master` vs. provisioned `main`)**      | `git push --mirror` implies `--prune` and tries to delete Forgejo's current `HEAD` (`main`), which Forgejo rejects | Push all branches & tags first -> `PATCH /api/v1/repos/{owner}/{repo}` to set `default_branch` -> optionally delete orphaned seed `main` branch afterward                              |
+| **Empty external repo (0 commits)**                                               | Fails or leaves broken state                                                                                       | Detected cleanly after `ls-remote` / `fetch` (reject or treat as no-op with clear error code)                                                                                          |
+| **TOCTOU guard against concurrent push to managed repo**                          | Blindly overwrites everything (`--mirror` force-updates and prunes)                                                | Can guard overwriting `main` with `--force-with-lease=refs/heads/main:<seedRevision>` (when `main` exists in source) and advisory-lock the connection                                  |
+| **Disk, timeout & transport hardening**                                           | Needs custom wrapper                                                                                               | Directly reuses `apps/runner/src/command-sources.ts` patterns (`GIT_CONFIG_NOSYSTEM`, `http.followRedirects=false`, scoped `http.<url>.extraHeader`, bounded disk/time, zeroed stderr) |
 
 ### Recommended Runner-Side Import Sequence
 
@@ -108,6 +109,7 @@ Because `workspace_provisioning` initializes the managed repo with `auto_init: t
 Checking Concord's database alone is **insufficient**: a user could have pushed directly to Forgejo while webhooks were delayed/offline, or pushed to a non-default branch (which `processForgejoWebhookDelivery` ignores at `apps/worker/src/service.ts:1079`).
 
 A safe, fail-closed seed-only check must verify **both** Concord state and live Forgejo/Git state:
+
 1. **Concord DB:** `workspace_provisioning.status === "ready"`, and the workspace's `primary_application` row in `repository_connections` has `managed === true` and `deletedAt === null`. Look up the initial provisioned seed revision from `repository_revisions` (where `connectionId = repo.id` and `operationId = repo.id`, written by `saveProvisionedRepository` at `apps/worker/src/service.ts:680`).
 2. **Live Forgejo / Git refs:** Check all refs in the managed Forgejo repo (either via Forgejo API `GET /api/v1/repos/{owner}/{repo}/branches` + `/tags`, or via `git ls-remote` on the runner):
    - Must have **0 tags** and **at most 1 branch** (`repository.defaultBranch`, i.e., `main`).
@@ -133,12 +135,13 @@ A safe, fail-closed seed-only check must verify **both** Concord state and live 
 When `apps/runner` pushes branches and tags to Forgejo, Forgejo dispatches `push` and `create` webhooks to `/api/webhooks/forgejo/:webhookId` (`apps/api/src/app.ts:688-722`).
 
 - **Non-default branches & tags:** `processForgejoWebhookDelivery` (`apps/worker/src/service.ts:1079-1082`) checks `event.ref !== refs/heads/${repository.ref}` and immediately marks all other branches and tags as `ignored` (`unsupported_branch`).
-- **Tracked branch race:** If a `push` webhook for `main` arrives *during* the import (before the import commits its DB update), `processForgejoWebhookDelivery` could resolve the new tip under the old `sourceGeneration: 1`. Once the import commits with `generation + 1` and `sourceGeneration + 1`, `selectionIsCurrent` (`apps/worker/src/service.ts:1086-1099`) detects the `generation`/`sourceGeneration` mismatch and marks the stale webhook `ignored` (`superseded`), while `processApplicationIndex` (`apps/worker/src/service.ts:1568,1603`) discards any stale reindex job for the old `generation`.
+- **Tracked branch race:** If a `push` webhook for `main` arrives _during_ the import (before the import commits its DB update), `processForgejoWebhookDelivery` could resolve the new tip under the old `sourceGeneration: 1`. Once the import commits with `generation + 1` and `sourceGeneration + 1`, `selectionIsCurrent` (`apps/worker/src/service.ts:1086-1099`) detects the `generation`/`sourceGeneration` mismatch and marks the stale webhook `ignored` (`superseded`), while `processApplicationIndex` (`apps/worker/src/service.ts:1568,1603`) discards any stale reindex job for the old `generation`.
 - **Orphaned seed-branch deletion hazard:** `processForgejoWebhookDelivery` does **not** special-case `event.deleted` (`apps/worker/src/service.ts:1074-1150`); if a `delete` event matches `repository.ref`, it calls `resolver(...)`, which fails and marks both `repository_connections` (`stale`) and `forgejo_connections` (`unavailable`). **Therefore, always update `repository_connections.ref` / `defaultBranch` to `importedDefaultBranch` BEFORE deleting an orphaned seed `main` branch** so the `delete` webhook for `refs/heads/main` is cleanly ignored as `unsupported_branch`.
 
 ### `applicationIndexRuns` size limits after import
 
 After import, `processApplicationIndex` (`apps/worker/src/service.ts:1560-1630`) calls `apps/runner`'s `readApplicationSnapshot` (`apps/runner/src/app.ts:376-438`), which enforces:
+
 - **Max 10,000 tracked files** (`apps/runner/src/app.ts:394` -> `snapshot_too_large`).
 - **Max 1 MiB per file** (excluded as `oversized`, non-fatal, `apps/runner/src/app.ts:410`).
 - **Max 32 MiB total indexed UTF-8 text** (`apps/runner/src/app.ts:422` -> `snapshot_too_large`).
@@ -154,7 +157,7 @@ Large imported repositories will succeed at the Git/Forgejo layer, but their `ap
 - **Never embed credentials in URLs:** Both `saveRepositoryConnectionSchema` (`packages/contracts/src/index.ts:165`) and `commandRepositoryUrlSchema` (`packages/contracts/src/command-source-preparation.ts:7-13`) reject URLs with `user:pass@`.
 - **Git Smart HTTP Basic vs. Bearer auth quirk:**
   - Currently `apps/runner/src/app.ts:176-178` and `apps/runner/src/command-sources.ts:104` send `Authorization: Bearer <token>` when `credential.username` is omitted, and `Authorization: Basic base64(username:token)` when `username` is present.
-  - However, **GitHub** requires a non-empty username with HTTP Basic auth for PATs over Git HTTPS ([GitHub Docs: Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens): *"If you do not enter a username, you will receive an error message that your credentials are invalid"*), and **GitLab** similarly requires any non-empty username (e.g., `oauth2`) with the token as password over Git HTTPS ([GitLab Docs: Personal access tokens](https://docs.gitlab.com/user/profile/personal_access_tokens)).
+  - However, **GitHub** requires a non-empty username with HTTP Basic auth for PATs over Git HTTPS ([GitHub Docs: Managing your personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens): _"If you do not enter a username, you will receive an error message that your credentials are invalid"_), and **GitLab** similarly requires any non-empty username (e.g., `oauth2`) with the token as password over Git HTTPS ([GitLab Docs: Personal access tokens](https://docs.gitlab.com/user/profile/personal_access_tokens)).
   - **Recommendation:** Support `{ username?: string; token: string }` via `repositoryCredentialSchema` (`packages/contracts/src/repository-credential.ts:3-6`), and when `username` is omitted for an HTTPS Git import, default to HTTP Basic auth with a standard placeholder username (e.g. `x-access-token`) rather than `Bearer`, or explicitly allow optional username with `x-access-token` fallback.
 - **Scope headers to the exact URL:** Use `http.${sourceUrl}.extraHeader` (as in `apps/runner/src/command-sources.ts:104`), **not** global `http.extraHeader` (which `apps/runner/src/app.ts:182` currently uses and would leak the external token if a redirect or submodule ever occurred). Reject `\r`, `\n`, `\0` in tokens and `:` in usernames (`apps/runner/src/command-sources.ts:103`).
 

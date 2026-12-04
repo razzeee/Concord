@@ -30,8 +30,14 @@ export interface FetchedSkillMarkdown {
   computedHash: string;
 }
 
-export function parseSkillRepoReference(reference: string, explicitSubpath?: string): ParsedSkillRepoRef {
-  const trimmed = reference.trim().replace(/\.git$/i, "").replace(/\/+$/, "");
+export function parseSkillRepoReference(
+  reference: string,
+  explicitSubpath?: string,
+): ParsedSkillRepoRef {
+  const trimmed = reference
+    .trim()
+    .replace(/\.git$/i, "")
+    .replace(/\/+$/, "");
   if (!trimmed) throw new Error("invalid_skill_reference");
 
   let owner = "";
@@ -39,8 +45,12 @@ export function parseSkillRepoReference(reference: string, explicitSubpath?: str
   let ref = "HEAD";
   let subpath = "";
 
-  const githubTreeMatch = trimmed.match(/^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s?#]+)(?:\/tree\/([^/\s?#]+)(?:\/([^?#]+))?)?/i);
-  const skillsShMatch = trimmed.match(/^https?:\/\/(?:www\.)?skills\.sh\/([^/\s]+)\/([^/\s?#]+)(?:\/([^?#]+))?/i);
+  const githubTreeMatch = trimmed.match(
+    /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s?#]+)(?:\/tree\/([^/\s?#]+)(?:\/([^?#]+))?)?/i,
+  );
+  const skillsShMatch = trimmed.match(
+    /^https?:\/\/(?:www\.)?skills\.sh\/([^/\s]+)\/([^/\s?#]+)(?:\/([^?#]+))?/i,
+  );
 
   if (githubTreeMatch) {
     owner = githubTreeMatch[1]!;
@@ -121,17 +131,23 @@ export async function discoverUpstreamSkills(
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
 
-  const refsToTry = parsed.ref === "HEAD" ? ["HEAD", "main", "master"] : [parsed.ref];
+  const refsToTry =
+    parsed.ref === "HEAD" ? ["HEAD", "main", "master"] : [parsed.ref];
   let tree: Array<{ path?: string; type?: string }> | null = null;
   let resolvedRef = parsed.ref;
   let lastStatus = 0;
 
   for (const candidateRef of refsToTry) {
     const url = `https://api.github.com/repos/${encodeURIComponent(parsed.owner)}/${encodeURIComponent(parsed.repo)}/git/trees/${encodeURIComponent(candidateRef)}?recursive=1`;
-    const res = await fetchImpl(url, { headers, signal: AbortSignal.timeout(15_000) });
+    const res = await fetchImpl(url, {
+      headers,
+      signal: AbortSignal.timeout(15_000),
+    });
     lastStatus = res.status;
     if (res.ok) {
-      const payload = (await res.json()) as { tree?: Array<{ path?: string; type?: string }> };
+      const payload = (await res.json()) as {
+        tree?: Array<{ path?: string; type?: string }>;
+      };
       if (Array.isArray(payload.tree)) {
         tree = payload.tree;
         resolvedRef = candidateRef;
@@ -144,7 +160,11 @@ export async function discoverUpstreamSkills(
   }
 
   if (!tree) {
-    throw new Error(lastStatus === 404 ? "skill_repo_not_found" : `skill_discovery_failed_${lastStatus}`);
+    throw new Error(
+      lastStatus === 404
+        ? "skill_repo_not_found"
+        : `skill_discovery_failed_${lastStatus}`,
+    );
   }
 
   const prefix = parsed.subpath ? `${parsed.subpath.toLowerCase()}/` : "";
@@ -188,7 +208,10 @@ async function fetchRawGitHubSkill(
   const encodedPath = cleanPath.split("/").map(encodeURIComponent).join("/");
   const url = `https://raw.githubusercontent.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/${encodeURIComponent(ref)}/${encodedPath}`;
   const res = await fetchImpl(url, {
-    headers: { Accept: "text/plain, text/markdown", "User-Agent": "concord-skills" },
+    headers: {
+      Accept: "text/plain, text/markdown",
+      "User-Agent": "concord-skills",
+    },
     signal: AbortSignal.timeout(15_000),
   });
   if (!res.ok) {
@@ -204,16 +227,23 @@ async function fetchRawGitHubSkill(
   };
 }
 
-async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
-  const results = new Array<R>(items.length);
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results: R[] = Array.from({ length: items.length });
   let cursor = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (true) {
-      const index = cursor++;
-      if (index >= items.length) return;
-      results[index] = await fn(items[index]!);
-    }
-  });
+  const workers = Array.from(
+    { length: Math.min(limit, items.length) },
+    async () => {
+      while (true) {
+        const index = cursor++;
+        if (index >= items.length) return;
+        results[index] = await fn(items[index]!);
+      }
+    },
+  );
   await Promise.all(workers);
   return results;
 }
@@ -237,9 +267,19 @@ export async function bulkImportWorkspaceSkills(
   let ref = parsed.ref;
 
   if (input.skillPaths && input.skillPaths.length > 0) {
-    targetPaths = [...new Set(input.skillPaths.map((p) => p.trim().replace(/^\/+/, "")).filter(Boolean))];
+    targetPaths = [
+      ...new Set(
+        input.skillPaths
+          .map((p) => p.trim().replace(/^\/+/, ""))
+          .filter(Boolean),
+      ),
+    ];
   } else {
-    const discovered = await discoverUpstreamSkills(input.reference, input.subpath, fetchImpl);
+    const discovered = await discoverUpstreamSkills(
+      input.reference,
+      input.subpath,
+      fetchImpl,
+    );
     ref = discovered.ref;
     targetPaths = discovered.skills.map((s) => s.skillPath);
   }
@@ -253,20 +293,33 @@ export async function bulkImportWorkspaceSkills(
   const uniqueUseCases = [...new Set(input.useCases)];
   const enabled = input.enabled ?? true;
 
-  const fetchOutcomes = await mapWithConcurrency(boundedPaths, 8, async (skillPath) => {
-    try {
-      const fetched = await fetchRawGitHubSkill(parsed.owner, parsed.repo, ref, skillPath, fetchImpl);
-      return { ok: true as const, skillPath, fetched };
-    } catch (error) {
-      return {
-        ok: false as const,
-        skillPath,
-        reason: error instanceof Error ? error.message : "Failed to fetch SKILL.md",
-      };
-    }
-  });
+  const fetchOutcomes = await mapWithConcurrency(
+    boundedPaths,
+    8,
+    async (skillPath) => {
+      try {
+        const fetched = await fetchRawGitHubSkill(
+          parsed.owner,
+          parsed.repo,
+          ref,
+          skillPath,
+          fetchImpl,
+        );
+        return { ok: true as const, skillPath, fetched };
+      } catch (error) {
+        return {
+          ok: false as const,
+          skillPath,
+          reason:
+            error instanceof Error ? error.message : "Failed to fetch SKILL.md",
+        };
+      }
+    },
+  );
 
-  const existingRows = await db.select().from(workspaceAgentSkills)
+  const existingRows = await db
+    .select()
+    .from(workspaceAgentSkills)
     .where(eq(workspaceAgentSkills.workspaceId, input.workspaceId));
 
   let created = 0;
@@ -283,38 +336,50 @@ export async function bulkImportWorkspaceSkills(
       }
       const { fetched } = outcome;
       const match = existingRows.find(
-        (row) => (row.source === fetched.source && row.skillPath === fetched.skillPath)
-          || row.name.toLowerCase() === fetched.name.toLowerCase(),
+        (row) =>
+          (row.source === fetched.source &&
+            row.skillPath === fetched.skillPath) ||
+          row.name.toLowerCase() === fetched.name.toLowerCase(),
       );
 
       if (!match) {
-        const [inserted] = await tx.insert(workspaceAgentSkills).values({
-          workspaceId: input.workspaceId,
-          name: fetched.name,
-          description: fetched.description,
-          instructions: fetched.instructions,
-          useCases: uniqueUseCases,
-          enabled,
-          source: fetched.source,
-          sourceType: fetched.sourceType,
-          skillPath: fetched.skillPath,
-          computedHash: fetched.computedHash,
-          syncedAt: now,
-          createdByUserId: input.userId,
-        }).returning();
+        const [inserted] = await tx
+          .insert(workspaceAgentSkills)
+          .values({
+            workspaceId: input.workspaceId,
+            name: fetched.name,
+            description: fetched.description,
+            instructions: fetched.instructions,
+            useCases: uniqueUseCases,
+            enabled,
+            source: fetched.source,
+            sourceType: fetched.sourceType,
+            skillPath: fetched.skillPath,
+            computedHash: fetched.computedHash,
+            syncedAt: now,
+            createdByUserId: input.userId,
+          })
+          .returning();
         if (inserted) existingRows.push(inserted);
         created += 1;
-      } else if (match.computedHash !== fetched.computedHash || match.source !== fetched.source || match.skillPath !== fetched.skillPath) {
-        await tx.update(workspaceAgentSkills).set({
-          description: fetched.description || match.description,
-          instructions: fetched.instructions,
-          source: fetched.source,
-          sourceType: fetched.sourceType,
-          skillPath: fetched.skillPath,
-          computedHash: fetched.computedHash,
-          syncedAt: now,
-          updatedAt: now,
-        }).where(eq(workspaceAgentSkills.id, match.id));
+      } else if (
+        match.computedHash !== fetched.computedHash ||
+        match.source !== fetched.source ||
+        match.skillPath !== fetched.skillPath
+      ) {
+        await tx
+          .update(workspaceAgentSkills)
+          .set({
+            description: fetched.description || match.description,
+            instructions: fetched.instructions,
+            source: fetched.source,
+            sourceType: fetched.sourceType,
+            skillPath: fetched.skillPath,
+            computedHash: fetched.computedHash,
+            syncedAt: now,
+            updatedAt: now,
+          })
+          .where(eq(workspaceAgentSkills.id, match.id));
         match.computedHash = fetched.computedHash;
         updated += 1;
       } else {

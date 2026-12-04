@@ -22,7 +22,9 @@ export interface SnapshotEvidence {
   relationships?: readonly FindingRelationship[];
 }
 
-export interface AvailableSourceSnapshot<Kind extends AnalysisSource = AnalysisSource> {
+export interface AvailableSourceSnapshot<
+  Kind extends AnalysisSource = AnalysisSource,
+> {
   kind: Kind;
   availability: "available";
   revision: string;
@@ -31,7 +33,9 @@ export interface AvailableSourceSnapshot<Kind extends AnalysisSource = AnalysisS
 
 export type AnalysisSource = AnalysisSessionSourceKind;
 
-export interface UnavailableSourceSnapshot<Kind extends AnalysisSource = AnalysisSource> {
+export interface UnavailableSourceSnapshot<
+  Kind extends AnalysisSource = AnalysisSource,
+> {
   kind: Kind;
   availability: "unavailable";
   revision: string;
@@ -39,8 +43,7 @@ export interface UnavailableSourceSnapshot<Kind extends AnalysisSource = Analysi
 }
 
 export type PinnedSourceSnapshot<Kind extends AnalysisSource = AnalysisSource> =
-  | AvailableSourceSnapshot<Kind>
-  | UnavailableSourceSnapshot<Kind>;
+  AvailableSourceSnapshot<Kind> | UnavailableSourceSnapshot<Kind>;
 
 export type EvidenceReference = AnalysisSessionEvidenceReference;
 export type EvidenceCoverage = AnalysisSessionEvidenceCoverage;
@@ -48,9 +51,21 @@ export type AgentFinding = AnalysisSessionFinding;
 
 export interface AgentSessionInput {
   connectorEvidence?: {
-    penpot: { snapshots: readonly { fileId: string; snapshotId: string; revision: string; boardIds: string[] }[]; summary: string };
+    penpot: {
+      snapshots: readonly {
+        fileId: string;
+        snapshotId: string;
+        revision: string;
+        boardIds: string[];
+      }[];
+      summary: string;
+    };
   };
-  commandOutcome?: { status: CommandTerminalStatus; result: CommandResult | null; preparationReason?: CommandPreparationFailureReason };
+  commandOutcome?: {
+    status: CommandTerminalStatus;
+    result: CommandResult | null;
+    preparationReason?: CommandPreparationFailureReason;
+  };
   sessionId: string;
   requestedByUserId: string;
   task: { id: string; instruction: string };
@@ -64,14 +79,33 @@ export interface AgentSessionInput {
 
 export type AgentSessionEvent =
   | { sequence: number; type: "command"; command: Command }
-  | { sequence: number; type: "progress"; state: "queued" | "running" | "completed" | "failed"; message: string }
-  | { sequence: number; type: "conversation"; role: "assistant"; message: string }
+  | {
+      sequence: number;
+      type: "progress";
+      state: "queued" | "running" | "completed" | "failed";
+      message: string;
+    }
+  | {
+      sequence: number;
+      type: "conversation";
+      role: "assistant";
+      message: string;
+    }
   | { sequence: number; type: "finding"; finding: AgentFinding }
-  | { sequence: number; type: "failure"; code: string; message: string; retryable: boolean };
+  | {
+      sequence: number;
+      type: "failure";
+      code: string;
+      message: string;
+      retryable: boolean;
+    };
 
 export interface AgentAnalysisAdapter {
   readonly executionProvenance: AnalysisExecutionProvenance;
-  analyze(input: AgentSessionInput, signal: AbortSignal): AsyncIterable<AgentSessionEvent>;
+  analyze(
+    input: AgentSessionInput,
+    signal: AbortSignal,
+  ): AsyncIterable<AgentSessionEvent>;
 }
 
 export interface RequestedFakeFailure {
@@ -96,23 +130,47 @@ function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-export function createDeterministicFakeAnalysisAdapter(options: DeterministicFakeAnalysisOptions = {}): AgentAnalysisAdapter {
+export function createDeterministicFakeAnalysisAdapter(
+  options: DeterministicFakeAnalysisOptions = {},
+): AgentAnalysisAdapter {
   const requestedFailure = options.failure ? { ...options.failure } : undefined;
-  const executionProvenance = { ...(options.executionProvenance ?? deterministicFakeExecutionProvenance) };
+  const executionProvenance = {
+    ...(options.executionProvenance ?? deterministicFakeExecutionProvenance),
+  };
   return {
     executionProvenance,
     async *analyze(input, signal) {
       if (signal.aborted) return;
       const openingEvents: AgentSessionEvent[] = [
-        { sequence: 1, type: "progress", state: "queued", message: "Analysis queued" },
-        { sequence: 2, type: "progress", state: "running", message: "Analysis started" },
-        { sequence: 3, type: "conversation", role: "assistant", message: `Analyzing task: ${input.task.instruction}` },
+        {
+          sequence: 1,
+          type: "progress",
+          state: "queued",
+          message: "Analysis queued",
+        },
+        {
+          sequence: 2,
+          type: "progress",
+          state: "running",
+          message: "Analysis started",
+        },
+        {
+          sequence: 3,
+          type: "conversation",
+          role: "assistant",
+          message: `Analyzing task: ${input.task.instruction}`,
+        },
       ];
       if (requestedFailure) {
         const events = [
           ...openingEvents,
           { sequence: 4, type: "failure", ...requestedFailure },
-          { sequence: 5, type: "progress", state: "failed", message: "Analysis failed" },
+          {
+            sequence: 5,
+            type: "progress",
+            state: "failed",
+            message: "Analysis failed",
+          },
         ] satisfies AgentSessionEvent[];
         for (const event of events) {
           if (signal.aborted) return;
@@ -120,21 +178,41 @@ export function createDeterministicFakeAnalysisAdapter(options: DeterministicFak
         }
         return;
       }
-      const sources: readonly PinnedSourceSnapshot[] = [input.sources.context, input.sources.code];
-      const availableSources = sources.filter((source): source is AvailableSourceSnapshot => source.availability === "available");
-      const unavailableSources = sources.flatMap((source) => source.availability === "unavailable"
-        ? [{ source: source.kind, reason: source.reason }]
-        : []);
-      const evidenceReferences = availableSources.flatMap((source) => source.evidence
+      const sources: readonly PinnedSourceSnapshot[] = [
+        input.sources.context,
+        input.sources.code,
+      ];
+      const availableSources = sources.filter(
+        (source): source is AvailableSourceSnapshot =>
+          source.availability === "available",
+      );
+      const unavailableSources = sources.flatMap((source) =>
+        source.availability === "unavailable"
+          ? [{ source: source.kind, reason: source.reason }]
+          : [],
+      );
+      const evidenceReferences = availableSources.flatMap((source) =>
+        source.evidence
+          .slice()
+          .sort((left, right) => compareText(left.reference, right.reference))
+          .map((evidence) => ({
+            source: source.kind,
+            revision: source.revision,
+            reference: evidence.reference,
+          })),
+      );
+      const relationships = availableSources
+        .flatMap((source) =>
+          source.evidence.flatMap((evidence) => evidence.relationships ?? []),
+        )
         .slice()
-        .sort((left, right) => compareText(left.reference, right.reference))
-        .map((evidence) => ({ source: source.kind, revision: source.revision, reference: evidence.reference })));
-      const relationships = availableSources.flatMap((source) => source.evidence.flatMap((evidence) => evidence.relationships ?? []))
-        .slice()
-        .sort((left, right) => compareText(left.source, right.source)
-          || compareText(left.target, right.target)
-          || compareText(left.type, right.type)
-          || compareText(left.provenance, right.provenance))
+        .sort(
+          (left, right) =>
+            compareText(left.source, right.source) ||
+            compareText(left.target, right.target) ||
+            compareText(left.type, right.type) ||
+            compareText(left.provenance, right.provenance),
+        )
         .slice(0, 1_000);
       const events = [
         ...openingEvents,
@@ -147,17 +225,32 @@ export function createDeterministicFakeAnalysisAdapter(options: DeterministicFak
             summary: `Reviewed ${evidenceReferences.length} evidence items for: ${input.task.instruction}`,
             evidenceReferences,
             evidenceCoverage: {
-              level: evidenceReferences.length === 0 ? "none" : availableSources.length === 2 ? "complete" : "partial",
+              level:
+                evidenceReferences.length === 0
+                  ? "none"
+                  : availableSources.length === 2
+                    ? "complete"
+                    : "partial",
               availableSources: availableSources.map(({ kind }) => kind),
               unavailableSources,
               evidenceCount: evidenceReferences.length,
             },
-            uncertainty: evidenceReferences.length === 0 ? "high" : availableSources.length === 2 ? "low" : "medium",
+            uncertainty:
+              evidenceReferences.length === 0
+                ? "high"
+                : availableSources.length === 2
+                  ? "low"
+                  : "medium",
             relationships,
             executionProvenance: { ...executionProvenance },
           },
         },
-        { sequence: 5, type: "progress", state: "completed", message: "Analysis completed" },
+        {
+          sequence: 5,
+          type: "progress",
+          state: "completed",
+          message: "Analysis completed",
+        },
       ] satisfies AgentSessionEvent[];
       for (const event of events) {
         if (signal.aborted) return;
@@ -174,13 +267,34 @@ export function createDeterministicCommandAnalysisAdapter(): AgentAnalysisAdapte
     async *analyze(input, signal) {
       if (signal.aborted) return;
       if (!input.commandOutcome) {
-        const content = JSON.stringify({ task: input.task.id, adapter: "deterministic-command-v1" }) + "\n";
-        yield { sequence: 1, type: "command", command: { executable: "node", arguments: ["-e", `require('node:fs').writeFileSync('concord-analysis.txt',${JSON.stringify(content)})`], workingDirectory: "." } };
+        const content =
+          JSON.stringify({
+            task: input.task.id,
+            adapter: "deterministic-command-v1",
+          }) + "\n";
+        yield {
+          sequence: 1,
+          type: "command",
+          command: {
+            executable: "node",
+            arguments: [
+              "-e",
+              `require('node:fs').writeFileSync('concord-analysis.txt',${JSON.stringify(content)})`,
+            ],
+            workingDirectory: ".",
+          },
+        };
         return;
       }
       const outcome = input.commandOutcome;
-      yield { sequence: 1, type: "conversation", role: "assistant", message: `Command outcome: ${outcome.status}${outcome.result ? `; exit code ${outcome.result.exitCode ?? "none"}; reason ${outcome.result.reason}; cleanup ${outcome.result.cleanup}` : outcome.preparationReason ? `; source preparation failed: ${outcome.preparationReason}` : ""}.` };
-      for await (const event of adapter.analyze(input, signal)) yield { ...event, sequence: event.sequence + 1 };
+      yield {
+        sequence: 1,
+        type: "conversation",
+        role: "assistant",
+        message: `Command outcome: ${outcome.status}${outcome.result ? `; exit code ${outcome.result.exitCode ?? "none"}; reason ${outcome.result.reason}; cleanup ${outcome.result.cleanup}` : outcome.preparationReason ? `; source preparation failed: ${outcome.preparationReason}` : ""}.`,
+      };
+      for await (const event of adapter.analyze(input, signal))
+        yield { ...event, sequence: event.sequence + 1 };
     },
   };
 }

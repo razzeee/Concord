@@ -6,11 +6,11 @@ Date: 2026-09-08. Supplemental evidence for [the rootless Podman feasibility not
 
 The native SpecGenerator candidate **worked on this host**. A mount with `type=none` and `options=["rbind","rprivate","rro"]` preserved a real, originally writable nested bind mount and denied `O_WRONLY` opens with `EROFS` at both levels. The otherwise equivalent `ro` control left the nested canary openable for writing. Neither test wrote or truncated a canary.
 
-| Native mount options | `/input` mount | `/input/nested` mount | Top canary write-open | Nested canary write-open |
-| --- | --- | --- | --- | --- |
-| `rbind,rprivate,rro`, simple fixture | `ro` | Intentionally absent | `EROFS` | `ENOENT`, not recursive evidence |
-| `rbind,rprivate,ro`, nested control | `ro` | `rw` | `EROFS` | Success |
-| `rbind,rprivate,rro`, nested candidate | `ro` | `ro` | `EROFS` | `EROFS` |
+| Native mount options                   | `/input` mount | `/input/nested` mount | Top canary write-open | Nested canary write-open         |
+| -------------------------------------- | -------------- | --------------------- | --------------------- | -------------------------------- |
+| `rbind,rprivate,rro`, simple fixture   | `ro`           | Intentionally absent  | `EROFS`               | `ENOENT`, not recursive evidence |
+| `rbind,rprivate,ro`, nested control    | `ro`           | `rw`                  | `EROFS`               | Success                          |
+| `rbind,rprivate,rro`, nested candidate | `ro`           | `ro`                  | `EROFS`               | `EROFS`                          |
 
 The nested control and candidate both read `top-canary\n` and `nested-canary\n`, observed mode `0666`, and recorded the same respective device/inode pairs: `53/299153` and `53/299155`. Cross-case device/inode equality is an observation from comparing the retained logs, not an assertion implemented by `rro-verify.mjs`. The child had a separate mount record whose parent was the `/input` mount. The sentinel hidden beneath the nested mount was absent. These observations exclude a missing mount, substituted ordinary subdirectory, and permission-denial false positive. The retained transcript also records that the source canaries remained writable and unchanged outside the container after all three runs.
 
@@ -26,18 +26,18 @@ Original tool-session observations include preliminary host commands, outer-harn
 
 ## Environment and isolation
 
-| Item | Observed value | Evidence provenance |
-| --- | --- | --- |
-| Kernel | `7.1.13-200.fc44.x86_64` | Original tool-session `uname -r` output; not retained in transcript |
-| Podman | `5.8.4`, local `podman info` reported rootless `true` | Original tool-session outputs; not retained in transcript |
-| crun | `1.28`, commit `54f16ffbefcd022bf032af768b5c5ce075c18bfc` | Original tool-session `crun --version` output; retained inspect identifies runtime `crun`, not its version |
-| Host identity | UID/GID `1000:1000`, current login account, not a dedicated runner account | Original tool-session `id` output; namespace UID/GID maps are retained separately |
-| SELinux | `Enforcing` before and after; workload process type `container_t` with generated MCS categories | `getenforce` outputs are original tool-session observations, not retained; process labels are in retained logs/inspect |
-| Image | Existing `docker.io/library/node:22`, ID `c5602f2ebc084a8e7e1fb08f993c842c4667f50fd93af7da35a40096f0c0ee11`; image volumes `null` | Retained requests/inspect identify the image; before/after image-inspect outputs, including volumes `null`, are original tool-session observations |
-| Existing advertised socket | `/run/user/1000/podman/podman.sock` was absent before and after, contrary to the handoff assumption | Original tool-session path checks; not retained in transcript |
-| Host mount namespace | `mnt:[4026531832]` | Original outer-harness output; not retained in transcript |
-| Fixture and API mount namespace | Both `mnt:[4026533996]` | Retained transcript |
-| Transient API PID | `804820`, exited with status 0 | Retained transcript |
+| Item                            | Observed value                                                                                                                    | Evidence provenance                                                                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Kernel                          | `7.1.13-200.fc44.x86_64`                                                                                                          | Original tool-session `uname -r` output; not retained in transcript                                                                                |
+| Podman                          | `5.8.4`, local `podman info` reported rootless `true`                                                                             | Original tool-session outputs; not retained in transcript                                                                                          |
+| crun                            | `1.28`, commit `54f16ffbefcd022bf032af768b5c5ce075c18bfc`                                                                         | Original tool-session `crun --version` output; retained inspect identifies runtime `crun`, not its version                                         |
+| Host identity                   | UID/GID `1000:1000`, current login account, not a dedicated runner account                                                        | Original tool-session `id` output; namespace UID/GID maps are retained separately                                                                  |
+| SELinux                         | `Enforcing` before and after; workload process type `container_t` with generated MCS categories                                   | `getenforce` outputs are original tool-session observations, not retained; process labels are in retained logs/inspect                             |
+| Image                           | Existing `docker.io/library/node:22`, ID `c5602f2ebc084a8e7e1fb08f993c842c4667f50fd93af7da35a40096f0c0ee11`; image volumes `null` | Retained requests/inspect identify the image; before/after image-inspect outputs, including volumes `null`, are original tool-session observations |
+| Existing advertised socket      | `/run/user/1000/podman/podman.sock` was absent before and after, contrary to the handoff assumption                               | Original tool-session path checks; not retained in transcript                                                                                      |
+| Host mount namespace            | `mnt:[4026531832]`                                                                                                                | Original outer-harness output; not retained in transcript                                                                                          |
+| Fixture and API mount namespace | Both `mnt:[4026533996]`                                                                                                           | Retained transcript                                                                                                                                |
+| Transient API PID               | `804820`, exited with status 0                                                                                                    | Retained transcript                                                                                                                                |
 
 A `container_t` process label alone does not prove SELinux enforcement. The enforcement claim relies on the original before/after `getenforce` observations, not on an independently retained enforcement-state record.
 
@@ -104,18 +104,21 @@ The client used Node's `http.request` with `socketPath=/tmp/concord/rro-XwDyq8/a
   "name": "concord-rro-rro-XwDyq8-nested-rro",
   "image": "c5602f2ebc084a8e7e1fb08f993c842c4667f50fd93af7da35a40096f0c0ee11",
   "entrypoint": ["/usr/local/bin/node"],
-  "command": ["-e", "const fs=require('fs');\nconst lines=fs.readFileSync('/proc/self/mountinfo','utf8').trim().split('\\n');\nconst mounts=lines.map(l=>{const f=l.split(' ');return {id:f[0],parent:f[1],root:f[3],path:f[4],options:f[5],detail:l.split(' - ')[1]}});\nconst result={uid:process.getuid(),gid:process.getgid(),mounts,status:fs.readFileSync('/proc/self/status','utf8').split('\\n').filter(l=>/^(Cap|NoNewPrivs|Seccomp)/.test(l)),label:fs.readFileSync('/proc/self/attr/current','utf8'),canaries:[],cgroup:{}};\nfor(const p of ['/input/top','/input/nested/child']){let x={path:p};try{x.content=fs.readFileSync(p,'utf8');const s=fs.statSync(p);x.mode=(s.mode&511).toString(8);x.dev=s.dev;x.ino=s.ino;}catch(e){x.readError=e.code}try{const fd=fs.openSync(p,fs.constants.O_WRONLY);fs.closeSync(fd);x.writeOpen='OK'}catch(e){x.writeOpen=e.code}result.canaries.push(x)}\nresult.missingMountMarker=fs.existsSync('/input/nested/missing-mount');\nfor(const p of ['cpu.max','memory.max','memory.swap.max','pids.max'])result.cgroup[p]=fs.readFileSync('/sys/fs/cgroup/'+p,'utf8').trim();\nconsole.log(JSON.stringify(result));"],
+  "command": [
+    "-e",
+    "const fs=require('fs');\nconst lines=fs.readFileSync('/proc/self/mountinfo','utf8').trim().split('\\n');\nconst mounts=lines.map(l=>{const f=l.split(' ');return {id:f[0],parent:f[1],root:f[3],path:f[4],options:f[5],detail:l.split(' - ')[1]}});\nconst result={uid:process.getuid(),gid:process.getgid(),mounts,status:fs.readFileSync('/proc/self/status','utf8').split('\\n').filter(l=>/^(Cap|NoNewPrivs|Seccomp)/.test(l)),label:fs.readFileSync('/proc/self/attr/current','utf8'),canaries:[],cgroup:{}};\nfor(const p of ['/input/top','/input/nested/child']){let x={path:p};try{x.content=fs.readFileSync(p,'utf8');const s=fs.statSync(p);x.mode=(s.mode&511).toString(8);x.dev=s.dev;x.ino=s.ino;}catch(e){x.readError=e.code}try{const fd=fs.openSync(p,fs.constants.O_WRONLY);fs.closeSync(fd);x.writeOpen='OK'}catch(e){x.writeOpen=e.code}result.canaries.push(x)}\nresult.missingMountMarker=fs.existsSync('/input/nested/missing-mount');\nfor(const p of ['cpu.max','memory.max','memory.swap.max','pids.max'])result.cgroup[p]=fs.readFileSync('/sys/fs/cgroup/'+p,'utf8').trim();\nconsole.log(JSON.stringify(result));"
+  ],
   "user": "1000:1000",
   "cap_drop": ["ALL"],
   "no_new_privileges": true,
   "privileged": false,
   "read_only_filesystem": true,
   "read_write_tmpfs": false,
-  "netns": {"nsmode": "none"},
-  "ipcns": {"nsmode": "none"},
-  "pidns": {"nsmode": "private"},
-  "utsns": {"nsmode": "private"},
-  "cgroupns": {"nsmode": "private"},
+  "netns": { "nsmode": "none" },
+  "ipcns": { "nsmode": "none" },
+  "pidns": { "nsmode": "private" },
+  "utsns": { "nsmode": "private" },
+  "cgroupns": { "nsmode": "private" },
   "oci_runtime": "crun",
   "systemd": "false",
   "timeout": 20,
@@ -126,17 +129,19 @@ The client used Node's `http.request` with `socketPath=/tmp/concord/rro-XwDyq8/a
   "use_image_hosts": true,
   "use_image_hostname": true,
   "resource_limits": {
-    "memory": {"limit": 536870912, "swap": 536870912},
-    "cpu": {"quota": 100000, "period": 100000},
-    "pids": {"limit": 128}
+    "memory": { "limit": 536870912, "swap": 536870912 },
+    "cpu": { "quota": 100000, "period": 100000 },
+    "pids": { "limit": 128 }
   },
-  "mounts": [{
-    "type": "none",
-    "source": "/tmp/concord/rro-XwDyq8/tree",
-    "destination": "/input",
-    "options": ["rbind", "rprivate", "rro"]
-  }],
-  "log_configuration": {"driver": "k8s-file"}
+  "mounts": [
+    {
+      "type": "none",
+      "source": "/tmp/concord/rro-XwDyq8/tree",
+      "destination": "/input",
+      "options": ["rbind", "rprivate", "rro"]
+    }
+  ],
+  "log_configuration": { "driver": "k8s-file" }
 }
 ```
 
@@ -154,11 +159,11 @@ DELETE /v5.8.4/libpod/containers/{name}?force=true&v=true
 
 All creates returned HTTP 201 with `Warnings: []`, starts 204, waits 200 with exit code `0`, logs 200, and deletes 200. The harness's final targeted deletion checks returned 404 for all three already-removed names.
 
-| Case | Created container ID |
-| --- | --- |
-| Simple `rro` | `b79add7ff91608b8260291a8b65efef388b83d88cddf9f5cff5724483eed750a` |
+| Case                | Created container ID                                               |
+| ------------------- | ------------------------------------------------------------------ |
+| Simple `rro`        | `b79add7ff91608b8260291a8b65efef388b83d88cddf9f5cff5724483eed750a` |
 | Nested `ro` control | `f50b106eddce21070fd1dea702f359b780d1e6a5a1f2477b536e19e1428becc2` |
-| Nested `rro` | `6fdd4124114da3702717554c5e884ec7d96348e8fa5f55c6f5d33339f949fe10` |
+| Nested `rro`        | `6fdd4124114da3702717554c5e884ec7d96348e8fa5f55c6f5d33339f949fe10` |
 
 The workload printed observations rather than asserting success itself. The original tool session ran `timeout 15s node /tmp/concord/rro-verify.mjs` and observed PASS; that output was not retained in the transcript. The retained verifier source decodes the eight-byte log framing and asserts the table's results, distinct input/child mount IDs within each nested case, child parentage/source root, canary contents/modes, process security fields and cgroup values. It does not assert cross-case device/inode equality or SELinux enforcement. Container exit code 0 alone was not treated as test success. The verifier also performs fixture cleanup, so it was not rerun during this report-only correction.
 
@@ -181,11 +186,11 @@ The underlying tmpfs superblock still reported `rw` in both cases. The per-mount
 All three workloads measured UID/GID `1000:1000`, zero effective/permitted/inheritable/bounding/ambient capabilities, `NoNewPrivs: 1`, `Seccomp: 2`, and one seccomp filter. Inspect reported crun, network mode `none`, IPC mode `none`, and a read-only root. No SELinux, seccomp or other security-policy disabling option was supplied.
 
 | Effective cgroup file | All three results |
-| --- | --- |
-| `cpu.max` | `100000 100000` |
-| `memory.max` | `536870912` |
-| `memory.swap.max` | `0` |
-| `pids.max` | `128` |
+| --------------------- | ----------------- |
+| `cpu.max`             | `100000 100000`   |
+| `memory.max`          | `536870912`       |
+| `memory.swap.max`     | `0`               |
+| `pids.max`            | `128`             |
 
 These are configuration measurements, not resource stress/enforcement acceptance.
 

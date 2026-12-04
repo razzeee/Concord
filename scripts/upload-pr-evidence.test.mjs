@@ -41,7 +41,10 @@ test("parseArgs accepts files and options and rejects invalid flags", () => {
 
   assert.throws(() => parseArgs(["--unknown"]), /Unknown option/);
   assert.throws(() => parseArgs(["--gist", "not-a-gist"]), /Invalid --gist id/);
-  assert.throws(() => parseArgs(["--description"]), /Missing value for --description/);
+  assert.throws(
+    () => parseArgs(["--description"]),
+    /Missing value for --description/,
+  );
 });
 
 test("resolveUploadEntries validates existence, file type, reserved names, and duplicates", () => {
@@ -58,24 +61,48 @@ test("resolveUploadEntries validates existence, file type, reserved names, and d
     return entry;
   };
 
-  const entries = resolveUploadEntries(["a/before-desktop.png", "b/after-desktop.png"], statFn);
+  const entries = resolveUploadEntries(
+    ["a/before-desktop.png", "b/after-desktop.png"],
+    statFn,
+  );
   assert.deepEqual(
     entries.map((e) => e.name),
     ["before-desktop.png", "after-desktop.png"],
   );
 
-  assert.throws(() => resolveUploadEntries([], statFn), /Provide at least one file/);
-  assert.throws(() => resolveUploadEntries(["a/missing.png"], statFn), /File not found/);
-  assert.throws(() => resolveUploadEntries(["a/folder"], statFn), /Not a regular file/);
-  assert.throws(() => resolveUploadEntries(["a/README.md"], statFn), /README\.md/);
   assert.throws(
-    () => resolveUploadEntries(["a/before-desktop.png", "c/before-desktop.png"], statFn),
+    () => resolveUploadEntries([], statFn),
+    /Provide at least one file/,
+  );
+  assert.throws(
+    () => resolveUploadEntries(["a/missing.png"], statFn),
+    /File not found/,
+  );
+  assert.throws(
+    () => resolveUploadEntries(["a/folder"], statFn),
+    /Not a regular file/,
+  );
+  assert.throws(
+    () => resolveUploadEntries(["a/README.md"], statFn),
+    /README\.md/,
+  );
+  assert.throws(
+    () =>
+      resolveUploadEntries(
+        ["a/before-desktop.png", "c/before-desktop.png"],
+        statFn,
+      ),
     /Duplicate filename/,
   );
 });
 
 test("buildRawGistUrl and formatMarkdownEmbed format images and recordings", () => {
-  const pngUrl = buildRawGistUrl("razzeee", "abc123", "deadbeef", "before-mobile view.png");
+  const pngUrl = buildRawGistUrl(
+    "razzeee",
+    "abc123",
+    "deadbeef",
+    "before-mobile view.png",
+  );
   assert.equal(
     pngUrl,
     "https://gist.githubusercontent.com/razzeee/abc123/raw/deadbeef/before-mobile%20view.png",
@@ -85,6 +112,14 @@ test("buildRawGistUrl and formatMarkdownEmbed format images and recordings", () 
     `![before mobile](${pngUrl})`,
   );
 
-  const webmUrl = buildRawGistUrl("razzeee", "abc123", "deadbeef", "after_flow.webm");
-  assert.equal(formatMarkdownEmbed("after_flow.webm", webmUrl), `[after flow](${webmUrl})`);
+  const webmUrl = buildRawGistUrl(
+    "razzeee",
+    "abc123",
+    "deadbeef",
+    "after_flow.webm",
+  );
+  assert.equal(
+    formatMarkdownEmbed("after_flow.webm", webmUrl),
+    `[after flow](${webmUrl})`,
+  );
 });

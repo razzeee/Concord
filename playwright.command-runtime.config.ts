@@ -9,7 +9,10 @@ export default defineConfig({
   retries: 0,
   timeout: 900000,
   forbidOnly: true,
-  outputDir: process.env.CONCORD_BROWSER_ARTIFACTS ?? "/tmp/concord-browser-artifacts",
+  outputDir:
+    process.env.CONCORD_BROWSER_ARTIFACTS ?? "/tmp/concord-browser-artifacts",
   use: { ...base.use, trace: "off", screenshot: "off", video: "off" },
-  reporter: [["json", { outputFile: process.env.CONCORD_BROWSER_REPORT ?? undefined }]],
+  reporter: [
+    ["json", { outputFile: process.env.CONCORD_BROWSER_REPORT ?? undefined }],
+  ],
 });

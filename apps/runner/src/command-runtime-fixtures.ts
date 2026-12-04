@@ -4,45 +4,329 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { EngineGuard, EngineActivation } from "./command-engine-state.js";
-import { containerEnvOrigin, type AttestationExpected, type expectedAttestation } from "./command-attestation.js";
+import {
+  containerEnvOrigin,
+  type AttestationExpected,
+  type expectedAttestation,
+} from "./command-attestation.js";
 import type { SandboxSpec, PodmanContainer } from "./command-podman.js";
 import { createRunnerApp, type RunnerAppOptions } from "./app.js";
 
 // These route tests isolate authority/preparation from the separately tested
 // durable engine boundary. No production factory has a guard bypass.
 export function createCommandTestApp(options: RunnerAppOptions) {
-  const engineGuard: EngineGuard = { activation: async () => { throw new Error("activation is outside this test seam"); }, assert: async () => {}, admit: async (_db, _identity, action) => action() };
-  return createRunnerApp({ ...options, commands: options.commands ? { ...options.commands, engineGuard: options.commands.engineGuard ?? engineGuard } : undefined });
+  const engineGuard: EngineGuard = {
+    activation: async () => {
+      throw new Error("activation is outside this test seam");
+    },
+    assert: async () => {},
+    admit: async (_db, _identity, action) => action(),
+  };
+  return createRunnerApp({
+    ...options,
+    commands: options.commands
+      ? {
+          ...options.commands,
+          engineGuard: options.commands.engineGuard ?? engineGuard,
+        }
+      : undefined,
+  });
 }
 
 export function podmanContainerFixture(spec: SandboxSpec): PodmanContainer {
-  return { Id: "c".repeat(64), Name: spec.name, Image: `sha256:${"b".repeat(64)}`, ImageName: spec.image, EffectiveCaps: [], BoundingCaps: [], Config: { Image: spec.image, Labels: spec.labels, User: "1000:1000", Cmd: ["serve"], Entrypoint: ["/usr/local/bin/concord-supervisor"], Env: [] }, State: { Running: true, Status: "running", OOMKilled: false, ExitCode: 0 }, Mounts: [], HostConfig: { Privileged: false, ReadonlyRootfs: true, Memory: 536870912, MemorySwap: 536870912, CpuQuota: 100000, CpuPeriod: 100000, PidsLimit: 128, NetworkMode: "none", IpcMode: "none", PidMode: "private", UTSMode: "private", CgroupMode: "private", CapDrop: ["ALL"], SecurityOpt: ["no-new-privileges"], LogConfig: { Type: "none" }, RestartPolicy: { Name: "no" }, AutoRemove: false, Devices: [], Tmpfs: null, Ulimits: [{ Name: "core", Hard: 0, Soft: 0 }] } };
+  return {
+    Id: "c".repeat(64),
+    Name: spec.name,
+    Image: `sha256:${"b".repeat(64)}`,
+    ImageName: spec.image,
+    EffectiveCaps: [],
+    BoundingCaps: [],
+    Config: {
+      Image: spec.image,
+      Labels: spec.labels,
+      User: "1000:1000",
+      Cmd: ["serve"],
+      Entrypoint: ["/usr/local/bin/concord-supervisor"],
+      Env: [],
+    },
+    State: { Running: true, Status: "running", OOMKilled: false, ExitCode: 0 },
+    Mounts: [],
+    HostConfig: {
+      Privileged: false,
+      ReadonlyRootfs: true,
+      Memory: 536870912,
+      MemorySwap: 536870912,
+      CpuQuota: 100000,
+      CpuPeriod: 100000,
+      PidsLimit: 128,
+      NetworkMode: "none",
+      IpcMode: "none",
+      PidMode: "private",
+      UTSMode: "private",
+      CgroupMode: "private",
+      CapDrop: ["ALL"],
+      SecurityOpt: ["no-new-privileges"],
+      LogConfig: { Type: "none" },
+      RestartPolicy: { Name: "no" },
+      AutoRemove: false,
+      Devices: [],
+      Tmpfs: null,
+      Ulimits: [{ Name: "core", Hard: 0, Soft: 0 }],
+    },
+  };
 }
 
-export const inventory: CommandPoolInventory = { version: "command-pool-v2", poolId: "11111111-1111-4111-8111-111111111111", engineKind: "rootless-podman", markerId: "a".repeat(64), journalId: "33333333-3333-4333-8333-333333333333", serviceUid: 1234, serviceGid: 1234, subordinateUidStart: 100000, subordinateGidStart: 100000, socket: "/run/user/1234/podman/podman.sock", workspaceRoot: "/srv/workspaces", filesystemUuid: "22222222-2222-4222-8222-222222222222", sourceRoot: "/srv/runner/command-sources", slots: [{ id: "slot-01", path: "/srv/workspaces/slot-01", projectId: 10001, uid: 100999, gid: 100999, bytes: 1073741824 }] };
+export const inventory: CommandPoolInventory = {
+  version: "command-pool-v2",
+  poolId: "11111111-1111-4111-8111-111111111111",
+  engineKind: "rootless-podman",
+  markerId: "a".repeat(64),
+  journalId: "33333333-3333-4333-8333-333333333333",
+  serviceUid: 1234,
+  serviceGid: 1234,
+  subordinateUidStart: 100000,
+  subordinateGidStart: 100000,
+  socket: "/run/user/1234/podman/podman.sock",
+  workspaceRoot: "/srv/workspaces",
+  filesystemUuid: "22222222-2222-4222-8222-222222222222",
+  sourceRoot: "/srv/runner/command-sources",
+  slots: [
+    {
+      id: "slot-01",
+      path: "/srv/workspaces/slot-01",
+      projectId: 10001,
+      uid: 100999,
+      gid: 100999,
+      bytes: 1073741824,
+    },
+  ],
+};
 
-export async function runtimeBinding(root: string, pool: CommandPool, identity:()=>Promise<unknown>) {
+export async function runtimeBinding(
+  root: string,
+  pool: CommandPool,
+  identity: () => Promise<unknown>,
+) {
   await mkdir(join(root, "command-runtime"), { recursive: true });
-  await writeFile(join(root, "command-runtime", "identity"), inventory.journalId, { mode: 0o600 });
+  await writeFile(
+    join(root, "command-runtime", "identity"),
+    inventory.journalId,
+    { mode: 0o600 },
+  );
   const db = new DatabaseSync(pool.databasePath);
-  db.exec("CREATE TABLE IF NOT EXISTS identity(id INTEGER PRIMARY KEY,value TEXT NOT NULL)");
-  db.prepare("INSERT OR IGNORE INTO identity VALUES(1,?)").run(inventory.journalId); db.close();
-  const activation: EngineActivation = { version: "command-engine-activation-v1", activationId: crypto.randomUUID(), storeId: crypto.randomUUID(), journalId: inventory.journalId, poolId: inventory.poolId, markerId: inventory.markerId, engineKind: "rootless-podman", serviceUid: inventory.serviceUid, serviceGid: inventory.serviceGid, inventoryDigest: "b".repeat(64), assessmentDigest: "c".repeat(64) };
-  const engineGuard: EngineGuard = { activation: async () => activation, assert: async () => {}, admit: async (_db, _identity, action) => action() };
-  return { engineGuard, checkSocket: async()=>{await identity();}, captureExpected:expectedFixture, proveJournal: async () => {} };
+  db.exec(
+    "CREATE TABLE IF NOT EXISTS identity(id INTEGER PRIMARY KEY,value TEXT NOT NULL)",
+  );
+  db.prepare("INSERT OR IGNORE INTO identity VALUES(1,?)").run(
+    inventory.journalId,
+  );
+  db.close();
+  const activation: EngineActivation = {
+    version: "command-engine-activation-v1",
+    activationId: crypto.randomUUID(),
+    storeId: crypto.randomUUID(),
+    journalId: inventory.journalId,
+    poolId: inventory.poolId,
+    markerId: inventory.markerId,
+    engineKind: "rootless-podman",
+    serviceUid: inventory.serviceUid,
+    serviceGid: inventory.serviceGid,
+    inventoryDigest: "b".repeat(64),
+    assessmentDigest: "c".repeat(64),
+  };
+  const engineGuard: EngineGuard = {
+    activation: async () => activation,
+    assert: async () => {},
+    admit: async (_db, _identity, action) => action(),
+  };
+  return {
+    engineGuard,
+    checkSocket: async () => {
+      await identity();
+    },
+    captureExpected: expectedFixture,
+    proveJournal: async () => {},
+  };
 }
 
-export const expectedFixture:typeof expectedAttestation=async(descriptorDigest,projectId,filesystemUuid,sources)=>({descriptorDigest,projectId,filesystemUuid,workspace:{device:'1',inode:'2'},inputs:sources.map(s=>({kind:s.kind,revision:s.revision,device:'1',inode:'2'})),mounts:[{destination:'/workspace',root:'/slot',device:'0:1',filesystem:'xfs',source:'/dev/test',parentDestination:'/',identity:{device:'1',inode:'2'}},...sources.map(s=>({destination:`/inputs/${s.kind}`,root:`/base/${s.kind}`,device:'0:1',filesystem:'xfs',source:'/dev/test',parentDestination:'/',identity:{device:'1',inode:'2'}}))],runtimeFilesystem:{root:'/',device:'0:2',filesystem:'tmpfs',source:'tmpfs'},containerId:'0'.repeat(64),canaries:[]});
+export const expectedFixture: typeof expectedAttestation = async (
+  descriptorDigest,
+  projectId,
+  filesystemUuid,
+  sources,
+) => ({
+  descriptorDigest,
+  projectId,
+  filesystemUuid,
+  workspace: { device: "1", inode: "2" },
+  inputs: sources.map((s) => ({
+    kind: s.kind,
+    revision: s.revision,
+    device: "1",
+    inode: "2",
+  })),
+  mounts: [
+    {
+      destination: "/workspace",
+      root: "/slot",
+      device: "0:1",
+      filesystem: "xfs",
+      source: "/dev/test",
+      parentDestination: "/",
+      identity: { device: "1", inode: "2" },
+    },
+    ...sources.map((s) => ({
+      destination: `/inputs/${s.kind}`,
+      root: `/base/${s.kind}`,
+      device: "0:1",
+      filesystem: "xfs",
+      source: "/dev/test",
+      parentDestination: "/",
+      identity: { device: "1", inode: "2" },
+    })),
+  ],
+  runtimeFilesystem: {
+    root: "/",
+    device: "0:2",
+    filesystem: "tmpfs",
+    source: "tmpfs",
+  },
+  containerId: "0".repeat(64),
+  canaries: [],
+});
 
 export function attestationFixture(input: Record<string, unknown>) {
   const expected = input.expected as AttestationExpected;
-  const mounts=[{destination:'/',root:'/',device:'0:3',filesystem:'overlay',source:'overlay',options:['ro']},...expected.mounts.map(m=>({...m,options:[m.destination==='/workspace'?'rw':'ro']})),{destination:'/run/.containerenv',...containerEnvOrigin(expected),options:['ro','nosuid','nodev','noexec']}];
-  for(const [destination,filesystem,flags] of [['/proc','proc','rw,nosuid,nodev,noexec'],['/sys','sysfs','ro,nosuid,nodev,noexec'],['/sys/fs/cgroup','cgroup2','ro,nosuid,nodev,noexec'],['/dev','tmpfs','ro,nosuid'],['/dev/pts','devpts','rw,nosuid,noexec'],['/dev/mqueue','mqueue','rw,nosuid,nodev,noexec']])mounts.push({destination:destination!,filesystem:filesystem!,source:filesystem!,root:'/',device:filesystem==='proc'?'0:4':'0:5',options:flags!.split(',')});
-  for(const name of ['null','zero','full','random','urandom','tty'])mounts.push({destination:`/dev/${name}`,filesystem:'tmpfs',source:'tmpfs',root:`/${name}`,device:'0:6',options:['rw','nosuid']});
-  for(const name of ['bus','fs','irq','sys','sysrq-trigger','asound'])mounts.push({destination:`/proc/${name}`,filesystem:'proc',source:'proc',root:`/${name}`,device:'0:4',options:['ro','nosuid','nodev','noexec']});
-  for(const name of ['kcore','keys','timer_list','interrupts'])mounts.push({destination:`/proc/${name}`,filesystem:'tmpfs',source:'tmpfs',root:'/null',device:'0:6',options:['rw','nosuid']});
-  for(const destination of ['/proc/acpi','/proc/scsi','/sys/firmware','/sys/devices/virtual/powercap','/sys/fs/selinux'])mounts.push({destination,filesystem:expected.runtimeFilesystem.filesystem,source:expected.runtimeFilesystem.source,root:`${expected.runtimeFilesystem.root.replace(/\/$/,'')}/crun/.empty-directory`,device:expected.runtimeFilesystem.device,options:['ro','nosuid','nodev']});
-  const records=mounts.map((m,i)=>({id:i+1,parent:1,root:m.root,destination:m.destination,device:m.device,filesystem:m.filesystem,source:m.source,options:m.options,propagation:[],superOptions:['rw']}));
-  for(const m of records)m.parent=records.filter(p=>m.destination.startsWith(`${p.destination==='/'?'':p.destination}/`)&&p.destination!==m.destination).sort((a,b)=>b.destination.length-a.destination.length)[0]?.id??0;
-  return Buffer.from(JSON.stringify({ version: "command-attestation-v2", operation: input.operation, challenge: input.challenge, configurationDigest: input.configurationDigest, expected, cpu: "100000 100000", memory: "536870912", swap: "0", pids: "128", uid: 1000, gid: 1000, pid: 1, seccompFilters: 1, core: [0,0], namespaces: ["mnt", "pid", "net", "ipc", "uts", "cgroup", "user"].map((kind) => `${kind}:[1]`), security: ["CapInh:0000000000000000", "CapPrm:0000000000000000", "CapEff:0000000000000000", "CapBnd:0000000000000000", "CapAmb:0000000000000000", "NoNewPrivs:1", "Seccomp:2"], label: "system_u:system_r:container_t:s0", mounts:records }));
+  const mounts = [
+    {
+      destination: "/",
+      root: "/",
+      device: "0:3",
+      filesystem: "overlay",
+      source: "overlay",
+      options: ["ro"],
+    },
+    ...expected.mounts.map((m) => ({
+      ...m,
+      options: [m.destination === "/workspace" ? "rw" : "ro"],
+    })),
+    {
+      destination: "/run/.containerenv",
+      ...containerEnvOrigin(expected),
+      options: ["ro", "nosuid", "nodev", "noexec"],
+    },
+  ];
+  for (const [destination, filesystem, flags] of [
+    ["/proc", "proc", "rw,nosuid,nodev,noexec"],
+    ["/sys", "sysfs", "ro,nosuid,nodev,noexec"],
+    ["/sys/fs/cgroup", "cgroup2", "ro,nosuid,nodev,noexec"],
+    ["/dev", "tmpfs", "ro,nosuid"],
+    ["/dev/pts", "devpts", "rw,nosuid,noexec"],
+    ["/dev/mqueue", "mqueue", "rw,nosuid,nodev,noexec"],
+  ])
+    mounts.push({
+      destination: destination!,
+      filesystem: filesystem!,
+      source: filesystem!,
+      root: "/",
+      device: filesystem === "proc" ? "0:4" : "0:5",
+      options: flags!.split(","),
+    });
+  for (const name of ["null", "zero", "full", "random", "urandom", "tty"])
+    mounts.push({
+      destination: `/dev/${name}`,
+      filesystem: "tmpfs",
+      source: "tmpfs",
+      root: `/${name}`,
+      device: "0:6",
+      options: ["rw", "nosuid"],
+    });
+  for (const name of ["bus", "fs", "irq", "sys", "sysrq-trigger", "asound"])
+    mounts.push({
+      destination: `/proc/${name}`,
+      filesystem: "proc",
+      source: "proc",
+      root: `/${name}`,
+      device: "0:4",
+      options: ["ro", "nosuid", "nodev", "noexec"],
+    });
+  for (const name of ["kcore", "keys", "timer_list", "interrupts"])
+    mounts.push({
+      destination: `/proc/${name}`,
+      filesystem: "tmpfs",
+      source: "tmpfs",
+      root: "/null",
+      device: "0:6",
+      options: ["rw", "nosuid"],
+    });
+  for (const destination of [
+    "/proc/acpi",
+    "/proc/scsi",
+    "/sys/firmware",
+    "/sys/devices/virtual/powercap",
+    "/sys/fs/selinux",
+  ])
+    mounts.push({
+      destination,
+      filesystem: expected.runtimeFilesystem.filesystem,
+      source: expected.runtimeFilesystem.source,
+      root: `${expected.runtimeFilesystem.root.replace(/\/$/, "")}/crun/.empty-directory`,
+      device: expected.runtimeFilesystem.device,
+      options: ["ro", "nosuid", "nodev"],
+    });
+  const records = mounts.map((m, i) => ({
+    id: i + 1,
+    parent: 1,
+    root: m.root,
+    destination: m.destination,
+    device: m.device,
+    filesystem: m.filesystem,
+    source: m.source,
+    options: m.options,
+    propagation: [],
+    superOptions: ["rw"],
+  }));
+  for (const m of records)
+    m.parent =
+      records
+        .filter(
+          (p) =>
+            m.destination.startsWith(
+              `${p.destination === "/" ? "" : p.destination}/`,
+            ) && p.destination !== m.destination,
+        )
+        .sort((a, b) => b.destination.length - a.destination.length)[0]?.id ??
+      0;
+  return Buffer.from(
+    JSON.stringify({
+      version: "command-attestation-v2",
+      operation: input.operation,
+      challenge: input.challenge,
+      configurationDigest: input.configurationDigest,
+      expected,
+      cpu: "100000 100000",
+      memory: "536870912",
+      swap: "0",
+      pids: "128",
+      uid: 1000,
+      gid: 1000,
+      pid: 1,
+      seccompFilters: 1,
+      core: [0, 0],
+      namespaces: ["mnt", "pid", "net", "ipc", "uts", "cgroup", "user"].map(
+        (kind) => `${kind}:[1]`,
+      ),
+      security: [
+        "CapInh:0000000000000000",
+        "CapPrm:0000000000000000",
+        "CapEff:0000000000000000",
+        "CapBnd:0000000000000000",
+        "CapAmb:0000000000000000",
+        "NoNewPrivs:1",
+        "Seccomp:2",
+      ],
+      label: "system_u:system_r:container_t:s0",
+      mounts: records,
+    }),
+  );
 }

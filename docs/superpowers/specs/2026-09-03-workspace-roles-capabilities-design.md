@@ -22,16 +22,16 @@ Issue 02 establishes the authorization model used by later repository, context, 
 
 The policy package defines these actions:
 
-| Action | Required capability | Allowed roles |
-| --- | --- | --- |
-| `workspace.view` | `core` | all workspace roles |
-| `workspace.setup` | `core` | `owner` |
-| `members.manage` | `core` | `owner` |
-| `product.use` | `product` | `owner`, `product_contributor` |
-| `design.use` | `design` | `owner`, `designer` |
-| `delivery.use` | `delivery` | `owner`, `engineer` |
-| `engineering.use` | `core` | `owner`, `engineer` |
-| `reviews.manage` | `core` | `owner`, `reviewer` |
+| Action            | Required capability | Allowed roles                  |
+| ----------------- | ------------------- | ------------------------------ |
+| `workspace.view`  | `core`              | all workspace roles            |
+| `workspace.setup` | `core`              | `owner`                        |
+| `members.manage`  | `core`              | `owner`                        |
+| `product.use`     | `product`           | `owner`, `product_contributor` |
+| `design.use`      | `design`            | `owner`, `designer`            |
+| `delivery.use`    | `delivery`          | `owner`, `engineer`            |
+| `engineering.use` | `core`              | `owner`, `engineer`            |
+| `reviews.manage`  | `core`              | `owner`, `reviewer`            |
 
 Viewers receive only `workspace.view`. Reviewers receive `workspace.view` and `reviews.manage`. A missing required capability denies the action even when the role allows it.
 

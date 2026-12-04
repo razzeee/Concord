@@ -1,11 +1,17 @@
 import { Badge } from "@/components/ui/badge";
 
-export function splitInstruction(text: string): { headline: string; details: string } {
+export function splitInstruction(text: string): {
+  headline: string;
+  details: string;
+} {
   const lines = text.split(/\r?\n/);
   const firstIdx = lines.findIndex((line) => line.trim().length > 0);
   if (firstIdx === -1) return { headline: text, details: "" };
   const headline = lines[firstIdx]!.trim();
-  const details = lines.slice(firstIdx + 1).join("\n").trim();
+  const details = lines
+    .slice(firstIdx + 1)
+    .join("\n")
+    .trim();
   return { headline, details };
 }
 
@@ -18,7 +24,10 @@ type StructuredFindingBullet = {
 
 function parseFindingBullet(item: string): StructuredFindingBullet | null {
   // Matches: [high] README.md:1-3 — Title: Body
-  const match = /^\[(critical|high|medium|low|info)\]\s+([^\s—-]+)\s+[—-]\s+([^:]+):\s*(.*)$/i.exec(item.trim());
+  const match =
+    /^\[(critical|high|medium|low|info)\]\s+([^\s—-]+)\s+[—-]\s+([^:]+):\s*(.*)$/i.exec(
+      item.trim(),
+    );
   if (!match) return null;
   return {
     severity: match[1]!.toLowerCase(),
@@ -28,15 +37,25 @@ function parseFindingBullet(item: string): StructuredFindingBullet | null {
   };
 }
 
-function severityVariant(severity: string): "destructive" | "secondary" | "outline" {
+function severityVariant(
+  severity: string,
+): "destructive" | "secondary" | "outline" {
   if (severity === "critical" || severity === "high") return "destructive";
   if (severity === "medium") return "secondary";
   return "outline";
 }
 
-export function FormattedMessage({ text, className = "" }: { text: string; className?: string }) {
+export function FormattedMessage({
+  text,
+  className = "",
+}: {
+  text: string;
+  className?: string;
+}) {
   const lines = text.split(/\r?\n/);
-  const blocks: Array<{ kind: "paragraph"; lines: string[] } | { kind: "list"; items: string[] }> = [];
+  const blocks: Array<
+    { kind: "paragraph"; lines: string[] } | { kind: "list"; items: string[] }
+  > = [];
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
@@ -67,22 +86,37 @@ export function FormattedMessage({ text, className = "" }: { text: string; class
               const structured = parseFindingBullet(item);
               if (structured) {
                 return (
-                  <li key={itemIdx} className="rounded-sm border bg-card/60 p-3 text-sm">
+                  <li
+                    key={itemIdx}
+                    className="rounded-sm border bg-card/60 p-3 text-sm"
+                  >
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant={severityVariant(structured.severity)} className="text-[.65rem] uppercase">
+                      <Badge
+                        variant={severityVariant(structured.severity)}
+                        className="text-[.65rem] uppercase"
+                      >
                         {structured.severity}
                       </Badge>
-                      <code className="font-mono text-xs text-muted-foreground">{structured.location}</code>
+                      <code className="font-mono text-xs text-muted-foreground">
+                        {structured.location}
+                      </code>
                     </div>
-                    <p className="mt-1.5 font-medium text-foreground">{structured.title}</p>
+                    <p className="mt-1.5 font-medium text-foreground">
+                      {structured.title}
+                    </p>
                     {structured.body ? (
-                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{structured.body}</p>
+                      <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        {structured.body}
+                      </p>
                     ) : null}
                   </li>
                 );
               }
               return (
-                <li key={itemIdx} className="ml-5 list-disc whitespace-pre-wrap">
+                <li
+                  key={itemIdx}
+                  className="ml-5 list-disc whitespace-pre-wrap"
+                >
                   {item}
                 </li>
               );
