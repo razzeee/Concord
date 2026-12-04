@@ -1826,43 +1826,43 @@ export const updateAgentProfileSchema = z
   })
   .strict();
 
-// RevEngine Automated Code Reviews & Inline Comments (Issue 29)
-export const revEngineModeSchema = z.enum(["human", "agent"]);
-export const revEngineSeveritySchema = z.enum([
+// Automated Code Reviews & Inline Comments
+export const codeReviewModeSchema = z.enum(["human", "agent"]);
+export const codeReviewSeveritySchema = z.enum([
   "low",
   "medium",
   "high",
   "critical",
 ]);
-export const revEngineFindingDecisionSchema = z.enum([
+export const codeReviewFindingDecisionSchema = z.enum([
   "open",
   "fixed",
   "dismissed",
 ]);
-export const revEngineFindingSchema = z
+export const codeReviewFindingSchema = z
   .object({
     id: idSchema,
     reviewId: idSchema,
     filePath: z.string().trim().min(1).max(1000),
     startLine: z.number().int().positive(),
     endLine: z.number().int().positive(),
-    severity: revEngineSeveritySchema,
+    severity: codeReviewSeveritySchema,
     verifiersConfirmed: z.number().int().nonnegative(),
     title: z.string().trim().min(1).max(300),
     body: z.string().trim().min(1).max(10_000),
-    decision: revEngineFindingDecisionSchema,
+    decision: codeReviewFindingDecisionSchema,
     decisionNote: z.string().max(2_000).nullable(),
     decidedByUserId: idSchema.nullable(),
     decidedAt: z.string().datetime().nullable(),
     createdAt: z.string().datetime(),
   })
   .strict();
-export const revEngineReviewSchema = z
+export const codeReviewSchema = z
   .object({
     id: idSchema,
     workspaceId: idSchema,
     analysisSessionId: idSchema.nullable(),
-    mode: revEngineModeSchema,
+    mode: codeReviewModeSchema,
     baseRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
     headRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
     pullRequestNumber: z.number().int().positive().nullable(),
@@ -1871,14 +1871,14 @@ export const revEngineReviewSchema = z
     model: z.string().trim().min(1).max(160),
     verifierModel: z.string().trim().min(1).max(160).nullable(),
     status: z.enum(["completed", "failed"]),
-    findings: z.array(revEngineFindingSchema),
+    findings: z.array(codeReviewFindingSchema),
     createdAt: z.string().datetime(),
   })
   .strict();
-export const createRevEngineReviewSchema = z
+export const createCodeReviewSchema = z
   .object({
     analysisSessionId: idSchema.nullable().optional(),
-    mode: revEngineModeSchema.optional().default("human"),
+    mode: codeReviewModeSchema.optional().default("human"),
     baseRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
     headRevision: z.string().regex(/^[0-9a-f]{40,64}$/),
     pullRequestNumber: z.number().int().positive().nullable().optional(),
@@ -1893,7 +1893,7 @@ export const createRevEngineReviewSchema = z
             filePath: z.string().trim().min(1).max(1000),
             startLine: z.number().int().positive(),
             endLine: z.number().int().positive(),
-            severity: revEngineSeveritySchema,
+            severity: codeReviewSeveritySchema,
             verifiersConfirmed: z
               .number()
               .int()
@@ -1909,15 +1909,15 @@ export const createRevEngineReviewSchema = z
       .default([]),
   })
   .strict();
-export const decideRevEngineFindingSchema = z
+export const decideCodeReviewFindingSchema = z
   .object({
-    decision: revEngineFindingDecisionSchema,
+    decision: codeReviewFindingDecisionSchema,
     note: z.string().trim().max(2_000).nullable().optional(),
   })
   .strict();
 
-// AgentsView Session Intelligence & Sanitized Archive Export (Issue 30)
-export const agentsViewAnalyticsSchema = z
+// Session Analytics & Sanitized Archive Export
+export const sessionAnalyticsSchema = z
   .object({
     workspaceId: idSchema,
     generatedAt: z.string().datetime(),
@@ -1931,10 +1931,10 @@ export const agentsViewAnalyticsSchema = z
         findings: z.number().int().nonnegative(),
         commandsApproved: z.number().int().nonnegative(),
         commandsDenied: z.number().int().nonnegative(),
-        revEngineReviews: z.number().int().nonnegative(),
-        revEngineOpenFindings: z.number().int().nonnegative(),
-        revEngineFixedFindings: z.number().int().nonnegative(),
-        revEngineDismissedFindings: z.number().int().nonnegative(),
+        codeReviews: z.number().int().nonnegative(),
+        codeReviewOpenFindings: z.number().int().nonnegative(),
+        codeReviewFixedFindings: z.number().int().nonnegative(),
+        codeReviewDismissedFindings: z.number().int().nonnegative(),
       })
       .strict(),
     byModel: z.array(
@@ -1955,7 +1955,7 @@ export const agentsViewAnalyticsSchema = z
           kind: z.enum([
             "session_failure",
             "command_denied",
-            "rev_engine_high",
+            "code_review_high",
           ]),
           label: z.string(),
           count: z.number().int().positive(),
@@ -1995,18 +1995,18 @@ export const discoveredAgentModelsSchema = z
   .strict();
 export type DiscoverAgentModels = z.infer<typeof discoverAgentModelsSchema>;
 export type DiscoveredAgentModels = z.infer<typeof discoveredAgentModelsSchema>;
-export type RevEngineMode = z.infer<typeof revEngineModeSchema>;
-export type RevEngineSeverity = z.infer<typeof revEngineSeveritySchema>;
-export type RevEngineFindingDecision = z.infer<
-  typeof revEngineFindingDecisionSchema
+export type CodeReviewMode = z.infer<typeof codeReviewModeSchema>;
+export type CodeReviewSeverity = z.infer<typeof codeReviewSeveritySchema>;
+export type CodeReviewFindingDecision = z.infer<
+  typeof codeReviewFindingDecisionSchema
 >;
-export type RevEngineFinding = z.infer<typeof revEngineFindingSchema>;
-export type RevEngineReview = z.infer<typeof revEngineReviewSchema>;
-export type CreateRevEngineReview = z.infer<typeof createRevEngineReviewSchema>;
-export type DecideRevEngineFinding = z.infer<
-  typeof decideRevEngineFindingSchema
+export type CodeReviewFinding = z.infer<typeof codeReviewFindingSchema>;
+export type CodeReview = z.infer<typeof codeReviewSchema>;
+export type CreateCodeReview = z.infer<typeof createCodeReviewSchema>;
+export type DecideCodeReviewFinding = z.infer<
+  typeof decideCodeReviewFindingSchema
 >;
-export type AgentsViewAnalytics = z.infer<typeof agentsViewAnalyticsSchema>;
+export type SessionAnalytics = z.infer<typeof sessionAnalyticsSchema>;
 
 // Workspace-scoped MCP Personal Access Tokens (Issue 26)
 export const mcpTokenSchema = z
@@ -2033,8 +2033,8 @@ export const createdMcpTokenSchema = z
   })
   .strict();
 
-// AgentsView Transcript Search (Issue 30)
-export const agentsViewSearchHitSchema = z
+// Session Transcript Search
+export const sessionAnalyticsSearchHitSchema = z
   .object({
     sessionId: idSchema,
     status: analysisSessionLifecycleSchema,
@@ -2050,7 +2050,9 @@ export const agentsViewSearchHitSchema = z
 export type McpToken = z.infer<typeof mcpTokenSchema>;
 export type CreateMcpToken = z.infer<typeof createMcpTokenSchema>;
 export type CreatedMcpToken = z.infer<typeof createdMcpTokenSchema>;
-export type AgentsViewSearchHit = z.infer<typeof agentsViewSearchHitSchema>;
+export type SessionAnalyticsSearchHit = z.infer<
+  typeof sessionAnalyticsSearchHitSchema
+>;
 
 // Story Draft AI Review with Repo Context
 export const draftAiReviewRequestSchema = z

@@ -54,8 +54,8 @@ import {
 import type {
   DeliveryPullRequests,
   RequirementImpact,
-  RevEngineFinding,
-  RevEngineReview,
+  CodeReview,
+  CodeReviewFinding,
   Workspace,
 } from "@concord/contracts";
 import {
@@ -451,7 +451,7 @@ type WorkspacePullRequest = DeliveryPullRequests["pullRequests"][number];
 const eyebrow = "text-xs font-medium text-muted-foreground";
 const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
 
-function severityVariant(severity: RevEngineFinding["severity"]) {
+function severityVariant(severity: CodeReviewFinding["severity"]) {
   if (severity === "critical" || severity === "high")
     return "destructive" as const;
   if (severity === "medium") return "default" as const;
@@ -2506,7 +2506,7 @@ function DeliveryPrDiffPanel({
 }: {
   workspaceId: string;
   prNumber: number;
-  review: RevEngineReview | null;
+  review: CodeReview | null;
   canEdit: boolean;
   decisionPending: boolean;
   onDecideFinding: (findingId: string, decision: ReviewFindingDecision) => void;
@@ -2776,22 +2776,23 @@ export function DeliveryHubView({
     },
   );
   const reviewsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdRevEngineReviews(workspaceId);
-  const reviewPrMutation = concord.usePostApiWorkspacesWorkspaceIdRevEngineRun({
-    mutation: {
-      onSuccess: async (_data, variables) => {
-        await client.invalidateQueries({
-          queryKey:
-            concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(
-              workspaceId,
-            ),
-        });
-        const prNum = variables.data?.pullRequestNumber;
-        if (prNum) setExpandedDiffPrs((curr) => ({ ...curr, [prNum]: true }));
+    concord.useGetApiWorkspacesWorkspaceIdCodeReviews(workspaceId);
+  const reviewPrMutation =
+    concord.usePostApiWorkspacesWorkspaceIdCodeReviewsRun({
+      mutation: {
+        onSuccess: async (_data, variables) => {
+          await client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
+                workspaceId,
+              ),
+          });
+          const prNum = variables.data?.pullRequestNumber;
+          if (prNum) setExpandedDiffPrs((curr) => ({ ...curr, [prNum]: true }));
+        },
+        onSettled: () => setReviewingPr(null),
       },
-      onSettled: () => setReviewingPr(null),
-    },
-  });
+    });
   function submitReviewPrMutation(pullRequestNumber: number) {
     setReviewingPr(pullRequestNumber);
     reviewPrMutation.mutate({
@@ -2809,24 +2810,26 @@ export function DeliveryHubView({
     });
   }
   const decideFindingMutation =
-    concord.usePostApiWorkspacesWorkspaceIdRevEngineFindingsFindingIdDecision({
-      mutation: {
-        onError: (error) =>
-          toast.add({
-            type: "error",
-            title: "Could not update finding",
-            description: error.message,
-          }),
-        onSuccess: async () => {
-          await client.invalidateQueries({
-            queryKey:
-              concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(
-                workspaceId,
-              ),
-          });
+    concord.usePostApiWorkspacesWorkspaceIdCodeReviewsFindingsFindingIdDecision(
+      {
+        mutation: {
+          onError: (error) =>
+            toast.add({
+              type: "error",
+              title: "Could not update finding",
+              description: error.message,
+            }),
+          onSuccess: async () => {
+            await client.invalidateQueries({
+              queryKey:
+                concord.getGetApiWorkspacesWorkspaceIdCodeReviewsQueryKey(
+                  workspaceId,
+                ),
+            });
+          },
         },
       },
-    });
+    );
   function submitDecideFindingMutation({
     findingId,
     decision,
@@ -2906,8 +2909,8 @@ export function DeliveryHubView({
     }
   }, [initialPrNumber, prs]);
 
-  const reviewsByPr = new Map<number, RevEngineReview[]>();
-  const unattachedReviews: RevEngineReview[] = [];
+  const reviewsByPr = new Map<number, CodeReview[]>();
+  const unattachedReviews: CodeReview[] = [];
   const knownPrNumbers = new Set(prs.map((p) => p.number));
   for (const review of reviews) {
     if (
@@ -2971,10 +2974,7 @@ export function DeliveryHubView({
     }
   };
 
-  const renderReviewBlock = (
-    review: RevEngineReview,
-    pr?: WorkspacePullRequest,
-  ) => {
+  const renderReviewBlock = (review: CodeReview, pr?: WorkspacePullRequest) => {
     const prNumber = pr?.number;
     const openCount = review.findings.filter(
       (f) => f.decision === "open",
