@@ -17,4 +17,5 @@ export type PatchApiWorkspacesWorkspaceIdMembersMemberId200 = {
   avatarUrl?: string | null;
   role: PatchApiWorkspacesWorkspaceIdMembersMemberId200Role;
   aiValidationEnabled: boolean;
+  isAdministrator?: boolean;
 };

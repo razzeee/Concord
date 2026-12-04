@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { AdminNav } from "@/components/admin-nav";
 import { ConfirmDialog } from "@/components/confirm-dialog";
+import { ImpersonateUserDialog } from "@/components/impersonate-user-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -535,6 +536,9 @@ export function AdminUsersPage() {
   );
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
   const [oidcTarget, setOidcTarget] = useState<AdminUser | null>(null);
+  const [impersonateTarget, setImpersonateTarget] = useState<AdminUser | null>(
+    null,
+  );
 
   const refreshUsers = () =>
     client.invalidateQueries({
@@ -845,6 +849,19 @@ export function AdminUsersPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                          {!user.isAdministrator &&
+                          !isSelf &&
+                          !isDeactivated ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setImpersonateTarget(user)}
+                            >
+                              <UserCheckIcon className="size-3.5" />
+                              Impersonate
+                            </Button>
+                          ) : null}
                           <Button
                             type="button"
                             size="sm"
@@ -1097,6 +1114,13 @@ export function AdminUsersPage() {
               onSuccess: () => setPendingUnlink(null),
             },
           );
+        }}
+      />
+
+      <ImpersonateUserDialog
+        user={impersonateTarget}
+        onOpenChange={(open) => {
+          if (!open) setImpersonateTarget(null);
         }}
       />
     </main>

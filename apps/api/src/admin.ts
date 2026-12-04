@@ -1,5 +1,7 @@
 import { recordAudit } from "@concord/audit";
 import {
+  createImpersonationSession,
+  getSessionContext,
   getSessionUser,
   hashPassword,
   revokeUserSessions,
@@ -13,7 +15,10 @@ import {
   createAdminUserSchema,
   idSchema,
   linkOidcIdentitySchema,
+  normalizeThemeConfig,
   saveAdminOidcProviderSchema,
+  sessionSchema,
+  startImpersonationSchema,
   unlinkOidcIdentitySchema,
   updateAdminUserSchema,
 } from "@concord/contracts";
@@ -701,4 +706,116 @@ export function registerAdminRoutes(
       return reply.code(204).send();
     },
   );
+
+  app.post("/api/admin/users/:userId/impersonate", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const userId = parseUserId(request.params);
+    const input = startImpersonationSchema.parse(request.body ?? {});
+    if (userId === actor.id) {
+      throw new AdminHttpError(
+        400,
+        "cannot_impersonate_self",
+        "You cannot impersonate your own account",
+      );
+    }
+
+    const sessionContext = await getSessionContext(
+      db,
+      request.cookies[sessionCookieName],
+    );
+    if (!sessionContext || sessionContext.impersonation) {
+      throw new AdminHttpError(
+        403,
+        "impersonation_forbidden",
+        "Cannot start impersonation from this session",
+      );
+    }
+
+    const result = await db.transaction(async (tx) => {
+      const [target] = await tx
+        .select({
+          id: users.id,
+          email: users.email,
+          name: users.name,
+          isAdministrator: users.isAdministrator,
+          deactivatedAt: users.deactivatedAt,
+          themePreference: users.themePreference,
+          themeConfig: users.themeConfig,
+          avatarUrl: users.avatarDataUrl,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      if (!target) {
+        throw new AdminHttpError(404, "user_not_found", "User was not found");
+      }
+      if (target.deactivatedAt !== null) {
+        throw new AdminHttpError(
+          403,
+          "user_deactivated",
+          "Deactivated users cannot be impersonated",
+        );
+      }
+      if (target.isAdministrator) {
+        throw new AdminHttpError(
+          403,
+          "cannot_impersonate_administrator",
+          "Administrators cannot be impersonated",
+        );
+      }
+
+      const impersonationSession = await createImpersonationSession(tx, {
+        originalSessionId: sessionContext.sessionId,
+        impersonatorId: actor.id,
+        targetUserId: target.id,
+      });
+
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: actor.id,
+        impersonatorId: actor.id,
+        action: "admin.impersonation_started",
+        targetType: "user",
+        targetId: target.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: {
+          targetEmail: target.email,
+          targetName: target.name,
+          ...(input.reason ? { reason: input.reason } : {}),
+        },
+      });
+
+      return { target, impersonationSession };
+    });
+
+    reply.setCookie(sessionCookieName, result.impersonationSession.token, {
+      httpOnly: true,
+      secure: options.cookieSecure,
+      sameSite: "lax",
+      path: "/",
+      expires: result.impersonationSession.expiresAt,
+    });
+
+    return sessionSchema.parse({
+      user: {
+        id: result.target.id,
+        email: result.target.email,
+        name: result.target.name,
+        isAdministrator: result.target.isAdministrator,
+        themePreference: result.target.themePreference,
+        themeConfig: normalizeThemeConfig(result.target.themeConfig),
+        avatarUrl: result.target.avatarUrl ?? null,
+      },
+      impersonation: {
+        impersonator: {
+          id: actor.id,
+          email: actor.email,
+          name: actor.name,
+        },
+        expiresAt: result.impersonationSession.expiresAt.toISOString(),
+      },
+    });
+  });
 }

@@ -17,4 +17,5 @@ export type GetApiWorkspacesWorkspaceIdMembers200Item = {
   avatarUrl?: string | null;
   role: GetApiWorkspacesWorkspaceIdMembers200ItemRole;
   aiValidationEnabled: boolean;
+  isAdministrator?: boolean;
 };

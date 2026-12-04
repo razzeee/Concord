@@ -134,6 +134,8 @@ import type {
   PostApiAccountPenpotProvisionParams,
   PostApiAdminUsers201,
   PostApiAdminUsersBody,
+  PostApiAdminUsersUserIdImpersonate200,
+  PostApiAdminUsersUserIdImpersonateBody,
   PostApiAdminUsersUserIdOidcIdentities201,
   PostApiAdminUsersUserIdOidcIdentitiesBody,
   PostApiAdminUsersUserIdOidcIdentitiesUnlinkBody,
@@ -151,6 +153,7 @@ import type {
   PostApiInternalSchedulesRunsRunIdExecute200,
   PostApiInternalSchedulesRunsRunIdExecute403,
   PostApiInternalSchedulesRunsRunIdExecute500,
+  PostApiSessionImpersonationStop200,
   PostApiSystemWorkspacesWorkspaceIdProvisioningRetry202,
   PostApiSystemWorkspacesWorkspaceIdWorktreesCleanup200,
   PostApiSystemWorkspacesWorkspaceIdWorktreesCleanupBody,
@@ -9103,6 +9106,74 @@ export function useGetApiSession<TData = Awaited<ReturnType<typeof getApiSession
 
 
 
+export const getPostApiSessionImpersonationStopUrl = () => {
+
+
+
+
+  return `/api/session/impersonation/stop`
+}
+
+export const postApiSessionImpersonationStop = async ( options?: Parameters<typeof concordFetch>[1]): Promise<PostApiSessionImpersonationStop200> => {
+
+  return concordFetch<PostApiSessionImpersonationStop200>(getPostApiSessionImpersonationStopUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getPostApiSessionImpersonationStopMutationKey = () => ['postApiSessionImpersonationStop'] as const;
+
+export const getPostApiSessionImpersonationStopMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiSessionImpersonationStop>>, TError,void, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiSessionImpersonationStop>>, TError,void, TContext> => {
+
+const mutationKey = getPostApiSessionImpersonationStopMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiSessionImpersonationStop>>, void> = () => {
+
+
+          return  postApiSessionImpersonationStop(requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiSessionImpersonationStopMutationResult = NonNullable<Awaited<ReturnType<typeof postApiSessionImpersonationStop>>>
+
+    export type PostApiSessionImpersonationStopMutationError = ErrorType<ApiError>
+
+
+    export const usePostApiSessionImpersonationStop = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiSessionImpersonationStop>>, TError,void, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiSessionImpersonationStop>>,
+        TError,
+        void,
+        TContext
+      > => {
+      return useMutation(getPostApiSessionImpersonationStopMutationOptions(options), queryClient);
+    }
+
 export const getGetApiAccountThemeUrl = () => {
 
 
@@ -10322,6 +10393,75 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiAdminUsersUserIdOidcIdentitiesUnlinkMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAdminUsersUserIdImpersonateUrl = (userId: string,) => {
+
+
+
+
+  return `/api/admin/users/${userId}/impersonate`
+}
+
+export const postApiAdminUsersUserIdImpersonate = async (userId: string,
+    postApiAdminUsersUserIdImpersonateBody: PostApiAdminUsersUserIdImpersonateBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiAdminUsersUserIdImpersonate200> => {
+
+  return concordFetch<PostApiAdminUsersUserIdImpersonate200>(getPostApiAdminUsersUserIdImpersonateUrl(userId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAdminUsersUserIdImpersonateBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAdminUsersUserIdImpersonateMutationKey = () => ['postApiAdminUsersUserIdImpersonate'] as const;
+
+export const getPostApiAdminUsersUserIdImpersonateMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAdminUsersUserIdImpersonate>>, TError,PostApiAdminUsersUserIdImpersonateMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAdminUsersUserIdImpersonate>>, TError,PostApiAdminUsersUserIdImpersonateMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAdminUsersUserIdImpersonateMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAdminUsersUserIdImpersonate>>, PostApiAdminUsersUserIdImpersonateMutationVariables> = (props) => {
+          const {userId,data} = props ?? {};
+
+          return  postApiAdminUsersUserIdImpersonate(userId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAdminUsersUserIdImpersonateMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAdminUsersUserIdImpersonate>>>
+    export type PostApiAdminUsersUserIdImpersonateMutationBody = PostApiAdminUsersUserIdImpersonateBody
+    export type PostApiAdminUsersUserIdImpersonateMutationError = ErrorType<ApiError>
+    export type PostApiAdminUsersUserIdImpersonateMutationVariables = {userId: string;data: PostApiAdminUsersUserIdImpersonateBody}
+
+    export const usePostApiAdminUsersUserIdImpersonate = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAdminUsersUserIdImpersonate>>, TError,PostApiAdminUsersUserIdImpersonateMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAdminUsersUserIdImpersonate>>,
+        TError,
+        PostApiAdminUsersUserIdImpersonateMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAdminUsersUserIdImpersonateMutationOptions(options), queryClient);
     }
 
 export const getPostApiSystemWorkspacesWorkspaceIdWorktreesCleanupUrl = (workspaceId: string,) => {
