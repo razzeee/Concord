@@ -27,56 +27,30 @@ import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
 import { CodingTools, createCodingTools, createReadTool, createWriteTool, createEditTool, type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { arr, obj, str } from "@earendil-works/pi-schema";
-import { commandSchema, matchesQuestions, pendingQuestionSchema, questionParametersSchema, questionResponseSchema, type Command, type PendingQuestion, type QuestionResponse } from "@concord/contracts";
+import { commandSchema, matchesQuestions, pendingQuestionSchema, questionParametersSchema, questionResponseSchema, type Command, type PendingQuestion, type QuestionResponse, type WorkbenchSkillSummary } from "@concord/contracts";
 import { createConfiguredModelsWithStore, registerConfiguredModel, type ConfiguredModel } from "./pi-durable.js";
+import {
+  discoverWorktreeContext,
+  expandInvokedSkills,
+  findSkillByReference,
+  formatAvailableSkillsCatalog,
+  formatSkillContentBlock,
+  mergeAvailableSkills,
+  summarizeInteractiveSkill,
+  type InteractiveSkill,
+  type WorkspaceSkillInput,
+} from "./skills.js";
 
-export interface RepoDiscoveredSkill {
-  name: string;
-  path: string;
-  content: string;
-}
-
-/** Discovers repo-local AGENTS.md / CLAUDE.md and SKILL.md files from a git worktree. */
-export async function discoverRepoSkills(env: ExecutionEnv, context: Context): Promise<RepoDiscoveredSkill[]> {
-  const found: RepoDiscoveredSkill[] = [];
-  const addFile = async (path: string, fallbackName: string) => {
-    const reader = await env.openBinaryReader(path, { noFollow: true }, context);
-    if (!reader.ok) return;
-    try {
-      const info = await reader.value.info(context);
-      if (!info.ok || !info.value.size || info.value.size > 64_000) return;
-      const bytes = await reader.value.read(0, info.value.size, context);
-      if (!bytes.ok) return;
-      const content = new TextDecoder().decode(bytes.value).trim();
-      if (!content) return;
-      const nameMatch = /^name:\s*(.+)$/m.exec(content);
-      const name = nameMatch ? nameMatch[1]!.trim().replace(/^["']|["']$/g, "") : fallbackName;
-      found.push({ name, path, content: content.slice(0, 8_000) });
-    } finally {
-      await reader.value.close(BACKGROUND_CONTEXT);
-    }
-  };
-
-  await addFile("AGENTS.md", "AGENTS.md");
-  await addFile("CLAUDE.md", "CLAUDE.md");
-
-  const worktree = await env.canonicalPath(".", context);
-  if (!worktree.ok) return found;
-  for (const root of [".agents/skills", ".claude/skills", "skills"]) {
-    const canonical = await env.canonicalPath(root, context);
-    const expected = await env.joinPath([worktree.value, root], context);
-    if (!canonical.ok || !expected.ok || canonical.value !== expected.value) continue;
-    const entries = await env.listDir(root, context);
-    if (!entries.ok) continue;
-    for (const entry of entries.value) {
-      if (entry.kind === "directory") {
-        await addFile(`${root}/${entry.name}/SKILL.md`, entry.name);
-      } else if (entry.kind === "file" && entry.name === "SKILL.md") {
-        await addFile(`${root}/SKILL.md`, root);
-      }
-    }
-  }
-  return found;
+async function resolveAvailableSkills(
+  loadWorkspaceSkills: (() => Promise<WorkspaceSkillInput[]>) | undefined,
+  env: ExecutionEnv | undefined,
+  context: Context,
+): Promise<InteractiveSkill[]> {
+  const [workspace, worktree] = await Promise.all([
+    loadWorkspaceSkills ? loadWorkspaceSkills().catch(() => [] as WorkspaceSkillInput[]) : Promise.resolve([] as WorkspaceSkillInput[]),
+    env ? discoverWorktreeContext(env, context) : Promise.resolve({ projectInstructions: [], skills: [] }),
+  ]);
+  return mergeAvailableSkills(workspace, worktree.skills);
 }
 
 const DANGEROUS_BASH_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
@@ -160,7 +134,7 @@ export function createConcordSubagentExtension(): Extension {
 export function createConcordSkillsExtension(input: {
   reviewedCommands?: boolean;
   systemContext?: string;
-  workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
+  loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
 }) {
   return defineExtension({
     name: "concord-context",
@@ -173,16 +147,45 @@ export function createConcordSkillsExtension(input: {
         "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
         ...(input.systemContext ? ["", input.systemContext] : []),
       ].join("\n"), { tag: false }),
+      section("concord-project-instructions", async ({ env }, context) => {
+        if (!env) return "";
+        const { projectInstructions } = await discoverWorktreeContext(env, context);
+        if (projectInstructions.length === 0) return "";
+        const blocks = projectInstructions.map((doc) => `### Project Instructions (${doc.path})\n${doc.content}`);
+        return blocks.join("\n\n");
+      }),
       section("concord-skills", async ({ env }, context) => {
-        const blocks: string[] = [];
-        for (const sk of input.workspaceSkills ?? []) {
-          blocks.push(`### Workspace Skill: ${sk.name}${sk.description ? ` — ${sk.description}` : ""}\n${sk.instructions}`);
-        }
-        const repoSkills = env ? await discoverRepoSkills(env, context) : [];
-        for (const sk of repoSkills) {
-          blocks.push(`### Repository Skill (${sk.path}): ${sk.name}\n${sk.content}`);
-        }
-        return blocks.length > 0 ? `Active Skills & Project Instructions:\n\n${blocks.join("\n\n")}` : "";
+        const skills = await resolveAvailableSkills(input.loadWorkspaceSkills, env, context);
+        return formatAvailableSkillsCatalog(skills);
+      }),
+    ],
+    tools: [
+      defineTool({
+        name: "skill",
+        description: "Load the full instructions for an available skill by its id or name.",
+        parameters: obj({
+          name: str(),
+        }),
+        replay: "safe",
+        execute: async (args, api, context) => {
+          const skills = await resolveAvailableSkills(input.loadWorkspaceSkills, api.env, context);
+          const match = findSkillByReference(skills, args.name);
+          if (!match) {
+            const available = skills.map((s) => s.id).join(", ");
+            return {
+              output: [{
+                type: "text",
+                text: available
+                  ? `Skill "${args.name}" not found. Available skills: ${available}`
+                  : `Skill "${args.name}" not found. No skills are currently available in this workspace or repository.`,
+              }],
+              isError: true,
+            };
+          }
+          return {
+            output: [{ type: "text", text: formatSkillContentBlock(match) }],
+          };
+        },
       }),
     ],
   });
@@ -427,11 +430,19 @@ export function createWorktreeExecutionEnv(cwd: string): ExecutionEnv {
   return new NodeExecutionEnv({ cwd });
 }
 
+export async function listWorktreeSkills(
+  worktreeDir: string,
+  workspaceSkills: readonly WorkspaceSkillInput[],
+): Promise<WorkbenchSkillSummary[]> {
+  const worktree = await discoverWorktreeContext(new NodeExecutionEnv({ cwd: worktreeDir }), BACKGROUND_CONTEXT);
+  return mergeAvailableSkills(workspaceSkills, worktree.skills).map(summarizeInteractiveSkill);
+}
+
 export async function openInteractivePiSession(config: ConfiguredModel & {
   storageDir: string;
   closeEnvironment?: () => void;
   systemContext?: string;
-  workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
+  loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
 } & ({ env: ExecutionEnv; worktreeDir?: never; requestCommand?: (command: Command, taskId: string, actorId?: string) => Promise<{ id: string; status: string }> } | { worktreeDir: string; env?: never; requestCommand?: never })): Promise<InteractiveSessionHandle> {
   const { models, credentials } = await createConfiguredModelsWithStore(config);
   let activeModel = { provider: config.provider, model: config.model };
@@ -468,7 +479,7 @@ export async function openInteractivePiSession(config: ConfiguredModel & {
   registry.install(createConcordSkillsExtension({
     reviewedCommands: Boolean(requestCommand),
     systemContext: config.systemContext,
-    workspaceSkills: config.workspaceSkills,
+    loadWorkspaceSkills: config.loadWorkspaceSkills,
   }));
 
   const env = config.worktreeDir === undefined ? config.env : new NodeExecutionEnv({ cwd: config.worktreeDir });
@@ -532,8 +543,10 @@ export async function openInteractivePiSession(config: ConfiguredModel & {
       return harness.signal(id, questionSignal, "response", response, BACKGROUND_CONTEXT);
     },
     async submit(content: string, mode: "steer" | "follow-up" = "follow-up", actorId?: string) {
+      const availableSkills = await resolveAvailableSkills(config.loadWorkspaceSkills, env, BACKGROUND_CONTEXT);
+      const { expanded } = expandInvokedSkills(content, availableSkills);
       const sub = await conversation.submit(
-        { type: "input", content, ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
+        { type: "input", content: expanded, ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
           ...(actorId ? { requestId: `${actorId}:${crypto.randomUUID()}` } : {}) },
         BACKGROUND_CONTEXT,
       );

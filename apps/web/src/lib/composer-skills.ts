@@ -1,0 +1,141 @@
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item } from "@/api/generated/models";
+
+export type ComposerSkill = GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item;
+
+export type ComposerTrigger = {
+  kind: "skill" | "slash";
+  query: string;
+  rangeStart: number;
+  rangeEnd: number;
+};
+
+export interface ComposerMenuItem {
+  id: string;
+  skill: ComposerSkill;
+  label: string;
+  description: string;
+}
+
+export function detectComposerTrigger(text: string, cursor: number): ComposerTrigger | null {
+  const safeCursor = Math.max(0, Math.min(cursor, text.length));
+
+  let rangeStart = safeCursor;
+  while (rangeStart > 0 && !/\s/.test(text[rangeStart - 1]!)) {
+    rangeStart -= 1;
+  }
+
+  let rangeEnd = safeCursor;
+  while (rangeEnd < text.length && !/\s/.test(text[rangeEnd]!)) {
+    rangeEnd += 1;
+  }
+
+  const token = text.slice(rangeStart, rangeEnd);
+  if (!token || safeCursor <= rangeStart) return null;
+
+  const prefix = token[0];
+  if (prefix === "$") {
+    const query = text.slice(rangeStart + 1, safeCursor);
+    return { kind: "skill", query, rangeStart, rangeEnd };
+  }
+
+  if (prefix === "/") {
+    if (token.indexOf("/", 1) !== -1) return null;
+    const rawQuery = text.slice(rangeStart + 1, safeCursor);
+    const query = rawQuery.replace(/^skill:/i, "");
+    return { kind: "slash", query, rangeStart, rangeEnd };
+  }
+
+  return null;
+}
+
+function scoreField(value: string, query: string, base: number): number | null {
+  const haystack = value.toLowerCase();
+  if (!haystack) return null;
+  if (haystack === query) return base;
+  if (haystack.startsWith(query)) return base + 2;
+  const idx = haystack.indexOf(query);
+  if (idx !== -1) {
+    const prev = idx > 0 ? haystack[idx - 1]! : "";
+    if (prev === "-" || prev === "_" || prev === " " || prev === "/") {
+      return base + 4;
+    }
+    return base + 6;
+  }
+  return null;
+}
+
+export function rankComposerSkills(
+  skills: readonly ComposerSkill[],
+  rawQuery: string,
+  limit = 20,
+): ComposerSkill[] {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) {
+    return skills.slice(0, limit);
+  }
+  const scored: Array<{ skill: ComposerSkill; score: number }> = [];
+  for (const skill of skills) {
+    const scores = [
+      scoreField(skill.id, query, 0),
+      scoreField(skill.name, query, 1),
+      scoreField(skill.description, query, 20),
+    ].filter((s): s is number => s !== null);
+    if (scores.length > 0) {
+      scored.push({ skill, score: Math.min(...scores) });
+    }
+  }
+  scored.sort((a, b) => a.score - b.score || a.skill.id.localeCompare(b.skill.id));
+  return scored.slice(0, limit).map((entry) => entry.skill);
+}
+
+export function buildComposerMenuItems(
+  trigger: ComposerTrigger,
+  skills: readonly ComposerSkill[],
+): ComposerMenuItem[] {
+  const prefix = trigger.kind === "slash" ? "/" : "$";
+  return rankComposerSkills(skills, trigger.query).map((skill) => ({
+    id: `skill:${skill.id}`,
+    skill,
+    label: `${prefix}${skill.id}`,
+    description: skill.description || (skill.source === "repo" ? "Repository skill" : "Workspace skill"),
+  }));
+}
+
+export function replaceComposerTrigger(
+  text: string,
+  trigger: ComposerTrigger,
+  replacement: string,
+): { text: string; cursor: number } {
+  let end = trigger.rangeEnd;
+  if (replacement.endsWith(" ") && text[end] === " ") {
+    end += 1;
+  }
+  const nextText = `${text.slice(0, trigger.rangeStart)}${replacement}${text.slice(end)}`;
+  return {
+    text: nextText,
+    cursor: trigger.rangeStart + replacement.length,
+  };
+}
+
+export interface ParsedSkillMessage {
+  displayText: string;
+  loadedSkills: Array<{ name: string; source?: string }>;
+}
+
+export function parseInvokedSkillBlocks(text: string): ParsedSkillMessage {
+  const loadedSkills: Array<{ name: string; source?: string }> = [];
+  const seen = new Set<string>();
+  const blockRegex = /\s*<skill_content\s+([^>]+)>[\s\S]*?<\/skill_content>\s*/g;
+  const displayText = text.replace(blockRegex, (_full, attrStr: string) => {
+    const nameMatch = /\bname="([^"]+)"/.exec(attrStr);
+    const sourceMatch = /\bsource="([^"]+)"/.exec(attrStr);
+    const name = nameMatch?.[1];
+    if (name && !seen.has(name)) {
+      seen.add(name);
+      loadedSkills.push({ name, ...(sourceMatch?.[1] ? { source: sourceMatch[1] } : {}) });
+    }
+    return "\n";
+  }).trim();
+
+  return { displayText, loadedSkills };
+}

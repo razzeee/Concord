@@ -27,7 +27,7 @@ import { createDeterministicFakeAnalysisAdapter, type AgentAnalysisAdapter, type
 import { loadWorkspaceAccess } from "@concord/auth";
 import { analysisExecutionProvenanceSchema, analysisSessionFindingSchema, analysisSessionJobSchema, applicationReindexJobSchema, contextDraftPublicationJobSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, forgejoWebhookJobSchema, repositorySynchronizationJobSchema, workspaceJobSchema, type AnalysisExecutionProvenance, type AnalysisSessionEventPayload, type AnalysisSessionFinding, type AnalysisSessionJob, type ApplicationReindexJob, type Capability, type ContextDraftPublicationJob, type ContextReindexJob, type ContextReviewOpeningJob, type ForgejoErrorCode, type ForgejoWebhookJob, type RepositorySynchronizationJob, type WorkspaceJob } from "@concord/contracts";
 import { parseContextSnapshot, validateContextDraft } from "@concord/context";
-import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceProvisioning, workspaces } from "@concord/database";
+import { analysisSessionAttempts, analysisSessionEvents, analysisSessionFindings, analysisSessionSources, analysisSessions, applicationIndexRuns, contextDrafts, contextIndexRuns, contextReviews, createDatabase, forgejoConnections, forgejoWebhookDeliveries, indexedApplicationFiles, indexedApplicationSymbols, indexedContextArtifacts, indexedContextLinks, indexedContextRelationships, jobOutbox, repositoryConnections, repositoryRevisions, sessionEvents, users, workspaceAgentSkills, workspaceProvisioning, workspaces } from "@concord/database";
 import { decryptRepositoryCredential, encryptRepositoryCredential, ForgejoError, ForgejoRepositoryNameConflict, normalizeForgejoBranchEvent, normalizeForgejoPullRequestEvent, normalizeForgejoPullRequestReviewEvent, normalizeForgejoPushEvent, RepositoryPublicationError, type ApplicationRepositorySnapshotReader, type ForgejoProvider, type ForgejoPullRequestEvent, type ForgejoPullRequestReviewEvent, type ForgejoWorkspaceRepository, type RepositoryDraftPublisher, type RepositoryResolver, type RepositorySnapshotReader } from "@concord/git";
 import { deriveApplicationIndex, deriveContextIndex } from "@concord/index";
 import { decideContextPublication, decideSystemAction, decideWorkspaceAction } from "@concord/policy";
@@ -265,6 +265,18 @@ export async function processAnalysisSession(db: Database, input: AnalysisSessio
       prepared.agentInput.connectorEvidence = { penpot: { ...penpot, summary: penpot.summary || "No pinned Penpot evidence is available." } };
     } else if (penpot.summary) {
       prepared.agentInput.task.instruction += `\n\n${penpot.summary}`;
+    }
+  }
+  if (!adapter?.persistReport) {
+    const skillRows = await db.select().from(workspaceAgentSkills)
+      .where(and(eq(workspaceAgentSkills.workspaceId, data.workspaceId), eq(workspaceAgentSkills.enabled, true)))
+      .orderBy(asc(workspaceAgentSkills.name));
+    const analysisSkills = skillRows.filter((row) => row.useCases.includes("analysis"));
+    if (analysisSkills.length > 0) {
+      const skillsBlock = analysisSkills
+        .map((s) => `### Skill: ${s.name}${s.description ? ` — ${s.description}` : ""}\n${s.instructions}`)
+        .join("\n\n");
+      prepared.agentInput.task.instruction += `\n\nActive Workspace Skills (follow these instructions carefully):\n\n${skillsBlock}`;
     }
   }
   const abortController = new AbortController();

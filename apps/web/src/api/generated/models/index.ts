@@ -484,6 +484,8 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendi
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItemQuestionsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItemQuestionsItemOptionsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200ItemSource';
 export * from './getHealthLive200';
 export * from './getHealthLive200Service';
 export * from './getHealthLive200Status';

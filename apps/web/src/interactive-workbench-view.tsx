@@ -94,7 +94,9 @@ import {
 import { AiPromptSuggestions, ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
 import { QuestionComposer } from "@/components/question-composer";
 import { ComposerCommandDock, partitionThreadCommands } from "@/components/composer-command-dock";
+import { WorkbenchSkillComposer } from "@/components/workbench-skill-composer";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
+import { parseInvokedSkillBlocks } from "@/lib/composer-skills";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { cn } from "@/lib/utils";
@@ -168,7 +170,10 @@ function formatToolLabel(toolName: string, argsText?: string, isError?: boolean,
   if (isMissingFile) {
     return typeof parsed?.path === "string" ? `Checked ${parsed.path} (not found)` : "Checked file (not found)";
   }
-  const verb = isError ? "Failed" : toolName === "bash" || toolName === "request_command" ? "Ran" : toolName === "read" ? "Read" : toolName === "write" ? "Wrote" : toolName === "edit" ? "Edited" : toolName === "codemode" ? "Ran script" : toolName === "subagent" ? "Subagent" : `Ran ${toolName}`;
+  if (toolName === "skill" && typeof parsed?.name === "string") {
+    return isError ? `Failed loading skill ${parsed.name}` : `Loaded skill ${parsed.name}`;
+  }
+  const verb = isError ? "Failed" : toolName === "bash" || toolName === "request_command" ? "Ran" : toolName === "read" ? "Read" : toolName === "write" ? "Wrote" : toolName === "edit" ? "Edited" : toolName === "codemode" ? "Ran script" : toolName === "subagent" ? "Subagent" : toolName === "skill" ? "Loaded skill" : `Ran ${toolName}`;
   if (toolName === "bash" && typeof parsed?.command === "string") {
     const cmd = parsed.command.replace(/\s+/g, " ").trim();
     return `${verb} ${cmd.length > 72 ? `${cmd.slice(0, 72)}...` : cmd}`;
@@ -309,6 +314,13 @@ export function InteractiveWorkbenchPanel({
         : false
     ),
   } });
+
+  const threadSkillsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills(
+    workspaceId,
+    activeId ?? "",
+    { query: { enabled: Boolean(activeId), staleTime: 30_000 } },
+  );
+  const threadSkills = threadSkillsQuery.data ?? [];
 
   const analysisDetailKey = concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(workspaceId, activeAnalysisId ?? "");
   const analysisDetailQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(workspaceId, activeAnalysisId ?? "", { query: {
@@ -1003,13 +1015,24 @@ export function InteractiveWorkbenchPanel({
                       <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
                         {groupedTurns.map((turn) => {
                           if (turn.kind === "user") {
+                            const { displayText, loadedSkills } = parseInvokedSkillBlocks(turn.item.text);
                             return (
                               <MessageScrollerItem key={turn.item.id} messageId={turn.item.id} scrollAnchor>
                                 <Message align="end">
                                   <MessageContent className="max-w-[85%]">
                                     <Bubble variant="secondary" align="end" className="rounded-2xl px-4 py-2.5 text-sm">
                                       <BubbleContent>
-                                        <FormattedMessage text={turn.item.text} />
+                                        {displayText ? <FormattedMessage text={displayText} /> : null}
+                                        {loadedSkills.length > 0 ? (
+                                          <div className={cn("flex flex-wrap items-center gap-1.5", displayText && "mt-2")}>
+                                            {loadedSkills.map((sk) => (
+                                              <Badge key={sk.name} variant="outline" className="h-5 gap-1 px-1.5 font-mono text-[11px]">
+                                                <BookOpenIcon className="size-3" />
+                                                ${sk.name}
+                                              </Badge>
+                                            ))}
+                                          </div>
+                                        ) : null}
                                       </BubbleContent>
                                     </Bubble>
                                   </MessageContent>
@@ -1030,7 +1053,9 @@ export function InteractiveWorkbenchPanel({
                                     ? FilePenIcon
                                     : step.toolName === "subagent"
                                       ? BotIcon
-                                      : WrenchIcon;
+                                      : step.toolName === "skill"
+                                        ? BookOpenIcon
+                                        : WrenchIcon;
                               const cleanedResult = step.resultText !== undefined ? cleanToolOutput(step.resultText) || "(empty output)" : null;
                               const combinedOutput = [
                                 step.argsText ? `$ ${step.toolName}\n${step.argsText}` : null,
@@ -1208,75 +1233,19 @@ export function InteractiveWorkbenchPanel({
                   />
                 );
                 const messageComposer = showComposer ? (
-                  <InputGroup className="rounded-xl bg-card shadow-xs">
-                    <InputGroupTextarea
-                      rows={2}
-                      placeholder={
-                        hasPendingApproval
-                          ? "Resolve this approval request to continue"
-                          : view?.busy
-                            ? "Steer the agent or press Stop to interrupt..."
-                            : "Ask a follow-up or request changes in this worktree..."
-                      }
-                      value={composer}
-                      onChange={(e) => setComposer(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey && composer.trim()) {
-                          e.preventDefault();
-                          submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" });
-                        }
-                      }}
-                    />
-                    <InputGroupAddon align="block-end" className="flex-wrap justify-between gap-2">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {modelPicker}
-                        <InputGroupText className="font-mono text-[.68rem]">
-                          {view?.queuedInputs
-                            ? `${view.queuedInputs} queued`
-                            : hasPendingApproval && !composer.trim()
-                              ? "Approval needed"
-                              : view?.busy
-                                ? composer.trim() ? "Enter to steer" : "Running"
-                                : "Enter to send"}
-                        </InputGroupText>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        {view?.busy && composer.trim() ? (
-                          <InputGroupButton
-                            variant="ghost"
-                            size="sm"
-                            disabled={sendMessage.isPending}
-                            onClick={() => submitSendMessage({ content: composer.trim(), mode: "follow-up" })}
-                          >
-                            Queue
-                          </InputGroupButton>
-                        ) : null}
-                        {view?.busy && !composer.trim() ? (
-                          <InputGroupButton
-                            variant="destructive"
-                            size="icon-sm"
-                            className="rounded-full"
-                            aria-label="Stop run"
-                            disabled={abortRun.isPending}
-                            onClick={() => abortRun.mutate({ workspaceId, threadId: activeId ?? "" })}
-                          >
-                            <SquareIcon className="size-3.5" />
-                          </InputGroupButton>
-                        ) : (
-                          <InputGroupButton
-                            variant="default"
-                            size="icon-sm"
-                            className="rounded-full"
-                            aria-label={view?.busy ? "Steer agent" : "Send message"}
-                            disabled={!composer.trim() || sendMessage.isPending}
-                            onClick={() => submitSendMessage({ content: composer.trim(), mode: view?.busy ? "steer" : "follow-up" })}
-                          >
-                            {sendMessage.isPending ? <Spinner /> : <ArrowUpIcon className="size-4" />}
-                          </InputGroupButton>
-                        )}
-                      </div>
-                    </InputGroupAddon>
-                  </InputGroup>
+                  <WorkbenchSkillComposer
+                    value={composer}
+                    onChange={setComposer}
+                    skills={threadSkills}
+                    busy={Boolean(view?.busy)}
+                    hasPendingApproval={hasPendingApproval}
+                    queuedInputs={view?.queuedInputs ?? 0}
+                    isSending={sendMessage.isPending}
+                    isAborting={abortRun.isPending}
+                    modelPicker={modelPicker}
+                    onSend={submitSendMessage}
+                    onAbort={() => abortRun.mutate({ workspaceId, threadId: activeId ?? "" })}
+                  />
                 ) : null;
                 return (
                   <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2.5 px-4 pb-4 pt-2">
