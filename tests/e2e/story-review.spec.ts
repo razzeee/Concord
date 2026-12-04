@@ -25,8 +25,7 @@ async function login(page: Page) {
 async function newStory(page: Page, workspace: string) {
   await login(page);
   await page.goto(`/workspaces/${workspace}`);
-  await page.getByRole("link", { name: "New story", exact: true }).click();
-  await page.locator("#start-story").click();
+  await page.getByRole("button", { name: "New story", exact: true }).click();
 }
 
 test("revoking workspace membership denies both AI validation and a stale Product editor's save", async ({

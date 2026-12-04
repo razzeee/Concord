@@ -567,9 +567,8 @@ test("engineer starts and replays evidence-backed analysis after reviewer denial
     });
   }).toPass({ timeout: 20_000 });
 
-  await page
-    .getByRole("link", { name: "Analysis sessions", exact: true })
-    .click();
+  const currentWorkspaceId = new URL(page.url()).pathname.split("/")[2]!;
+  await page.goto(`/workspaces/${currentWorkspaceId}/sessions`);
   await expect(
     page.getByRole("heading", { name: "Analysis sessions" }),
   ).toBeVisible();

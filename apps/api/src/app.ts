@@ -81,7 +81,6 @@ import {
   analysisSessionResponseSchema,
   applicationFileDetailSchema,
   applicationRepositoryPathSchema,
-  applicationSymbolKindSchema,
   artifactCollectionSchema,
   artifactDetailSchema,
   artifactNeighborhoodSchema,
@@ -91,9 +90,9 @@ import {
   artifactTypeSchema,
   cancelAnalysisSessionRequestSchema,
   capabilitySchema,
+  codeMentionCollectionSchema,
   updateWorkspaceMemberSchema,
   codeSearchCollectionSchema,
-  codeSearchScopeSchema,
   contextDraftPreviewSchema,
   contextDraftSchema,
   createAnalysisSessionRequestSchema,
@@ -123,7 +122,6 @@ import {
   type AnalysisSessionFinding,
   type AnalysisSessionPinnedSource,
   type AnalysisSessionSourceKind,
-  type ApplicationSymbolKind,
   type ArtifactRelationshipType,
   type ArtifactSearchFilters,
   type Capability,
@@ -242,7 +240,6 @@ type SqlExecutor = Database | Transaction;
 const maxContextArtifacts = 500;
 const maxNeighborhoodEdges = 1_000;
 const maxApplicationFiles = 500;
-const maxApplicationSymbols = 1_000;
 const deterministicFakeExecutionProvenance = {
   agent: "concord-analysis-agent",
   adapter: "deterministic-fake",
@@ -1040,44 +1037,11 @@ async function createOwnedApp(options: AppOptions) {
           "invalid_code_filters",
           "Code search query must be at most 200 characters",
         );
-      if (query.scope !== undefined && typeof query.scope !== "string")
-        throw new HttpError(
-          400,
-          "invalid_code_filters",
-          "Code search scope must be a single value",
-        );
-      const scope = codeSearchScopeSchema.safeParse(query.scope ?? "all");
-      if (!scope.success)
-        throw new HttpError(
-          400,
-          "invalid_code_filters",
-          "Code search scope is invalid",
-        );
-      const rawKinds =
-        query.symbolKind === undefined
-          ? []
-          : Array.isArray(query.symbolKind)
-            ? query.symbolKind
-            : [query.symbolKind];
-      if (rawKinds.some((kind) => typeof kind !== "string"))
-        throw new HttpError(
-          400,
-          "invalid_code_filters",
-          "Code symbol kinds must be text",
-        );
-      const symbolKinds: ApplicationSymbolKind[] = [];
-      for (const value of rawKinds as string[]) {
-        const kind = applicationSymbolKindSchema.safeParse(value);
-        if (!kind.success)
-          throw new HttpError(
-            400,
-            "invalid_code_filters",
-            "Code symbol kind is invalid",
-          );
-        if (!symbolKinds.includes(kind.data)) symbolKinds.push(kind.data);
-      }
-      symbolKinds.sort();
-      return { q, scope: scope.data, symbolKinds };
+      return { q };
+    }
+
+    function escapeIlike(query: string): string {
+      return query.replace(/[\\%_]/g, "\\$&");
     }
 
     function publicApplicationFile(
@@ -1094,27 +1058,6 @@ async function createOwnedApp(options: AppOptions) {
         checksum: file.checksum,
         byteCount: file.byteCount,
         language: file.language,
-      };
-    }
-
-    function publicApplicationSymbol(
-      symbol: typeof indexedApplicationSymbols.$inferSelect,
-      path: string,
-      connectionId: string,
-      sourceGeneration: number,
-      revision: string,
-    ) {
-      return {
-        connectionId,
-        sourceGeneration,
-        revision,
-        path,
-        name: symbol.name,
-        kind: symbol.kind,
-        startLine: symbol.startLine,
-        startColumn: symbol.startColumn,
-        endLine: symbol.endLine,
-        endColumn: symbol.endColumn,
       };
     }
 
@@ -3173,8 +3116,7 @@ async function createOwnedApp(options: AppOptions) {
       const { workspaceId } = request.params as { workspaceId: string };
       const application = await indexedApplication(user.id, workspaceId);
       const filters = codeFilters(request.query as Record<string, unknown>);
-      const escapedQuery = filters.q.replace(/[\\%_]/g, "\\$&");
-      const containsQuery = `%${escapedQuery}%`;
+      const containsQuery = `%${escapeIlike(filters.q)}%`;
       const fileConditions = [
         eq(indexedApplicationFiles.runId, application.run.id),
       ];
@@ -3185,43 +3127,118 @@ async function createOwnedApp(options: AppOptions) {
             sql`to_tsvector('simple', ${indexedApplicationFiles.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`,
           )!,
         );
-      const symbolConditions = [
-        eq(indexedApplicationSymbols.runId, application.run.id),
-      ];
-      if (filters.symbolKinds.length > 0)
-        symbolConditions.push(
-          inArray(indexedApplicationSymbols.kind, filters.symbolKinds),
-        );
-      if (filters.q)
-        symbolConditions.push(
-          or(
-            sql`lower(${indexedApplicationSymbols.name}) = lower(${filters.q})`,
-            sql`${indexedApplicationSymbols.name} ilike ${containsQuery} escape E'\\\\'`,
-            sql`to_tsvector('simple', ${indexedApplicationSymbols.searchDocument}) @@ plainto_tsquery('simple', ${filters.q})`,
-          )!,
-        );
       const fileRank = sql<number>`ts_rank(to_tsvector('simple', ${indexedApplicationFiles.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
-      const symbolRank = sql<number>`case when lower(${indexedApplicationSymbols.name}) = lower(${filters.q}) then 2 when ${indexedApplicationSymbols.name} ilike ${containsQuery} escape E'\\\\' then 1 else 0 end + ts_rank(to_tsvector('simple', ${indexedApplicationSymbols.searchDocument}), plainto_tsquery('simple', ${filters.q}))`;
-      const [files, symbolRows, [fileCount], [symbolCount]] = await Promise.all(
-        [
-          filters.scope === "symbols"
-            ? []
-            : db
-                .select()
-                .from(indexedApplicationFiles)
-                .where(and(...fileConditions))
-                .orderBy(
-                  ...(filters.q
-                    ? [desc(fileRank), asc(indexedApplicationFiles.path)]
-                    : [asc(indexedApplicationFiles.path)]),
-                )
-                .limit(maxApplicationFiles),
-          filters.scope === "files"
-            ? []
-            : db
+      const [files, [fileCount]] = await Promise.all([
+        db
+          .select()
+          .from(indexedApplicationFiles)
+          .where(and(...fileConditions))
+          .orderBy(
+            ...(filters.q
+              ? [desc(fileRank), asc(indexedApplicationFiles.path)]
+              : [asc(indexedApplicationFiles.path)]),
+          )
+          .limit(maxApplicationFiles),
+        db
+          .select({ value: sql<number>`count(*)::integer` })
+          .from(indexedApplicationFiles)
+          .where(and(...fileConditions)),
+      ]);
+      return codeSearchCollectionSchema.parse({
+        ...application.metadata,
+        filters,
+        fileMatchCount: fileCount?.value ?? 0,
+        files: files.map((file) =>
+          publicApplicationFile(
+            file,
+            application.connection.id,
+            application.run.sourceGeneration,
+            application.run.revision,
+          ),
+        ),
+      });
+    });
+
+    app.get(
+      "/api/workspaces/:workspaceId/code/mentions",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        const query = request.query as Record<string, unknown>;
+        const { q } = codeFilters(query);
+        const rawLimit =
+          typeof query.limit === "string" && /^\d+$/.test(query.limit)
+            ? Number(query.limit)
+            : 12;
+        const limit = Math.max(1, Math.min(30, rawLimit));
+
+        let application: Awaited<ReturnType<typeof indexedApplication>>;
+        try {
+          application = await indexedApplication(user.id, workspaceId);
+        } catch (error) {
+          if (
+            error instanceof HttpError &&
+            error.errorCode === "application_not_indexed"
+          ) {
+            return codeMentionCollectionSchema.parse({ items: [] });
+          }
+          throw error;
+        }
+
+        const escapedQuery = escapeIlike(q);
+        const containsQuery = `%${escapedQuery}%`;
+        const prefixQuery = `${escapedQuery}%`;
+        const fileLimit = q ? Math.ceil(limit / 2) : Math.min(limit, 8);
+        const symbolLimit = q
+          ? limit - fileLimit
+          : Math.max(0, limit - fileLimit);
+
+        const fileConditions = [
+          eq(indexedApplicationFiles.runId, application.run.id),
+        ];
+        if (q) {
+          fileConditions.push(
+            sql`${indexedApplicationFiles.path} ilike ${containsQuery} escape E'\\\\'`,
+          );
+        }
+        const symbolConditions = [
+          eq(indexedApplicationSymbols.runId, application.run.id),
+        ];
+        if (q) {
+          symbolConditions.push(
+            or(
+              sql`${indexedApplicationSymbols.name} ilike ${containsQuery} escape E'\\\\'`,
+              sql`${indexedApplicationFiles.path} ilike ${containsQuery} escape E'\\\\'`,
+            )!,
+          );
+        }
+
+        const [files, symbols] = await Promise.all([
+          db
+            .select({
+              path: indexedApplicationFiles.path,
+              language: indexedApplicationFiles.language,
+            })
+            .from(indexedApplicationFiles)
+            .where(and(...fileConditions))
+            .orderBy(
+              ...(q
+                ? [
+                    sql`case when lower(${indexedApplicationFiles.path}) = lower(${q}) then 0 when ${indexedApplicationFiles.path} ilike ${prefixQuery} escape E'\\\\' then 1 else 2 end`,
+                    sql`length(${indexedApplicationFiles.path})`,
+                    asc(indexedApplicationFiles.path),
+                  ]
+                : [asc(indexedApplicationFiles.path)]),
+            )
+            .limit(fileLimit),
+          symbolLimit > 0
+            ? db
                 .select({
-                  symbol: indexedApplicationSymbols,
+                  name: indexedApplicationSymbols.name,
+                  symbolKind: indexedApplicationSymbols.kind,
                   path: indexedApplicationFiles.path,
+                  startLine: indexedApplicationSymbols.startLine,
                 })
                 .from(indexedApplicationSymbols)
                 .innerJoin(
@@ -3239,60 +3256,41 @@ async function createOwnedApp(options: AppOptions) {
                 )
                 .where(and(...symbolConditions))
                 .orderBy(
-                  ...(filters.q
+                  ...(q
                     ? [
-                        desc(symbolRank),
-                        asc(indexedApplicationFiles.path),
+                        sql`case when lower(${indexedApplicationSymbols.name}) = lower(${q}) then 0 when ${indexedApplicationSymbols.name} ilike ${prefixQuery} escape E'\\\\' then 1 else 2 end`,
                         asc(indexedApplicationSymbols.name),
+                        asc(indexedApplicationFiles.path),
                         asc(indexedApplicationSymbols.startLine),
-                        asc(indexedApplicationSymbols.startColumn),
                       ]
                     : [
                         asc(indexedApplicationFiles.path),
-                        asc(indexedApplicationSymbols.name),
                         asc(indexedApplicationSymbols.startLine),
-                        asc(indexedApplicationSymbols.startColumn),
+                        asc(indexedApplicationSymbols.name),
                       ]),
                 )
-                .limit(maxApplicationSymbols),
-          filters.scope === "symbols"
-            ? []
-            : db
-                .select({ value: sql<number>`count(*)::integer` })
-                .from(indexedApplicationFiles)
-                .where(and(...fileConditions)),
-          filters.scope === "files"
-            ? []
-            : db
-                .select({ value: sql<number>`count(*)::integer` })
-                .from(indexedApplicationSymbols)
-                .where(and(...symbolConditions)),
-        ],
-      );
-      return codeSearchCollectionSchema.parse({
-        ...application.metadata,
-        filters,
-        fileMatchCount: fileCount?.value ?? 0,
-        symbolMatchCount: symbolCount?.value ?? 0,
-        files: files.map((file) =>
-          publicApplicationFile(
-            file,
-            application.connection.id,
-            application.run.sourceGeneration,
-            application.run.revision,
-          ),
-        ),
-        symbols: symbolRows.map(({ symbol, path }) =>
-          publicApplicationSymbol(
-            symbol,
-            path,
-            application.connection.id,
-            application.run.sourceGeneration,
-            application.run.revision,
-          ),
-        ),
-      });
-    });
+                .limit(symbolLimit)
+            : Promise.resolve([]),
+        ]);
+
+        return codeMentionCollectionSchema.parse({
+          items: [
+            ...files.map((file) => ({
+              kind: "file" as const,
+              path: file.path,
+              language: file.language,
+            })),
+            ...symbols.map((symbol) => ({
+              kind: "symbol" as const,
+              name: symbol.name,
+              symbolKind: symbol.symbolKind,
+              path: symbol.path,
+              startLine: symbol.startLine,
+            })),
+          ].slice(0, limit),
+        });
+      },
+    );
 
     app.get(
       "/api/workspaces/:workspaceId/code/file",
@@ -3384,23 +3382,6 @@ async function createOwnedApp(options: AppOptions) {
             "code_file_not_found",
             "Code file was not found in the indexed revision",
           );
-        const symbols = await db
-          .select()
-          .from(indexedApplicationSymbols)
-          .where(
-            and(
-              eq(indexedApplicationSymbols.runId, run.id),
-              eq(indexedApplicationSymbols.fileId, file.id),
-            ),
-          )
-          .orderBy(
-            asc(indexedApplicationSymbols.startLine),
-            asc(indexedApplicationSymbols.startColumn),
-            asc(indexedApplicationSymbols.endLine),
-            asc(indexedApplicationSymbols.endColumn),
-            asc(indexedApplicationSymbols.name),
-            asc(indexedApplicationSymbols.kind),
-          );
         return applicationFileDetailSchema.parse({
           ...application.metadata,
           ...publicApplicationFile(
@@ -3410,15 +3391,6 @@ async function createOwnedApp(options: AppOptions) {
             run.revision,
           ),
           content: file.content,
-          symbols: symbols.map((symbol) =>
-            publicApplicationSymbol(
-              symbol,
-              file.path,
-              application.connection.id,
-              run.sourceGeneration,
-              run.revision,
-            ),
-          ),
         });
       },
     );

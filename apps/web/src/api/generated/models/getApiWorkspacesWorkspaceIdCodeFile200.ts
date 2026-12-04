@@ -8,7 +8,6 @@ import type { GetApiWorkspacesWorkspaceIdCodeFile200Coverage } from './getApiWor
 import type { GetApiWorkspacesWorkspaceIdCodeFile200IndexStatus } from './getApiWorkspacesWorkspaceIdCodeFile200IndexStatus';
 import type { GetApiWorkspacesWorkspaceIdCodeFile200Repository } from './getApiWorkspacesWorkspaceIdCodeFile200Repository';
 import type { GetApiWorkspacesWorkspaceIdCodeFile200SourceStatus } from './getApiWorkspacesWorkspaceIdCodeFile200SourceStatus';
-import type { GetApiWorkspacesWorkspaceIdCodeFile200SymbolsItem } from './getApiWorkspacesWorkspaceIdCodeFile200SymbolsItem';
 
 export type GetApiWorkspacesWorkspaceIdCodeFile200 = {
   repository: GetApiWorkspacesWorkspaceIdCodeFile200Repository;
@@ -44,5 +43,4 @@ export type GetApiWorkspacesWorkspaceIdCodeFile200 = {
   language: string | null;
   /** @maxLength 1048576 */
   content: string;
-  symbols: GetApiWorkspacesWorkspaceIdCodeFile200SymbolsItem[];
 };

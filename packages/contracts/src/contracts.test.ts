@@ -34,7 +34,6 @@ import {
   resolveContextDraftSchema,
   saveForgejoConnectionSchema,
   sessionSchema,
-  symbolSearchResultSchema,
   testForgejoConnectionSchema,
   themePreferenceSchema,
   updateThemePreferenceSchema,
@@ -564,18 +563,12 @@ describe("application code index contracts", () => {
   });
 
   it("bounds code search and keeps the application job reference-only", () => {
-    expect(
-      codeSearchFiltersSchema.parse({
-        q: "account",
-        scope: "all",
-        symbolKinds: ["class", "method"],
-      }),
-    ).toEqual({ q: "account", scope: "all", symbolKinds: ["class", "method"] });
+    expect(codeSearchFiltersSchema.parse({ q: "account" })).toEqual({
+      q: "account",
+    });
     expect(
       codeSearchFiltersSchema.safeParse({
         q: "x".repeat(201),
-        scope: "files",
-        symbolKinds: [],
       }).success,
     ).toBe(false);
 
@@ -592,7 +585,7 @@ describe("application code index contracts", () => {
     ).toBe(false);
   });
 
-  it("requires revision provenance on file and symbol results, collections, and file detail", () => {
+  it("requires revision provenance on file results, collections, and file detail", () => {
     const base = {
       connectionId,
       sourceGeneration: 1,
@@ -605,17 +598,7 @@ describe("application code index contracts", () => {
       byteCount: 12,
       language: "typescript",
     };
-    const symbol = {
-      ...base,
-      name: "main",
-      kind: "function",
-      startLine: 1,
-      startColumn: 1,
-      endLine: 1,
-      endColumn: 19,
-    };
     expect(fileSearchResultSchema.parse(file)).toEqual(file);
-    expect(symbolSearchResultSchema.parse(symbol)).toEqual(symbol);
     expect(
       fileSearchResultSchema.safeParse({ ...file, connectionId: undefined })
         .success,
@@ -624,12 +607,8 @@ describe("application code index contracts", () => {
       fileSearchResultSchema.safeParse({ ...file, sourceGeneration: undefined })
         .success,
     ).toBe(false);
-    expect(
-      symbolSearchResultSchema.safeParse({ ...symbol, revision: undefined })
-        .success,
-    ).toBe(false);
 
-    const filters = { q: "main", scope: "all", symbolKinds: [] };
+    const filters = { q: "main" };
     const repository = {
       connectionId,
       kind: "primary_application",
@@ -664,9 +643,7 @@ describe("application code index contracts", () => {
         ...metadata,
         filters,
         fileMatchCount: 1,
-        symbolMatchCount: 1,
         files: [file],
-        symbols: [symbol],
       }),
     ).toBeDefined();
     expect(
@@ -674,9 +651,7 @@ describe("application code index contracts", () => {
         ...metadata,
         filters,
         fileMatchCount: 0,
-        symbolMatchCount: 1,
         files: [file],
-        symbols: [symbol],
       }).success,
     ).toBe(false);
     expect(
@@ -684,7 +659,6 @@ describe("application code index contracts", () => {
         ...metadata,
         ...file,
         content: "function main() {}",
-        symbols: [symbol],
       }),
     ).toMatchObject(base);
     expect(
@@ -692,7 +666,6 @@ describe("application code index contracts", () => {
         ...metadata,
         ...file,
         content: "function main() {}",
-        symbols: [symbol],
         ref: "latest",
       }).success,
     ).toBe(false);
@@ -702,17 +675,7 @@ describe("application code index contracts", () => {
         repository: { ...repository, kind: "context" },
         filters,
         fileMatchCount: 1,
-        symbolMatchCount: 1,
         files: [file],
-        symbols: [symbol],
-      }).success,
-    ).toBe(false);
-    expect(
-      applicationFileDetailSchema.safeParse({
-        ...metadata,
-        ...file,
-        content: "function main() {}",
-        symbols: [{ ...symbol, path: undefined }],
       }).success,
     ).toBe(false);
   });

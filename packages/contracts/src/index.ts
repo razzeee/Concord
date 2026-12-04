@@ -497,7 +497,6 @@ export const applicationReindexJobSchema = z
     operationId: idSchema,
   })
   .strict();
-export const codeSearchScopeSchema = z.enum(["all", "files", "symbols"]);
 export const applicationSymbolKindSchema = z.enum([
   "function",
   "class",
@@ -510,10 +509,6 @@ export const applicationSymbolKindSchema = z.enum([
 export const codeSearchFiltersSchema = z
   .object({
     q: z.string().max(200),
-    scope: codeSearchScopeSchema,
-    symbolKinds: z
-      .array(applicationSymbolKindSchema)
-      .max(applicationSymbolKindSchema.options.length),
   })
   .strict();
 export const repositoryProvenanceSchema = z
@@ -550,29 +545,6 @@ export const fileSearchResultSchema = revisionPinnedPathSchema
     language: z.string().trim().min(1).max(100).nullable(),
   })
   .strict();
-export const symbolSearchResultSchema = revisionPinnedPathSchema
-  .extend({
-    name: z.string().min(1).max(512),
-    kind: applicationSymbolKindSchema,
-    startLine: z.number().int().positive(),
-    startColumn: z.number().int().positive(),
-    endLine: z.number().int().positive(),
-    endColumn: z.number().int().positive(),
-  })
-  .strict()
-  .superRefine((symbol, context) => {
-    if (
-      symbol.endLine < symbol.startLine ||
-      (symbol.endLine === symbol.startLine &&
-        symbol.endColumn < symbol.startColumn)
-    ) {
-      context.addIssue({
-        code: "custom",
-        path: ["endLine"],
-        message: "Symbol end must not precede its start",
-      });
-    }
-  });
 export const applicationIndexStatusSchema = z.enum([
   "current",
   "stale",
@@ -594,9 +566,7 @@ export const codeSearchCollectionSchema = z
     ...applicationIndexMetadataSchema.shape,
     filters: codeSearchFiltersSchema,
     fileMatchCount: z.number().int().nonnegative(),
-    symbolMatchCount: z.number().int().nonnegative(),
     files: z.array(fileSearchResultSchema).max(500),
-    symbols: z.array(symbolSearchResultSchema).max(1_000),
   })
   .strict()
   .superRefine((collection, context) => {
@@ -606,18 +576,34 @@ export const codeSearchCollectionSchema = z
         path: ["fileMatchCount"],
         message: "File match count must include every returned file",
       });
-    if (collection.symbolMatchCount < collection.symbols.length)
-      context.addIssue({
-        code: "custom",
-        path: ["symbolMatchCount"],
-        message: "Symbol match count must include every returned symbol",
-      });
   });
 export const applicationFileDetailSchema = applicationIndexMetadataSchema
   .extend({
     ...fileSearchResultSchema.shape,
     content: z.string().max(1024 * 1024),
-    symbols: z.array(symbolSearchResultSchema),
+  })
+  .strict();
+export const codeMentionItemSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("file"),
+      path: applicationRepositoryPathSchema,
+      language: z.string().trim().min(1).max(100).nullable(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("symbol"),
+      name: z.string().min(1).max(512),
+      symbolKind: applicationSymbolKindSchema,
+      path: applicationRepositoryPathSchema,
+      startLine: z.number().int().positive(),
+    })
+    .strict(),
+]);
+export const codeMentionCollectionSchema = z
+  .object({
+    items: z.array(codeMentionItemSchema).max(30),
   })
   .strict();
 
@@ -1577,7 +1563,6 @@ export type ApplicationIndexCoverage = z.infer<
   typeof applicationIndexCoverageSchema
 >;
 export type ApplicationReindexJob = z.infer<typeof applicationReindexJobSchema>;
-export type CodeSearchScope = z.infer<typeof codeSearchScopeSchema>;
 export type ApplicationSymbolKind = z.infer<typeof applicationSymbolKindSchema>;
 export type ApplicationIndexStatus = z.infer<
   typeof applicationIndexStatusSchema
@@ -1585,9 +1570,10 @@ export type ApplicationIndexStatus = z.infer<
 export type CodeSearchFilters = z.infer<typeof codeSearchFiltersSchema>;
 export type RepositoryProvenance = z.infer<typeof repositoryProvenanceSchema>;
 export type FileSearchResult = z.infer<typeof fileSearchResultSchema>;
-export type SymbolSearchResult = z.infer<typeof symbolSearchResultSchema>;
 export type CodeSearchCollection = z.infer<typeof codeSearchCollectionSchema>;
 export type ApplicationFileDetail = z.infer<typeof applicationFileDetailSchema>;
+export type CodeMentionItem = z.infer<typeof codeMentionItemSchema>;
+export type CodeMentionCollection = z.infer<typeof codeMentionCollectionSchema>;
 export type ArtifactType = z.infer<typeof artifactTypeSchema>;
 export type ArtifactStatus = z.infer<typeof artifactStatusSchema>;
 export type ArtifactRelationshipType = z.infer<
