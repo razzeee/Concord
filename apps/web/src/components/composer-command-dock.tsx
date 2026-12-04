@@ -13,6 +13,7 @@ import {
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { CommandReceiptCard } from "@/command-receipts";
 import { Badge } from "@/components/ui/badge";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { Button } from "@/components/ui/button";
 import {
   Sheet,
@@ -280,6 +281,7 @@ export function ComposerCommandDock({
     scope: { destination: string } | { secretName: string },
   ) => Promise<void>;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const now = useCommandExpiryClock(commands);
   const [pendingIndex, setPendingIndex] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -682,10 +684,10 @@ export function ComposerCommandDock({
                 />
                 <div className="mt-3 flex justify-end">
                   <Link
-                    to="/workspaces/$workspaceId/sessions/$sessionId"
+                    to="/$workspaceSlug/sessions/$sessionNumber"
                     params={{
-                      workspaceId,
-                      sessionId: inspectedCommand.request.analysisSessionId,
+                      workspaceSlug,
+                      sessionNumber: inspectedCommand.request.analysisSessionId,
                     }}
                     className="text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
                   >

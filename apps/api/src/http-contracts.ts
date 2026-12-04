@@ -11,6 +11,7 @@ const nullableString = string.nullable();
 const actor = c.actorSchema;
 const thread = object({
   id: c.idSchema,
+  number: number.int().positive(),
   title: string,
   branch: string,
   baseBranch: string,

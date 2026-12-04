@@ -3,6 +3,7 @@ import { toast } from "@/components/ui/toast";
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { isUuid, useWorkspaceSlug } from "@/lib/workspace-route";
 import { AssistantMarkdown } from "@/components/assistant-markdown";
 import {
   ReviewFindingsBar,
@@ -496,6 +497,7 @@ export function InteractiveWorkbenchPanel({
   canManageSchedules?: boolean;
 }) {
   const client = useQueryClient();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const explicitSelection = search.thread
     ? { kind: "thread" as const, id: search.thread }
     : search.session
@@ -593,23 +595,29 @@ export function InteractiveWorkbenchPanel({
           : threads[0]
             ? { kind: "thread" as const, id: threads[0].id }
             : null);
-  const activeId =
+  const rawActiveId =
     effectiveSelection?.kind === "thread" ? effectiveSelection.id : null;
+  const matchedThread = rawActiveId
+    ? threads.find(
+        (t) => t.id === rawActiveId || String(t.number) === rawActiveId,
+      )
+    : undefined;
   const activeAnalysisId =
     effectiveSelection?.kind === "analysis" ? effectiveSelection.id : null;
 
+  const detailTargetId = matchedThread?.id ?? rawActiveId ?? "";
   const detailKey =
     concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
       workspaceId,
-      activeId ?? "",
+      detailTargetId,
     );
   const detailQuery =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId(
       workspaceId,
-      activeId ?? "",
+      detailTargetId,
       {
         query: {
-          enabled: Boolean(activeId),
+          enabled: Boolean(detailTargetId),
           refetchInterval: (q) =>
             q.state.data?.view.busy ||
             q.state.data?.commands?.some(
@@ -623,6 +631,10 @@ export function InteractiveWorkbenchPanel({
         },
       },
     );
+  const activeId =
+    matchedThread?.id ??
+    detailQuery.data?.thread.id ??
+    (rawActiveId && isUuid(rawActiveId) ? rawActiveId : null);
 
   const threadSkillsQuery =
     concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills(
@@ -1686,8 +1698,8 @@ export function InteractiveWorkbenchPanel({
               </Button>
             ) : null}
             <Link
-              to="/workspaces/$workspaceId/agents"
-              params={{ workspaceId }}
+              to="/$workspaceSlug/agents"
+              params={{ workspaceSlug }}
               title="Configure agents"
               aria-label="Configure agents"
               className={cn(
@@ -1855,8 +1867,8 @@ export function InteractiveWorkbenchPanel({
                   </Button>
                 ) : null}
                 <Link
-                  to="/workspaces/$workspaceId/modules/$module"
-                  params={{ workspaceId, module: "product" }}
+                  to="/$workspaceSlug/product"
+                  params={{ workspaceSlug }}
                   search={{}}
                   className={buttonVariants({ size: "sm", variant: "ghost" })}
                 >
@@ -1983,8 +1995,8 @@ export function InteractiveWorkbenchPanel({
                 ) : null}
                 {thread.scheduleId ? (
                   <Link
-                    to="/workspaces/$workspaceId/schedules"
-                    params={{ workspaceId }}
+                    to="/$workspaceSlug/schedules"
+                    params={{ workspaceSlug }}
                     search={{ scheduleId: thread.scheduleId }}
                     className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
                   >

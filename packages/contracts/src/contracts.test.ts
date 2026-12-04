@@ -92,6 +92,32 @@ describe("workspace contract", () => {
     ).toBe(false);
   });
 
+  it("rejects reserved workspace slugs", () => {
+    for (const slug of [
+      "login",
+      "admin",
+      "workspaces",
+      "api",
+      "health",
+      "assets",
+    ]) {
+      expect(
+        createWorkspaceSchema.safeParse({
+          name: "Reserved",
+          slug,
+          capabilities: ["core"],
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      createWorkspaceSchema.safeParse({
+        name: "Acme",
+        slug: "acme",
+        capabilities: ["core"],
+      }).success,
+    ).toBe(true);
+  });
+
   it("defines every workspace role", () => {
     expect(workspaceRoleSchema.options).toEqual([
       "admin",
@@ -385,6 +411,7 @@ describe("workspace contract", () => {
 
     const draft = {
       id: draftId,
+      number: 1,
       workspaceId,
       path: "context/product/features/checkout.md",
       baseRevision: revision,

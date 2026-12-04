@@ -12,6 +12,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Bubble, BubbleContent } from "@/components/ui/bubble";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   Collapsible,
   CollapsibleContent,
@@ -104,6 +105,7 @@ export function WorkbenchAnalysisView({
     scope: { destination: string } | { secretName: string },
   ) => Promise<void>;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [cancellationNote, setCancellationNote] = useState("");
   const [redriveReason, setRedriveReason] = useState("");
 
@@ -224,8 +226,8 @@ export function WorkbenchAnalysisView({
             {s.status.replaceAll("_", " ")}
           </Badge>
           <Link
-            to="/workspaces/$workspaceId/sessions/$sessionId"
-            params={{ workspaceId, sessionId: s.id }}
+            to="/$workspaceSlug/sessions/$sessionNumber"
+            params={{ workspaceSlug, sessionNumber: String(s.number) }}
             className={buttonVariants({ size: "sm", variant: "ghost" })}
           >
             Full session

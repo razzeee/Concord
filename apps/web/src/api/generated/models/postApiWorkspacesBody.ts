@@ -12,7 +12,7 @@ export type PostApiWorkspacesBody = {
      * @maxLength 100
      */
   name: string;
+  capabilities: PostApiWorkspacesBodyCapabilitiesItem[];
   /** @pattern ^[a-z0-9]+(?:-[a-z0-9]+)*$ */
   slug: string;
-  capabilities: PostApiWorkspacesBodyCapabilitiesItem[];
 };

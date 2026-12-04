@@ -118,6 +118,13 @@ import {
   type ProductNavigationContext,
 } from "@/lib/artifact-navigation";
 import { createUuid } from "@/lib/uuid";
+import {
+  isUuid,
+  mapLegacyWorkspaceRedirect,
+  useWorkspaceRoute,
+  useWorkspaceSlug,
+  WorkspaceRouteContext,
+} from "@/lib/workspace-route";
 const PenpotArea = lazy(() =>
   import("@/penpot").then((m) => ({ default: m.PenpotArea })),
 );
@@ -461,17 +468,68 @@ const adminAuthRoute = createRoute({
   path: "/admin/auth",
   component: AdminAuthPage,
 });
-const workspaceLayoutRoute = createRoute({
+async function redirectLegacyWorkspace(
+  workspaceId: string,
+  splat: string,
+  location: { searchStr: string; hash: string },
+) {
+  const workspaces = await queryClient.ensureQueryData(
+    concord.getGetApiWorkspacesQueryOptions(),
+  );
+  const workspace = workspaces.find((item) => item.id === workspaceId);
+  if (!workspace) return;
+  throw redirect({
+    href: mapLegacyWorkspaceRedirect(
+      workspace.slug,
+      splat,
+      location.searchStr,
+      location.hash,
+    ),
+    replace: true,
+  });
+}
+
+function LegacyWorkspaceNotFound() {
+  return (
+    <div className={pagePad}>
+      <ErrorAlert message="Workspace was not found." />
+    </div>
+  );
+}
+
+const legacyWorkspaceRedirectRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/workspaces/$workspaceId",
-  loader: () =>
-    void queryClient.prefetchQuery(concord.getGetApiWorkspacesQueryOptions()),
+  beforeLoad: ({ params: { workspaceId }, location }) =>
+    redirectLegacyWorkspace(workspaceId, "", location),
+  component: LegacyWorkspaceNotFound,
+});
+
+const legacyWorkspaceSplatRedirectRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workspaces/$workspaceId/$",
+  beforeLoad: ({ params: { workspaceId, _splat }, location }) =>
+    redirectLegacyWorkspace(workspaceId, _splat ?? "", location),
+  component: LegacyWorkspaceNotFound,
+});
+
+const workspaceLayoutRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/$workspaceSlug",
+  beforeLoad: async ({ params: { workspaceSlug } }) => {
+    const workspaces = await queryClient.ensureQueryData(
+      concord.getGetApiWorkspacesQueryOptions(),
+    );
+    const workspace = workspaces.find((item) => item.slug === workspaceSlug);
+    return { workspaceId: workspace?.id ?? null };
+  },
   component: WorkspaceLayout,
 });
 const workspaceRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/",
-  loader: ({ params: { workspaceId } }) => {
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
         type: "story",
@@ -509,10 +567,12 @@ const workspaceRoute = createRoute({
 const membersRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/members",
-  loader: ({ params: { workspaceId } }) =>
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdMembersQueryOptions(workspaceId),
-    ),
+    );
+  },
   component: MembersPage,
 });
 const settingsRoute = createRoute({
@@ -523,7 +583,8 @@ const settingsRoute = createRoute({
 const repositoriesRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/repositories",
-  loader: ({ params: { workspaceId } }) => {
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(
         workspaceId,
@@ -551,13 +612,15 @@ const artifactsRoute = createRoute({
     ] as const),
   }),
   loaderDeps: ({ search }) => ({ ...search, q: search.q || undefined }),
-  loader: ({ params: { workspaceId }, deps }) =>
+  loader: ({ context: { workspaceId }, deps }) => {
+    if (!workspaceId) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(
         workspaceId,
         deps,
       ),
-    ),
+    );
+  },
   component: ArtifactsPage,
 });
 const codeRoute = createRoute({
@@ -572,37 +635,50 @@ const codeRoute = createRoute({
   loaderDeps: ({ search }) => ({
     q: search.q || undefined,
   }),
-  loader: ({ params: { workspaceId }, deps }) =>
+  loader: ({ context: { workspaceId }, deps }) => {
+    if (!workspaceId) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(workspaceId, deps),
-    ),
+    );
+  },
   component: CodePage,
 });
 const codeFileRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/code/file",
-  validateSearch: (search: Record<string, unknown>) => ({
-    connectionId: idSchema.safeParse(search.connectionId).data ?? "",
-    sourceGeneration: positiveIntegerSearch(search.sourceGeneration),
-    revision:
-      typeof search.revision === "string" &&
-      /^[0-9a-f]{40,64}$/.test(search.revision)
-        ? search.revision
-        : "",
-    path: applicationRepositoryPathSchema.safeParse(search.path).data ?? "",
-  }),
+  path: "/code/$",
+  validateSearch: (search: Record<string, unknown>) => {
+    const rev =
+      typeof search.rev === "string" && /^[0-9a-f]{40,64}$/.test(search.rev)
+        ? search.rev
+        : typeof search.revision === "string" &&
+            /^[0-9a-f]{40,64}$/.test(search.revision)
+          ? search.revision
+          : undefined;
+    const connectionId = idSchema.safeParse(search.connectionId).data;
+    const sourceGeneration = positiveIntegerSearch(search.sourceGeneration);
+    return {
+      ...(rev ? { rev } : {}),
+      ...(connectionId ? { connectionId } : {}),
+      ...(sourceGeneration > 0 ? { sourceGeneration } : {}),
+    };
+  },
   component: CodeFilePage,
 });
 const artifactRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/artifact",
-  validateSearch: (search: Record<string, unknown>) => ({
-    ...productNavigation(search),
-    path: typeof search.path === "string" ? search.path : "",
-    ...(typeof search.revision === "string"
-      ? { revision: search.revision }
-      : {}),
-  }),
+  path: "/artifacts/$",
+  validateSearch: (search: Record<string, unknown>) => {
+    const rev =
+      typeof search.rev === "string" && search.rev
+        ? search.rev
+        : typeof search.revision === "string" && search.revision
+          ? search.revision
+          : undefined;
+    return {
+      ...productNavigation(search),
+      ...(rev ? { rev } : {}),
+    };
+  },
   component: ArtifactPage,
 });
 const contextEvidenceRoute = createRoute({
@@ -632,29 +708,78 @@ const newDraftRoute = createRoute({
 });
 const draftRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/drafts/$draftId",
+  path: "/drafts/$draftNumber",
   validateSearch: productNavigation,
+  beforeLoad: async ({
+    params: { workspaceSlug, draftNumber },
+    search,
+    context: { workspaceId },
+  }) => {
+    if (!workspaceId || !isUuid(draftNumber)) return;
+    let draft: ContextDraft;
+    try {
+      draft = await queryClient.ensureQueryData(
+        concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryOptions(
+          workspaceId,
+          draftNumber,
+        ),
+      );
+    } catch {
+      return;
+    }
+    throw redirect({
+      to: "/$workspaceSlug/drafts/$draftNumber",
+      params: { workspaceSlug, draftNumber: String(draft.number) },
+      search,
+      replace: true,
+    });
+  },
   component: DraftRoutePage,
 });
 const sessionsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/sessions",
-  loader: ({ params: { workspaceId } }) =>
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryOptions(
         workspaceId,
       ),
-    ),
+    );
+  },
   component: SessionsPage,
 });
 const analysisSessionRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/sessions/$sessionId",
+  path: "/sessions/$sessionNumber",
+  beforeLoad: async ({
+    params: { workspaceSlug, sessionNumber },
+    context: { workspaceId },
+  }) => {
+    if (!workspaceId || !isUuid(sessionNumber)) return;
+    let number: number;
+    try {
+      const detail = await queryClient.ensureQueryData(
+        concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryOptions(
+          workspaceId,
+          sessionNumber,
+        ),
+      );
+      number = detail.session.number;
+    } catch {
+      return;
+    }
+    throw redirect({
+      to: "/$workspaceSlug/sessions/$sessionNumber",
+      params: { workspaceSlug, sessionNumber: String(number) },
+      replace: true,
+    });
+  },
   component: AnalysisSessionPage,
 });
 const analysisEvidenceRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/sessions/$sessionId/evidence",
+  path: "/sessions/$sessionNumber/evidence",
   validateSearch: (search: Record<string, unknown>) => ({
     source:
       search.source === "context" || search.source === "code"
@@ -662,6 +787,31 @@ const analysisEvidenceRoute = createRoute({
         : "context",
     reference: typeof search.reference === "string" ? search.reference : "",
   }),
+  beforeLoad: async ({
+    params: { workspaceSlug, sessionNumber },
+    search,
+    context: { workspaceId },
+  }) => {
+    if (!workspaceId || !isUuid(sessionNumber)) return;
+    let number: number;
+    try {
+      const detail = await queryClient.ensureQueryData(
+        concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryOptions(
+          workspaceId,
+          sessionNumber,
+        ),
+      );
+      number = detail.session.number;
+    } catch {
+      return;
+    }
+    throw redirect({
+      to: "/$workspaceSlug/sessions/$sessionNumber/evidence",
+      params: { workspaceSlug, sessionNumber: String(number) },
+      search,
+      replace: true,
+    });
+  },
   component: AnalysisEvidencePage,
 });
 function workbenchThreadIdFromSession(session: {
@@ -714,57 +864,84 @@ function productNavigation(search: Record<string, unknown>) {
     ...(search.product === true ? { product: true as const } : {}),
   };
 }
-const moduleRoute = createRoute({
+function prefetchModuleData(
+  workspaceId: string | null,
+  module: "product" | "design" | "delivery",
+  deps: ReturnType<typeof moduleSearch>,
+) {
+  if (!workspaceId) return;
+  const workspaces = queryClient.getQueryData(
+    concord.getGetApiWorkspacesQueryOptions().queryKey,
+  );
+  if (
+    !workspaces
+      ?.find((workspace) => workspace.id === workspaceId)
+      ?.capabilities.some((capability) => capability === module)
+  )
+    return;
+  if (module === "product") {
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
+        type: "story",
+        capability: "product",
+        ...productSearch(deps),
+      }),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+        workspaceId,
+      ),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
+        workspaceId,
+      ),
+    );
+  } else if (module === "design") {
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPenpotQueryOptions(workspaceId),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(
+        workspaceId,
+      ),
+    );
+  } else if (module === "delivery") {
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
+        workspaceId,
+        { delivery: "true" },
+      ),
+    );
+  }
+}
+
+const productModuleRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/modules/$module",
+  path: "/product",
   validateSearch: moduleSearch,
   loaderDeps: ({ search }) => search,
-  loader: ({ params: { workspaceId, module }, deps }) => {
-    const workspaces = queryClient.getQueryData(
-      concord.getGetApiWorkspacesQueryOptions().queryKey,
-    );
-    if (
-      !workspaces
-        ?.find((workspace) => workspace.id === workspaceId)
-        ?.capabilities.some((capability) => capability === module)
-    )
-      return;
-    if (module === "product") {
-      void queryClient.prefetchQuery(
-        concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(
-          workspaceId,
-          { type: "story", capability: "product", ...productSearch(deps) },
-        ),
-      );
-      void queryClient.prefetchQuery(
-        concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
-          workspaceId,
-        ),
-      );
-      void queryClient.prefetchQuery(
-        concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
-          workspaceId,
-        ),
-      );
-    } else if (module === "design") {
-      void queryClient.prefetchQuery(
-        concord.getGetApiWorkspacesWorkspaceIdPenpotQueryOptions(workspaceId),
-      );
-      void queryClient.prefetchQuery(
-        concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(
-          workspaceId,
-        ),
-      );
-    } else if (module === "delivery") {
-      void queryClient.prefetchQuery(
-        concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
-          workspaceId,
-          { delivery: "true" },
-        ),
-      );
-    }
-  },
-  component: ModulePage,
+  loader: ({ context: { workspaceId }, deps }) =>
+    prefetchModuleData(workspaceId, "product", deps),
+  component: () => <ModulePage module="product" />,
+});
+const designModuleRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/design",
+  validateSearch: moduleSearch,
+  loaderDeps: ({ search }) => search,
+  loader: ({ context: { workspaceId }, deps }) =>
+    prefetchModuleData(workspaceId, "design", deps),
+  component: () => <ModulePage module="design" />,
+});
+const deliveryModuleRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/delivery",
+  validateSearch: moduleSearch,
+  loaderDeps: ({ search }) => search,
+  loader: ({ context: { workspaceId }, deps }) =>
+    prefetchModuleData(workspaceId, "delivery", deps),
+  component: () => <ModulePage module="delivery" />,
 });
 const workbenchRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
@@ -784,12 +961,22 @@ const workbenchRoute = createRoute({
       ? { title: search.title }
       : {}),
   }),
-  loader: ({ params: { workspaceId } }) =>
+  beforeLoad: ({ params: { workspaceSlug }, search }) => {
+    if (!search.thread) return;
+    throw redirect({
+      to: "/$workspaceSlug/workbench/$threadNumber",
+      params: { workspaceSlug, threadNumber: search.thread },
+      replace: true,
+    });
+  },
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
         workspaceId,
       ),
-    ),
+    );
+  },
   component: WorkbenchPage,
 });
 const schedulesRoute = createRoute({
@@ -801,19 +988,59 @@ const schedulesRoute = createRoute({
       : {}),
     ...(search.new === true || search.new === "true" ? { new: true } : {}),
   }),
-  loader: ({ params: { workspaceId } }) =>
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdSchedulesQueryOptions(workspaceId),
-    ),
+    );
+  },
   component: SchedulesPage,
+});
+const workbenchThreadRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/workbench/$threadNumber",
+  beforeLoad: async ({
+    params: { workspaceSlug, threadNumber },
+    context: { workspaceId },
+  }) => {
+    if (!workspaceId || !isUuid(threadNumber)) return;
+    let number: number;
+    try {
+      const detail = await queryClient.ensureQueryData(
+        concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryOptions(
+          workspaceId,
+          threadNumber,
+        ),
+      );
+      number = detail.thread.number;
+    } catch {
+      return;
+    }
+    throw redirect({
+      to: "/$workspaceSlug/workbench/$threadNumber",
+      params: { workspaceSlug, threadNumber: String(number) },
+      replace: true,
+    });
+  },
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+        workspaceId,
+      ),
+    );
+  },
+  component: WorkbenchThreadPage,
 });
 const agentsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/agents",
-  loader: ({ params: { workspaceId } }) =>
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
     void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId),
-    ),
+    );
+  },
   component: WorkspaceAgentsPage,
 });
 const agentsViewRoute = createRoute({
@@ -832,16 +1059,21 @@ const routeTree = rootRoute.addChildren([
     workspacesRoute,
     adminUsersRoute,
     adminAuthRoute,
+    legacyWorkspaceRedirectRoute,
+    legacyWorkspaceSplatRedirectRoute,
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
+      productModuleRoute,
+      designModuleRoute,
+      deliveryModuleRoute,
       membersRoute,
       settingsRoute,
       repositoriesRoute,
       importRoute,
       artifactsRoute,
+      artifactRoute,
       codeRoute,
       codeFileRoute,
-      artifactRoute,
       contextEvidenceRoute,
       designEvidenceRoute,
       newDraftRoute,
@@ -849,8 +1081,8 @@ const routeTree = rootRoute.addChildren([
       sessionsRoute,
       analysisSessionRoute,
       analysisEvidenceRoute,
-      moduleRoute,
       workbenchRoute,
+      workbenchThreadRoute,
       schedulesRoute,
       agentsRoute,
       agentsViewRoute,
@@ -1078,8 +1310,8 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
   const archived = Boolean(workspace.archivedAt);
   return (
     <Link
-      to="/workspaces/$workspaceId"
-      params={{ workspaceId: workspace.id }}
+      to="/$workspaceSlug"
+      params={{ workspaceSlug: workspace.slug }}
       className="group block no-underline"
     >
       <Card
@@ -1357,11 +1589,12 @@ function WorkspaceDialog({
 }
 
 function WorkspacePage() {
-  const { workspaceId } = workspaceRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <WorkspaceOverview key={workspaceId} workspaceId={workspaceId} />;
 }
 
 function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [setupEvent, setSetupEvent] = useState<Event | null>(null);
   const { data: session } = concord.useGetApiSession(sessionOptions);
   const retryProvisioning =
@@ -1629,7 +1862,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           : "Finish synchronizing your connected repositories to pin a current revision.",
       done: repositoriesSynced,
       actionLabel: "Open Sources",
-      to: "/workspaces/$workspaceId/repositories" as const,
+      to: "/$workspaceSlug/repositories" as const,
       canAct: canSetup,
       fallbackHint: "Ask a workspace admin to connect repositories in Sources.",
     },
@@ -1640,7 +1873,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
         "Enable at least one workspace bot or personal agent to run analysis sessions, reviews, and workbench threads.",
       done: hasEnabledAgent,
       actionLabel: "Configure agents",
-      to: "/workspaces/$workspaceId/agents" as const,
+      to: "/$workspaceSlug/agents" as const,
       canAct: canManageAgents,
       fallbackHint: "Ask a workspace admin to enable an AI agent.",
     },
@@ -1653,7 +1886,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               "Design capability is enabled. Connect your Penpot workspace to import boards and design tokens.",
             done: penpotConnected,
             actionLabel: "Connect Penpot",
-            to: "/workspaces/$workspaceId/repositories" as const,
+            to: "/$workspaceSlug/repositories" as const,
             canAct: canSetup,
             fallbackHint: "Ask a workspace admin to connect Penpot in Sources.",
           },
@@ -1687,8 +1920,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           ) : null}
           {canEngineer ? (
             <Link
-              to="/workspaces/$workspaceId/workbench"
-              params={{ workspaceId }}
+              to="/$workspaceSlug/workbench"
+              params={{ workspaceSlug }}
               className={buttonVariants({ size: "sm", variant: "outline" })}
             >
               <TerminalSquareIcon data-icon="inline-start" />
@@ -1697,8 +1930,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           ) : null}
           {canDeliver && !canEngineer ? (
             <Link
-              to="/workspaces/$workspaceId/modules/$module"
-              params={{ workspaceId, module: "delivery" }}
+              to="/$workspaceSlug/delivery"
+              params={{ workspaceSlug }}
               className={buttonVariants({ size: "sm", variant: "outline" })}
             >
               <GitPullRequestIcon data-icon="inline-start" />
@@ -1722,8 +1955,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
               </div>
               <div className="flex items-center gap-2">
                 <Link
-                  to="/workspaces/$workspaceId/import"
-                  params={{ workspaceId }}
+                  to="/$workspaceSlug/import"
+                  params={{ workspaceSlug }}
                   className={buttonVariants({ size: "sm" })}
                 >
                   Open import
@@ -1747,8 +1980,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {workspace?.capabilities.includes("product") && (
             <Link
-              to="/workspaces/$workspaceId/modules/$module"
-              params={{ workspaceId, module: "product" }}
+              to="/$workspaceSlug/product"
+              params={{ workspaceSlug }}
               search={{}}
               className="group block no-underline"
             >
@@ -1775,8 +2008,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
 
           {workspace?.capabilities.includes("design") && (
             <Link
-              to="/workspaces/$workspaceId/modules/$module"
-              params={{ workspaceId, module: "design" }}
+              to="/$workspaceSlug/design"
+              params={{ workspaceSlug }}
               className="group block no-underline"
             >
               <Card className="h-full transition-colors group-hover:border-primary/50">
@@ -1801,8 +2034,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
           )}
 
           <Link
-            to="/workspaces/$workspaceId/workbench"
-            params={{ workspaceId }}
+            to="/$workspaceSlug/workbench"
+            params={{ workspaceSlug }}
             className="group block no-underline"
           >
             <Card className="h-full transition-colors group-hover:border-primary/50">
@@ -1827,8 +2060,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
 
           {workspace?.capabilities.includes("delivery") && (
             <Link
-              to="/workspaces/$workspaceId/modules/$module"
-              params={{ workspaceId, module: "delivery" }}
+              to="/$workspaceSlug/delivery"
+              params={{ workspaceSlug }}
               className="group block no-underline"
             >
               <Card className="h-full transition-colors group-hover:border-primary/50">
@@ -1897,7 +2130,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   {!item.done && item.canAct ? (
                     <Link
                       to={item.to}
-                      params={{ workspaceId }}
+                      params={{ workspaceSlug }}
                       className={`${buttonVariants({ size: "sm", variant: "outline" })} shrink-0`}
                     >
                       {item.actionLabel}
@@ -1935,9 +2168,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 return (
                   <Link
                     key={t.id}
-                    to="/workspaces/$workspaceId/workbench"
-                    params={{ workspaceId }}
-                    search={{ thread: t.id } as Record<string, string>}
+                    to="/$workspaceSlug/workbench/$threadNumber"
+                    params={{ workspaceSlug, threadNumber: String(t.number) }}
                     className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
                   >
                     <div className="min-w-0">
@@ -1968,11 +2200,11 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   return workbenchThreadId ? (
                     <Link
                       key={s.id}
-                      to="/workspaces/$workspaceId/workbench"
-                      params={{ workspaceId }}
-                      search={
-                        { thread: workbenchThreadId } as Record<string, string>
-                      }
+                      to="/$workspaceSlug/workbench/$threadNumber"
+                      params={{
+                        workspaceSlug,
+                        threadNumber: workbenchThreadId,
+                      }}
                       className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
                     >
                       <div className="min-w-0">
@@ -1988,8 +2220,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   ) : (
                     <Link
                       key={s.id}
-                      to="/workspaces/$workspaceId/workbench"
-                      params={{ workspaceId }}
+                      to="/$workspaceSlug/workbench"
+                      params={{ workspaceSlug }}
                       search={{ session: s.id }}
                       className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
                     >
@@ -2009,8 +2241,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 activeDrafts.slice(0, 6).map((d) => (
                   <Link
                     key={d.id}
-                    to="/workspaces/$workspaceId/drafts/$draftId"
-                    params={{ workspaceId, draftId: d.id }}
+                    to="/$workspaceSlug/drafts/$draftNumber"
+                    params={{ workspaceSlug, draftNumber: String(d.number) }}
                     search={{}}
                     className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
                   >
@@ -2046,9 +2278,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 unblockedActiveThreads.slice(0, 4).map((t) => (
                   <Link
                     key={t.id}
-                    to="/workspaces/$workspaceId/workbench"
-                    params={{ workspaceId }}
-                    search={{ thread: t.id } as Record<string, string>}
+                    to="/$workspaceSlug/workbench/$threadNumber"
+                    params={{ workspaceSlug, threadNumber: String(t.number) }}
                     className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
                   >
                     <div className="min-w-0">
@@ -2069,8 +2300,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                     <div className="min-w-0">
                       {hasDeliveryCapability ? (
                         <Link
-                          to="/workspaces/$workspaceId/modules/$module"
-                          params={{ workspaceId, module: "delivery" }}
+                          to="/$workspaceSlug/delivery"
+                          params={{ workspaceSlug }}
                           search={{ pr: pr.number }}
                           className="block truncate font-medium text-primary hover:underline"
                         >
@@ -2107,8 +2338,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 staleDesigns.slice(0, 3).map((src) => (
                   <Link
                     key={src.id}
-                    to="/workspaces/$workspaceId/modules/$module"
-                    params={{ workspaceId, module: "design" }}
+                    to="/$workspaceSlug/design"
+                    params={{ workspaceSlug }}
                     className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
                   >
                     <div className="min-w-0">
@@ -2162,8 +2393,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   </CardDescription>
                 </div>
                 <Link
-                  to="/workspaces/$workspaceId/schedules"
-                  params={{ workspaceId }}
+                  to="/$workspaceSlug/schedules"
+                  params={{ workspaceSlug }}
                   className="text-xs font-medium text-primary hover:underline"
                 >
                   View all
@@ -2188,8 +2419,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   .map((s) => (
                     <Link
                       key={s.id}
-                      to="/workspaces/$workspaceId/schedules"
-                      params={{ workspaceId }}
+                      to="/$workspaceSlug/schedules"
+                      params={{ workspaceSlug }}
                       search={{ scheduleId: s.id }}
                       className="flex items-center justify-between gap-3 py-2.5 text-sm no-underline hover:text-primary"
                     >
@@ -2379,24 +2610,22 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   );
 }
 
-function workspaceSection(pathname: string): string {
-  return pathname.split("/").filter(Boolean)[2] ?? "";
-}
-
 function activeWorkspaceTab(
   pathname: string,
   search: Record<string, unknown>,
 ): string {
   const segments = pathname.split("/").filter(Boolean);
-  const section = segments[2] ?? "";
+  const section = segments[1] ?? "";
   if (!section) return "activity";
-  if (section === "modules") return segments[3] ?? "product";
-  if (section === "artifacts" || section === "context-evidence")
-    return "artifacts";
-  if (section === "artifact")
-    return search.product === true ? "product" : "artifacts";
+  if (section === "product" || section === "design" || section === "delivery")
+    return section;
+  if (section === "artifacts")
+    return segments.length > 2 && search.product === true
+      ? "product"
+      : "artifacts";
+  if (section === "context-evidence") return "artifacts";
   if (section === "drafts")
-    return segments[3] === "new" ? "artifacts" : "product";
+    return segments[2] === "new" ? "artifacts" : "product";
   if (section === "design-evidence") return "design";
   if (section === "code") return "code";
   if (section === "workbench" || section === "sessions") return "workbench";
@@ -2410,12 +2639,16 @@ function activeWorkspaceTab(
 }
 
 function WorkspaceLayout() {
-  const { workspaceId } = workspaceLayoutRoute.useParams();
-  const { data: workspace } = useWorkspace(workspaceId);
+  const { workspaceSlug } = workspaceLayoutRoute.useParams();
+  const workspacesQuery = concord.useGetApiWorkspaces();
+  const workspace = workspacesQuery.data?.find(
+    (item) => item.slug === workspaceSlug,
+  );
   const schedulesSummary = concord.useGetApiWorkspacesWorkspaceIdSchedules(
-    workspaceId,
+    workspace?.id ?? "",
     {
       query: {
+        enabled: Boolean(workspace?.id),
         refetchInterval: 30_000,
         retry: false,
       },
@@ -2460,297 +2693,318 @@ function WorkspaceLayout() {
   const groupLabel = collapsed
     ? "my-2 border-t border-sidebar-border"
     : "mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
-  const isFullHeightView = workspaceSection(pathname) === "workbench";
-  return (
-    <main
-      className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 bg-sidebar transition-[grid-template-columns] duration-150 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
-    >
-      <aside
-        className={`min-w-0 border-b bg-sidebar py-4 sm:border-b-0 sm:py-5 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
-      >
-        <div className="sm:sticky sm:top-[4.5rem]">
-          <div
-            className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-2.5"}`}
-          >
-            {!collapsed ? (
-              <Link
-                to="/"
-                className="flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground"
-              >
-                <ArrowLeftIcon className="size-3.5" />
-                All workspaces
-              </Link>
-            ) : null}
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon"
-              className="size-7 text-muted-foreground hover:text-foreground"
-              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-              onClick={toggleCollapsed}
-            >
-              {collapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
-            </Button>
-          </div>
-          {!collapsed ? (
-            <p
-              className="mt-2.5 truncate px-2.5 text-base font-semibold tracking-tight text-foreground"
-              title={workspace?.name}
-            >
-              {workspace?.name ?? "\u00a0"}
-            </p>
-          ) : null}
-          <nav
-            aria-label="Workspace"
-            className="mt-4 flex min-w-0 flex-wrap gap-1 sm:flex-col sm:flex-nowrap sm:gap-0.5"
-          >
-            {collapsed ? (
-              <Link
-                to="/"
-                title="All workspaces"
-                aria-label="All workspaces"
-                className={navLink("__workspaces")}
-              >
-                <ArrowLeftIcon className="size-4 shrink-0" />
-              </Link>
-            ) : null}
-            <Link
-              to="/workspaces/$workspaceId"
-              params={{ workspaceId }}
-              title="Overview"
-              className={navLink("activity")}
-            >
-              <LayoutGridIcon className="size-4 shrink-0" />
-              {!collapsed ? "Overview" : null}
-            </Link>
-            {(() => {
-              const hasProduct = Boolean(
-                workspace?.capabilities.includes("product"),
-              );
-              const hasDesign = Boolean(
-                workspace?.capabilities.includes("design"),
-              );
-              const hasDelivery = Boolean(
-                workspace?.capabilities.includes("delivery"),
-              );
-              const canManageSources = Boolean(
-                workspace?.actions.includes("workspace.setup"),
-              );
-              const canManageAgents = Boolean(
-                workspace?.actions.some(
-                  (a) =>
-                    a === "engineering.use" ||
-                    a === "product.use" ||
-                    a === "workspace.setup",
-                ),
-              );
-              const canManageMembers = Boolean(
-                workspace?.actions.includes("members.manage"),
-              );
-              const hasWorkspaceSettings =
-                canManageSources || canManageAgents || canManageMembers;
-              return (
-                <>
-                  {collapsed ? (
-                    <div className={groupLabel} aria-hidden />
-                  ) : (
-                    <p className={groupLabel}>Define</p>
-                  )}
-                  {hasProduct ? (
-                    <Link
-                      to="/workspaces/$workspaceId/modules/$module"
-                      params={{ workspaceId, module: "product" }}
-                      search={active === "product" ? productSearch(search) : {}}
-                      title="Stories"
-                      className={navLink("product")}
-                    >
-                      <BookOpenIcon className="size-4 shrink-0" />
-                      {!collapsed ? "Stories" : null}
-                    </Link>
-                  ) : null}
-                  {hasDesign ? (
-                    <Link
-                      to="/workspaces/$workspaceId/modules/$module"
-                      params={{ workspaceId, module: "design" }}
-                      title="Design"
-                      className={navLink("design")}
-                    >
-                      <PenToolIcon className="size-4 shrink-0" />
-                      {!collapsed ? "Design" : null}
-                    </Link>
-                  ) : null}
-                  <Link
-                    to="/workspaces/$workspaceId/artifacts"
-                    params={{ workspaceId }}
-                    search={{
-                      q: "",
-                      type: [],
-                      status: [],
-                      owner: [],
-                      capability: [],
-                    }}
-                    title="Documents"
-                    className={navLink("artifacts")}
-                  >
-                    <FileTextIcon className="size-4 shrink-0" />
-                    {!collapsed ? "Documents" : null}
-                  </Link>
-
-                  {collapsed ? (
-                    <div className={groupLabel} aria-hidden />
-                  ) : (
-                    <p className={groupLabel}>Build</p>
-                  )}
-                  <Link
-                    to="/workspaces/$workspaceId/code"
-                    params={{ workspaceId }}
-                    search={{ q: "" }}
-                    title="Code"
-                    className={navLink("code")}
-                  >
-                    <Code2Icon className="size-4 shrink-0" />
-                    {!collapsed ? "Code" : null}
-                  </Link>
-                  <Link
-                    to="/workspaces/$workspaceId/workbench"
-                    params={{ workspaceId }}
-                    title="Workbench"
-                    className={navLink("workbench")}
-                  >
-                    <TerminalSquareIcon className="size-4 shrink-0" />
-                    {!collapsed ? "Workbench" : null}
-                  </Link>
-                  <Link
-                    to="/workspaces/$workspaceId/schedules"
-                    params={{ workspaceId }}
-                    title="Schedules"
-                    className={navLink("schedules")}
-                  >
-                    <CalendarClockIcon className="size-4 shrink-0" />
-                    {!collapsed ? (
-                      <span className="flex flex-1 items-center justify-between gap-2">
-                        <span>Schedules</span>
-                        {schedulesAttentionCount > 0 ? (
-                          <span
-                            aria-label={`${schedulesAttentionCount} schedules need attention`}
-                            className="rounded-full bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-warning"
-                          >
-                            {schedulesAttentionCount}
-                          </span>
-                        ) : null}
-                      </span>
-                    ) : null}
-                  </Link>
-                  {hasDelivery ? (
-                    <Link
-                      to="/workspaces/$workspaceId/modules/$module"
-                      params={{ workspaceId, module: "delivery" }}
-                      title="Delivery"
-                      className={navLink("delivery")}
-                    >
-                      <GitPullRequestIcon className="size-4 shrink-0" />
-                      {!collapsed ? "Delivery" : null}
-                    </Link>
-                  ) : null}
-                  <Link
-                    to="/workspaces/$workspaceId/agentsview"
-                    params={{ workspaceId }}
-                    title="AgentsView"
-                    className={navLink("agentsview")}
-                  >
-                    <ActivityIcon className="size-4 shrink-0" />
-                    {!collapsed ? "AgentsView" : null}
-                  </Link>
-
-                  {hasWorkspaceSettings ? (
-                    <>
-                      {collapsed ? (
-                        <div className={groupLabel} aria-hidden />
-                      ) : (
-                        <p className={groupLabel}>Workspace</p>
-                      )}
-                      {canManageSources ? (
-                        <Link
-                          to="/workspaces/$workspaceId/repositories"
-                          params={{ workspaceId }}
-                          title="Sources"
-                          className={navLink("repositories")}
-                        >
-                          <PlugIcon className="size-4 shrink-0" />
-                          {!collapsed ? "Sources" : null}
-                        </Link>
-                      ) : null}
-                      {canManageAgents ? (
-                        <Link
-                          to="/workspaces/$workspaceId/agents"
-                          params={{ workspaceId }}
-                          title="Agents & skills"
-                          className={navLink("agents")}
-                        >
-                          <BotIcon className="size-4 shrink-0" />
-                          {!collapsed ? "Agents & skills" : null}
-                        </Link>
-                      ) : null}
-                      {canManageMembers ? (
-                        <Link
-                          to="/workspaces/$workspaceId/members"
-                          params={{ workspaceId }}
-                          title="Members"
-                          className={navLink("members")}
-                        >
-                          <UsersIcon className="size-4 shrink-0" />
-                          {!collapsed ? "Members" : null}
-                        </Link>
-                      ) : null}
-                      {canManageSources ? (
-                        <Link
-                          to="/workspaces/$workspaceId/settings"
-                          params={{ workspaceId }}
-                          title="Settings"
-                          className={navLink("settings")}
-                        >
-                          <SettingsIcon className="size-4 shrink-0" />
-                          {!collapsed ? "Settings" : null}
-                        </Link>
-                      ) : null}
-                    </>
-                  ) : null}
-                </>
-              );
-            })()}
-          </nav>
+  const isFullHeightView = active === "workbench";
+  if (!workspace && workspacesQuery.isPending) {
+    return <PageSkeleton />;
+  }
+  if (!workspace) {
+    return (
+      <main className={pagePad}>
+        <div className="mx-auto max-w-lg space-y-4">
+          <ErrorAlert message="Workspace was not found." />
+          <Link to="/" className={buttonVariants({ variant: "outline" })}>
+            Back to workspaces
+          </Link>
         </div>
-      </aside>
-      <div className="flex min-h-0 min-w-0 flex-col sm:pr-1 sm:pb-1">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:rounded-lg sm:border sm:border-border/70">
-          {workspace?.archivedAt ? (
+      </main>
+    );
+  }
+  return (
+    <WorkspaceRouteContext.Provider
+      value={{ workspaceId: workspace.id, workspaceSlug: workspace.slug }}
+    >
+      <main
+        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 bg-sidebar transition-[grid-template-columns] duration-150 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
+      >
+        <aside
+          className={`min-w-0 border-b bg-sidebar py-4 sm:border-b-0 sm:py-5 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
+        >
+          <div className="sm:sticky sm:top-[4.5rem]">
             <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-5 py-2.5 text-xs text-muted-foreground sm:px-8"
+              className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-2.5"}`}
             >
-              <span className="flex items-center gap-2 font-medium text-foreground">
-                <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />
-                This workspace is archived and read-only.
-              </span>
-              {workspace.actions.includes("workspace.setup") &&
-              active !== "settings" ? (
+              {!collapsed ? (
                 <Link
-                  to="/workspaces/$workspaceId/settings"
-                  params={{ workspaceId }}
-                  className="font-medium text-primary underline underline-offset-4"
+                  to="/"
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground"
                 >
-                  Restore in Settings
+                  <ArrowLeftIcon className="size-3.5" />
+                  All workspaces
                 </Link>
               ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-7 text-muted-foreground hover:text-foreground"
+                aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                onClick={toggleCollapsed}
+              >
+                {collapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
+              </Button>
             </div>
-          ) : null}
-          <Suspense fallback={<PageSkeleton />}>
-            <Outlet />
-          </Suspense>
+            {!collapsed ? (
+              <p
+                className="mt-2.5 truncate px-2.5 text-base font-semibold tracking-tight text-foreground"
+                title={workspace.name}
+              >
+                {workspace.name}
+              </p>
+            ) : null}
+            <nav
+              aria-label="Workspace"
+              className="mt-4 flex min-w-0 flex-wrap gap-1 sm:flex-col sm:flex-nowrap sm:gap-0.5"
+            >
+              {collapsed ? (
+                <Link
+                  to="/"
+                  title="All workspaces"
+                  aria-label="All workspaces"
+                  className={navLink("__workspaces")}
+                >
+                  <ArrowLeftIcon className="size-4 shrink-0" />
+                </Link>
+              ) : null}
+              <Link
+                to="/$workspaceSlug"
+                params={{ workspaceSlug }}
+                title="Overview"
+                className={navLink("activity")}
+              >
+                <LayoutGridIcon className="size-4 shrink-0" />
+                {!collapsed ? "Overview" : null}
+              </Link>
+              {(() => {
+                const hasProduct = Boolean(
+                  workspace.capabilities.includes("product"),
+                );
+                const hasDesign = Boolean(
+                  workspace.capabilities.includes("design"),
+                );
+                const hasDelivery = Boolean(
+                  workspace.capabilities.includes("delivery"),
+                );
+                const canManageSources = Boolean(
+                  workspace.actions.includes("workspace.setup"),
+                );
+                const canManageAgents = Boolean(
+                  workspace.actions.some(
+                    (a) =>
+                      a === "engineering.use" ||
+                      a === "product.use" ||
+                      a === "workspace.setup",
+                  ),
+                );
+                const canManageMembers = Boolean(
+                  workspace.actions.includes("members.manage"),
+                );
+                const hasWorkspaceSettings =
+                  canManageSources || canManageAgents || canManageMembers;
+                return (
+                  <>
+                    {collapsed ? (
+                      <div className={groupLabel} aria-hidden />
+                    ) : (
+                      <p className={groupLabel}>Define</p>
+                    )}
+                    {hasProduct ? (
+                      <Link
+                        to="/$workspaceSlug/product"
+                        params={{ workspaceSlug }}
+                        search={
+                          active === "product" ? productSearch(search) : {}
+                        }
+                        title="Stories"
+                        className={navLink("product")}
+                      >
+                        <BookOpenIcon className="size-4 shrink-0" />
+                        {!collapsed ? "Stories" : null}
+                      </Link>
+                    ) : null}
+                    {hasDesign ? (
+                      <Link
+                        to="/$workspaceSlug/design"
+                        params={{ workspaceSlug }}
+                        title="Design"
+                        className={navLink("design")}
+                      >
+                        <PenToolIcon className="size-4 shrink-0" />
+                        {!collapsed ? "Design" : null}
+                      </Link>
+                    ) : null}
+                    <Link
+                      to="/$workspaceSlug/artifacts"
+                      params={{ workspaceSlug }}
+                      search={{
+                        q: "",
+                        type: [],
+                        status: [],
+                        owner: [],
+                        capability: [],
+                      }}
+                      title="Documents"
+                      className={navLink("artifacts")}
+                    >
+                      <FileTextIcon className="size-4 shrink-0" />
+                      {!collapsed ? "Documents" : null}
+                    </Link>
+
+                    {collapsed ? (
+                      <div className={groupLabel} aria-hidden />
+                    ) : (
+                      <p className={groupLabel}>Build</p>
+                    )}
+                    <Link
+                      to="/$workspaceSlug/code"
+                      params={{ workspaceSlug }}
+                      search={{ q: "" }}
+                      title="Code"
+                      className={navLink("code")}
+                    >
+                      <Code2Icon className="size-4 shrink-0" />
+                      {!collapsed ? "Code" : null}
+                    </Link>
+                    <Link
+                      to="/$workspaceSlug/workbench"
+                      params={{ workspaceSlug }}
+                      title="Workbench"
+                      className={navLink("workbench")}
+                    >
+                      <TerminalSquareIcon className="size-4 shrink-0" />
+                      {!collapsed ? "Workbench" : null}
+                    </Link>
+                    <Link
+                      to="/$workspaceSlug/schedules"
+                      params={{ workspaceSlug }}
+                      title="Schedules"
+                      className={navLink("schedules")}
+                    >
+                      <CalendarClockIcon className="size-4 shrink-0" />
+                      {!collapsed ? (
+                        <span className="flex flex-1 items-center justify-between gap-2">
+                          <span>Schedules</span>
+                          {schedulesAttentionCount > 0 ? (
+                            <span
+                              aria-label={`${schedulesAttentionCount} schedules need attention`}
+                              className="rounded-full bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-warning"
+                            >
+                              {schedulesAttentionCount}
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : null}
+                    </Link>
+                    {hasDelivery ? (
+                      <Link
+                        to="/$workspaceSlug/delivery"
+                        params={{ workspaceSlug }}
+                        title="Delivery"
+                        className={navLink("delivery")}
+                      >
+                        <GitPullRequestIcon className="size-4 shrink-0" />
+                        {!collapsed ? "Delivery" : null}
+                      </Link>
+                    ) : null}
+                    <Link
+                      to="/$workspaceSlug/agentsview"
+                      params={{ workspaceSlug }}
+                      title="AgentsView"
+                      className={navLink("agentsview")}
+                    >
+                      <ActivityIcon className="size-4 shrink-0" />
+                      {!collapsed ? "AgentsView" : null}
+                    </Link>
+
+                    {hasWorkspaceSettings ? (
+                      <>
+                        {collapsed ? (
+                          <div className={groupLabel} aria-hidden />
+                        ) : (
+                          <p className={groupLabel}>Workspace</p>
+                        )}
+                        {canManageSources ? (
+                          <Link
+                            to="/$workspaceSlug/repositories"
+                            params={{ workspaceSlug }}
+                            title="Sources"
+                            className={navLink("repositories")}
+                          >
+                            <PlugIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Sources" : null}
+                          </Link>
+                        ) : null}
+                        {canManageAgents ? (
+                          <Link
+                            to="/$workspaceSlug/agents"
+                            params={{ workspaceSlug }}
+                            title="Agents & skills"
+                            className={navLink("agents")}
+                          >
+                            <BotIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Agents & skills" : null}
+                          </Link>
+                        ) : null}
+                        {canManageMembers ? (
+                          <Link
+                            to="/$workspaceSlug/members"
+                            params={{ workspaceSlug }}
+                            title="Members"
+                            className={navLink("members")}
+                          >
+                            <UsersIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Members" : null}
+                          </Link>
+                        ) : null}
+                        {canManageSources ? (
+                          <Link
+                            to="/$workspaceSlug/settings"
+                            params={{ workspaceSlug }}
+                            title="Settings"
+                            className={navLink("settings")}
+                          >
+                            <SettingsIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Settings" : null}
+                          </Link>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </>
+                );
+              })()}
+            </nav>
+          </div>
+        </aside>
+        <div className="flex min-h-0 min-w-0 flex-col sm:pr-1 sm:pb-1">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:rounded-lg sm:border sm:border-border/70">
+            {workspace.archivedAt ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-5 py-2.5 text-xs text-muted-foreground sm:px-8"
+              >
+                <span className="flex items-center gap-2 font-medium text-foreground">
+                  <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  This workspace is archived and read-only.
+                </span>
+                {workspace.actions.includes("workspace.setup") &&
+                active !== "settings" ? (
+                  <Link
+                    to="/$workspaceSlug/settings"
+                    params={{ workspaceSlug }}
+                    className="font-medium text-primary underline underline-offset-4"
+                  >
+                    Restore in Settings
+                  </Link>
+                ) : null}
+              </div>
+            ) : null}
+            <Suspense fallback={<PageSkeleton />}>
+              <Outlet />
+            </Suspense>
+          </div>
         </div>
-      </div>
-    </main>
+      </main>
+    </WorkspaceRouteContext.Provider>
   );
 }
 
@@ -2764,41 +3018,43 @@ const analysisStatusLabel = (status: AnalysisSession["status"]) =>
   status[0]!.toUpperCase() + status.slice(1).replaceAll("_", " ");
 
 function WorkbenchPage() {
-  const { workspaceId } = workbenchRoute.useParams();
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
   const search = workbenchRoute.useSearch();
   const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
   const handleSelect = useCallback(
     (
-      next: { kind: "thread" | "analysis"; id: string } | null,
+      next: { kind: "thread" | "analysis"; id: string; number?: number } | null,
       opts?: { replace?: boolean },
     ) => {
+      if (next?.kind === "thread") {
+        void navigate({
+          to: "/$workspaceSlug/workbench/$threadNumber",
+          params: {
+            workspaceSlug,
+            threadNumber: String(next.number ?? next.id),
+          },
+          replace: opts?.replace,
+        });
+        return;
+      }
       void navigate({
-        to: "/workspaces/$workspaceId/workbench",
-        params: { workspaceId },
-        search:
-          next?.kind === "thread"
-            ? { thread: next.id }
-            : next?.kind === "analysis"
-              ? { session: next.id }
-              : {},
+        to: "/$workspaceSlug/workbench",
+        params: { workspaceSlug },
+        search: next?.kind === "analysis" ? { session: next.id } : {},
         replace: opts?.replace,
       });
     },
-    [navigate, workspaceId],
+    [navigate, workspaceSlug],
   );
   const handleClearDraft = useCallback(() => {
     void navigate({
-      to: "/workspaces/$workspaceId/workbench",
-      params: { workspaceId },
-      search: search.thread
-        ? { thread: search.thread }
-        : search.session
-          ? { session: search.session }
-          : {},
+      to: "/$workspaceSlug/workbench",
+      params: { workspaceSlug },
+      search: search.session ? { session: search.session } : {},
       replace: true,
     });
-  }, [navigate, workspaceId, search.thread, search.session]);
+  }, [navigate, workspaceSlug, search.session]);
   return (
     <WorkspaceShell workspace={workspace} active="workbench">
       <AgentWorkbenchView
@@ -2812,8 +3068,59 @@ function WorkbenchPage() {
   );
 }
 
+function WorkbenchThreadPage() {
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const { threadNumber } = workbenchThreadRoute.useParams();
+  const navigate = useNavigate();
+  const { data: workspace } = useWorkspace(workspaceId);
+  const handleSelect = useCallback(
+    (
+      next: { kind: "thread" | "analysis"; id: string; number?: number } | null,
+      opts?: { replace?: boolean },
+    ) => {
+      if (next?.kind === "thread") {
+        void navigate({
+          to: "/$workspaceSlug/workbench/$threadNumber",
+          params: {
+            workspaceSlug,
+            threadNumber: String(next.number ?? next.id),
+          },
+          replace: opts?.replace,
+        });
+        return;
+      }
+      void navigate({
+        to: "/$workspaceSlug/workbench",
+        params: { workspaceSlug },
+        search: next?.kind === "analysis" ? { session: next.id } : {},
+        replace: opts?.replace,
+      });
+    },
+    [navigate, workspaceSlug],
+  );
+  const handleClearDraft = useCallback(() => {
+    void navigate({
+      to: "/$workspaceSlug/workbench/$threadNumber",
+      params: { workspaceSlug, threadNumber },
+      replace: true,
+    });
+  }, [navigate, workspaceSlug, threadNumber]);
+  return (
+    <WorkspaceShell workspace={workspace} active="workbench">
+      <AgentWorkbenchView
+        key={threadNumber}
+        workspace={workspace}
+        workspaceId={workspaceId}
+        search={{ thread: threadNumber }}
+        onSelect={handleSelect}
+        onClearDraft={handleClearDraft}
+      />
+    </WorkspaceShell>
+  );
+}
+
 function SchedulesPage() {
-  const { workspaceId } = schedulesRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const search = schedulesRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
   const canManage = Boolean(workspace?.actions.includes("schedules.manage"));
@@ -2830,7 +3137,7 @@ function SchedulesPage() {
 }
 
 function WorkspaceAgentsPage() {
-  const { workspaceId } = agentsRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
   return (
     <WorkspaceShell workspace={workspace} active="agents">
@@ -2840,7 +3147,7 @@ function WorkspaceAgentsPage() {
 }
 
 function AgentsViewPage() {
-  const { workspaceId } = agentsViewRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
   return (
     <WorkspaceShell workspace={workspace} active="agentsview">
@@ -2850,24 +3157,29 @@ function AgentsViewPage() {
 }
 
 function SessionsPage() {
-  const { workspaceId } = sessionsRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <SessionsPageView workspaceId={workspaceId} />;
 }
 
 function AnalysisSessionPage() {
-  const { workspaceId, sessionId } = analysisSessionRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
+  const { sessionNumber } = analysisSessionRoute.useParams();
   return (
-    <AnalysisSessionPageView workspaceId={workspaceId} sessionId={sessionId} />
+    <AnalysisSessionPageView
+      workspaceId={workspaceId}
+      sessionId={sessionNumber}
+    />
   );
 }
 
 function AnalysisEvidencePage() {
-  const { workspaceId, sessionId } = analysisEvidenceRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
+  const { sessionNumber } = analysisEvidenceRoute.useParams();
   const search = analysisEvidenceRoute.useSearch();
   return (
     <AnalysisEvidencePageView
       workspaceId={workspaceId}
-      sessionId={sessionId}
+      sessionId={sessionNumber}
       search={{
         source: search.source === "code" ? "code" : "context",
         reference: search.reference,
@@ -2877,12 +3189,12 @@ function AnalysisEvidencePage() {
 }
 
 function RepositoriesPage() {
-  const { workspaceId } = repositoriesRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <RepositoriesPageView workspaceId={workspaceId} />;
 }
 
 function ImportPage() {
-  const { workspaceId } = importRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((w) => w.id === workspaceId);
   if (!workspace) return null;
@@ -2898,32 +3210,37 @@ function ImportPage() {
 }
 
 function WorkspaceSettingsPage() {
-  const { workspaceId } = settingsRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return (
     <WorkspaceSettingsPageView key={workspaceId} workspaceId={workspaceId} />
   );
 }
 
 function CodePage() {
-  const { workspaceId } = codeRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const search = codeRoute.useSearch();
   return <CodePageView workspaceId={workspaceId} search={search} />;
 }
 
 function CodeFilePage() {
-  const { workspaceId } = codeFileRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
+  const { _splat } = codeFileRoute.useParams();
   const search = codeFileRoute.useSearch();
-  return <CodeFilePageView workspaceId={workspaceId} search={search} />;
+  const path =
+    applicationRepositoryPathSchema.safeParse(_splat ?? "").data ?? "";
+  return (
+    <CodeFilePageView workspaceId={workspaceId} path={path} search={search} />
+  );
 }
 
 function ArtifactsPage() {
-  const { workspaceId } = artifactsRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const search = artifactsRoute.useSearch();
   return <DocumentsPageView workspaceId={workspaceId} search={search} />;
 }
 
 function DesignEvidencePage() {
-  const { workspaceId } = designEvidenceRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const search = designEvidenceRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
   const history =
@@ -2975,7 +3292,7 @@ function DesignEvidencePage() {
 }
 
 function ContextEvidencePage() {
-  const { workspaceId } = contextEvidenceRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const search = contextEvidenceRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
   const detail = concord.useGetApiWorkspacesWorkspaceIdContextEvidence(
@@ -3020,8 +3337,10 @@ function ContextEvidencePage() {
 }
 
 function ArtifactPage() {
-  const { workspaceId } = artifactRoute.useParams();
-  const { path, revision, product } = artifactRoute.useSearch();
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const { _splat } = artifactRoute.useParams();
+  const path = _splat ?? "";
+  const { rev: revision, product } = artifactRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
   const detail = concord.useGetApiWorkspacesWorkspaceIdArtifact(
     workspaceId,
@@ -3232,8 +3551,8 @@ function ArtifactPage() {
         >
           {inProduct ? (
             <Link
-              to="/workspaces/$workspaceId/modules/$module"
-              params={{ workspaceId, module: "product" }}
+              to="/$workspaceSlug/product"
+              params={{ workspaceSlug }}
               search={productSearch(router.state.location.search)}
               className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
             >
@@ -3242,8 +3561,8 @@ function ArtifactPage() {
             </Link>
           ) : (
             <Link
-              to="/workspaces/$workspaceId/artifacts"
-              params={{ workspaceId }}
+              to="/$workspaceSlug/artifacts"
+              params={{ workspaceSlug }}
               search={{
                 q: "",
                 type: [],
@@ -3273,9 +3592,9 @@ function ArtifactPage() {
         {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
         {detail.isError && revision ? (
           <Link
-            to="/workspaces/$workspaceId/artifact"
-            params={{ workspaceId }}
-            search={{ ...navigation, path }}
+            to="/$workspaceSlug/artifacts/$"
+            params={{ workspaceSlug, _splat: path }}
+            search={navigation}
             className="mt-3 inline-block text-sm text-primary hover:underline"
           >
             Open current artifact
@@ -3344,11 +3663,11 @@ function ArtifactPage() {
                 ) : null}
                 {showContinueThread && activeStoryThread ? (
                   <Link
-                    to="/workspaces/$workspaceId/workbench"
-                    params={{ workspaceId }}
-                    search={
-                      { thread: activeStoryThread.id } as Record<string, string>
-                    }
+                    to="/$workspaceSlug/workbench/$threadNumber"
+                    params={{
+                      workspaceSlug,
+                      threadNumber: String(activeStoryThread.number),
+                    }}
                     className={buttonVariants({ size: "default" })}
                   >
                     <TerminalSquareIcon data-icon="inline-start" />
@@ -3358,8 +3677,8 @@ function ArtifactPage() {
                   showDelivery ? (
                     <>
                       <Link
-                        to="/workspaces/$workspaceId/modules/$module"
-                        params={{ workspaceId, module: "delivery" }}
+                        to="/$workspaceSlug/delivery"
+                        params={{ workspaceSlug }}
                         search={{ pr: openStoryPr.number }}
                         className={buttonVariants({ size: "default" })}
                       >
@@ -3647,14 +3966,11 @@ function ArtifactPage() {
                         <span className="text-muted-foreground">Delivery</span>
                         {activeStoryThread ? (
                           <Link
-                            to="/workspaces/$workspaceId/workbench"
-                            params={{ workspaceId }}
-                            search={
-                              { thread: activeStoryThread.id } as Record<
-                                string,
-                                string
-                              >
-                            }
+                            to="/$workspaceSlug/workbench/$threadNumber"
+                            params={{
+                              workspaceSlug,
+                              threadNumber: String(activeStoryThread.number),
+                            }}
                             className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
                           >
                             <TerminalSquareIcon className="size-3.5 shrink-0" />
@@ -3668,8 +3984,8 @@ function ArtifactPage() {
                             {showDelivery ? (
                               <>
                                 <Link
-                                  to="/workspaces/$workspaceId/modules/$module"
-                                  params={{ workspaceId, module: "delivery" }}
+                                  to="/$workspaceSlug/delivery"
+                                  params={{ workspaceSlug }}
                                   search={{ pr: openStoryPr.number }}
                                   className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
                                 >
@@ -3847,6 +4163,7 @@ function TraceabilityList({
     | ArtifactDetail["outgoingRelationships"];
   direction: "incoming" | "outgoing";
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   if (!backlinks.length && !relationships.length)
     return (
       <p className="text-xs text-muted-foreground">
@@ -3865,13 +4182,9 @@ function TraceabilityList({
           </span>
           <Link
             className="wrap-anywhere"
-            to="/workspaces/$workspaceId/artifact"
-            params={{ workspaceId }}
-            search={artifactNavigationSearch(
-              link.sourcePath,
-              revision,
-              navigation,
-            )}
+            to="/$workspaceSlug/artifacts/$"
+            params={{ workspaceSlug, _splat: link.sourcePath }}
+            search={artifactNavigationSearch(revision, navigation)}
           >
             {link.label || link.sourcePath}
           </Link>
@@ -3905,9 +4218,9 @@ function TraceabilityList({
             {path ? (
               <Link
                 className="wrap-anywhere"
-                to="/workspaces/$workspaceId/artifact"
-                params={{ workspaceId }}
-                search={artifactNavigationSearch(path, revision, navigation)}
+                to="/$workspaceSlug/artifacts/$"
+                params={{ workspaceSlug, _splat: path }}
+                search={artifactNavigationSearch(revision, navigation)}
               >
                 {label}
               </Link>
@@ -3942,6 +4255,7 @@ function RelatedContext({
   neighborhood: ReturnType<typeof useQuery<ArtifactNeighborhood, Error>>;
   navigation: ProductNavigationContext;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const nodes = new Map(
     neighborhood.data?.nodes.map((node) => [node.artifact.artifactId, node]) ??
       [],
@@ -4030,10 +4344,9 @@ function RelatedContext({
                     >
                       <Link
                         className="wrap-anywhere font-medium hover:text-primary hover:underline"
-                        to="/workspaces/$workspaceId/artifact"
-                        params={{ workspaceId }}
+                        to="/$workspaceSlug/artifacts/$"
+                        params={{ workspaceSlug, _splat: edge.sourcePath }}
                         search={artifactNavigationSearch(
-                          edge.sourcePath,
                           neighborhood.data.indexedRevision,
                           navigation,
                         )}
@@ -4049,10 +4362,9 @@ function RelatedContext({
                       {edge.resolvedTargetArtifactId && edge.targetPath ? (
                         <Link
                           className="wrap-anywhere font-medium hover:text-primary hover:underline sm:text-right"
-                          to="/workspaces/$workspaceId/artifact"
-                          params={{ workspaceId }}
+                          to="/$workspaceSlug/artifacts/$"
+                          params={{ workspaceSlug, _splat: edge.targetPath }}
                           search={artifactNavigationSearch(
-                            edge.targetPath,
                             neighborhood.data.indexedRevision,
                             navigation,
                           )}
@@ -4098,6 +4410,7 @@ function StartImplementationPlan({
   revision: string;
   hasDesign: boolean;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [designPath, setDesignPath] = useState("");
   const designs = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
@@ -4123,8 +4436,8 @@ function StartImplementationPlan({
             concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         });
         await router.navigate({
-          to: "/workspaces/$workspaceId/drafts/$draftId",
-          params: { workspaceId, draftId: draft.id },
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(draft.number) },
           search: {},
         });
       },
@@ -4218,6 +4531,7 @@ function StartDraftButton({
   baseRevision?: string;
   variant?: "default" | "outline";
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const start = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
       onSuccess: async (draft) => {
@@ -4234,8 +4548,8 @@ function StartDraftButton({
           }),
         ]);
         await router.navigate({
-          to: "/workspaces/$workspaceId/drafts/$draftId",
-          params: { workspaceId, draftId: draft.id },
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(draft.number) },
           search: productSearch(router.state.location.search),
         });
       },
@@ -4271,6 +4585,7 @@ function InlineStoryValidationCard({
   canEngineer: boolean;
   priorCount: number;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const detail =
     concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
       workspaceId,
@@ -4292,9 +4607,8 @@ function InlineStoryValidationCard({
       mutation: {
         onSuccess: (res) => {
           void router.navigate({
-            to: "/workspaces/$workspaceId/workbench",
-            params: { workspaceId },
-            search: { thread: res.id } as Record<string, string>,
+            to: "/$workspaceSlug/workbench/$threadNumber",
+            params: { workspaceSlug, threadNumber: String(res.number) },
           });
         },
       },
@@ -4349,8 +4663,8 @@ function InlineStoryValidationCard({
             </Button>
           ) : null}
           <Link
-            to="/workspaces/$workspaceId/workbench"
-            params={{ workspaceId }}
+            to="/$workspaceSlug/workbench"
+            params={{ workspaceSlug }}
             search={{ session: session.id }}
             className={buttonVariants({ size: "sm", variant: "ghost" })}
           >
@@ -4405,6 +4719,7 @@ function ValidateArtifactButton({
   onStarted?: (sessionId: string) => void;
 }) {
   const client = useQueryClient();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
     null,
   );
@@ -4420,8 +4735,8 @@ function ValidateArtifactButton({
         if (onStarted) onStarted(session.id);
         else
           await router.navigate({
-            to: "/workspaces/$workspaceId/workbench",
-            params: { workspaceId },
+            to: "/$workspaceSlug/workbench",
+            params: { workspaceSlug },
             search: { session: session.id },
           });
       },
@@ -4488,6 +4803,7 @@ function DeleteStoryConfirmationBanner({
   onCancel: () => void;
 }) {
   const client = useQueryClient();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const remove = concord.usePostApiWorkspacesWorkspaceIdStoriesDelete({
     mutation: {
       onSuccess: async () => {
@@ -4510,8 +4826,8 @@ function DeleteStoryConfirmationBanner({
           }),
         ]);
         await router.navigate({
-          to: "/workspaces/$workspaceId/modules/$module",
-          params: { workspaceId, module: "product" },
+          to: "/$workspaceSlug/product",
+          params: { workspaceSlug },
           search: {},
         });
       },
@@ -4587,7 +4903,7 @@ function artifactInput(data: FormData): DraftArtifactInput {
 }
 
 function NewDraftPage() {
-  const { workspaceId } = newDraftRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <NewDocumentDraftPageView workspaceId={workspaceId} />;
 }
 
@@ -4767,18 +5083,20 @@ function ArtifactFields({
 }
 
 function DraftRoutePage() {
-  const { workspaceId, draftId } = draftRoute.useParams();
-  return <DraftPage key={`${workspaceId}:${draftId}`} />;
+  const { workspaceId } = useWorkspaceRoute();
+  const { draftNumber } = draftRoute.useParams();
+  return <DraftPage key={`${workspaceId}:${draftNumber}`} />;
 }
 
 function DraftPage() {
-  const { workspaceId, draftId } = draftRoute.useParams();
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const { draftNumber } = draftRoute.useParams();
   const returnFilters = draftRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
   const client = useQueryClient();
   const draft = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
     workspaceId,
-    draftId,
+    draftNumber,
     {
       query: {
         refetchInterval: (query) =>
@@ -4790,11 +5108,12 @@ function DraftPage() {
       },
     },
   );
+  const draftId = draft.data?.id ?? draftNumber;
   const [preview, setPreview] = useState<ContextDraftPreview>();
   const [liveArtifact, setLiveArtifact] = useState<DraftArtifactInput>();
   const draftKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
     workspaceId,
-    draftId,
+    draftNumber,
   );
   const invalidateDraftLists = () =>
     Promise.all([
@@ -5041,8 +5360,8 @@ function DraftPage() {
       >
         <section className={`${pagePad} max-w-6xl`}>
           <Link
-            to="/workspaces/$workspaceId/modules/$module"
-            params={{ workspaceId, module: "product" }}
+            to="/$workspaceSlug/product"
+            params={{ workspaceSlug }}
             search={productSearch(returnFilters)}
             className="mb-5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
@@ -5131,13 +5450,12 @@ function DraftPage() {
             <div className="mt-6 flex flex-col gap-4">
               <Link
                 className={`${buttonVariants()} w-fit`}
-                to="/workspaces/$workspaceId/artifact"
-                params={{ workspaceId }}
-                search={artifactNavigationSearch(
-                  current.path,
-                  current.publishedRevision!,
-                  { ...returnFilters, product: true },
-                )}
+                to="/$workspaceSlug/artifacts/$"
+                params={{ workspaceSlug, _splat: current.path }}
+                search={artifactNavigationSearch(current.publishedRevision!, {
+                  ...returnFilters,
+                  product: true,
+                })}
               >
                 View published story
               </Link>
@@ -5229,8 +5547,8 @@ function DraftPage() {
     >
       <section className={pagePad}>
         <Link
-          to="/workspaces/$workspaceId/artifacts"
-          params={{ workspaceId }}
+          to="/$workspaceSlug/artifacts"
+          params={{ workspaceSlug }}
           search={{ q: "", type: [], status: [], owner: [], capability: [] }}
           className="mb-8 inline-block text-xs"
         >
@@ -5257,12 +5575,11 @@ function DraftPage() {
               <div className="mt-6 flex flex-col gap-4">
                 <Link
                   className={`${buttonVariants()} w-fit`}
-                  to="/workspaces/$workspaceId/artifact"
-                  params={{ workspaceId }}
-                  search={{
-                    path: current.path,
-                    revision: current.publishedRevision ?? undefined,
-                  }}
+                  to="/$workspaceSlug/artifacts/$"
+                  params={{ workspaceSlug, _splat: current.path }}
+                  search={artifactNavigationSearch(
+                    current.publishedRevision ?? undefined,
+                  )}
                 >
                   View published document
                 </Link>
@@ -5863,6 +6180,7 @@ function useCloneDraftFromSource(
     successToast?: string;
   },
 ) {
+  const workspaceSlug = useWorkspaceSlug(draft.workspaceId);
   const isStory = draft.artifact.type === "story";
   const mutation = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
@@ -5884,8 +6202,8 @@ function useCloneDraftFromSource(
           }),
         ]);
         await router.navigate({
-          to: "/workspaces/$workspaceId/drafts/$draftId",
-          params: { workspaceId: draft.workspaceId, draftId: next.id },
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(next.number) },
           search: isStory
             ? productSearch(
                 options?.returnFilters ?? router.state.location.search,
@@ -5926,6 +6244,7 @@ function AbandonedDraftView({
   draft: ContextDraft;
   returnFilters: ReturnType<typeof productSearch>;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const isStory = draft.artifact.type === "story";
   const noun = isStory ? "story" : "document";
   const reopen = useCloneDraftFromSource(draft, {
@@ -5961,8 +6280,8 @@ function AbandonedDraftView({
         {isStory ? (
           <Link
             className={buttonVariants({ variant: "outline" })}
-            to="/workspaces/$workspaceId/modules/$module"
-            params={{ workspaceId, module: "product" }}
+            to="/$workspaceSlug/product"
+            params={{ workspaceSlug }}
             search={productSearch(returnFilters)}
           >
             Back to stories
@@ -5970,8 +6289,8 @@ function AbandonedDraftView({
         ) : (
           <Link
             className={buttonVariants({ variant: "outline" })}
-            to="/workspaces/$workspaceId/artifacts"
-            params={{ workspaceId }}
+            to="/$workspaceSlug/artifacts"
+            params={{ workspaceSlug }}
             search={{ q: "", type: [], status: [], owner: [], capability: [] }}
           >
             Back to documents
@@ -6345,7 +6664,7 @@ function PublishedDraft({ draft }: { draft: ContextDraft }) {
 }
 
 function MembersPage() {
-  const { workspaceId } = membersRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <MembersPageView workspaceId={workspaceId} />;
 }
 
@@ -6356,6 +6675,7 @@ function ProductStories({
   workspaceId: string;
   canEdit: boolean;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const session = concord.useGetApiSession(sessionOptions);
   const { data: workspace } = useWorkspace(workspaceId);
   const hasDeliveryCapability = Boolean(
@@ -6364,7 +6684,7 @@ function ProductStories({
   const canStartCoding = Boolean(
     workspace?.actions.includes("engineering.use"),
   );
-  const filters = productSearch(moduleRoute.useSearch());
+  const filters = productSearch(productModuleRoute.useSearch());
   const [searchInput, setSearchInput] = useState(filters.q ?? "");
   const [tab, setTab] = useState<"stories" | "drafts">("stories");
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
@@ -6447,8 +6767,8 @@ function ProductStories({
           }),
         ]);
         await router.navigate({
-          to: "/workspaces/$workspaceId/drafts/$draftId",
-          params: { workspaceId, draftId: draft.id },
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(draft.number) },
           search: filters,
         });
       },
@@ -6489,9 +6809,8 @@ function ProductStories({
             ),
         });
         await router.navigate({
-          to: "/workspaces/$workspaceId/workbench",
-          params: { workspaceId },
-          search: { thread: res.id } as Record<string, string>,
+          to: "/$workspaceSlug/workbench/$threadNumber",
+          params: { workspaceSlug, threadNumber: String(res.number) },
         });
       },
       onSettled: () => setStartingStoryId(null),
@@ -6539,8 +6858,8 @@ function ProductStories({
       Object.entries(merged).filter(([, v]) => Boolean(v)),
     );
     void router.navigate({
-      to: "/workspaces/$workspaceId/modules/$module",
-      params: { workspaceId, module: "product" },
+      to: "/$workspaceSlug/product",
+      params: { workspaceSlug },
       search: productSearch(cleaned),
     });
   };
@@ -6582,8 +6901,8 @@ function ProductStories({
         {canEdit ? (
           <div className="flex items-center gap-2">
             <Link
-              to="/workspaces/$workspaceId/import"
-              params={{ workspaceId }}
+              to="/$workspaceSlug/import"
+              params={{ workspaceSlug }}
               className={buttonVariants({ size: "sm", variant: "outline" })}
             >
               Import stories
@@ -6681,8 +7000,8 @@ function ProductStories({
                 onClick={() => {
                   setSearchInput("");
                   void router.navigate({
-                    to: "/workspaces/$workspaceId/modules/$module",
-                    params: { workspaceId, module: "product" },
+                    to: "/$workspaceSlug/product",
+                    params: { workspaceSlug },
                     search: {},
                   });
                 }}
@@ -6761,13 +7080,12 @@ function ProductStories({
                       <div className="flex items-start justify-between gap-2">
                         <CardTitle className="text-base font-semibold leading-snug">
                           <Link
-                            to="/workspaces/$workspaceId/artifact"
-                            params={{ workspaceId }}
-                            search={artifactNavigationSearch(
-                              story.path,
-                              stories.data!.indexedRevision,
-                              { ...filters, product: true },
-                            )}
+                            to="/$workspaceSlug/artifacts/$"
+                            params={{ workspaceSlug, _splat: story.path }}
+                            search={artifactNavigationSearch(undefined, {
+                              ...filters,
+                              product: true,
+                            })}
                             className="no-underline hover:text-primary"
                           >
                             {story.title || story.id || story.path}
@@ -6819,14 +7137,11 @@ function ProductStories({
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           {activeThread ? (
                             <Link
-                              to="/workspaces/$workspaceId/workbench"
-                              params={{ workspaceId }}
-                              search={
-                                { thread: activeThread.id } as Record<
-                                  string,
-                                  string
-                                >
-                              }
+                              to="/$workspaceSlug/workbench/$threadNumber"
+                              params={{
+                                workspaceSlug,
+                                threadNumber: String(activeThread.number),
+                              }}
                               className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
                             >
                               <TerminalSquareIcon className="size-3" />
@@ -6837,8 +7152,8 @@ function ProductStories({
                             <>
                               {hasDeliveryCapability ? (
                                 <Link
-                                  to="/workspaces/$workspaceId/modules/$module"
-                                  params={{ workspaceId, module: "delivery" }}
+                                  to="/$workspaceSlug/delivery"
+                                  params={{ workspaceSlug }}
                                   search={{ pr: openPr.number }}
                                   className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
                                 >
@@ -6874,13 +7189,12 @@ function ProductStories({
 
                     <CardFooter className="flex items-center justify-between gap-2 border-t pt-3">
                       <Link
-                        to="/workspaces/$workspaceId/artifact"
-                        params={{ workspaceId }}
-                        search={artifactNavigationSearch(
-                          story.path,
-                          stories.data!.indexedRevision,
-                          { ...filters, product: true },
-                        )}
+                        to="/$workspaceSlug/artifacts/$"
+                        params={{ workspaceSlug, _splat: story.path }}
+                        search={artifactNavigationSearch(undefined, {
+                          ...filters,
+                          product: true,
+                        })}
                         className={buttonVariants({
                           size: "sm",
                           variant: "ghost",
@@ -6890,14 +7204,11 @@ function ProductStories({
                       </Link>
                       {activeThread ? (
                         <Link
-                          to="/workspaces/$workspaceId/workbench"
-                          params={{ workspaceId }}
-                          search={
-                            { thread: activeThread.id } as Record<
-                              string,
-                              string
-                            >
-                          }
+                          to="/$workspaceSlug/workbench/$threadNumber"
+                          params={{
+                            workspaceSlug,
+                            threadNumber: String(activeThread.number),
+                          }}
                           className={buttonVariants({
                             size: "sm",
                             variant: "outline",
@@ -6985,8 +7296,11 @@ function ProductStories({
                         <div className="flex items-start justify-between gap-2">
                           <CardTitle className="text-base font-semibold">
                             <Link
-                              to="/workspaces/$workspaceId/drafts/$draftId"
-                              params={{ workspaceId, draftId: draft.id }}
+                              to="/$workspaceSlug/drafts/$draftNumber"
+                              params={{
+                                workspaceSlug,
+                                draftNumber: String(draft.number),
+                              }}
                               search={filters}
                               className="no-underline hover:text-primary"
                             >
@@ -7011,8 +7325,11 @@ function ProductStories({
                       </CardHeader>
                       <CardFooter className="border-t pt-3">
                         <Link
-                          to="/workspaces/$workspaceId/drafts/$draftId"
-                          params={{ workspaceId, draftId: draft.id }}
+                          to="/$workspaceSlug/drafts/$draftNumber"
+                          params={{
+                            workspaceSlug,
+                            draftNumber: String(draft.number),
+                          }}
                           search={filters}
                           className={buttonVariants({
                             size: "sm",
@@ -7050,8 +7367,11 @@ function ProductStories({
                       >
                         <Link
                           className="font-medium text-primary hover:underline"
-                          to="/workspaces/$workspaceId/drafts/$draftId"
-                          params={{ workspaceId, draftId: draft.id }}
+                          to="/$workspaceSlug/drafts/$draftNumber"
+                          params={{
+                            workspaceSlug,
+                            draftNumber: String(draft.number),
+                          }}
                           search={filters}
                         >
                           {draft.artifact.title || "Untitled story"}
@@ -7081,6 +7401,7 @@ function StoryFeatureLink({
   workspaceId: string;
   revision: string;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const parents = artifact.relationships
     .map((relationship, index) => ({ relationship, index }))
     .filter(({ relationship }) => relationship.type === "part-of");
@@ -7101,16 +7422,12 @@ function StoryFeatureLink({
               error.code === "duplicate_story_parent",
           ) ? (
             <Link
-              to="/workspaces/$workspaceId/artifact"
-              params={{ workspaceId }}
-              search={artifactNavigationSearch(
-                relationship.targetPath,
-                revision,
-                {
-                  ...productNavigation(router.state.location.search),
-                  product: true,
-                },
-              )}
+              to="/$workspaceSlug/artifacts/$"
+              params={{ workspaceSlug, _splat: relationship.targetPath }}
+              search={artifactNavigationSearch(revision, {
+                ...productNavigation(router.state.location.search),
+                product: true,
+              })}
               className="font-medium text-foreground/90 underline-offset-4 hover:text-primary hover:underline"
             >
               {relationship.target}
@@ -7124,9 +7441,14 @@ function StoryFeatureLink({
   );
 }
 
-function ModulePage() {
-  const { workspaceId, module } = moduleRoute.useParams();
-  const search = moduleRoute.useSearch();
+function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
+  const { workspaceId } = useWorkspaceRoute();
+  const search =
+    module === "product"
+      ? productModuleRoute.useSearch()
+      : module === "design"
+        ? designModuleRoute.useSearch()
+        : deliveryModuleRoute.useSearch();
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
   const moduleMeta =

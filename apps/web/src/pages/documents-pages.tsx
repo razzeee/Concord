@@ -63,6 +63,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   ErrorAlert,
   pagePad,
@@ -191,6 +192,7 @@ export function DocumentsPage({
 }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const [viewTab, setViewTab] = useState<"published" | "drafts">("published");
   const [abandoningDraftId, setAbandoningDraftId] = useState<string | null>(
@@ -255,8 +257,8 @@ export function DocumentsPage({
 
   const updateSearch = (patch: Partial<DocumentsSearchParams>) => {
     void navigate({
-      to: "/workspaces/$workspaceId/artifacts",
-      params: { workspaceId },
+      to: "/$workspaceSlug/artifacts",
+      params: { workspaceSlug },
       search: { ...search, ...patch },
     });
   };
@@ -284,8 +286,8 @@ export function DocumentsPage({
               size="default"
               render={
                 <Link
-                  to="/workspaces/$workspaceId/drafts/new"
-                  params={{ workspaceId }}
+                  to="/$workspaceSlug/drafts/new"
+                  params={{ workspaceSlug }}
                 />
               }
             >
@@ -469,9 +471,8 @@ export function DocumentsPage({
                         {artifacts.data.artifacts.map((artifact) => (
                           <li key={artifact.path}>
                             <Link
-                              to="/workspaces/$workspaceId/artifact"
-                              params={{ workspaceId }}
-                              search={{ path: artifact.path }}
+                              to="/$workspaceSlug/artifacts/$"
+                              params={{ workspaceSlug, _splat: artifact.path }}
                               className="grid grid-cols-1 items-center gap-3 px-5 py-4 no-underline transition-colors hover:bg-muted/35 sm:grid-cols-[minmax(0,1fr)_auto]"
                             >
                               <div className="min-w-0 space-y-1.5">
@@ -538,8 +539,8 @@ export function DocumentsPage({
                             size="sm"
                             render={
                               <Link
-                                to="/workspaces/$workspaceId/drafts/new"
-                                params={{ workspaceId }}
+                                to="/$workspaceSlug/drafts/new"
+                                params={{ workspaceSlug }}
                               />
                             }
                           >
@@ -590,8 +591,11 @@ export function DocumentsPage({
                               <div className="min-w-0 space-y-1">
                                 <CardTitle className="text-base font-semibold">
                                   <Link
-                                    to="/workspaces/$workspaceId/drafts/$draftId"
-                                    params={{ workspaceId, draftId: draft.id }}
+                                    to="/$workspaceSlug/drafts/$draftNumber"
+                                    params={{
+                                      workspaceSlug,
+                                      draftNumber: String(draft.number),
+                                    }}
                                     search={{}}
                                     className="no-underline hover:text-primary"
                                   >
@@ -628,8 +632,11 @@ export function DocumentsPage({
                           </CardHeader>
                           <CardFooter className="flex items-center justify-between gap-2 border-t pt-3">
                             <Link
-                              to="/workspaces/$workspaceId/drafts/$draftId"
-                              params={{ workspaceId, draftId: draft.id }}
+                              to="/$workspaceSlug/drafts/$draftNumber"
+                              params={{
+                                workspaceSlug,
+                                draftNumber: String(draft.number),
+                              }}
                               search={{}}
                               className={buttonVariants({
                                 size: "sm",
@@ -669,8 +676,8 @@ export function DocumentsPage({
                       size="sm"
                       render={
                         <Link
-                          to="/workspaces/$workspaceId/drafts/new"
-                          params={{ workspaceId }}
+                          to="/$workspaceSlug/drafts/new"
+                          params={{ workspaceSlug }}
                         />
                       }
                     >
@@ -694,8 +701,11 @@ export function DocumentsPage({
                           <div className="flex min-w-0 items-center gap-2">
                             <Link
                               className="truncate font-medium text-primary hover:underline"
-                              to="/workspaces/$workspaceId/drafts/$draftId"
-                              params={{ workspaceId, draftId: draft.id }}
+                              to="/$workspaceSlug/drafts/$draftNumber"
+                              params={{
+                                workspaceSlug,
+                                draftNumber: String(draft.number),
+                              }}
                               search={{}}
                             >
                               {draftDisplayTitle(draft)}
@@ -753,6 +763,7 @@ export function DocumentsPage({
 export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const { currentUserEmail } = useWorkspaceMembersDirectory(workspaceId);
 
@@ -808,8 +819,8 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
             concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
         });
         await navigate({
-          to: "/workspaces/$workspaceId/drafts/$draftId",
-          params: { workspaceId, draftId: draft.id },
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(draft.number) },
         });
       },
     },
@@ -838,8 +849,8 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
           className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         >
           <Link
-            to="/workspaces/$workspaceId/artifacts"
-            params={{ workspaceId }}
+            to="/$workspaceSlug/artifacts"
+            params={{ workspaceSlug }}
             search={{ q: "", type: [], status: [], owner: [], capability: [] }}
             className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
           >
@@ -920,8 +931,8 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
                 ))}
             </NativeSelect>
             <Link
-              to="/workspaces/$workspaceId/modules/$module"
-              params={{ workspaceId, module: "product" }}
+              to="/$workspaceSlug/product"
+              params={{ workspaceSlug }}
               search={{}}
               className="ml-auto inline-flex items-center gap-1 text-xs text-primary hover:underline"
             >

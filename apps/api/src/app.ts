@@ -30,6 +30,7 @@ import {
 } from "@concord/contracts";
 import { reviewedDesignMappings } from "@concord/penpot/design-context";
 import { implementationPlanEvidence } from "./requirement-impact.js";
+import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
   analysisSessionJobSchema,
   contextDraftCollectionSchema,
@@ -688,6 +689,7 @@ async function createOwnedApp(options: AppOptions) {
         .limit(1);
       return contextDraftSchema.parse({
         id: draft.id,
+        number: draft.number,
         workspaceId: draft.workspaceId,
         path: draft.path,
         baseRevision: draft.baseRevision,
@@ -1207,14 +1209,17 @@ async function createOwnedApp(options: AppOptions) {
       options: { allowArchived?: boolean } = {},
     ) {
       await authorizeWorkspace(executor, userId, workspaceId, "workspace.view");
-      if (!idSchema.safeParse(draftId).success)
+      const draftNumber = parsePositiveResourceNumber(draftId);
+      if (draftNumber === null && !idSchema.safeParse(draftId).success)
         throw new HttpError(400, "invalid_draft_id", "Draft ID is invalid");
       const [draft] = await executor
         .select()
         .from(contextDrafts)
         .where(
           and(
-            eq(contextDrafts.id, draftId),
+            draftNumber !== null
+              ? eq(contextDrafts.number, draftNumber)
+              : eq(contextDrafts.id, draftId),
             eq(contextDrafts.workspaceId, workspaceId),
           ),
         )
@@ -1275,12 +1280,17 @@ async function createOwnedApp(options: AppOptions) {
       lock = false,
       readOnly = false,
     ) {
-      if (!idSchema.safeParse(sessionId).success)
+      const sessionNumber = parsePositiveResourceNumber(sessionId);
+      if (sessionNumber === null && !idSchema.safeParse(sessionId).success)
         throw new HttpError(
           400,
           "invalid_analysis_session_id",
           "Analysis session ID is invalid",
         );
+      const sessionMatcher =
+        sessionNumber !== null
+          ? eq(analysisSessions.number, sessionNumber)
+          : eq(analysisSessions.id, sessionId);
       const [ownedProposal] = readOnly
         ? []
         : await executor
@@ -1292,7 +1302,7 @@ async function createOwnedApp(options: AppOptions) {
             )
             .where(
               and(
-                eq(analysisSessions.id, sessionId),
+                sessionMatcher,
                 eq(analysisSessions.workspaceId, workspaceId),
                 eq(analysisSessions.requestedByUserId, userId),
               ),
@@ -1309,10 +1319,7 @@ async function createOwnedApp(options: AppOptions) {
         .select()
         .from(analysisSessions)
         .where(
-          and(
-            eq(analysisSessions.workspaceId, workspaceId),
-            eq(analysisSessions.id, sessionId),
-          ),
+          and(eq(analysisSessions.workspaceId, workspaceId), sessionMatcher),
         )
         .limit(1);
       const query = lock ? baseQuery.for("update") : baseQuery;
@@ -1536,6 +1543,7 @@ async function createOwnedApp(options: AppOptions) {
       return analysisSessionResponseSchema.parse({
         session: {
           id: session.id,
+          number: session.number,
           workspaceId: session.workspaceId,
           requestedByUserId: session.requestedByUserId,
           origin: session.origin,
@@ -5273,7 +5281,7 @@ async function createOwnedApp(options: AppOptions) {
                     conflicts: merge.conflicts,
                     updatedAt: now,
                   })
-                  .where(eq(contextDrafts.id, draftId))
+                  .where(eq(contextDrafts.id, draft.id))
                   .returning()
               : await tx
                   .update(contextDrafts)
@@ -5291,7 +5299,7 @@ async function createOwnedApp(options: AppOptions) {
                     publishRequestedAt: null,
                     updatedAt: now,
                   })
-                  .where(eq(contextDrafts.id, draftId))
+                  .where(eq(contextDrafts.id, draft.id))
                   .returning();
           await tx.insert(sessionEvents).values({
             workspaceId,
@@ -5300,7 +5308,7 @@ async function createOwnedApp(options: AppOptions) {
                 ? "context_draft.conflicted"
                 : "context_draft.rebased",
             payload: {
-              draftId,
+              draftId: draft.id,
               fromRevision: draft.baseRevision,
               toRevision: source.revision,
               conflictFields: merge.conflicts.map(({ field }) => field),
@@ -5314,7 +5322,7 @@ async function createOwnedApp(options: AppOptions) {
                 ? "context_draft.conflicted"
                 : "context_draft.rebased",
             targetType: "context_draft",
-            targetId: draftId,
+            targetId: draft.id,
             requestId: request.id,
             outcome: "succeeded",
             metadata: {
@@ -5419,7 +5427,7 @@ async function createOwnedApp(options: AppOptions) {
           const [current] = await tx
             .select()
             .from(contextDrafts)
-            .where(eq(contextDrafts.id, draftId))
+            .where(eq(contextDrafts.id, draft.id))
             .limit(1);
           const [connection] = await tx
             .select()
@@ -5460,19 +5468,19 @@ async function createOwnedApp(options: AppOptions) {
                 Math.max(Date.now(), current.updatedAt.getTime() + 1),
               ),
             })
-            .where(eq(contextDrafts.id, draftId))
+            .where(eq(contextDrafts.id, draft.id))
             .returning();
           await tx.insert(sessionEvents).values({
             workspaceId,
             type: "context_draft.resolved",
-            payload: { draftId, revision: input.targetRevision },
+            payload: { draftId: draft.id, revision: input.targetRevision },
           });
           await recordAudit(tx, {
             workspaceId,
             actorId: user.id,
             action: "context_draft.resolved",
             targetType: "context_draft",
-            targetId: draftId,
+            targetId: draft.id,
             requestId: request.id,
             outcome: "succeeded",
             metadata: { revision: input.targetRevision },
@@ -5507,19 +5515,19 @@ async function createOwnedApp(options: AppOptions) {
           const [result] = await tx
             .update(contextDrafts)
             .set({ status: "abandoned", updatedAt: new Date() })
-            .where(eq(contextDrafts.id, draftId))
+            .where(eq(contextDrafts.id, draft.id))
             .returning();
           await tx.insert(sessionEvents).values({
             workspaceId,
             type: "context_draft.abandoned",
-            payload: { draftId, path: draft.path },
+            payload: { draftId: draft.id, path: draft.path },
           });
           await recordAudit(tx, {
             workspaceId,
             actorId: user.id,
             action: "context_draft.abandoned",
             targetType: "context_draft",
-            targetId: draftId,
+            targetId: draft.id,
             requestId: request.id,
             outcome: "succeeded",
             metadata: { path: draft.path, baseRevision: draft.baseRevision },
@@ -6128,7 +6136,7 @@ async function createOwnedApp(options: AppOptions) {
           .where(
             and(
               eq(analysisSessionSources.workspaceId, workspaceId),
-              eq(analysisSessionSources.analysisSessionId, sessionId),
+              eq(analysisSessionSources.analysisSessionId, session.id),
               eq(analysisSessionSources.kind, sourceKind),
             ),
           )
@@ -6292,7 +6300,7 @@ async function createOwnedApp(options: AppOptions) {
           await tx.execute(
             sql`set transaction isolation level repeatable read, read only`,
           );
-          await loadAnalysisSession(
+          const loadedSession = await loadAnalysisSession(
             user.id,
             workspaceId,
             sessionId,
@@ -6323,13 +6331,13 @@ async function createOwnedApp(options: AppOptions) {
                   analysisSessionAttempts.operationId,
                 ),
                 eq(piDurableOperations.workspaceId, workspaceId),
-                eq(piDurableOperations.analysisSessionId, sessionId),
+                eq(piDurableOperations.analysisSessionId, loadedSession.id),
               ),
             )
             .where(
               and(
                 eq(analysisSessionAttempts.workspaceId, workspaceId),
-                eq(analysisSessionAttempts.analysisSessionId, sessionId),
+                eq(analysisSessionAttempts.analysisSessionId, loadedSession.id),
               ),
             )
             .orderBy(asc(analysisSessionAttempts.attemptNumber));
@@ -6380,7 +6388,7 @@ async function createOwnedApp(options: AppOptions) {
           workspaceId: string;
           sessionId: string;
         };
-        await loadAnalysisSession(
+        const session = await loadAnalysisSession(
           user.id,
           workspaceId,
           sessionId,
@@ -6393,7 +6401,7 @@ async function createOwnedApp(options: AppOptions) {
           db,
           workspaceId,
           scope === "workspace_bot" ? null : user.id,
-          sessionId,
+          session.id,
           "analysis",
         );
       },
@@ -6417,14 +6425,14 @@ async function createOwnedApp(options: AppOptions) {
           true,
         );
         const [findings, events] = await Promise.all([
-          publicAnalysisFindings(workspaceId, sessionId),
-          publicAnalysisEvents(workspaceId, sessionId),
+          publicAnalysisFindings(workspaceId, session.id),
+          publicAnalysisEvents(workspaceId, session.id),
         ]);
         return {
           session: await publicAnalysisSession(session),
           findings,
           events,
-          commands: await readCommandReceipts(db, workspaceId, sessionId),
+          commands: await readCommandReceipts(db, workspaceId, session.id),
         };
       },
     );
@@ -6473,7 +6481,7 @@ async function createOwnedApp(options: AppOptions) {
               .where(
                 and(
                   eq(commandRequests.workspaceId, workspaceId),
-                  eq(commandRequests.analysisSessionId, sessionId),
+                  eq(commandRequests.analysisSessionId, session.id),
                   eq(commandRequests.id, commandId),
                   eq(commandRequests.requestedByUserId, user.id),
                 ),
@@ -6647,7 +6655,7 @@ async function createOwnedApp(options: AppOptions) {
           commandId: string;
           name: string;
         };
-        await loadAnalysisSession(
+        const session = await loadAnalysisSession(
           user.id,
           workspaceId,
           sessionId,
@@ -6656,7 +6664,7 @@ async function createOwnedApp(options: AppOptions) {
           true,
         );
         const command = (
-          await readCommandReceipts(db, workspaceId, sessionId)
+          await readCommandReceipts(db, workspaceId, session.id)
         ).find((receipt) => receipt.id === commandId);
         const result = command?.execution?.result;
         const artifact =
@@ -6750,7 +6758,7 @@ async function createOwnedApp(options: AppOptions) {
             .where(
               and(
                 eq(analysisSessions.workspaceId, workspaceId),
-                eq(analysisSessions.id, sessionId),
+                eq(analysisSessions.id, current.id),
                 eq(analysisSessions.status, current.status),
                 isNull(analysisSessions.cancellationRequestedAt),
               ),
@@ -6769,7 +6777,7 @@ async function createOwnedApp(options: AppOptions) {
                 .where(
                   and(
                     eq(analysisSessionAttempts.workspaceId, workspaceId),
-                    eq(analysisSessionAttempts.analysisSessionId, sessionId),
+                    eq(analysisSessionAttempts.analysisSessionId, current.id),
                     eq(
                       analysisSessionAttempts.attemptNumber,
                       current.attemptCount,
@@ -6790,7 +6798,7 @@ async function createOwnedApp(options: AppOptions) {
                 .where(
                   and(
                     eq(analysisSessionAttempts.workspaceId, workspaceId),
-                    eq(analysisSessionAttempts.analysisSessionId, sessionId),
+                    eq(analysisSessionAttempts.analysisSessionId, current.id),
                     eq(
                       analysisSessionAttempts.attemptNumber,
                       current.attemptCount,
@@ -6907,7 +6915,7 @@ async function createOwnedApp(options: AppOptions) {
             .from(analysisSessionAttempts)
             .where(
               and(
-                eq(analysisSessionAttempts.analysisSessionId, sessionId),
+                eq(analysisSessionAttempts.analysisSessionId, failed.id),
                 eq(analysisSessionAttempts.attemptNumber, failed.attemptCount),
               ),
             );
@@ -6929,7 +6937,7 @@ async function createOwnedApp(options: AppOptions) {
             !attempt ||
             !original.success ||
             original.data.workspaceId !== workspaceId ||
-            original.data.analysisSessionId !== sessionId ||
+            original.data.analysisSessionId !== failed.id ||
             !original.data.agentProfileId
           )
             throw new HttpError(
@@ -6977,7 +6985,7 @@ async function createOwnedApp(options: AppOptions) {
           const sources = await tx
             .select()
             .from(analysisSessionSources)
-            .where(eq(analysisSessionSources.analysisSessionId, sessionId));
+            .where(eq(analysisSessionSources.analysisSessionId, failed.id));
           await tx.insert(analysisSessionSources).values(
             sources.map(({ id: _id, createdAt: _createdAt, ...source }) => ({
               ...source,
@@ -7153,7 +7161,7 @@ async function createOwnedApp(options: AppOptions) {
             .where(
               and(
                 eq(analysisSessions.workspaceId, workspaceId),
-                eq(analysisSessions.id, sessionId),
+                eq(analysisSessions.id, current.id),
                 eq(analysisSessions.status, "failed"),
                 eq(analysisSessions.errorRetryable, true),
               ),
@@ -7235,7 +7243,7 @@ async function createOwnedApp(options: AppOptions) {
           workspaceId: string;
           sessionId: string;
         };
-        await loadAnalysisSession(
+        const loadedSession = await loadAnalysisSession(
           user.id,
           workspaceId,
           sessionId,
@@ -7290,14 +7298,14 @@ async function createOwnedApp(options: AppOptions) {
               .where(
                 and(
                   eq(analysisSessions.workspaceId, workspaceId),
-                  eq(analysisSessions.id, sessionId),
+                  eq(analysisSessions.id, loadedSession.id),
                 ),
               )
               .limit(1);
             if (!session) return false;
             const events = await publicAnalysisEvents(
               workspaceId,
-              sessionId,
+              loadedSession.id,
               cursor,
               tx,
             );

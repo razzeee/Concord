@@ -1226,6 +1226,7 @@ export const contextDrafts = pgTable(
   "context_drafts",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    number: integer("number").notNull().default(0),
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
@@ -1267,6 +1268,11 @@ export const contextDrafts = pgTable(
       table.workspaceId,
       table.updatedAt,
     ),
+    uniqueIndex("context_drafts_workspace_number_unique").on(
+      table.workspaceId,
+      table.number,
+    ),
+    check("context_drafts_number_positive", sql`${table.number} > 0`),
   ],
 );
 
@@ -1407,6 +1413,7 @@ export const analysisSessions = pgTable(
   "analysis_sessions",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    number: integer("number").notNull().default(0),
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
@@ -1459,6 +1466,11 @@ export const analysisSessions = pgTable(
       "analysis_session_attempt_count_nonnegative",
       sql`${table.attemptCount} >= 0`,
     ),
+    uniqueIndex("analysis_sessions_workspace_number_unique").on(
+      table.workspaceId,
+      table.number,
+    ),
+    check("analysis_sessions_number_positive", sql`${table.number} > 0`),
     check(
       "analysis_session_instruction_present",
       sql`length(${table.instruction}) > 0`,
@@ -2606,6 +2618,7 @@ export const interactiveThreads = pgTable(
   "interactive_threads",
   {
     id: uuid("id").primaryKey().defaultRandom(),
+    number: integer("number").notNull().default(0),
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
@@ -2647,6 +2660,11 @@ export const interactiveThreads = pgTable(
       table.createdAt,
     ),
     index("interactive_thread_schedule_idx").on(table.scheduleId),
+    uniqueIndex("interactive_threads_workspace_number_unique").on(
+      table.workspaceId,
+      table.number,
+    ),
+    check("interactive_threads_number_positive", sql`${table.number} > 0`),
   ],
 );
 

@@ -42,6 +42,7 @@ import {
   useAnalysisSessionStream,
 } from "@/lib/analysis-session";
 import { artifactNavigationSearch } from "@/lib/artifact-navigation";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   ErrorAlert,
   eyebrow,
@@ -107,6 +108,7 @@ function TimelineRevision({
 
 export function SessionsPage({ workspaceId }: { workspaceId: string }) {
   const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const [showWorkbenchCommands, setShowWorkbenchCommands] = useState(false);
   const canStart = workspace?.actions.includes("engineering.use") ?? false;
@@ -141,10 +143,13 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
               <StartAnalysisForm
                 workspaceId={workspaceId}
                 idPrefix="analysis"
-                onCreated={(sessionId) => {
+                onCreated={(_sessionId, sessionNumber) => {
                   void navigate({
-                    to: "/workspaces/$workspaceId/sessions/$sessionId",
-                    params: { workspaceId, sessionId },
+                    to: "/$workspaceSlug/sessions/$sessionNumber",
+                    params: {
+                      workspaceSlug,
+                      sessionNumber: String(sessionNumber),
+                    },
                   });
                 }}
               />
@@ -182,8 +187,8 @@ export function SessionsPage({ workspaceId }: { workspaceId: string }) {
           {visibleSessions.map((session) => (
             <Link
               key={session.id}
-              to="/workspaces/$workspaceId/sessions/$sessionId"
-              params={{ workspaceId, sessionId: session.id }}
+              to="/$workspaceSlug/sessions/$sessionNumber"
+              params={{ workspaceSlug, sessionNumber: String(session.number) }}
               className="grid min-w-0 grid-cols-1 gap-4 border-b px-2 py-5 no-underline hover:bg-card/60 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
             >
               <div className="min-w-0">
@@ -323,30 +328,31 @@ function SessionJobInspection({
 
 export function AnalysisSessionPage({
   workspaceId,
-  sessionId,
+  sessionId: sessionRef,
 }: {
   workspaceId: string;
   sessionId: string;
 }) {
   const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const client = useQueryClient();
   const account = concord.useGetApiSession(sessionOptions);
   const detailKey =
     concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(
       workspaceId,
-      sessionId,
+      sessionRef,
     );
   const [cancellationNote, setCancellationNote] = useState("");
   const [redriveReason, setRedriveReason] = useState("");
   useEffect(() => {
     setCancellationNote("");
     setRedriveReason("");
-  }, [sessionId]);
+  }, [sessionRef]);
   const detail =
     concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
       workspaceId,
-      sessionId,
+      sessionRef,
       {
         query: {
           refetchInterval: (query) =>
@@ -356,6 +362,7 @@ export function AnalysisSessionPage({
         },
       },
     );
+  const sessionId = detail.data?.session.id ?? sessionRef;
   const handleLifecycleEvent = useCallback(() => {
     void client.invalidateQueries({
       queryKey: ["workspaces", workspaceId, "ai-usage"],
@@ -365,7 +372,7 @@ export function AnalysisSessionPage({
     workspaceId,
     sessionId,
     initialEvents: detail.data?.events ?? [],
-    enabled: detail.isSuccess,
+    enabled: detail.isSuccess && Boolean(detail.data?.session.id),
     onLifecycleEvent: handleLifecycleEvent,
   });
   const refreshSession = () =>
@@ -383,8 +390,8 @@ export function AnalysisSessionPage({
     onRefresh: refreshSession,
     onRestarted: (nextSessionId) =>
       navigate({
-        to: "/workspaces/$workspaceId/sessions/$sessionId",
-        params: { workspaceId, sessionId: nextSessionId },
+        to: "/$workspaceSlug/sessions/$sessionNumber",
+        params: { workspaceSlug, sessionNumber: nextSessionId },
       }),
   });
   const current = detail.data?.session;
@@ -426,9 +433,8 @@ export function AnalysisSessionPage({
       mutation: {
         onSuccess: (res) => {
           void navigate({
-            to: "/workspaces/$workspaceId/workbench",
-            params: { workspaceId },
-            search: { thread: res.id } as Record<string, string>,
+            to: "/$workspaceSlug/workbench/$threadNumber",
+            params: { workspaceSlug, threadNumber: String(res.number) },
           });
         },
       },
@@ -446,8 +452,8 @@ export function AnalysisSessionPage({
           className="mb-6 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         >
           <Link
-            to="/workspaces/$workspaceId/workbench"
-            params={{ workspaceId }}
+            to="/$workspaceSlug/workbench"
+            params={{ workspaceSlug }}
             search={{ session: sessionId }}
             className="inline-flex items-center gap-1 hover:text-foreground"
           >
@@ -456,8 +462,8 @@ export function AnalysisSessionPage({
           </Link>
           <span aria-hidden>/</span>
           <Link
-            to="/workspaces/$workspaceId/sessions"
-            params={{ workspaceId }}
+            to="/$workspaceSlug/sessions"
+            params={{ workspaceSlug }}
             className="inline-flex items-center gap-1 hover:text-foreground"
           >
             All sessions
@@ -466,13 +472,11 @@ export function AnalysisSessionPage({
             <>
               <span aria-hidden>/</span>
               <Link
-                to="/workspaces/$workspaceId/artifact"
-                params={{ workspaceId }}
-                search={artifactNavigationSearch(
-                  originArtifactPath,
-                  contextRevision,
-                  { product: true },
-                )}
+                to="/$workspaceSlug/artifacts/$"
+                params={{ workspaceSlug, _splat: originArtifactPath }}
+                search={artifactNavigationSearch(contextRevision, {
+                  product: true,
+                })}
                 className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
               >
                 <BookOpenIcon className="size-3.5" />
@@ -1050,7 +1054,7 @@ export function AnalysisFindingCard({
             <AiSourcesTrace
               sources={finding.evidenceReferences}
               workspaceId={workspaceId}
-              sessionId={session.id}
+              sessionId={String(session.number)}
               codeAvailable={Boolean(
                 session.sources.find(
                   (item) =>
@@ -1120,6 +1124,7 @@ export function AnalysisEvidencePage({
   sessionId: string;
   search: { source: "context" | "code"; reference: string };
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const evidence =
     concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdEvidence(
@@ -1144,8 +1149,8 @@ export function AnalysisEvidencePage({
           className="mb-8 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         >
           <Link
-            to="/workspaces/$workspaceId/workbench"
-            params={{ workspaceId }}
+            to="/$workspaceSlug/workbench"
+            params={{ workspaceSlug }}
             search={{ session: sessionId }}
             className="inline-flex items-center gap-1 hover:text-foreground"
           >
@@ -1154,8 +1159,8 @@ export function AnalysisEvidencePage({
           </Link>
           <span aria-hidden>/</span>
           <Link
-            to="/workspaces/$workspaceId/sessions/$sessionId"
-            params={{ workspaceId, sessionId }}
+            to="/$workspaceSlug/sessions/$sessionNumber"
+            params={{ workspaceSlug, sessionNumber: sessionId }}
             className="hover:text-foreground"
           >
             Analysis receipt
