@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import type {
-  CustomTheme,
-  ThemeAppearance,
-  ThemeColorKey,
-  ThemeColors,
+import {
+  MAX_THEME_NAME_LENGTH,
+  type CustomTheme,
+  type ThemeAppearance,
+  type ThemeColorKey,
+  type ThemeColors,
 } from "@concord/contracts";
 import {
   ChevronDownIcon,
@@ -72,16 +73,17 @@ function ColorTokenInput({
   defaultValue?: string;
   onChange: (nextHex: string) => void;
 }) {
-  const [text, setText] = useState(value);
-
-  useEffect(() => {
-    setText(value);
-  }, [value]);
+  const [draft, setDraft] = useState<string | null>(null);
+  const displayed = draft ?? value;
 
   const commitText = (raw: string) => {
-    setText(raw);
     const parsed = parseColorToHex(raw);
-    if (parsed) onChange(parsed);
+    if (parsed) {
+      setDraft(null);
+      onChange(parsed);
+    } else {
+      setDraft(raw);
+    }
   };
 
   return (
@@ -94,14 +96,17 @@ function ColorTokenInput({
           type="color"
           aria-label={`${label} color picker`}
           value={value}
-          onChange={(e) => onChange(e.target.value.toLowerCase())}
+          onChange={(e) => {
+            setDraft(null);
+            onChange(e.target.value.toLowerCase());
+          }}
           className="h-7 w-7 cursor-pointer rounded border border-border bg-transparent p-0.5"
         />
         <Input
           id={id}
-          value={text}
+          value={displayed}
           onChange={(e) => commitText(e.target.value)}
-          onBlur={() => setText(value)}
+          onBlur={() => setDraft(null)}
           spellCheck={false}
           className="h-7 w-22 font-mono text-xs"
         />
@@ -280,7 +285,7 @@ export function ThemeEditorPanel({
 
     const nextTheme: CustomTheme = {
       id,
-      name: trimmedName.slice(0, 48),
+      name: trimmedName.slice(0, MAX_THEME_NAME_LENGTH),
       appearance: baseAppearance,
       colors: baseColors,
       ...(otherColors ? { variants: { [oppositePolarity]: otherColors } } : {}),
@@ -303,7 +308,6 @@ export function ThemeEditorPanel({
       aria-label="Theme editor"
       className="fixed inset-x-0 bottom-0 z-50 flex max-h-[82dvh] flex-col border-t border-border bg-card text-card-foreground shadow-2xl sm:inset-x-auto sm:right-4 sm:bottom-4 sm:max-h-[calc(100dvh-5rem)] sm:w-[24rem] sm:rounded-xl sm:border"
     >
-      {/* Header */}
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold">
@@ -324,9 +328,7 @@ export function ThemeEditorPanel({
         </Button>
       </div>
 
-      {/* Scrollable body */}
       <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 py-3">
-        {/* Name */}
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="theme-editor-name" className="text-xs">
             Theme name
@@ -334,13 +336,12 @@ export function ThemeEditorPanel({
           <Input
             id="theme-editor-name"
             value={name}
-            maxLength={48}
+            maxLength={MAX_THEME_NAME_LENGTH}
             onChange={(e) => setName(e.target.value)}
             placeholder="My custom theme"
           />
         </div>
 
-        {/* Polarity switcher */}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-medium">Polarity</span>
@@ -393,7 +394,6 @@ export function ThemeEditorPanel({
           </div>
         </div>
 
-        {/* Simple / Advanced tabs */}
         <Tabs
           value={tab}
           onValueChange={(next) => setTab(next as "simple" | "advanced")}
@@ -485,7 +485,6 @@ export function ThemeEditorPanel({
         </Tabs>
       </div>
 
-      {/* Footer */}
       <div className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
         <Button
           type="button"

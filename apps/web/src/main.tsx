@@ -36,8 +36,7 @@ import {
   artifactSearchFiltersSchema,
   artifactTypeSchema,
   type CustomTheme,
-  type ThemeConfig,
-  type ThemePreference,
+  type UpdateThemePreference,
   idSchema,
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
@@ -340,7 +339,7 @@ themeController.apply(
   bootstrappedTheme === "light" || bootstrappedTheme === "dark"
     ? bootstrappedTheme
     : "system",
-  { persistBootCache: false },
+  { persistBootCache: false, preserveBootVars: true },
 );
 
 window.addEventListener("vite:preloadError", (event) => {
@@ -853,11 +852,12 @@ function AppLayout() {
     open: boolean;
     theme: CustomTheme | null;
   }>({ open: false, theme: null });
-  const [pendingTheme, setPendingTheme] = useState<{
-    themePreference?: ThemePreference;
-    themeConfig?: ThemeConfig;
-  } | null>(null);
-  const accountTheme = useAccountTheme(data?.user);
+  const [pendingTheme, setPendingTheme] =
+    useState<UpdateThemePreference | null>(null);
+  const accountTheme = useAccountTheme(data?.user, {
+    onError: (msg) =>
+      toast.add({ title: "Could not save theme", description: msg }),
+  });
   const handleEditorPreview = useCallback(
     (preview: ThemePreviewOverride | null) => {
       themeController.setPreview(preview);

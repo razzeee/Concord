@@ -181,4 +181,23 @@ describe("account theme controller", () => {
     expect(harness.root.dataset.themeId).toBe("nord");
     expect(harness.props.get("--background")).toBe("#2e3440");
   });
+
+  test("preserveBootVars keeps index.html bootstrapped CSS variables intact before session loads", () => {
+    const harness = themeHarness(true);
+    harness.root.dataset.themeId = "catppuccin";
+    harness.props.set("--background", "#1e1e2e");
+    const controller = createThemeController(
+      harness.root,
+      () => harness.media,
+      harness.themeColor,
+      harness.storage,
+    );
+
+    controller.apply("dark", {
+      persistBootCache: false,
+      preserveBootVars: true,
+    });
+    expect(harness.root.dataset.themeId).toBe("catppuccin");
+    expect(harness.props.get("--background")).toBe("#1e1e2e");
+  });
 });

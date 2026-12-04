@@ -135,7 +135,7 @@ export function createThemeController(
     }
   };
 
-  const render = (withTransitionGuard: boolean) => {
+  const render = (withTransitionGuard: boolean, preserveBootVars = false) => {
     if (withTransitionGuard) suppressTransitions();
 
     const dark = preview
@@ -143,6 +143,14 @@ export function createThemeController(
       : preference === "dark" ||
         (preference === "system" && darkScheme.matches);
     const appearance: ThemeAppearance = dark ? "dark" : "light";
+
+    root.classList.toggle("dark", dark);
+    root.dataset.themePreference = preference;
+    root.style.colorScheme = appearance;
+
+    if (preserveBootVars && !preview) {
+      return;
+    }
 
     let activeId = "default";
     let activeColors: ThemeColors | null = null;
@@ -163,10 +171,7 @@ export function createThemeController(
       }
     }
 
-    root.classList.toggle("dark", dark);
-    root.dataset.themePreference = preference;
     root.dataset.themeId = activeId;
-    root.style.colorScheme = appearance;
     applyCssVars(activeColors);
 
     if (themeColor) {
@@ -184,7 +189,10 @@ export function createThemeController(
   darkScheme.addEventListener("change", handleSystemChange);
 
   return {
-    apply(next: ThemeApplyInput, options?: { persistBootCache?: boolean }) {
+    apply(
+      next: ThemeApplyInput,
+      options?: { persistBootCache?: boolean; preserveBootVars?: boolean },
+    ) {
       if (typeof next === "string") {
         preference = next;
       } else {
@@ -193,7 +201,7 @@ export function createThemeController(
           config = normalizeThemeConfig(next.themeConfig);
         }
       }
-      render(true);
+      render(true, Boolean(options?.preserveBootVars));
       if (options?.persistBootCache !== false) {
         writeBootCache();
       }

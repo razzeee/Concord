@@ -3,11 +3,12 @@ import { toast } from "@/components/ui/toast";
 import { useCallback, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import Cropper, { type Area } from "react-easy-crop";
-import type {
-  CustomTheme,
-  Session,
-  ThemeConfig,
-  ThemePreference,
+import {
+  MAX_CUSTOM_THEMES,
+  type CustomTheme,
+  type Session,
+  type ThemePreference,
+  type UpdateThemePreference,
 } from "@concord/contracts";
 import {
   CameraIcon,
@@ -104,12 +105,7 @@ export function AccountSettingsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   user: Session["user"];
-  onPreviewTheme: (
-    next: {
-      themePreference?: ThemePreference;
-      themeConfig?: ThemeConfig;
-    } | null,
-  ) => void;
+  onPreviewTheme: (next: UpdateThemePreference | null) => void;
   onOpenThemeEditor: (theme: CustomTheme | null) => void;
 }) {
   const client = useQueryClient();
@@ -452,7 +448,6 @@ export function AccountSettingsDialog({
                 ) : null}
               </div>
 
-              {/* Built-in Programmer Presets */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -491,11 +486,10 @@ export function AccountSettingsDialog({
                 </div>
               </div>
 
-              {/* Custom Themes */}
               <div className="flex flex-col gap-2.5 pt-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Custom themes ({activeConfig.customThemes.length}/24)
+                    Custom themes ({activeConfig.customThemes.length}/{MAX_CUSTOM_THEMES})
                   </h4>
                   <div className="flex items-center gap-2">
                     <Button
@@ -504,7 +498,7 @@ export function AccountSettingsDialog({
                       variant="outline"
                       disabled={
                         accountTheme.isPending ||
-                        activeConfig.customThemes.length >= 24
+                        activeConfig.customThemes.length >= MAX_CUSTOM_THEMES
                       }
                       onClick={() => setImportOpen(true)}
                     >
@@ -517,7 +511,7 @@ export function AccountSettingsDialog({
                       variant="outline"
                       disabled={
                         accountTheme.isPending ||
-                        activeConfig.customThemes.length >= 24
+                        activeConfig.customThemes.length >= MAX_CUSTOM_THEMES
                       }
                       onClick={() => {
                         onOpenChange(false);
@@ -636,7 +630,7 @@ export function AccountSettingsDialog({
                                   title="Duplicate"
                                   disabled={
                                     accountTheme.isPending ||
-                                    activeConfig.customThemes.length >= 24
+                                    activeConfig.customThemes.length >= MAX_CUSTOM_THEMES
                                   }
                                   onClick={() =>
                                     accountTheme.duplicateCustomTheme(custom.id)

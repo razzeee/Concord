@@ -3,6 +3,8 @@ import { toast } from "@/components/ui/toast";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   DEFAULT_THEME_CONFIG,
+  MAX_CUSTOM_THEMES,
+  MAX_THEME_NAME_LENGTH,
   normalizeThemeConfig,
   themeSupportsAppearance,
   type CustomTheme,
@@ -10,6 +12,7 @@ import {
   type ThemeAppearance,
   type ThemeConfig,
   type ThemePreference,
+  type UpdateThemePreference,
 } from "@concord/contracts";
 import { slugifyThemeId } from "./import-export";
 
@@ -27,15 +30,21 @@ export function getResolvedAppearance(
   return "light";
 }
 
+function resolveSinglePolarityPreference(
+  currentPreference: ThemePreference,
+  supportsLight: boolean,
+  supportsDark: boolean,
+): ThemePreference | undefined {
+  const resolved = getResolvedAppearance(currentPreference);
+  if (supportsDark && !supportsLight && resolved === "light") return "dark";
+  if (supportsLight && !supportsDark && resolved === "dark") return "light";
+  return undefined;
+}
+
 export function useAccountTheme(
   user: Session["user"] | undefined,
   options?: {
-    onOptimisticApply?: (
-      next: {
-        themePreference?: ThemePreference;
-        themeConfig?: ThemeConfig;
-      } | null,
-    ) => void;
+    onOptimisticApply?: (next: UpdateThemePreference | null) => void;
     onError?: (message: string) => void;
   },
 ) {
@@ -117,12 +126,11 @@ export function useAccountTheme(
 
       // Single-polarity theme: switch polarity if currently viewing the opposite half
       // so clicking a card always produces immediate visible feedback.
-      const resolved = getResolvedAppearance(currentPreference);
-      if (supportsDark && !supportsLight && resolved === "light") {
-        nextPreference = "dark";
-      } else if (supportsLight && !supportsDark && resolved === "dark") {
-        nextPreference = "light";
-      }
+      nextPreference = resolveSinglePolarityPreference(
+        currentPreference,
+        supportsLight,
+        supportsDark,
+      );
     }
 
     mutation.mutate({
@@ -153,26 +161,32 @@ export function useAccountTheme(
       ? currentConfig.customThemes.map((t) => (t.id === theme.id ? theme : t))
       : [...currentConfig.customThemes, theme];
 
+    const supportsLight =
+      theme.appearance === "light" || Boolean(theme.variants?.light);
+    const supportsDark =
+      theme.appearance === "dark" || Boolean(theme.variants?.dark);
+
     const nextConfig: ThemeConfig = {
-      ...currentConfig,
+      lightThemeId:
+        !supportsLight && currentConfig.lightThemeId === theme.id
+          ? "default"
+          : currentConfig.lightThemeId,
+      darkThemeId:
+        !supportsDark && currentConfig.darkThemeId === theme.id
+          ? "default"
+          : currentConfig.darkThemeId,
       customThemes,
     };
     let nextPreference: ThemePreference | undefined;
 
     if (opts?.apply) {
-      const supportsLight =
-        theme.appearance === "light" || Boolean(theme.variants?.light);
-      const supportsDark =
-        theme.appearance === "dark" || Boolean(theme.variants?.dark);
       if (supportsLight) nextConfig.lightThemeId = theme.id;
       if (supportsDark) nextConfig.darkThemeId = theme.id;
-
-      const resolved = getResolvedAppearance(currentPreference);
-      if (supportsDark && !supportsLight && resolved === "light") {
-        nextPreference = "dark";
-      } else if (supportsLight && !supportsDark && resolved === "dark") {
-        nextPreference = "light";
-      }
+      nextPreference = resolveSinglePolarityPreference(
+        currentPreference,
+        supportsLight,
+        supportsDark,
+      );
     }
 
     mutation.mutate({
@@ -200,8 +214,9 @@ export function useAccountTheme(
 
   const duplicateCustomTheme = (id: string) => {
     const source = currentConfig.customThemes.find((t) => t.id === id);
-    if (!source || currentConfig.customThemes.length >= 24) return;
-    const copyName = `${source.name.slice(0, 41)} (Copy)`;
+    if (!source || currentConfig.customThemes.length >= MAX_CUSTOM_THEMES) return;
+    const copySuffix = " (Copy)";
+    const copyName = `${source.name.slice(0, MAX_THEME_NAME_LENGTH - copySuffix.length)}${copySuffix}`;
     const copyId = slugifyThemeId(
       copyName,
       currentConfig.customThemes.map((t) => t.id),

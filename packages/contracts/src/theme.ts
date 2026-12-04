@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const MAX_CUSTOM_THEMES = 24;
+export const MAX_THEME_NAME_LENGTH = 48;
+
 export const themePreferenceSchema = z.enum(["system", "light", "dark"]);
 export type ThemePreference = z.infer<typeof themePreferenceSchema>;
 
@@ -94,7 +97,7 @@ export const customThemeSchema = z
       .refine((id) => !builtinThemeIdSet.has(id), {
         message: "Theme ID conflicts with a built-in theme",
       }),
-    name: z.string().trim().min(1).max(48),
+    name: z.string().trim().min(1).max(MAX_THEME_NAME_LENGTH),
     appearance: themeAppearanceSchema,
     colors: themeColorsSchema,
     variants: z
@@ -129,7 +132,7 @@ export const themeConfigSchema = z
   .object({
     lightThemeId: z.string().min(1).max(48).default("default"),
     darkThemeId: z.string().min(1).max(48).default("default"),
-    customThemes: z.array(customThemeSchema).max(24).default([]),
+    customThemes: z.array(customThemeSchema).max(MAX_CUSTOM_THEMES).default([]),
   })
   .strict()
   .superRefine((config, ctx) => {

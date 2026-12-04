@@ -33,6 +33,9 @@ describe("color math and theme derivation", () => {
       expect(contrastRatio(colors.sidebarForeground, colors.sidebar)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(colors.primaryForeground, colors.primary)).toBeGreaterThanOrEqual(4.5);
       expect(contrastRatio(colors.mutedForeground, colors.background)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(colors.border, colors.background)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(colors.input, colors.background)).toBeGreaterThanOrEqual(3);
+      expect(contrastRatio(colors.sidebarBorder, colors.sidebar)).toBeGreaterThanOrEqual(3);
     }
   });
 });

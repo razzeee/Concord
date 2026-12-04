@@ -21,7 +21,6 @@ export function ThemeWireframe({
         borderColor: colors.border,
       }}
     >
-      {/* Mini sidebar */}
       <div
         className="flex w-1/4 flex-col gap-1.5 border-r p-1.5"
         style={{
@@ -47,9 +46,7 @@ export function ThemeWireframe({
         />
       </div>
 
-      {/* Main area */}
       <div className="flex flex-1 flex-col gap-1.5 p-1.5">
-        {/* Mini header */}
         <div className="flex items-center justify-between gap-1">
           <div
             className="h-1.5 w-1/3 rounded-full opacity-80"
@@ -71,7 +68,6 @@ export function ThemeWireframe({
           </div>
         </div>
 
-        {/* Mini content card */}
         <div
           className="flex flex-1 flex-col justify-between rounded border p-1.5"
           style={{

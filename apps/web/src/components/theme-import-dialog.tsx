@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import type { CustomTheme } from "@concord/contracts";
+import { MAX_THEME_NAME_LENGTH, type CustomTheme } from "@concord/contracts";
 import { UploadIcon } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -88,7 +88,7 @@ export function ThemeImportDialog({
     onImport({
       ...parsed.theme,
       id,
-      name: trimmed.slice(0, 48),
+      name: trimmed.slice(0, MAX_THEME_NAME_LENGTH),
     });
     reset();
     onOpenChange(false);
@@ -188,7 +188,7 @@ export function ThemeImportDialog({
                 <Input
                   id="theme-import-name"
                   value={effectiveName}
-                  maxLength={48}
+                  maxLength={MAX_THEME_NAME_LENGTH}
                   onChange={(e) => setCustomName(e.target.value)}
                 />
               </div>

@@ -304,9 +304,24 @@ export function deriveThemeColors(
     isDark ? 0.12 : 0.1,
   );
 
-  const border = isDark ? stepSurface(0.12, 1.15) : stepSurface(-0.1, 1.15);
-  const input = isDark ? stepSurface(0.17, 1.15) : stepSurface(-0.16, 1.15);
-  const sidebarBorder = isDark ? stepSurface(0.09, 1.1) : stepSurface(-0.09, 1.1);
+  const border = ensureContrast(
+    isDark ? stepSurface(0.12, 1.15) : stepSurface(-0.1, 1.15),
+    background,
+    3,
+    isDark,
+  );
+  const input = ensureContrast(
+    isDark ? stepSurface(0.17, 1.15) : stepSurface(-0.16, 1.15),
+    background,
+    3,
+    isDark,
+  );
+  const sidebarBorder = ensureContrast(
+    isDark ? stepSurface(0.09, 1.1) : stepSurface(-0.09, 1.1),
+    sidebar,
+    3,
+    isDark,
+  );
 
   const rawFg = oklchToHex({
     l: isDark ? 0.93 : 0.21,
