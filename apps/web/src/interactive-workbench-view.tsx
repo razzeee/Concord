@@ -483,6 +483,7 @@ export function InteractiveWorkbenchPanel({
   onSelect,
   onClearDraft,
   canEdit,
+  canManageSchedules = false,
 }: {
   workspaceId: string;
   search: WorkbenchRouteSearch;
@@ -492,6 +493,7 @@ export function InteractiveWorkbenchPanel({
   ) => void;
   onClearDraft: () => void;
   canEdit: boolean;
+  canManageSchedules?: boolean;
 }) {
   const client = useQueryClient();
   const explicitSelection = search.thread
@@ -531,6 +533,7 @@ export function InteractiveWorkbenchPanel({
     setNewThreadSeed(seed);
     setNewThreadDialogOpen(true);
   };
+  const [scheduledOnly, setScheduledOnly] = useState(false);
 
   const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
@@ -543,9 +546,13 @@ export function InteractiveWorkbenchPanel({
   );
 
   const threadsKey =
-    concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(workspaceId);
+    concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+      workspaceId,
+      scheduledOnly ? { scheduled: "true" } : undefined,
+    );
   const threadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
     workspaceId,
+    scheduledOnly ? { scheduled: "true" } : undefined,
     {
       query: {
         refetchInterval: 10_000,
@@ -1166,13 +1173,20 @@ export function InteractiveWorkbenchPanel({
     };
   };
 
-  const workingThreads = threads.filter(isWorkingThread);
-  const workingSessions = railSessions.filter(isWorkingSession);
-  const archivedThreads = threads.filter(isArchivedThread);
-  const settledThreads = threads.filter(
+  const filteredThreads = scheduledOnly
+    ? threads.filter((t) => Boolean(t.scheduleId || t.scheduleRunId))
+    : threads;
+  const workingThreads = filteredThreads.filter(isWorkingThread);
+  const workingSessions = scheduledOnly
+    ? []
+    : railSessions.filter(isWorkingSession);
+  const archivedThreads = filteredThreads.filter(isArchivedThread);
+  const settledThreads = filteredThreads.filter(
     (t) => !isWorkingThread(t) && !isArchivedThread(t),
   );
-  const settledSessions = railSessions.filter((s) => !isWorkingSession(s));
+  const settledSessions = scheduledOnly
+    ? []
+    : railSessions.filter((s) => !isWorkingSession(s));
   const workingBucket = bucketByStory(workingThreads, workingSessions);
   const settledBucket = bucketByStory(settledThreads, settledSessions);
   const archivedBucket = bucketByStory(archivedThreads, []);
@@ -1392,6 +1406,11 @@ export function InteractiveWorkbenchPanel({
         >
           {label}
         </span>
+        {t.scheduleId || t.scheduleRunId ? (
+          <Badge variant="outline" className="h-4 shrink-0 px-1 text-[10px]">
+            Scheduled
+          </Badge>
+        ) : null}
         {pendingApprovals > 0 ? (
           <Badge
             variant="outline"
@@ -1548,28 +1567,43 @@ export function InteractiveWorkbenchPanel({
         aria-label="Stories and threads"
       >
         <div className="flex shrink-0 items-center justify-between gap-1 border-b px-2.5 py-2">
-          <span className="hidden text-xs font-semibold tracking-tight text-foreground lg:inline">
-            Workbench
-          </span>
-          <button
-            type="button"
-            onClick={() => setMobileRailOpen((open) => !open)}
-            aria-expanded={showMobileRailBody}
-            className="flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-semibold tracking-tight text-foreground hover:bg-muted/60 lg:hidden"
-          >
-            <ChevronRightIcon
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="hidden text-xs font-semibold tracking-tight text-foreground lg:inline">
+              Workbench
+            </span>
+            <button
+              type="button"
+              onClick={() => setMobileRailOpen((open) => !open)}
+              aria-expanded={showMobileRailBody}
+              className="flex min-w-0 items-center gap-1.5 rounded-md px-1 py-0.5 text-xs font-semibold tracking-tight text-foreground hover:bg-muted/60 lg:hidden"
+            >
+              <ChevronRightIcon
+                className={cn(
+                  "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                  showMobileRailBody && "rotate-90",
+                )}
+              />
+              <span>Workbench</span>
+              {totalRailItems > 0 ? (
+                <span className="font-mono text-[11px] font-normal text-muted-foreground tabular-nums">
+                  ({totalRailItems})
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              aria-pressed={scheduledOnly}
+              onClick={() => setScheduledOnly((v) => !v)}
               className={cn(
-                "size-3.5 shrink-0 text-muted-foreground transition-transform",
-                showMobileRailBody && "rotate-90",
+                "rounded-full border px-1.5 py-0.5 text-[10px] font-medium transition-colors",
+                scheduledOnly
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-transparent text-muted-foreground hover:border-border hover:text-foreground",
               )}
-            />
-            <span>Workbench</span>
-            {totalRailItems > 0 ? (
-              <span className="font-mono text-[11px] font-normal text-muted-foreground tabular-nums">
-                ({totalRailItems})
-              </span>
-            ) : null}
-          </button>
+            >
+              Scheduled
+            </button>
+          </div>
           <div className="flex items-center gap-0.5">
             {canEdit ? (
               startableStories.length > 0 ? (
@@ -1946,6 +1980,18 @@ export function InteractiveWorkbenchPanel({
                         ? "Push to PR"
                         : "Push PR"}
                   </Button>
+                ) : null}
+                {thread.scheduleId ? (
+                  <Link
+                    to="/workspaces/$workspaceId/schedules"
+                    params={{ workspaceId }}
+                    search={{ scheduleId: thread.scheduleId }}
+                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    <span>
+                      Scheduled: {thread.scheduleName ?? "View schedule"}
+                    </span>
+                  </Link>
                 ) : null}
                 {thread.pullRequestUrl && thread.pullRequestNumber ? (
                   <a
@@ -2526,9 +2572,14 @@ export function InteractiveWorkbenchPanel({
               </div>
 
               {(() => {
+                const isScheduledThread = Boolean(
+                  thread.scheduleId || thread.scheduleRunId,
+                );
                 const showComposer = canEdit && thread.status === "active";
-                if (!showComposer && threadCommands.length === 0) return null;
-                const pendingQuestions = showComposer
+                const canAnswerQuestion =
+                  thread.status === "active" &&
+                  (canEdit || (isScheduledThread && canManageSchedules));
+                const pendingQuestions = canAnswerQuestion
                   ? (view?.pendingQuestions ?? [])
                   : [];
                 const activeQuestionTaskId =
@@ -2544,6 +2595,12 @@ export function InteractiveWorkbenchPanel({
                     )
                   : 0;
                 const pendingQuestion = pendingQuestions[activeQuestionIndex];
+                if (
+                  !showComposer &&
+                  !pendingQuestion &&
+                  threadCommands.length === 0
+                )
+                  return null;
                 const stepPendingQuestion = (delta: -1 | 1) => {
                   const nextIdx =
                     (activeQuestionIndex + delta + pendingQuestions.length) %

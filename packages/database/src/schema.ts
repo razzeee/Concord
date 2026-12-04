@@ -8,6 +8,10 @@ import type {
   CommandSourcePreparationResult,
   DraftAiReviewResponse,
   NormalizedCommandRequest,
+  ScheduleRunStatus,
+  ScheduleRunTriggerSource,
+  ScheduleStatus,
+  ScheduleTriggerKind,
   WorkbenchCapture,
   PenpotObject,
   ThemeConfig,
@@ -2552,6 +2556,52 @@ export const storyDesignLinks = pgTable(
   ],
 );
 
+export const workspaceSchedules = pgTable(
+  "workspace_schedules",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    prompt: text("prompt").notNull(),
+    triggerKind: text("trigger_kind").$type<ScheduleTriggerKind>().notNull(),
+    cronExpression: text("cron_expression"),
+    runAt: timestamp("run_at", { withTimezone: true }),
+    timezone: text("timezone").notNull(),
+    agentProfileId: uuid("agent_profile_id").references(
+      () => workspaceAgentProfiles.id,
+      { onDelete: "set null" },
+    ),
+    modelOverride: text("model_override"),
+    baseBranch: text("base_branch"),
+    status: text("status").$type<ScheduleStatus>().notNull().default("active"),
+    pauseReason: text("pause_reason"),
+    consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+    nextRunAt: timestamp("next_run_at", { withTimezone: true }),
+    lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    updatedByUserId: uuid("updated_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("workspace_schedules_workspace_status_idx").on(
+      table.workspaceId,
+      table.status,
+    ),
+    index("workspace_schedules_due_idx").on(table.status, table.nextRunAt),
+  ],
+);
+
 export const interactiveThreads = pgTable(
   "interactive_threads",
   {
@@ -2566,6 +2616,10 @@ export const interactiveThreads = pgTable(
       .notNull()
       .references(() => workspaceAgentProfiles.id, { onDelete: "cascade" }),
     modelOverride: text("model_override"),
+    scheduleId: uuid("schedule_id").references(() => workspaceSchedules.id, {
+      onDelete: "set null",
+    }),
+    scheduleRunId: uuid("schedule_run_id"),
     title: text("title").notNull(),
     storyArtifactId: text("story_artifact_id"),
     storyPath: text("story_path"),
@@ -2592,6 +2646,52 @@ export const interactiveThreads = pgTable(
       table.workspaceId,
       table.createdAt,
     ),
+    index("interactive_thread_schedule_idx").on(table.scheduleId),
+  ],
+);
+
+export const workspaceScheduleRuns = pgTable(
+  "workspace_schedule_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    scheduleId: uuid("schedule_id")
+      .notNull()
+      .references(() => workspaceSchedules.id, { onDelete: "cascade" }),
+    threadId: uuid("thread_id").references(() => interactiveThreads.id, {
+      onDelete: "set null",
+    }),
+    triggerSource: text("trigger_source")
+      .$type<ScheduleRunTriggerSource>()
+      .notNull(),
+    triggeredByUserId: uuid("triggered_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    scheduledFor: timestamp("scheduled_for", { withTimezone: true }).notNull(),
+    status: text("status").$type<ScheduleRunStatus>().notNull(),
+    statusReason: text("status_reason"),
+    worktreeCleaned: boolean("worktree_cleaned").notNull().default(false),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("workspace_schedule_runs_schedule_created_idx").on(
+      table.scheduleId,
+      table.createdAt,
+    ),
+    index("workspace_schedule_runs_workspace_status_idx").on(
+      table.workspaceId,
+      table.status,
+    ),
+    index("workspace_schedule_runs_thread_idx").on(table.threadId),
   ],
 );
 

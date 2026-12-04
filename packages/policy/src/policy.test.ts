@@ -24,14 +24,16 @@ const expectedActions: Record<WorkspaceRole, WorkspaceAction[]> = {
     "delivery.use",
     "engineering.use",
     "reviews.manage",
+    "schedules.manage",
   ],
-  product_owner: ["workspace.view", "product.use"],
-  designer: ["workspace.view", "design.use"],
+  product_owner: ["workspace.view", "product.use", "schedules.manage"],
+  designer: ["workspace.view", "design.use", "schedules.manage"],
   engineer: [
     "workspace.view",
     "delivery.use",
     "engineering.use",
     "reviews.manage",
+    "schedules.manage",
   ],
   viewer: ["workspace.view"],
 };
@@ -145,6 +147,20 @@ describe("workspace policy", () => {
     expect(
       decideWorkspaceAction(null, capabilities, "workspace.view", true),
     ).toEqual({ outcome: "deny", reason: "membership_required" });
+    expect(
+      decideWorkspaceAction("admin", capabilities, "schedules.manage", true),
+    ).toEqual({ outcome: "deny", reason: "workspace_archived" });
+    expect(
+      decideWorkspaceAction(
+        "product_owner",
+        capabilities,
+        "schedules.manage",
+        true,
+      ),
+    ).toEqual({ outcome: "deny", reason: "workspace_archived" });
+    expect(
+      decideWorkspaceAction("viewer", capabilities, "schedules.manage", false),
+    ).toEqual({ outcome: "deny", reason: "role_forbidden" });
   });
 
   test("allows admins and engineers to read analysis history even on archived workspaces", () => {

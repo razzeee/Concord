@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { DeliveryRevision } from "./delivery-revisions";
+import { SchedulesView } from "./schedules-view";
 import {
   browserForgeUrl,
   gitForgeDisplayName,
@@ -232,6 +233,7 @@ import {
   PenToolIcon,
   PlayIcon,
   PlugIcon,
+  CalendarClockIcon,
   PlusIcon,
   SearchIcon,
   SettingsIcon,
@@ -790,6 +792,21 @@ const workbenchRoute = createRoute({
     ),
   component: WorkbenchPage,
 });
+const schedulesRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/schedules",
+  validateSearch: (search: Record<string, unknown>) => ({
+    ...(typeof search.scheduleId === "string" && search.scheduleId
+      ? { scheduleId: search.scheduleId }
+      : {}),
+    ...(search.new === true || search.new === "true" ? { new: true } : {}),
+  }),
+  loader: ({ params: { workspaceId } }) =>
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdSchedulesQueryOptions(workspaceId),
+    ),
+  component: SchedulesPage,
+});
 const agentsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/agents",
@@ -834,6 +851,7 @@ const routeTree = rootRoute.addChildren([
       analysisEvidenceRoute,
       moduleRoute,
       workbenchRoute,
+      schedulesRoute,
       agentsRoute,
       agentsViewRoute,
     ]),
@@ -1362,9 +1380,19 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   );
   const threadsSummary = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
     workspaceId,
+    undefined,
     {
       query: {
         refetchInterval: 15_000,
+        retry: false,
+      },
+    },
+  );
+  const schedulesOverview = concord.useGetApiWorkspacesWorkspaceIdSchedules(
+    workspaceId,
+    {
+      query: {
+        refetchInterval: 30_000,
         retry: false,
       },
     },
@@ -2122,6 +2150,82 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             </CardContent>
           </Card>
 
+          {(schedulesOverview.data?.schedules.length ?? 0) > 0 && (
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
+                <div>
+                  <CardTitle className={sectionTitle}>Schedules</CardTitle>
+                  <CardDescription>
+                    {(schedulesOverview.data?.attentionCount ?? 0) > 0
+                      ? `${schedulesOverview.data!.attentionCount} needing attention`
+                      : "Upcoming scheduled AI runs"}
+                  </CardDescription>
+                </div>
+                <Link
+                  to="/workspaces/$workspaceId/schedules"
+                  params={{ workspaceId }}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  View all
+                </Link>
+              </CardHeader>
+              <CardContent className="divide-y pt-2">
+                {(schedulesOverview.data?.schedules ?? [])
+                  .slice()
+                  .sort((a, b) => {
+                    if (a.needsAttention !== b.needsAttention) {
+                      return a.needsAttention ? -1 : 1;
+                    }
+                    const aNext = a.nextRunAt
+                      ? new Date(a.nextRunAt).getTime()
+                      : Number.POSITIVE_INFINITY;
+                    const bNext = b.nextRunAt
+                      ? new Date(b.nextRunAt).getTime()
+                      : Number.POSITIVE_INFINITY;
+                    return aNext - bNext;
+                  })
+                  .slice(0, 4)
+                  .map((s) => (
+                    <Link
+                      key={s.id}
+                      to="/workspaces/$workspaceId/schedules"
+                      params={{ workspaceId }}
+                      search={{ scheduleId: s.id }}
+                      className="flex items-center justify-between gap-3 py-2.5 text-sm no-underline hover:text-primary"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{s.name}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {s.cadenceSummary}
+                        </p>
+                      </div>
+                      {s.needsAttention ? (
+                        <Badge variant="destructive" className="shrink-0">
+                          Needs attention
+                        </Badge>
+                      ) : s.nextRunAt ? (
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                          {new Date(s.nextRunAt).toLocaleString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 capitalize"
+                        >
+                          {s.status}
+                        </Badge>
+                      )}
+                    </Link>
+                  ))}
+              </CardContent>
+            </Card>
+          )}
+
           <Card>
             <CardHeader className="border-b pb-4">
               <CardTitle className={sectionTitle}>Team activity</CardTitle>
@@ -2174,6 +2278,13 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                     "agent_profile.created": "added an AI agent",
                     "agent_skill.created": "added an agent skill",
                     "member.added": "added a workspace member",
+                    "schedule.created": "created a schedule",
+                    "schedule.updated": "updated a schedule",
+                    "schedule.paused": "paused a schedule",
+                    "schedule.resumed": "resumed a schedule",
+                    "schedule.deleted": "deleted a schedule",
+                    "schedule.run_triggered": "triggered a schedule run",
+                    "schedule.run_cancelled": "cancelled a schedule run",
                   };
                   const verb =
                     verbMap[item.action] ??
@@ -2289,6 +2400,7 @@ function activeWorkspaceTab(
   if (section === "design-evidence") return "design";
   if (section === "code") return "code";
   if (section === "workbench" || section === "sessions") return "workbench";
+  if (section === "schedules") return "schedules";
   if (section === "agentsview") return "agentsview";
   if (section === "repositories") return "repositories";
   if (section === "agents") return "agents";
@@ -2300,6 +2412,16 @@ function activeWorkspaceTab(
 function WorkspaceLayout() {
   const { workspaceId } = workspaceLayoutRoute.useParams();
   const { data: workspace } = useWorkspace(workspaceId);
+  const schedulesSummary = concord.useGetApiWorkspacesWorkspaceIdSchedules(
+    workspaceId,
+    {
+      query: {
+        refetchInterval: 30_000,
+        retry: false,
+      },
+    },
+  );
+  const schedulesAttentionCount = schedulesSummary.data?.attentionCount ?? 0;
   const { pathname, search } = useRouterState({
     select: (state) => ({
       pathname: state.location.pathname,
@@ -2499,6 +2621,27 @@ function WorkspaceLayout() {
                     <TerminalSquareIcon className="size-4 shrink-0" />
                     {!collapsed ? "Workbench" : null}
                   </Link>
+                  <Link
+                    to="/workspaces/$workspaceId/schedules"
+                    params={{ workspaceId }}
+                    title="Schedules"
+                    className={navLink("schedules")}
+                  >
+                    <CalendarClockIcon className="size-4 shrink-0" />
+                    {!collapsed ? (
+                      <span className="flex flex-1 items-center justify-between gap-2">
+                        <span>Schedules</span>
+                        {schedulesAttentionCount > 0 ? (
+                          <span
+                            aria-label={`${schedulesAttentionCount} schedules need attention`}
+                            className="rounded-full bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-warning"
+                          >
+                            {schedulesAttentionCount}
+                          </span>
+                        ) : null}
+                      </span>
+                    ) : null}
+                  </Link>
                   {hasDelivery ? (
                     <Link
                       to="/workspaces/$workspaceId/modules/$module"
@@ -2664,6 +2807,23 @@ function WorkbenchPage() {
         search={search}
         onSelect={handleSelect}
         onClearDraft={handleClearDraft}
+      />
+    </WorkspaceShell>
+  );
+}
+
+function SchedulesPage() {
+  const { workspaceId } = schedulesRoute.useParams();
+  const search = schedulesRoute.useSearch();
+  const { data: workspace } = useWorkspace(workspaceId);
+  const canManage = Boolean(workspace?.actions.includes("schedules.manage"));
+  return (
+    <WorkspaceShell workspace={workspace} active="schedules">
+      <SchedulesView
+        workspaceId={workspaceId}
+        canManage={canManage}
+        initialScheduleId={search.scheduleId}
+        openNewOnMount={Boolean(search.new)}
       />
     </WorkspaceShell>
   );
@@ -2917,12 +3077,16 @@ function ArtifactPage() {
       },
     });
   const storyThreadsQuery =
-    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId, {
-      query: {
-        enabled: isStoryOrFeature,
-        retry: false,
+    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
+      workspaceId,
+      undefined,
+      {
+        query: {
+          enabled: isStoryOrFeature,
+          retry: false,
+        },
       },
-    });
+    );
   const showDelivery = workspace?.capabilities.includes("delivery");
   const storyPrsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
     workspaceId,
@@ -6243,6 +6407,7 @@ function ProductStories({
   );
   const threadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
     workspaceId,
+    undefined,
     {
       query: {
         retry: false,

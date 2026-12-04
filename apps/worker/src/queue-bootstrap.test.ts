@@ -55,7 +55,11 @@ test("queue bootstrap uses supported SQL and queue API without starting consumer
     retryLimit: 1,
     retryDelay: 10,
   });
-  expect(createQueue).toHaveBeenCalledTimes(22);
+  expect(createQueue).toHaveBeenCalledWith("schedule-sweep", {
+    retryLimit: 2,
+    retryDelay: 10,
+  });
+  expect(createQueue).toHaveBeenCalledTimes(23);
 });
 
 test.skipIf(!process.env.CONCORD_BOOTSTRAP_TEST_DATABASE_URL)(

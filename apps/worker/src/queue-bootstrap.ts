@@ -64,6 +64,7 @@ export async function createWorkerQueues(boss: QueueClient) {
     retryLimit: 1,
     retryDelay: 10,
   });
+  await boss.createQueue("schedule-sweep", { retryLimit: 2, retryDelay: 10 });
 }
 
 export async function createPenpotQueues(boss: QueueClient) {

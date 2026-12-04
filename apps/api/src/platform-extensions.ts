@@ -92,6 +92,7 @@ import {
   users,
   workspaceAgentProfiles,
   workspaceAgentSkills,
+  workspaceSchedules,
   workspaces,
 } from "@concord/database";
 import type { DesignBoard, PenpotObject } from "@concord/penpot";
@@ -111,6 +112,7 @@ import {
   saveWorkspacePrompt,
 } from "./workspace-prompts.js";
 import { readAiUsage } from "./ai-usage.js";
+import { syncScheduledRunStatusForThread } from "./schedules.js";
 import {
   captureWorktreeArchive,
   closeInteractiveSession,
@@ -5489,6 +5491,13 @@ export function registerPlatformExtensionRoutes(
                 `workbench:${thread.id}:${taskId}`,
                 capture,
               );
+              if (thread.scheduleRunId) {
+                await syncScheduledRunStatusForThread(
+                  db,
+                  thread.id,
+                  countPendingWorkbenchApprovals,
+                );
+              }
               return {
                 id: recorded.id,
                 status: recorded.status,
@@ -5619,6 +5628,19 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
+      const query = (request.query ?? {}) as { scheduled?: string };
+      const scheduledFilter =
+        query.scheduled === "true"
+          ? or(
+              isNotNull(interactiveThreads.scheduleId),
+              isNotNull(interactiveThreads.scheduleRunId),
+            )
+          : query.scheduled === "false"
+            ? and(
+                isNull(interactiveThreads.scheduleId),
+                isNull(interactiveThreads.scheduleRunId),
+              )
+            : null;
       const [rows, pendingApprovalsByThread] = await Promise.all([
         db
           .select({
@@ -5627,6 +5649,7 @@ export function registerPlatformExtensionRoutes(
             creatorEmail: users.email,
             profileProvider: workspaceAgentProfiles.provider,
             profileModel: workspaceAgentProfiles.model,
+            scheduleName: workspaceSchedules.name,
           })
           .from(interactiveThreads)
           .leftJoin(users, eq(interactiveThreads.createdByUserId, users.id))
@@ -5634,7 +5657,18 @@ export function registerPlatformExtensionRoutes(
             workspaceAgentProfiles,
             eq(interactiveThreads.agentProfileId, workspaceAgentProfiles.id),
           )
-          .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
+          .leftJoin(
+            workspaceSchedules,
+            eq(interactiveThreads.scheduleId, workspaceSchedules.id),
+          )
+          .where(
+            scheduledFilter
+              ? and(
+                  eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                  scheduledFilter,
+                )
+              : eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          )
           .orderBy(desc(interactiveThreads.updatedAt))
           .limit(30),
         countPendingWorkbenchApprovals(ctx.workspaceId),
@@ -5659,6 +5693,7 @@ export function registerPlatformExtensionRoutes(
           creatorEmail,
           profileProvider,
           profileModel,
+          scheduleName,
         }) => ({
           id: r.id,
           workspaceId: r.workspaceId,
@@ -5666,6 +5701,9 @@ export function registerPlatformExtensionRoutes(
           activeProvider: profileProvider ?? null,
           activeModel: r.modelOverride || profileModel || null,
           modelOverride: r.modelOverride ?? null,
+          scheduleId: r.scheduleId ?? null,
+          scheduleName: scheduleName ?? null,
+          scheduleRunId: r.scheduleRunId ?? null,
           title: r.title,
           storyArtifactId: r.storyArtifactId,
           storyPath: r.storyPath,
@@ -5951,9 +5989,16 @@ export function registerPlatformExtensionRoutes(
       const threadId = idSchema.parse(
         (request.params as { threadId: string }).threadId,
       );
-      const [thread] = await db
-        .select()
+      const [threadRow] = await db
+        .select({
+          thread: interactiveThreads,
+          scheduleName: workspaceSchedules.name,
+        })
         .from(interactiveThreads)
+        .leftJoin(
+          workspaceSchedules,
+          eq(interactiveThreads.scheduleId, workspaceSchedules.id),
+        )
         .where(
           and(
             eq(interactiveThreads.id, threadId),
@@ -5961,6 +6006,8 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .limit(1);
+      const thread = threadRow?.thread;
+      const scheduleName = threadRow?.scheduleName ?? null;
       if (!thread)
         throw new ExtensionHttpError(
           404,
@@ -6042,6 +6089,9 @@ export function registerPlatformExtensionRoutes(
             profileRow?.model ??
             null,
           modelOverride: thread.modelOverride ?? null,
+          scheduleId: thread.scheduleId ?? null,
+          scheduleName,
+          scheduleRunId: thread.scheduleRunId ?? null,
           title: thread.title,
           storyArtifactId: thread.storyArtifactId,
           storyPath: thread.storyPath,
@@ -6448,13 +6498,54 @@ export function registerPlatformExtensionRoutes(
   app.post(
     "/api/workspaces/:workspaceId/workbench/threads/:threadId/questions/:taskId/respond",
     async (request, reply) => {
-      const access = await requireEngineeringThread(
-        request,
-        reply,
-        "Your workspace role cannot answer Workbench questions",
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const threadId = idSchema.parse(
+        (request.params as { threadId: string }).threadId,
       );
-      if (!access) return;
-      const { ctx, thread } = access;
+      const [thread] = await db
+        .select()
+        .from(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.id, threadId),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .limit(1);
+      if (!thread)
+        throw new ExtensionHttpError(
+          404,
+          "thread_not_found",
+          "Interactive thread not found",
+        );
+
+      const isScheduledThread =
+        thread.scheduleId !== null || thread.scheduleRunId !== null;
+      const engineeringAllowed =
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "engineering.use",
+          ctx.access.archived,
+        ).outcome === "allow";
+      const scheduleManageAllowed =
+        isScheduledThread &&
+        decideWorkspaceAction(
+          ctx.access.role,
+          ctx.access.capabilities,
+          "schedules.manage",
+          ctx.access.archived,
+        ).outcome === "allow";
+
+      if (!engineeringAllowed && !scheduleManageAllowed) {
+        throw new ExtensionHttpError(
+          403,
+          ctx.access.archived ? "workspace_archived" : "role_forbidden",
+          "Your workspace role cannot answer Workbench questions",
+        );
+      }
+
       if (thread.status !== "active")
         throw new ExtensionHttpError(
           409,
@@ -6487,6 +6578,15 @@ export function registerPlatformExtensionRoutes(
           "question_closed",
           "Question no longer awaits a response",
         );
+      if (isScheduledThread) {
+        const snapshot = await handle.snapshot();
+        await syncScheduledRunStatusForThread(
+          db,
+          thread.id,
+          countPendingWorkbenchApprovals,
+          snapshot,
+        );
+      }
       return { responded: true };
     },
   );
@@ -8465,4 +8565,9 @@ export function registerPlatformExtensionRoutes(
       error: { code: -32602, message: `Unknown tool: ${toolName}` },
     };
   });
+
+  return {
+    resolveInteractiveContext,
+    countPendingWorkbenchApprovals,
+  };
 }

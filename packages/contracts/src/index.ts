@@ -17,6 +17,7 @@ export { repositoryCredentialSchema } from "./repository-credential.js";
 export * from "./penpot.js";
 export * from "./pilot.js";
 export * from "./theme.js";
+export * from "./schedules.js";
 
 export const idSchema = z.string().uuid();
 
@@ -129,6 +130,7 @@ export const workspaceActionSchema = z.enum([
   "delivery.use",
   "engineering.use",
   "reviews.manage",
+  "schedules.manage",
 ]);
 export const workspaceModuleSchema = z.enum(["product", "design", "delivery"]);
 export const systemActionSchema = z.literal("system.operate");

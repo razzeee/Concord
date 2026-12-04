@@ -23,6 +23,7 @@ const actionCapabilities: Record<WorkspaceAction, Capability> = {
   "delivery.use": "delivery",
   "engineering.use": "core",
   "reviews.manage": "core",
+  "schedules.manage": "core",
 };
 
 const archivedAllowedActions = new Set<WorkspaceAction>([

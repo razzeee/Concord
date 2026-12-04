@@ -484,6 +484,9 @@ export function AgentWorkbenchView({
         onSelect={onSelect}
         onClearDraft={onClearDraft}
         canEdit={Boolean(workspace?.actions.includes("engineering.use"))}
+        canManageSchedules={Boolean(
+          workspace?.actions.includes("schedules.manage"),
+        )}
       />
     </section>
   );

@@ -18,4 +18,5 @@ export const PatchApiWorkspacesWorkspaceId200ActionsItem = {
   deliveryuse: 'delivery.use',
   engineeringuse: 'engineering.use',
   reviewsmanage: 'reviews.manage',
+  schedulesmanage: 'schedules.manage',
 } as const;

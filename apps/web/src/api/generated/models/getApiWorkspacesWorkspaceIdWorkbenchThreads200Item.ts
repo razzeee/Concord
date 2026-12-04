@@ -27,6 +27,10 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item = {
   activeModel: string | null;
   /** @nullable */
   modelOverride: string | null;
+  scheduleId?: string | null;
+  /** @nullable */
+  scheduleName?: string | null;
+  scheduleRunId?: string | null;
   createdBy?: GetApiWorkspacesWorkspaceIdWorkbenchThreads200ItemCreatedBy;
   /** @nullable */
   pullRequestNumber: number | null;

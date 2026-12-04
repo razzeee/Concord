@@ -24,6 +24,9 @@ const threadDetail = thread.extend({
   activeProvider: nullableString,
   activeModel: nullableString,
   modelOverride: nullableString,
+  scheduleId: c.idSchema.nullable().optional(),
+  scheduleName: nullableString.optional(),
+  scheduleRunId: c.idSchema.nullable().optional(),
   createdBy: actor.optional(),
   pullRequestNumber: number.nullable(),
   pullRequestUrl: nullableString,
@@ -262,6 +265,17 @@ export const publicContracts: Record<string, HttpContract> = {
       body: c.commandPreparationVerificationSchema,
       response: internalVerification,
     },
+  "POST /api/internal/schedules/runs/:runId/execute": {
+    response: {
+      200: object({
+        executed: z.literal(true),
+        threadId: c.idSchema.nullable(),
+        run: c.scheduleRunSummarySchema,
+      }),
+      403: object({ executed: z.literal(false) }),
+      500: object({ executed: z.literal(false), error: string }),
+    },
+  },
 };
 
 export const workspaceContracts: Record<string, HttpContract> = {
@@ -779,7 +793,43 @@ export const workspaceContracts: Record<string, HttpContract> = {
       }),
     ),
   ),
-  "GET /workbench/threads": read(z.array(threadDetail)),
+  "GET /workbench/threads": read(
+    z.array(threadDetail),
+    object({ scheduled: z.enum(["true", "false"]).optional() }),
+  ),
+  "GET /schedules": read(c.scheduleListResponseSchema),
+  "POST /schedules/preview": response(
+    200,
+    c.previewScheduleTimingResponseSchema,
+    c.previewScheduleTimingInputSchema,
+  ),
+  "POST /schedules": response(
+    201,
+    c.scheduleSummarySchema,
+    c.createScheduleInputSchema,
+  ),
+  "GET /schedules/:scheduleId": read(
+    c.scheduleDetailResponseSchema,
+    object({
+      limit: z.coerce.number().int().min(1).max(100).optional(),
+      offset: z.coerce.number().int().min(0).optional(),
+    }),
+  ),
+  "PATCH /schedules/:scheduleId": response(
+    200,
+    c.scheduleSummarySchema,
+    c.updateScheduleInputSchema,
+  ),
+  "POST /schedules/:scheduleId/pause": read(c.scheduleSummarySchema),
+  "POST /schedules/:scheduleId/resume": read(c.scheduleSummarySchema),
+  "DELETE /schedules/:scheduleId": read(deleted),
+  "POST /schedules/:scheduleId/run-now": response(
+    201,
+    c.triggerScheduleRunResponseSchema,
+  ),
+  "POST /schedules/:scheduleId/runs/:runId/cancel": read(
+    object({ run: c.scheduleRunSummarySchema }),
+  ),
   "POST /workbench/threads": response(
     201,
     thread,

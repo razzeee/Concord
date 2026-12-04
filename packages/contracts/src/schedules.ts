@@ -1,0 +1,186 @@
+import { z } from "zod";
+
+export const scheduleTriggerKindSchema = z.enum(["recurring", "once"]);
+export type ScheduleTriggerKind = z.infer<typeof scheduleTriggerKindSchema>;
+
+export const scheduleStatusSchema = z.enum(["active", "paused", "completed"]);
+export type ScheduleStatus = z.infer<typeof scheduleStatusSchema>;
+
+export const scheduleRunStatusSchema = z.enum([
+  "queued",
+  "running",
+  "waiting_for_attention",
+  "completed",
+  "failed",
+  "cancelled",
+  "skipped",
+  "missed",
+]);
+export type ScheduleRunStatus = z.infer<typeof scheduleRunStatusSchema>;
+
+export const ACTIVE_SCHEDULE_RUN_STATUSES: readonly ScheduleRunStatus[] = [
+  "queued",
+  "running",
+  "waiting_for_attention",
+];
+
+export const scheduleRunTriggerSourceSchema = z.enum(["scheduled", "manual"]);
+export type ScheduleRunTriggerSource = z.infer<
+  typeof scheduleRunTriggerSourceSchema
+>;
+
+export const scheduleAttentionKindSchema = z.enum([
+  "question",
+  "approval",
+  "failed",
+  "missed",
+  "auto_paused",
+]);
+export type ScheduleAttentionKind = z.infer<typeof scheduleAttentionKindSchema>;
+
+export const createScheduleInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    prompt: z.string().trim().min(1).max(32_000),
+    triggerKind: scheduleTriggerKindSchema,
+    cronExpression: z.string().trim().min(1).max(100).nullable().optional(),
+    runAt: z.string().datetime().nullable().optional(),
+    timezone: z.string().trim().min(1).max(100),
+    agentProfileId: z.string().uuid(),
+    modelOverride: z.string().trim().min(1).max(200).nullable().optional(),
+    baseBranch: z.string().trim().min(1).max(200).nullable().optional(),
+  })
+  .strict();
+export type CreateScheduleInput = z.infer<typeof createScheduleInputSchema>;
+
+export const updateScheduleInputSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120).optional(),
+    prompt: z.string().trim().min(1).max(32_000).optional(),
+    triggerKind: scheduleTriggerKindSchema.optional(),
+    cronExpression: z.string().trim().min(1).max(100).nullable().optional(),
+    runAt: z.string().datetime().nullable().optional(),
+    timezone: z.string().trim().min(1).max(100).optional(),
+    agentProfileId: z.string().uuid().optional(),
+    modelOverride: z.string().trim().min(1).max(200).nullable().optional(),
+    baseBranch: z.string().trim().min(1).max(200).nullable().optional(),
+    expectedUpdatedAt: z.string().datetime().optional(),
+  })
+  .strict();
+export type UpdateScheduleInput = z.infer<typeof updateScheduleInputSchema>;
+
+export const previewScheduleTimingInputSchema = z
+  .object({
+    triggerKind: scheduleTriggerKindSchema,
+    cronExpression: z.string().trim().max(100).nullable().optional(),
+    runAt: z.string().nullable().optional(),
+    timezone: z.string().trim().min(1).max(100),
+  })
+  .strict();
+export type PreviewScheduleTimingInput = z.infer<
+  typeof previewScheduleTimingInputSchema
+>;
+
+export const previewScheduleTimingResponseSchema = z
+  .object({
+    valid: z.boolean(),
+    cadenceSummary: z.string().nullable(),
+    nextRuns: z.array(z.string()),
+    error: z.string().nullable(),
+  })
+  .strict();
+export type PreviewScheduleTimingResponse = z.infer<
+  typeof previewScheduleTimingResponseSchema
+>;
+
+export const scheduleRunSummarySchema = z
+  .object({
+    id: z.string().uuid(),
+    scheduleId: z.string().uuid(),
+    threadId: z.string().uuid().nullable(),
+    triggerSource: scheduleRunTriggerSourceSchema,
+    triggeredByUserId: z.string().uuid().nullable(),
+    triggeredByName: z.string().nullable(),
+    scheduledFor: z.string(),
+    status: scheduleRunStatusSchema,
+    statusReason: z.string().nullable(),
+    worktreeCleaned: z.boolean(),
+    startedAt: z.string().nullable(),
+    finishedAt: z.string().nullable(),
+    createdAt: z.string(),
+    branch: z.string().nullable(),
+    changedFilesCount: z.number().int().nonnegative().nullable(),
+    pullRequestNumber: z.number().int().nullable(),
+    pullRequestUrl: z.string().nullable(),
+    pendingQuestionCount: z.number().int().nonnegative(),
+    pendingApprovalCount: z.number().int().nonnegative(),
+  })
+  .strict();
+export type ScheduleRunSummary = z.infer<typeof scheduleRunSummarySchema>;
+
+export const scheduleSummarySchema = z
+  .object({
+    id: z.string().uuid(),
+    workspaceId: z.string().uuid(),
+    name: z.string(),
+    prompt: z.string(),
+    triggerKind: scheduleTriggerKindSchema,
+    cronExpression: z.string().nullable(),
+    runAt: z.string().nullable(),
+    timezone: z.string(),
+    cadenceSummary: z.string(),
+    agentProfileId: z.string().uuid().nullable(),
+    agentProfileName: z.string().nullable(),
+    agentProfileEnabled: z.boolean(),
+    agentProfileModel: z.string().nullable(),
+    modelOverride: z.string().nullable(),
+    baseBranch: z.string().nullable(),
+    status: scheduleStatusSchema,
+    pauseReason: z.string().nullable(),
+    consecutiveFailures: z.number().int().nonnegative(),
+    nextRunAt: z.string().nullable(),
+    lastRunAt: z.string().nullable(),
+    needsAttention: z.boolean(),
+    attentionKind: scheduleAttentionKindSchema.nullable(),
+    attentionThreadId: z.string().uuid().nullable(),
+    latestRun: scheduleRunSummarySchema.nullable(),
+    createdByUserId: z.string().uuid().nullable(),
+    updatedByUserId: z.string().uuid().nullable(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+  })
+  .strict();
+export type ScheduleSummary = z.infer<typeof scheduleSummarySchema>;
+
+export const scheduleListResponseSchema = z
+  .object({
+    schedules: z.array(scheduleSummarySchema),
+    attentionCount: z.number().int().nonnegative(),
+    hasPrimaryApplicationRepository: z.boolean(),
+    primaryDefaultBranch: z.string().nullable(),
+  })
+  .strict();
+export type ScheduleListResponse = z.infer<typeof scheduleListResponseSchema>;
+
+export const scheduleDetailResponseSchema = z
+  .object({
+    schedule: scheduleSummarySchema,
+    nextRuns: z.array(z.string()),
+    runs: z.array(scheduleRunSummarySchema),
+    totalRuns: z.number().int().nonnegative(),
+    hasMore: z.boolean(),
+  })
+  .strict();
+export type ScheduleDetailResponse = z.infer<
+  typeof scheduleDetailResponseSchema
+>;
+
+export const triggerScheduleRunResponseSchema = z
+  .object({
+    run: scheduleRunSummarySchema,
+    threadId: z.string().uuid().nullable(),
+  })
+  .strict();
+export type TriggerScheduleRunResponse = z.infer<
+  typeof triggerScheduleRunResponseSchema
+>;
