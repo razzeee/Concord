@@ -1953,6 +1953,7 @@ export type UpdateAgentProfile = z.infer<typeof updateAgentProfileSchema>;
 
 export const discoverAgentModelsSchema = z
   .object({
+    agentId: idSchema.nullable().optional(),
     baseUrl: z.string().url().max(500).nullable().optional(),
     provider: z.string().trim().min(1).max(80).nullable().optional(),
     credential: z.string().min(1).max(4096).nullable().optional(),

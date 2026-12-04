@@ -1598,6 +1598,69 @@ export function registerPlatformExtensionRoutes(
 
   // ==================== 1. WORKSPACE BOT & USER-SPECIFIC AGENTS (ISSUE 27) ====================
 
+  async function findManageableAgentProfile(
+    ctx: NonNullable<Awaited<ReturnType<typeof requireWorkspaceMember>>>,
+    agentId: string,
+    botActionVerb: "manage" | "update" | "delete",
+  ) {
+    const [existing] = await db
+      .select()
+      .from(workspaceAgentProfiles)
+      .where(
+        and(
+          eq(workspaceAgentProfiles.id, agentId),
+          eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!existing) {
+      throw new ExtensionHttpError(
+        404,
+        "not_found",
+        "Agent profile was not found",
+      );
+    }
+    if (
+      existing.scope === "workspace_bot" &&
+      !canManageWorkspaceBots(ctx.access)
+    ) {
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        `Only workspace admins can ${botActionVerb} workspace bot agents`,
+      );
+    }
+    if (
+      existing.scope === "user_agent" &&
+      existing.ownerUserId !== ctx.user.id
+    ) {
+      throw new ExtensionHttpError(
+        404,
+        "not_found",
+        "Agent profile was not found",
+      );
+    }
+    return existing;
+  }
+
+  function resolveSameOriginSavedCredential(
+    existing: typeof workspaceAgentProfiles.$inferSelect,
+    targetOrigin: string,
+    defaultUrlByProvider: Record<string, string>,
+  ): string | null {
+    if (!existing.encryptedCredential) return null;
+    const storedUrlStr =
+      existing.baseUrl?.trim() ||
+      defaultUrlByProvider[existing.provider.trim().toLowerCase()] ||
+      null;
+    const storedUrl = storedUrlStr ? URL.parse(storedUrlStr) : null;
+    if (!storedUrl || storedUrl.origin !== targetOrigin) return null;
+    return decryptRepositoryCredential(
+      existing.encryptedCredential,
+      options.encryptionKey,
+    ).token;
+  }
+
   app.post(
     "/api/workspaces/:workspaceId/agents/discover",
     async (request, reply) => {
@@ -1654,12 +1717,26 @@ export function registerPlatformExtensionRoutes(
                 : "openai-compatible");
 
       const cleanBase = resolvedUrlStr.replace(/\/+$/, "");
+      let effectiveCredential: string | null = input.credential ?? null;
+      if (!effectiveCredential && input.agentId) {
+        const existing = await findManageableAgentProfile(
+          ctx,
+          input.agentId,
+          "manage",
+        );
+        effectiveCredential = resolveSameOriginSavedCredential(
+          existing,
+          parsedUrl.origin,
+          defaultUrlByProvider,
+        );
+      }
+
       const headers: Record<string, string> = { Accept: "application/json" };
       if (detectedProvider === "anthropic") {
-        if (input.credential) headers["x-api-key"] = input.credential;
+        if (effectiveCredential) headers["x-api-key"] = effectiveCredential;
         headers["anthropic-version"] = "2023-06-01";
-      } else if (input.credential) {
-        headers.Authorization = `Bearer ${input.credential}`;
+      } else if (effectiveCredential) {
+        headers.Authorization = `Bearer ${effectiveCredential}`;
       }
 
       const candidates =
@@ -2073,42 +2150,7 @@ export function registerPlatformExtensionRoutes(
         (request.params as { agentId: string }).agentId,
       );
       const input = updateAgentProfileSchema.parse(request.body);
-      const [existing] = await db
-        .select()
-        .from(workspaceAgentProfiles)
-        .where(
-          and(
-            eq(workspaceAgentProfiles.id, agentId),
-            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!existing)
-        throw new ExtensionHttpError(
-          404,
-          "not_found",
-          "Agent profile was not found",
-        );
-      if (
-        existing.scope === "workspace_bot" &&
-        !canManageWorkspaceBots(ctx.access)
-      ) {
-        throw new ExtensionHttpError(
-          403,
-          "role_forbidden",
-          "Only workspace admins can update workspace bot agents",
-        );
-      }
-      if (
-        existing.scope === "user_agent" &&
-        existing.ownerUserId !== ctx.user.id
-      ) {
-        throw new ExtensionHttpError(
-          404,
-          "not_found",
-          "Agent profile was not found",
-        );
-      }
+      const existing = await findManageableAgentProfile(ctx, agentId, "update");
       if (input.allowedCapabilities) {
         const workspaceCaps = ctx.access.capabilities as Capability[];
         if (
@@ -2178,42 +2220,7 @@ export function registerPlatformExtensionRoutes(
       const agentId = idSchema.parse(
         (request.params as { agentId: string }).agentId,
       );
-      const [existing] = await db
-        .select()
-        .from(workspaceAgentProfiles)
-        .where(
-          and(
-            eq(workspaceAgentProfiles.id, agentId),
-            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!existing)
-        throw new ExtensionHttpError(
-          404,
-          "not_found",
-          "Agent profile was not found",
-        );
-      if (
-        existing.scope === "workspace_bot" &&
-        !canManageWorkspaceBots(ctx.access)
-      ) {
-        throw new ExtensionHttpError(
-          403,
-          "role_forbidden",
-          "Only workspace admins can delete workspace bot agents",
-        );
-      }
-      if (
-        existing.scope === "user_agent" &&
-        existing.ownerUserId !== ctx.user.id
-      ) {
-        throw new ExtensionHttpError(
-          404,
-          "not_found",
-          "Agent profile was not found",
-        );
-      }
+      const existing = await findManageableAgentProfile(ctx, agentId, "delete");
       await db.transaction(async (tx) => {
         await tx
           .delete(workspaceAgentProfiles)
