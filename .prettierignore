@@ -1,0 +1,5 @@
+# Generated files
+/apps/web/openapi.json
+/apps/web/src/api/generated/
+/packages/database/drizzle/meta/
+/pnpm-lock.yaml
