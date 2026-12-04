@@ -6272,9 +6272,6 @@ export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactUrl =
   return `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/compact`
 }
 
-/**
- * @deprecated
- */
 export const postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact = async (workspaceId: string,
     threadId: string,
     postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact202> => {
@@ -6326,8 +6323,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactMutationError = ErrorType<ApiError>
     export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactMutationVariables = {workspaceId: string;threadId: string;data: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody}
 
-    /** @deprecated */
-export const usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact = <TError = ErrorType<ApiError>,
+    export const usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact>>, TError,PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient): UseMutationResult<
         Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact>>,

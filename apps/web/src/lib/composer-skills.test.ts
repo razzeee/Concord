@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   buildComposerMenuItems,
   detectComposerTrigger,
+  parseCompactCommand,
   parseInvokedSkillBlocks,
   rankComposerSkills,
   replaceComposerTrigger,
@@ -91,6 +92,51 @@ describe("buildComposerMenuItems & rankComposerSkills", () => {
       SKILLS,
     );
     expect(slashItems.map((i) => i.label)).toEqual(["/tdd"]);
+  });
+
+  test("includes /compact in slash menu only at start of message when enabled", () => {
+    const startSlash = buildComposerMenuItems(
+      { kind: "slash", query: "com", rangeStart: 0, rangeEnd: 4 },
+      SKILLS,
+    );
+    expect(startSlash).toEqual([
+      expect.objectContaining({
+        kind: "command",
+        command: "compact",
+        label: "/compact",
+      }),
+    ]);
+
+    const midSlash = buildComposerMenuItems(
+      { kind: "slash", query: "com", rangeStart: 5, rangeEnd: 9 },
+      SKILLS,
+    );
+    expect(midSlash).toEqual([]);
+
+    const dollarTrigger = buildComposerMenuItems(
+      { kind: "skill", query: "com", rangeStart: 0, rangeEnd: 4 },
+      SKILLS,
+    );
+    expect(dollarTrigger).toEqual([]);
+
+    const disabled = buildComposerMenuItems(
+      { kind: "slash", query: "com", rangeStart: 0, rangeEnd: 4 },
+      SKILLS,
+      { enableCompact: false },
+    );
+    expect(disabled).toEqual([]);
+  });
+});
+
+describe("parseCompactCommand", () => {
+  test("parses /compact with and without instructions", () => {
+    expect(parseCompactCommand("/compact")).toEqual({});
+    expect(parseCompactCommand("  /COMPACT  ")).toEqual({});
+    expect(parseCompactCommand("/compact keep migration details")).toEqual({
+      instructions: "keep migration details",
+    });
+    expect(parseCompactCommand("/compacting")).toBeNull();
+    expect(parseCompactCommand("please /compact")).toBeNull();
   });
 });
 

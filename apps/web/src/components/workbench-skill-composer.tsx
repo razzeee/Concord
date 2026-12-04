@@ -3,6 +3,7 @@ import {
   ArrowUpIcon,
   BookOpenIcon,
   ImagePlusIcon,
+  Minimize2Icon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
@@ -23,6 +24,7 @@ import { WorkbenchImageLightbox } from "@/components/workbench-image-lightbox";
 import {
   buildComposerMenuItems,
   detectComposerTrigger,
+  parseCompactCommand,
   replaceComposerTrigger,
   type ComposerMenuItem,
   type ComposerSkill,
@@ -46,6 +48,7 @@ export function ComposerSkillMenu({
   onSelect: (item: ComposerMenuItem) => void;
 }) {
   const listRef = useRef<HTMLDivElement | null>(null);
+  const hasCommands = items.some((item) => item.kind === "command");
 
   useEffect(() => {
     const active = listRef.current?.querySelector<HTMLElement>(
@@ -57,11 +60,11 @@ export function ComposerSkillMenu({
   return (
     <div
       role="listbox"
-      aria-label="Skills"
+      aria-label={hasCommands ? "Commands and skills" : "Skills"}
       className="absolute inset-x-0 bottom-full z-30 mb-1.5 overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-md"
     >
       <div className="flex items-center justify-between border-b bg-muted/40 px-2.5 py-1.5 text-[11px] font-medium text-muted-foreground">
-        <span>Skills</span>
+        <span>{hasCommands ? "Commands & Skills" : "Skills"}</span>
         <span className="font-mono text-[10px]">
           ↑↓ navigate · Enter/Tab select · Esc close
         </span>
@@ -95,15 +98,20 @@ export function ComposerSkillMenu({
                 )}
               >
                 <span className="mt-0.5 shrink-0 text-muted-foreground">
-                  <BookOpenIcon className="size-3.5" />
+                  {item.kind === "command" ? (
+                    <Minimize2Icon className="size-3.5" />
+                  ) : (
+                    <BookOpenIcon className="size-3.5" />
+                  )}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
                     <span className="font-mono font-medium text-foreground">
                       {item.label}
                     </span>
-                    {item.skill.name.toLowerCase() !==
-                    item.skill.id.toLowerCase() ? (
+                    {item.kind === "skill" &&
+                    item.skill.name.toLowerCase() !==
+                      item.skill.id.toLowerCase() ? (
                       <span className="truncate text-[11px] text-muted-foreground">
                         {item.skill.name}
                       </span>
@@ -119,7 +127,7 @@ export function ComposerSkillMenu({
                   variant="outline"
                   className="mt-0.5 h-4 shrink-0 px-1.5 text-[10px] capitalize"
                 >
-                  {item.skill.source}
+                  {item.kind === "command" ? "Command" : item.skill.source}
                 </Badge>
               </button>
             );
@@ -145,9 +153,11 @@ export function WorkbenchSkillComposer({
   queuedInputs,
   isSending,
   isAborting,
+  isCompacting = false,
   modelPicker,
   onSend,
   onAbort,
+  onCompact,
 }: {
   workspaceId: string;
   value: string;
@@ -163,9 +173,11 @@ export function WorkbenchSkillComposer({
   queuedInputs: number;
   isSending: boolean;
   isAborting: boolean;
+  isCompacting?: boolean;
   modelPicker: ReactNode;
   onSend: (input: { content: string; mode: "steer" | "follow-up" }) => void;
   onAbort: () => void;
+  onCompact?: (instructions?: string) => void;
 }) {
   const [cursor, setCursor] = useState(0);
   const [dismissedTriggerKey, setDismissedTriggerKey] = useState<string | null>(
@@ -184,13 +196,19 @@ export function WorkbenchSkillComposer({
   const activeTrigger =
     rawTrigger && triggerKey !== dismissedTriggerKey ? rawTrigger : null;
   const menuItems = activeTrigger
-    ? buildComposerMenuItems(activeTrigger, skills)
+    ? buildComposerMenuItems(activeTrigger, skills, {
+        enableCompact: Boolean(onCompact),
+      })
     : [];
   const showSkillMenu =
     activeTrigger !== null &&
     (activeTrigger.kind === "skill" || menuItems.length > 0);
   const clampedHighlight =
     menuItems.length > 0 ? Math.min(menuHighlight, menuItems.length - 1) : 0;
+  const isCompactDraft = Boolean(
+    onCompact && images.length === 0 && parseCompactCommand(value),
+  );
+  const isSubmitting = isSending || isCompacting;
 
   const mentions = useComposerMentions({
     workspaceId,
@@ -213,11 +231,9 @@ export function WorkbenchSkillComposer({
 
   const selectMenuItem = (item: ComposerMenuItem) => {
     if (!activeTrigger) return;
-    const replaced = replaceComposerTrigger(
-      value,
-      activeTrigger,
-      `$${item.skill.id} `,
-    );
+    const replacement =
+      item.kind === "command" ? `/${item.command} ` : `$${item.skill.id} `;
+    const replaced = replaceComposerTrigger(value, activeTrigger, replacement);
     onChange(replaced.text);
     setCursor(replaced.cursor);
     setDismissedTriggerKey(null);
@@ -240,12 +256,18 @@ export function WorkbenchSkillComposer({
   };
 
   const submit = (mode: "steer" | "follow-up") => {
-    if (isSending) return;
+    if (isSubmitting) return;
     const trimmed = value.trim();
     if (!trimmed && images.length === 0) return;
     setDismissedTriggerKey(null);
     setCursor(0);
     setMenuHighlight(0);
+    const compact =
+      onCompact && images.length === 0 ? parseCompactCommand(trimmed) : null;
+    if (compact && onCompact) {
+      onCompact(compact.instructions);
+      return;
+    }
     onSend({ content: trimmed, mode });
   };
 
@@ -391,8 +413,17 @@ export function WorkbenchSkillComposer({
               }
               if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
                 e.preventDefault();
-                if (menuItems.length > 0) {
-                  selectMenuItem(menuItems[clampedHighlight]!);
+                const selectedItem = menuItems[clampedHighlight];
+                if (selectedItem) {
+                  if (
+                    e.key === "Enter" &&
+                    selectedItem.kind === "command" &&
+                    isCompactDraft
+                  ) {
+                    submit("follow-up");
+                  } else {
+                    selectMenuItem(selectedItem);
+                  }
                 }
                 return;
               }
@@ -439,7 +470,7 @@ export function WorkbenchSkillComposer({
                 type="button"
                 size="sm"
                 variant="ghost"
-                disabled={isSending}
+                disabled={isSubmitting}
                 onClick={openSkillPicker}
                 aria-label="Insert skill"
                 title="Invoke a skill ($ or /)"
@@ -455,23 +486,25 @@ export function WorkbenchSkillComposer({
             <InputGroupText className="font-mono text-[.68rem]">
               {dragActive
                 ? "Drop images to attach"
-                : queuedInputs
-                  ? `${queuedInputs} queued`
-                  : hasPendingApproval && !hasDraft
-                    ? "Approval needed"
-                    : busy
-                      ? hasDraft
-                        ? "Enter to steer"
-                        : "Running"
-                      : "Enter to send"}
+                : isCompactDraft
+                  ? "Enter to compact"
+                  : queuedInputs
+                    ? `${queuedInputs} queued`
+                    : hasPendingApproval && !hasDraft
+                      ? "Approval needed"
+                      : busy
+                        ? hasDraft
+                          ? "Enter to steer"
+                          : "Running"
+                        : "Enter to send"}
             </InputGroupText>
           </div>
           <div className="flex items-center gap-1.5">
-            {busy && hasDraft ? (
+            {busy && hasDraft && !isCompactDraft ? (
               <InputGroupButton
                 variant="ghost"
                 size="sm"
-                disabled={isSending}
+                disabled={isSubmitting}
                 onClick={() => submit("follow-up")}
               >
                 Queue
@@ -493,11 +526,21 @@ export function WorkbenchSkillComposer({
                 variant="default"
                 size="icon-sm"
                 className="rounded-full"
-                aria-label={busy ? "Steer agent" : "Send message"}
-                disabled={!hasDraft || isSending}
+                aria-label={
+                  isCompactDraft
+                    ? "Compact context"
+                    : busy
+                      ? "Steer agent"
+                      : "Send message"
+                }
+                disabled={!hasDraft || isSubmitting}
                 onClick={() => submit(busy ? "steer" : "follow-up")}
               >
-                {isSending ? <Spinner /> : <ArrowUpIcon className="size-4" />}
+                {isSubmitting ? (
+                  <Spinner />
+                ) : (
+                  <ArrowUpIcon className="size-4" />
+                )}
               </InputGroupButton>
             )}
           </div>

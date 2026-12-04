@@ -72,10 +72,11 @@ const view = z.looseObject({
     }),
   ),
   runFailure: object({ reason: string, detail: optionalString }).nullish(),
+  contextUsage: c.interactiveContextUsageSchema.nullish(),
   items: z.array(
     object({
       id: string,
-      kind: z.enum(["user", "assistant", "tool_call", "tool_result", "system"]),
+      kind: c.interactiveTranscriptItemKindSchema,
       text: string,
       author: actor.optional(),
       images: z.array(c.workbenchTranscriptImageSchema).optional(),
@@ -903,14 +904,11 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }),
   ),
   "POST /workbench/threads/:threadId/abort": read(object({ aborted: boolean })),
-  "POST /workbench/threads/:threadId/compact": {
-    ...response(
-      202,
-      object({ compacted: boolean, taskId: string }),
-      object({ instructions: optionalString }).optional(),
-    ),
-    deprecated: true,
-  },
+  "POST /workbench/threads/:threadId/compact": response(
+    202,
+    object({ compacted: boolean, taskId: string }),
+    object({ instructions: optionalString }).optional(),
+  ),
   "POST /workbench/threads/:threadId/fork": {
     ...response(201, thread),
     deprecated: true,

@@ -1,13 +1,32 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, vi } from "vitest";
-import { createModels, fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai";
+import {
+  createModels,
+  fauxAssistantMessage,
+  fauxProvider,
+  type ProviderStreams,
+  type StreamOptions,
+} from "@earendil-works/pi-ai";
 import { MemoryStorage } from "@earendil-works/pi-durable";
-import { createPiDurableDriver, parsePiDurableTurn, PiDurableDriverError, type PiDurableJournal, type PiDurableTurn, type PiDurableTurnRequest } from "./pi-durable.js";
+import {
+  createConfiguredModels,
+  createPiDurableDriver,
+  OPENROUTER_MAX_TOKENS_CAP,
+  parsePiDurableTurn,
+  PiDurableDriverError,
+  resolveConfiguredModelMetadata,
+  withOpenRouterGuardrails,
+  type PiDurableJournal,
+  type PiDurableTurn,
+  type PiDurableTurnRequest,
+} from "./pi-durable.js";
 
 function memoryJournal(): PiDurableJournal {
   let stored: PiDurableTurn | undefined;
   return {
-    async read() { return stored ? structuredClone(stored) : undefined; },
+    async read() {
+      return stored ? structuredClone(stored) : undefined;
+    },
     async initialize(value) {
       if (!stored) stored = structuredClone(value);
       return structuredClone(stored);
@@ -20,7 +39,9 @@ function memoryJournal(): PiDurableJournal {
   };
 }
 
-function makeRequest(overrides: Partial<PiDurableTurnRequest> = {}): PiDurableTurnRequest {
+function makeRequest(
+  overrides: Partial<PiDurableTurnRequest> = {},
+): PiDurableTurnRequest {
   return {
     workspaceId: randomUUID(),
     sessionId: randomUUID(),
@@ -38,7 +59,10 @@ function makeRequest(overrides: Partial<PiDurableTurnRequest> = {}): PiDurableTu
 }
 
 function makeModels(responses: ReturnType<typeof fauxAssistantMessage>[]) {
-  const faux = fauxProvider({ provider: "managed", models: [{ id: "vision" }] });
+  const faux = fauxProvider({
+    provider: "managed",
+    models: [{ id: "vision" }],
+  });
   faux.setResponses(responses);
   const models = createModels();
   models.setProvider(faux.provider);
@@ -46,7 +70,9 @@ function makeModels(responses: ReturnType<typeof fauxAssistantMessage>[]) {
 }
 
 test("prepares, runs through pi-durable Harness, and persists completed checkpoint", async () => {
-  const { faux, models } = makeModels([fauxAssistantMessage('{"findings":[]}')]);
+  const { faux, models } = makeModels([
+    fauxAssistantMessage('{"findings":[]}'),
+  ]);
   const journal = memoryJournal();
   const driver = createPiDurableDriver({ models, journal });
   const request = makeRequest();
@@ -72,7 +98,9 @@ test("prepares, runs through pi-durable Harness, and persists completed checkpoi
 });
 
 test("resumes an interrupted turn without duplicating the model call when sharing durable storage", async () => {
-  const { faux, models } = makeModels([fauxAssistantMessage('{"findings":[]}')]);
+  const { faux, models } = makeModels([
+    fauxAssistantMessage('{"findings":[]}'),
+  ]);
   const storage = new MemoryStorage();
   const journal = memoryJournal();
   const request = makeRequest();
@@ -89,12 +117,23 @@ test("resumes an interrupted turn without duplicating the model call when sharin
 });
 
 test("does not submit an uncertain dispatch again with empty conversation storage", async () => {
-  const { models, faux } = makeModels([fauxAssistantMessage("unexpected second dispatch")]);
+  const { models, faux } = makeModels([
+    fauxAssistantMessage("unexpected second dispatch"),
+  ]);
   const journal = memoryJournal();
-  const initial = await createPiDurableDriver({ models, journal }).prepare(makeRequest());
-  await journal.replace(initial.version, { ...initial, version: initial.version + 1, phase: "running" });
+  const initial = await createPiDurableDriver({ models, journal }).prepare(
+    makeRequest(),
+  );
+  await journal.replace(initial.version, {
+    ...initial,
+    version: initial.version + 1,
+    phase: "running",
+  });
   const reopened = createPiDurableDriver({ models, journal });
-  expect(await reopened.advance()).toMatchObject({ phase: "failed", errorCode: "pi_durable_dispatch_unconfirmed" });
+  expect(await reopened.advance()).toMatchObject({
+    phase: "failed",
+    errorCode: "pi_durable_dispatch_unconfirmed",
+  });
   expect(faux.state.callCount).toBe(0);
 });
 
@@ -105,17 +144,23 @@ test("rejects conflicting prepare requests for the same operation", async () => 
   const request = makeRequest();
 
   await driver.prepare(request);
-  await expect(driver.prepare({ ...request, instruction: "Tampered instruction" })).rejects.toThrow("pi_durable_operation_conflict");
+  await expect(
+    driver.prepare({ ...request, instruction: "Tampered instruction" }),
+  ).rejects.toThrow("pi_durable_operation_conflict");
 });
 
 test("enforces authorization before running a turn", async () => {
   const { faux, models } = makeModels([fauxAssistantMessage("should not run")]);
   const journal = memoryJournal();
-  const authorize = vi.fn(async () => { throw new Error("forbidden"); });
+  const authorize = vi.fn(async () => {
+    throw new Error("forbidden");
+  });
   const driver = createPiDurableDriver({ models, journal, authorize });
 
   await driver.prepare(makeRequest());
-  await expect(driver.advance()).rejects.toThrow("pi_durable_authorization_denied");
+  await expect(driver.advance()).rejects.toThrow(
+    "pi_durable_authorization_denied",
+  );
   expect(faux.state.callCount).toBe(0);
 });
 
@@ -135,7 +180,12 @@ test("cancels a prepared turn and refuses to run afterwards", async () => {
 });
 
 test("records model errors as failed turns", async () => {
-  const { models } = makeModels([fauxAssistantMessage("", { stopReason: "error", errorMessage: "upstream failure" })]);
+  const { models } = makeModels([
+    fauxAssistantMessage("", {
+      stopReason: "error",
+      errorMessage: "upstream failure",
+    }),
+  ]);
   const journal = memoryJournal();
   const driver = createPiDurableDriver({ models, journal });
 
@@ -146,5 +196,104 @@ test("records model errors as failed turns", async () => {
 });
 
 test("rejects invalid checkpoint hashes and malformed requests", () => {
-  expect(() => parsePiDurableTurn({ version: -1 })).toThrow(PiDurableDriverError);
+  expect(() => parsePiDurableTurn({ version: -1 })).toThrow(
+    PiDurableDriverError,
+  );
+});
+
+test("propagates real catalog model metadata and applies safe fallbacks", async () => {
+  const models = await createConfiguredModels({
+    provider: "anthropic",
+    model: "claude-sonnet-4-5",
+  });
+  const claude = models.getModel("anthropic", "claude-sonnet-4-5");
+  expect(claude).toBeDefined();
+  expect(claude!.reasoning).toBe(true);
+  expect(claude!.contextWindow).toBeGreaterThanOrEqual(200_000);
+  expect(claude!.maxTokens).toBeGreaterThan(16_384);
+
+  const custom = resolveConfiguredModelMetadata({
+    provider: "custom-local",
+    model: "my-unknown-model",
+  });
+  expect(custom.reasoning).toBe(false);
+  expect(custom.contextWindow).toBe(128_000);
+  expect(custom.maxTokens).toBe(16_384);
+
+  const overridden = resolveConfiguredModelMetadata({
+    provider: "custom-local",
+    model: "my-unknown-model",
+    reasoning: true,
+    contextWindow: 256_000,
+    maxTokens: 32_000,
+  });
+  expect(overridden.reasoning).toBe(true);
+  expect(overridden.contextWindow).toBe(256_000);
+  expect(overridden.maxTokens).toBe(32_000);
+});
+
+test("caps OpenRouter maxTokens and request payload max_tokens / max_completion_tokens", async () => {
+  const models = await createConfiguredModels({
+    provider: "openrouter",
+    model: "anthropic/claude-sonnet-4-5",
+    maxTokens: 64_000,
+  });
+  const routed = models.getModel("openrouter", "anthropic/claude-sonnet-4-5");
+  expect(routed).toBeDefined();
+  expect(routed!.reasoning).toBe(true);
+  expect(routed!.contextWindow).toBeGreaterThanOrEqual(200_000);
+  expect(routed!.maxTokens).toBe(OPENROUTER_MAX_TOKENS_CAP);
+
+  let capturedOptions: StreamOptions | undefined;
+  const fakeStreams: ProviderStreams = {
+    stream(_model, _context, options) {
+      capturedOptions = options;
+      return {} as never;
+    },
+    streamSimple(_model, _context, options) {
+      capturedOptions = options;
+      return {} as never;
+    },
+  };
+  const guarded = withOpenRouterGuardrails(fakeStreams);
+  guarded.stream(routed!, { messages: [] } as never, { maxTokens: 65_536 });
+  expect(capturedOptions?.maxTokens).toBe(OPENROUTER_MAX_TOKENS_CAP);
+
+  const capped = await capturedOptions?.onPayload?.(
+    { model: routed!.id, max_tokens: 64_000, max_completion_tokens: 50_000 },
+    routed!,
+  );
+  expect(capped).toEqual({
+    model: routed!.id,
+    max_tokens: OPENROUTER_MAX_TOKENS_CAP,
+    max_completion_tokens: OPENROUTER_MAX_TOKENS_CAP,
+  });
+
+  const unchanged = await capturedOptions?.onPayload?.(
+    { model: routed!.id, max_tokens: 4_096 },
+    routed!,
+  );
+  expect(unchanged).toBeUndefined();
+
+  const suffixedFree = resolveConfiguredModelMetadata({
+    provider: "openrouter",
+    model: "anthropic/claude-sonnet-4-5:free",
+  });
+  expect(suffixedFree.contextWindow).toBeGreaterThanOrEqual(200_000);
+  expect(suffixedFree.reasoning).toBe(true);
+  expect(suffixedFree.maxTokens).toBeLessThanOrEqual(OPENROUTER_MAX_TOKENS_CAP);
+
+  const suffixedThinking = resolveConfiguredModelMetadata({
+    provider: "openrouter",
+    model: "custom/my-model:thinking",
+  });
+  expect(suffixedThinking.reasoning).toBe(true);
+
+  const bareBaseUrl = resolveConfiguredModelMetadata({
+    provider: "custom",
+    baseUrl: "https://openrouter.ai",
+    model: "anthropic/claude-sonnet-4-5",
+    maxTokens: 64_000,
+  });
+  expect(bareBaseUrl.maxTokens).toBe(OPENROUTER_MAX_TOKENS_CAP);
 });

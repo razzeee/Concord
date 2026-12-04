@@ -56,6 +56,8 @@ import {
   workbenchNonNegativeIntParamSchema,
   type Actor,
   type Command,
+  type InteractiveContextUsage,
+  type InteractiveTranscriptItemKind,
   type PendingQuestion,
   type QuestionResponse,
   type WorkbenchImageInput,
@@ -65,9 +67,16 @@ import {
 } from "@concord/contracts";
 import {
   createConfiguredModelsWithStore,
+  positiveInt,
   registerConfiguredModel,
+  resolveConfiguredModelMetadata,
   type ConfiguredModel,
 } from "./pi-durable.js";
+import {
+  createFindTool,
+  createGrepTool,
+  createLsTool,
+} from "./search-tools.js";
 import {
   discoverWorktreeContext,
   expandInvokedSkills,
@@ -235,7 +244,7 @@ export function createConcordSkillsExtension(input: {
           [
             "You are a Concord interactive coding agent working in a git worktree.",
             input.reviewedCommands
-              ? "Use read, write and edit for files. Use request_command with an exact executable, argument list and relative working directory for commands. Its receipt identifies the frozen inputs and policy decision."
+              ? "Use read, grep, find, ls, write and edit for files. Use request_command with an exact executable, argument list and relative working directory for commands. Its receipt identifies the frozen inputs and policy decision."
               : "Use your coding tools (`read`, `write`, `edit`, `bash`), `codemode` for multi-step scripts, and `subagent` for delegated reviews/research.",
             "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
             ...(input.systemContext ? ["", input.systemContext] : []),
@@ -370,7 +379,7 @@ export class WorkbenchImageError extends Error {
 
 export interface NormalizedTranscriptItem {
   id: string;
-  kind: "user" | "assistant" | "tool_call" | "tool_result" | "system";
+  kind: InteractiveTranscriptItemKind;
   text: string;
   author?: Actor;
   images?: WorkbenchTranscriptImage[];
@@ -392,7 +401,21 @@ export interface InteractiveThreadView {
   }>;
   queuedInputs: number;
   runFailure?: { reason: string; detail?: string } | null;
+  contextUsage?: InteractiveContextUsage | null;
   items: NormalizedTranscriptItem[];
+}
+
+function extractContextTokens(usage: unknown): number {
+  if (!usage || typeof usage !== "object") return 0;
+  const record = usage as Record<string, unknown>;
+  const total = positiveInt(record.totalTokens) ?? 0;
+  if (total > 0) return total;
+  return (
+    (positiveInt(record.input) ?? 0) +
+    (positiveInt(record.output) ?? 0) +
+    (positiveInt(record.cacheRead) ?? 0) +
+    (positiveInt(record.cacheWrite) ?? 0)
+  );
 }
 
 function extractModelText(blocks: unknown): string {
@@ -459,8 +482,10 @@ function extractEntryImages(
 
 export function normalizeConversationView(
   view: ConversationView,
+  options?: { contextWindow?: number },
 ): InteractiveThreadView {
   const items: NormalizedTranscriptItem[] = [];
+  let latestContextTokens: number | null = null;
   const rawEntries =
     (view as unknown as { entries?: Array<Record<string, unknown>> }).entries ??
     [];
@@ -505,30 +530,49 @@ export function normalizeConversationView(
           timestamp,
         });
       }
-    } else if (kind === "pi.compaction") {
-      const summary =
-        modelMessages
-          .map((m) => extractModelText(m.content ?? m))
-          .filter(Boolean)
-          .join("\n") ||
-        String(
-          (entry.data as Record<string, unknown> | undefined)?.summary ??
-            "Conversation context compacted.",
-        );
-      items.push({
-        id,
-        kind: "system",
-        text: `Compacted earlier context:\n${summary}`,
-        timestamp,
-      });
+    } else if (kind === "pi.compaction" || kind === "pi.reset") {
+      latestContextTokens = null;
+      if (kind === "pi.compaction") {
+        const summary =
+          modelMessages
+            .map((m) => extractModelText(m.content ?? m))
+            .filter(Boolean)
+            .join("\n") ||
+          String(
+            (entry.data as Record<string, unknown> | undefined)?.summary ??
+              "Conversation context compacted.",
+          );
+        items.push({
+          id,
+          kind: "system",
+          text: `Compacted earlier context:\n${summary}`,
+          timestamp,
+        });
+      }
     } else if (kind === "pi.assistant") {
       const textParts: string[] = [];
+      let thinkingIdx = 0;
       for (const msg of modelMessages) {
+        if (msg.stopReason !== "error" && msg.stopReason !== "aborted") {
+          const msgTokens = extractContextTokens(msg.usage);
+          if (msgTokens > 0) latestContextTokens = msgTokens;
+        }
         const blocks = Array.isArray(msg.content)
           ? (msg.content as Array<Record<string, unknown>>)
           : [msg];
         for (const b of blocks) {
           if (
+            b.type === "thinking" &&
+            typeof b.thinking === "string" &&
+            b.thinking.trim()
+          ) {
+            items.push({
+              id: `${id}-thinking-${thinkingIdx++}`,
+              kind: "thinking",
+              text: b.thinking.trim(),
+              timestamp,
+            });
+          } else if (
             b.type === "text" &&
             typeof b.text === "string" &&
             b.text.trim()
@@ -592,12 +636,44 @@ export function normalizeConversationView(
       .docs ?? {};
   const live = (docs["pi.live"] ?? {}) as Record<string, unknown>;
   const inbox = (docs["pi.inbox"] ?? {}) as Record<string, unknown>;
+  const agentDoc = (docs["pi.agent"] ?? {}) as Record<string, unknown>;
   const run = live.run as Record<string, unknown> | undefined;
   const generation = live.generation as Record<string, unknown> | undefined;
-  const partial = generation?.partial as Record<string, unknown> | undefined;
+  const partial = (generation?.message ?? generation?.partial) as
+    Record<string, unknown> | undefined;
+  if (partial) {
+    const liveTokens = extractContextTokens(partial.usage);
+    if (liveTokens > 0) latestContextTokens = liveTokens;
+  }
   const streamingText = partial
     ? extractModelText(partial.content ?? partial)
     : "";
+
+  let contextWindow = positiveInt(options?.contextWindow);
+  if (contextWindow === undefined) {
+    const agentModel = agentDoc.model as Record<string, unknown> | undefined;
+    if (
+      agentModel &&
+      typeof agentModel.provider === "string" &&
+      typeof agentModel.modelId === "string"
+    ) {
+      contextWindow = resolveConfiguredModelMetadata({
+        provider: agentModel.provider,
+        model: agentModel.modelId,
+      }).contextWindow;
+    }
+  }
+  const contextUsage: InteractiveContextUsage | null =
+    latestContextTokens !== null && contextWindow !== undefined
+      ? {
+          tokens: latestContextTokens,
+          contextWindow,
+          percent: Math.min(
+            100,
+            Math.round((latestContextTokens / contextWindow) * 1000) / 10,
+          ),
+        }
+      : null;
 
   const activeTools: Array<{
     id: string;
@@ -649,6 +725,7 @@ export function normalizeConversationView(
     pendingQuestions,
     queuedInputs: queuedList.length,
     runFailure,
+    contextUsage,
     items,
   };
 }
@@ -787,6 +864,12 @@ export async function listWorktreeSkills(
   );
 }
 
+export {
+  createFindTool,
+  createGrepTool,
+  createLsTool,
+} from "./search-tools.js";
+
 export async function openInteractivePiSession(
   config: ConfiguredModel & {
     storageDir: string;
@@ -819,6 +902,9 @@ export async function openInteractivePiSession(
         name: "coding-tools",
         tools: [
           createReadTool(imageProcessor ? { images: imageProcessor } : {}),
+          createGrepTool(),
+          createFindTool(),
+          createLsTool(),
           createWriteTool(),
           createEditTool(),
           defineTool({
@@ -913,10 +999,17 @@ export async function openInteractivePiSession(
   }
   harness.resume();
 
+  const activeContextWindow = () =>
+    models.getModel(activeModel.provider, activeModel.model)?.contextWindow;
+  const normalize = (view: ConversationView) =>
+    normalizeConversationView(view, {
+      contextWindow: activeContextWindow(),
+    });
+
   async function snapshot() {
     const watch = await conversation.watch(BACKGROUND_CONTEXT);
     try {
-      return normalizeConversationView(watch.value);
+      return normalize(watch.value);
     } finally {
       await watch.stop();
     }
@@ -1135,10 +1228,10 @@ export async function openInteractivePiSession(
     snapshot,
     async subscribe(onUpdate: (view: InteractiveThreadView) => void) {
       const watch = await conversation.watch(BACKGROUND_CONTEXT);
-      onUpdate(normalizeConversationView(watch.value));
+      onUpdate(normalize(watch.value));
       watch.start(async (call) => {
         if (call.kind === "value") {
-          onUpdate(normalizeConversationView(call.value));
+          onUpdate(normalize(call.value));
         }
       });
       return async () => {
