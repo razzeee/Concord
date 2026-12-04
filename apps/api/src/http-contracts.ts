@@ -62,6 +62,7 @@ const designLink = designObject.extend({
 });
 const view = z.looseObject({
   busy: boolean,
+  compacting: boolean.optional(),
   streamingText: string,
   queuedInputs: number,
   pendingQuestions: z.array(c.pendingQuestionSchema),
@@ -73,7 +74,8 @@ const view = z.looseObject({
       output: optionalString,
     }),
   ),
-  runFailure: object({ reason: string, detail: optionalString }).nullish(),
+  runFailure: c.interactiveRunFailureSchema.nullish(),
+  compactionFailure: c.interactiveCompactionFailureSchema.nullish(),
   contextUsage: c.interactiveContextUsageSchema.nullish(),
   items: z.array(
     object({
@@ -907,6 +909,17 @@ export const workspaceContracts: Record<string, HttpContract> = {
     202,
     object({ compacted: boolean, taskId: string }),
     object({ instructions: optionalString }).optional(),
+  ),
+  "POST /workbench/threads/:threadId/retry": response(
+    202,
+    object({
+      submissionId: optionalString,
+      compacted: boolean,
+      taskId: optionalString,
+      provider: nullableString,
+      model: nullableString,
+    }),
+    c.retryWorkbenchThreadSchema.optional(),
   ),
   "POST /workbench/threads/:threadId/fork": {
     ...response(201, thread),

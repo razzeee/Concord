@@ -4,8 +4,13 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailureKind } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailureKind';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure = {
+  /** @minLength 1 */
   reason: string;
   detail?: string;
+  kind?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailureKind;
+  retryable?: boolean;
+  canCompactAndRetry?: boolean;
 } | null;

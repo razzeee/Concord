@@ -453,37 +453,230 @@ export function removeSessionStorage(storagePath: string): void {
   }
 }
 
-const activeHandles = new Map<string, Promise<InteractiveSessionHandle>>();
+const DEFAULT_IDLE_HANDLE_TTL_MS = 10 * 60_000;
+const IDLE_EVICTION_SWEEP_INTERVAL_MS = 60_000;
+
+type ActiveHandleEntry = {
+  rawPromise: Promise<InteractiveSessionHandle>;
+  wrappedPromise: Promise<InteractiveSessionHandle>;
+  lastUsedAt: number;
+  useSeq: number;
+  activeSubscribers: number;
+};
+
+const activeHandles = new Map<string, ActiveHandleEntry>();
+const closingHandles = new Map<string, Promise<void>>();
+let evictionTimer: ReturnType<typeof setInterval> | null = null;
+
+function ensureEvictionTimer(): void {
+  if (evictionTimer) return;
+  evictionTimer = setInterval(() => {
+    void evictIdleInteractiveSessions();
+  }, IDLE_EVICTION_SWEEP_INTERVAL_MS);
+  evictionTimer.unref?.();
+}
+
+function maybeStopEvictionTimer(): void {
+  if (activeHandles.size === 0 && evictionTimer) {
+    clearInterval(evictionTimer);
+    evictionTimer = null;
+  }
+}
+
+function wrapManagedHandle(
+  threadId: string,
+  entry: ActiveHandleEntry,
+  raw: InteractiveSessionHandle,
+): InteractiveSessionHandle {
+  const touch = () => {
+    entry.lastUsedAt = Date.now();
+    entry.useSeq += 1;
+  };
+  return {
+    conversation: raw.conversation,
+    respond(taskId, response) {
+      touch();
+      return raw.respond(taskId, response);
+    },
+    submit(content, mode, actor, submittedImages, nextModel) {
+      touch();
+      return raw.submit(content, mode, actor, submittedImages, nextModel);
+    },
+    getEntryImage(entryId, imageIndex) {
+      touch();
+      return raw.getEntryImage(entryId, imageIndex);
+    },
+    continue() {
+      touch();
+      return raw.continue();
+    },
+    compactAndContinue(instructions) {
+      touch();
+      return raw.compactAndContinue(instructions);
+    },
+    setModel(next) {
+      touch();
+      return raw.setModel(next);
+    },
+    getModel() {
+      touch();
+      return raw.getModel();
+    },
+    abort() {
+      touch();
+      return raw.abort();
+    },
+    compact(instructions) {
+      touch();
+      return raw.compact(instructions);
+    },
+    snapshot() {
+      touch();
+      return raw.snapshot();
+    },
+    async subscribe(onUpdate, options) {
+      touch();
+      entry.activeSubscribers += 1;
+      let released = false;
+      const release = () => {
+        if (released) return;
+        released = true;
+        entry.activeSubscribers = Math.max(0, entry.activeSubscribers - 1);
+        touch();
+      };
+      try {
+        const unsubscribe = await raw.subscribe(onUpdate, {
+          onError: options?.onError,
+          onEnd: (end) => {
+            release();
+            options?.onEnd?.(end);
+          },
+        });
+        return async () => {
+          release();
+          await unsubscribe();
+        };
+      } catch (err) {
+        release();
+        throw err;
+      }
+    },
+    close() {
+      return closeInteractiveSession(threadId);
+    },
+  };
+}
+
+function closeEntry(threadId: string, entry: ActiveHandleEntry): Promise<void> {
+  const closing = (async () => {
+    try {
+      const handle = await entry.rawPromise;
+      await handle.close();
+    } catch {}
+  })().finally(() => {
+    if (closingHandles.get(threadId) === closing) {
+      closingHandles.delete(threadId);
+    }
+  });
+  closingHandles.set(threadId, closing);
+  return closing;
+}
 
 export async function getOrOpenInteractiveSession(
   threadId: string,
   loader: () => Promise<Parameters<typeof openInteractivePiSession>[0]>,
 ): Promise<InteractiveSessionHandle> {
+  const pendingClose = closingHandles.get(threadId);
+  if (pendingClose) await pendingClose;
+
   const existing = activeHandles.get(threadId);
-  if (existing) return existing;
-  const opening = (async () => {
+  if (existing) {
+    existing.lastUsedAt = Date.now();
+    existing.useSeq += 1;
+    return existing.wrappedPromise;
+  }
+
+  let entry!: ActiveHandleEntry;
+  const rawPromise = (async () => {
     const config = await loader();
     return openInteractivePiSession(config);
   })();
-  activeHandles.set(threadId, opening);
+  const wrappedPromise = rawPromise.then((raw) =>
+    wrapManagedHandle(threadId, entry, raw),
+  );
+  entry = {
+    rawPromise,
+    wrappedPromise,
+    lastUsedAt: Date.now(),
+    useSeq: 0,
+    activeSubscribers: 0,
+  };
+  activeHandles.set(threadId, entry);
+  ensureEvictionTimer();
   try {
-    return await opening;
+    return await wrappedPromise;
   } catch (err) {
-    activeHandles.delete(threadId);
+    if (activeHandles.get(threadId) === entry) {
+      activeHandles.delete(threadId);
+      maybeStopEvictionTimer();
+    }
     throw err;
   }
 }
 
 export async function closeInteractiveSession(threadId: string): Promise<void> {
   const existing = activeHandles.get(threadId);
-  if (!existing) return;
-  activeHandles.delete(threadId);
-  try {
-    const handle = await existing;
-    await handle.close();
-  } catch {
-    /* ignore */
+  if (!existing) {
+    const pendingClose = closingHandles.get(threadId);
+    if (pendingClose) await pendingClose;
+    return;
   }
+  activeHandles.delete(threadId);
+  maybeStopEvictionTimer();
+  await closeEntry(threadId, existing);
+}
+
+export async function evictIdleInteractiveSessions(
+  options: { maxIdleMs?: number; now?: number } = {},
+): Promise<string[]> {
+  const maxIdleMs = options.maxIdleMs ?? DEFAULT_IDLE_HANDLE_TTL_MS;
+  const now = options.now ?? Date.now();
+  const evicted: string[] = [];
+
+  for (const [threadId, entry] of activeHandles) {
+    if (entry.activeSubscribers > 0) continue;
+    if (now - entry.lastUsedAt < maxIdleMs) continue;
+    const checkedUseSeq = entry.useSeq;
+    let snap: InteractiveThreadView;
+    try {
+      const rawHandle = await entry.rawPromise;
+      snap = await rawHandle.snapshot();
+    } catch {
+      continue;
+    }
+    if (activeHandles.get(threadId) !== entry) continue;
+    if (entry.activeSubscribers > 0) continue;
+    if (entry.useSeq !== checkedUseSeq) continue;
+    if (
+      snap.busy ||
+      snap.compacting ||
+      snap.pendingQuestions.length > 0 ||
+      snap.queuedInputs > 0
+    ) {
+      entry.lastUsedAt = Math.max(entry.lastUsedAt, now);
+      continue;
+    }
+    activeHandles.delete(threadId);
+    maybeStopEvictionTimer();
+    await closeEntry(threadId, entry);
+    evicted.push(threadId);
+  }
+
+  return evicted;
+}
+
+export function getActiveInteractiveSessionCount(): number {
+  return activeHandles.size;
 }
 
 export async function readThreadLiveStatus(
@@ -493,10 +686,10 @@ export async function readThreadLiveStatus(
   const existing = activeHandles.get(threadId);
   if (existing) {
     try {
-      const handle = await existing;
+      const handle = await existing.rawPromise;
       const snap = await handle.snapshot();
       return {
-        busy: snap.busy,
+        busy: Boolean(snap.busy || snap.compacting),
         pendingQuestionCount: snap.pendingQuestions.length,
       };
     } catch {

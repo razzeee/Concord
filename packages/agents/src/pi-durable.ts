@@ -286,10 +286,15 @@ export async function registerConfiguredModel(
   credentials: InMemoryCredentialStore,
   config: ConfiguredModel,
 ): Promise<void> {
-  const isAnthropic = config.provider.toLowerCase() === "anthropic";
+  const providerId = config.provider.trim();
+  const modelId = config.model.trim();
+  if (!providerId || !modelId) {
+    throw new Error("Both provider and model must be non-empty");
+  }
+  const isAnthropic = providerId.toLowerCase() === "anthropic";
   const defaultBaseUrl = isAnthropic
     ? "https://api.anthropic.com"
-    : config.provider.toLowerCase() === "openrouter"
+    : providerId.toLowerCase() === "openrouter"
       ? "https://openrouter.ai/api/v1"
       : "https://api.openai.com/v1";
   const baseUrl = config.baseUrl ?? defaultBaseUrl;
@@ -299,28 +304,38 @@ export async function registerConfiguredModel(
   const baseStreams: ProviderStreams = isAnthropic
     ? anthropicApi
     : openaiCompletionsApi;
-  const guardedStreams = isOpenRouterProvider(config.provider, baseUrl)
+  const guardedStreams = isOpenRouterProvider(providerId, baseUrl)
     ? withOpenRouterGuardrails(baseStreams)
     : baseStreams;
   const effectiveStreams = config.recordUsage
     ? withUsageAccounting(guardedStreams, config.recordUsage)
     : guardedStreams;
-  const metadata = resolveConfiguredModelMetadata({ ...config, baseUrl });
+  const metadata = resolveConfiguredModelMetadata({
+    ...config,
+    provider: providerId,
+    model: modelId,
+    baseUrl,
+  });
 
   if (config.apiKey) {
-    await credentials.modify(config.provider, async () => ({
+    await credentials.modify(providerId, async () => ({
       type: "api_key",
       key: config.apiKey!,
     }));
   }
+  // Keep previously registered models for this provider so switching models
+  // mid-thread does not invalidate an in-flight turn's model lookup.
+  const existingModels = models
+    .getModels(providerId)
+    .filter((existing) => existing.id !== modelId);
   const provider = createProvider({
-    id: config.provider,
+    id: providerId,
     baseUrl,
     auth: config.apiKey
-      ? { apiKey: envApiKeyAuth(config.provider, []) }
+      ? { apiKey: envApiKeyAuth(providerId, []) }
       : {
           apiKey: {
-            name: config.provider,
+            name: providerId,
             async resolve() {
               return { auth: {} };
             },
@@ -328,11 +343,12 @@ export async function registerConfiguredModel(
         },
     api: { [api]: effectiveStreams },
     models: [
+      ...existingModels,
       {
-        id: config.model,
+        id: modelId,
         name: metadata.name,
         api,
-        provider: config.provider,
+        provider: providerId,
         baseUrl,
         reasoning: metadata.reasoning,
         input: metadata.input,

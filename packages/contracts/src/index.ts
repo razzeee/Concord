@@ -2618,6 +2618,44 @@ export const interactiveContextUsageSchema = z
 export type InteractiveContextUsage = z.infer<
   typeof interactiveContextUsageSchema
 >;
+
+export const runFailureKindSchema = z.enum([
+  "context_limit",
+  "no_model",
+  "transient",
+  "model_error",
+  "aborted",
+  "turn_limit",
+  "other",
+]);
+export type RunFailureKind = z.infer<typeof runFailureKindSchema>;
+
+export const interactiveRunFailureSchema = z.object({
+  reason: z.string().min(1),
+  detail: z.string().optional(),
+  kind: runFailureKindSchema.optional(),
+  retryable: z.boolean().optional(),
+  canCompactAndRetry: z.boolean().optional(),
+});
+export type InteractiveRunFailure = z.infer<typeof interactiveRunFailureSchema>;
+
+export const interactiveCompactionFailureSchema = z.object({
+  trigger: z.string().min(1),
+  error: z.string().min(1),
+});
+export type InteractiveCompactionFailure = z.infer<
+  typeof interactiveCompactionFailureSchema
+>;
+
+export const retryWorkbenchThreadSchema = z.object({
+  compact: z.boolean().optional(),
+  instructions: z.string().trim().max(2_000).optional(),
+  agentProfileId: idSchema.optional(),
+  model: z.string().trim().min(1).max(160).optional(),
+});
+export type RetryWorkbenchThreadInput = z.infer<
+  typeof retryWorkbenchThreadSchema
+>;
 export * from "./prompts.js";
 export * from "./workbench-images.js";
 export * from "./workbench-question.js";

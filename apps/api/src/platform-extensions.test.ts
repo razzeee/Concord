@@ -2204,5 +2204,163 @@ describe.skipIf(!url)(
         ),
       ).toMatchObject({ decision: "open" });
     });
+
+    test("handles workbench retry, model-switch errors, and SSE stream_error events", async () => {
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const [profile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId: otherWorkspaceId,
+          scope: "workspace_bot",
+          name: "Recovery Bot",
+          provider: "openai",
+          model: "gpt-4o",
+          createdByUserId: owner!.id,
+        })
+        .returning();
+      const dir = await mkdtemp(join(tmpdir(), "workbench-recovery-"));
+      let busy = false;
+      const setModelMock = vi.fn(async () => {});
+      const continueMock = vi.fn(async () => ({ submissionId: "sub-1" }));
+      const compactAndContinueMock = vi.fn(async () => ({
+        taskId: "task-9",
+        done: Promise.resolve({ submissionId: "sub-2" }),
+      }));
+      const fakeHandle = {
+        conversation: {} as never,
+        respond: vi.fn(async () => "delivered" as const),
+        submit: vi.fn(async () => ({ submissionId: "sub-0" })),
+        getEntryImage: vi.fn(async () => null),
+        continue: continueMock,
+        compactAndContinue: compactAndContinueMock,
+        setModel: setModelMock,
+        getModel: () => ({ provider: "openai", model: "gpt-4o" }),
+        abort: vi.fn(async () => {}),
+        compact: vi.fn(async () => ({ taskId: "task-1" })),
+        snapshot: vi.fn(async () => ({
+          busy,
+          compacting: false,
+          streamingText: "",
+          activeTools: [],
+          pendingQuestions: [],
+          queuedInputs: 0,
+          runFailure: null,
+          compactionFailure: null,
+          items: [],
+        })),
+        subscribe: vi.fn(async (onUpdate, options) => {
+          onUpdate({
+            busy: false,
+            compacting: false,
+            streamingText: "",
+            activeTools: [],
+            pendingQuestions: [],
+            queuedInputs: 0,
+            runFailure: null,
+            compactionFailure: null,
+            items: [],
+          });
+          options?.onError?.(new Error("watch hiccup"));
+          options?.onEnd?.({
+            kind: "failed",
+            error: new Error("storage lost"),
+          });
+          return async () => {};
+        }),
+        close: vi.fn(async () => {}),
+      };
+      const openSpy = vi
+        .spyOn(workbench, "getOrOpenInteractiveSession")
+        .mockResolvedValue(fakeHandle);
+      try {
+        const [thread] = await database.db
+          .insert(interactiveThreads)
+          .values({
+            workspaceId: otherWorkspaceId,
+            agentProfileId: profile!.id,
+            createdByUserId: owner!.id,
+            title: "Recovery thread",
+            branch: "concord/impl-recovery",
+            worktreePath: join(dir, "wt"),
+            storagePath: join(dir, "storage"),
+          })
+          .returning();
+        const baseUrl = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread!.id}`;
+
+        const retried = await app.inject({
+          method: "POST",
+          url: `${baseUrl}/retry`,
+          headers: { cookie: ownerCookie },
+          payload: { compact: false },
+        });
+        expect(retried.statusCode, retried.body).toBe(202);
+        expect(retried.json()).toMatchObject({
+          submissionId: "sub-1",
+          compacted: false,
+          provider: "openai",
+          model: "gpt-4o",
+        });
+
+        const compacted = await app.inject({
+          method: "POST",
+          url: `${baseUrl}/retry`,
+          headers: { cookie: ownerCookie },
+          payload: { compact: true, instructions: "Keep failing tests" },
+        });
+        expect(compacted.statusCode, compacted.body).toBe(202);
+        expect(compacted.json()).toMatchObject({
+          compacted: true,
+          taskId: "task-9",
+        });
+        expect(compactAndContinueMock).toHaveBeenCalledWith(
+          "Keep failing tests",
+        );
+
+        busy = true;
+        const busyRetry = await app.inject({
+          method: "POST",
+          url: `${baseUrl}/retry`,
+          headers: { cookie: ownerCookie },
+          payload: {},
+        });
+        expect(busyRetry.statusCode).toBe(409);
+
+        const busySwitch = await app.inject({
+          method: "POST",
+          url: `${baseUrl}/messages`,
+          headers: { cookie: ownerCookie },
+          payload: { content: "Switch now", model: "gpt-4.1" },
+        });
+        expect(busySwitch.statusCode).toBe(409);
+
+        busy = false;
+        setModelMock.mockRejectedValueOnce(new Error("invalid model id"));
+        const failedSwitch = await app.inject({
+          method: "POST",
+          url: `${baseUrl}/messages`,
+          headers: { cookie: ownerCookie },
+          payload: { content: "Switch now", model: "gpt-4.1" },
+        });
+        expect(failedSwitch.statusCode).toBe(400);
+        expect(failedSwitch.json().error.code).toBe("model_switch_failed");
+
+        const streamRes = await app.inject({
+          method: "GET",
+          url: `${baseUrl}/stream`,
+          headers: { cookie: ownerCookie },
+        });
+        expect(streamRes.statusCode).toBe(200);
+        expect(streamRes.body).toContain("event: update");
+        expect(streamRes.body).toContain("event: stream_error");
+        expect(streamRes.body).toContain("watch hiccup");
+        expect(streamRes.body).toContain("storage lost");
+      } finally {
+        openSpy.mockRestore();
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
   },
 );

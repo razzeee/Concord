@@ -563,6 +563,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadCre
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadPermissionMode';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewCompactionFailure';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor';
@@ -572,6 +573,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendi
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItemQuestionsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItemQuestionsItemOptionsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailure';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewRunFailureKind';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200Item';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdSkills200ItemSource';
 export * from './getHealthLive200';
@@ -1181,6 +1183,8 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespond200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQuestionsTaskIdRespondBody';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetry202';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdRetryBody';
 export * from './putApiAccountPenpot200';
 export * from './putApiAccountPenpot200Account';
 export * from './putApiAccountPenpot200AccountStatus';
