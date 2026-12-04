@@ -15,3 +15,11 @@ _Avoid_: Automation, cron job, scheduled task
 **Run**:
 A single triggered execution of a **Schedule**, linked to the **Workbench thread** it creates and runs.
 _Avoid_: Job, execution, instance
+
+## Workbench files
+
+Workbench implementation files are outside any `workbench/` directory:
+
+- `packages/agents/src/interactive.ts` contains the Pi Durable interactive runtime and view normalization.
+- `apps/api/src/interactive-workbench.ts` contains session handle lifecycles, worktrees, and TTL eviction.
+- `apps/api/src/platform-extensions.ts` defines the Workbench HTTP, SSE, fork, and permission routes.
