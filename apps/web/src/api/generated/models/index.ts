@@ -538,6 +538,7 @@ export * from './patchApiWorkspacesWorkspaceIdAgentsAgentId200Scope';
 export * from './patchApiWorkspacesWorkspaceIdAgentsAgentIdBody';
 export * from './patchApiWorkspacesWorkspaceIdAgentsAgentIdBodyAllowedCapabilitiesItem';
 export * from './patchApiWorkspacesWorkspaceIdBody';
+export * from './patchApiWorkspacesWorkspaceIdBodyCapabilitiesItem';
 export * from './patchApiWorkspacesWorkspaceIdBodyContextPublicationMode';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200';
 export * from './patchApiWorkspacesWorkspaceIdDraftsDraftId200Artifact';

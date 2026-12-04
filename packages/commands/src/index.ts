@@ -200,6 +200,7 @@ export async function recordCommandRequest(
         membership?.role ?? null,
         workspace!.capabilities as Capability[],
         "engineering.use",
+        workspace!.archivedAt !== null,
       ).outcome !== "allow"
     )
       throw new CommandConflict("command_forbidden");
@@ -465,6 +466,7 @@ export async function reviewCommand(
         membership.role,
         workspace.capabilities as Capability[],
         "reviews.manage",
+        workspace.archivedAt !== null,
       ).outcome === "allow";
     const canApproveOwnSandboxed =
       !requiresCrossUserReview &&
@@ -473,6 +475,7 @@ export async function reviewCommand(
         membership.role,
         workspace.capabilities as Capability[],
         "engineering.use",
+        workspace.archivedAt !== null,
       ).outcome === "allow";
     if (!canManageReviews && !canApproveOwnSandboxed) {
       await tx.insert(auditEvents).values({

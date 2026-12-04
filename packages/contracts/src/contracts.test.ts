@@ -147,9 +147,24 @@ describe("workspace contract", () => {
       updateWorkspaceSchema.parse({ contextPublicationMode: "forgejo_review" }),
     ).toEqual({ contextPublicationMode: "forgejo_review" });
     expect(
+      updateWorkspaceSchema.parse({
+        name: "Renamed",
+        capabilities: ["core", "product"],
+        archived: false,
+      }),
+    ).toEqual({
+      name: "Renamed",
+      capabilities: ["core", "product"],
+      archived: false,
+    });
+    expect(updateWorkspaceSchema.safeParse({}).success).toBe(false);
+    expect(
+      updateWorkspaceSchema.safeParse({ capabilities: ["product"] }).success,
+    ).toBe(false);
+    expect(
       updateWorkspaceSchema.safeParse({
         contextPublicationMode: "forgejo_review",
-        capabilities: ["core"],
+        slug: "cannot-change-slug",
       }).success,
     ).toBe(false);
 
@@ -161,13 +176,18 @@ describe("workspace contract", () => {
       role: "admin",
       actions: ["workspace.view"],
       contextPublicationMode: "direct",
+      archivedAt: null,
       createdAt: "2026-09-03T12:00:00.000Z",
     };
     expect(workspaceSchema.parse(workspace)).toEqual(workspace);
-    const { contextPublicationMode: _, ...legacyWorkspace } = workspace;
-    expect(workspaceSchema.parse(legacyWorkspace).contextPublicationMode).toBe(
-      "direct",
-    );
+    const {
+      contextPublicationMode: _,
+      archivedAt: _archivedAt,
+      ...legacyWorkspace
+    } = workspace;
+    const parsedLegacy = workspaceSchema.parse(legacyWorkspace);
+    expect(parsedLegacy.contextPublicationMode).toBe("direct");
+    expect(parsedLegacy.archivedAt).toBeNull();
   });
 
   it("keeps repository credentials out of public connections and queued jobs", () => {
@@ -835,44 +855,91 @@ describe("admin user management contracts", () => {
       password: "a-very-long-password",
       isAdministrator: false,
     });
-    expect(createAdminUserSchema.safeParse({ ...parsed, password: "short" }).success).toBe(false);
+    expect(
+      createAdminUserSchema.safeParse({ ...parsed, password: "short" }).success,
+    ).toBe(false);
     expect(updateAdminUserSchema.safeParse({}).success).toBe(false);
-    expect(updateAdminUserSchema.safeParse({ isAdministrator: true }).success).toBe(true);
-    expect(updateAdminUserSchema.safeParse({ password: "new-long-password" }).success).toBe(true);
-    expect(adminUserSchema.safeParse({
-      id: crypto.randomUUID(),
-      email: "ada@example.com",
-      name: "Ada Lovelace",
-      isAdministrator: false,
-      createdAt: "2026-09-03T12:00:00.000Z",
-      oidcIdentities: [],
-      passwordHash: "must-never-appear",
-    }).success).toBe(false);
+    expect(
+      updateAdminUserSchema.safeParse({ isAdministrator: true }).success,
+    ).toBe(true);
+    expect(
+      updateAdminUserSchema.safeParse({ password: "new-long-password" })
+        .success,
+    ).toBe(true);
+    expect(
+      adminUserSchema.safeParse({
+        id: crypto.randomUUID(),
+        email: "ada@example.com",
+        name: "Ada Lovelace",
+        isAdministrator: false,
+        createdAt: "2026-09-03T12:00:00.000Z",
+        oidcIdentities: [],
+        passwordHash: "must-never-appear",
+      }).success,
+    ).toBe(false);
   });
 
   it("validates exact HTTPS OIDC issuer URLs without credentials, query, fragment, or discovery suffix", () => {
-    expect(linkOidcIdentitySchema.parse({
-      issuer: " https://identity.example.org/tenant/ ",
-      subject: " provider-subject ",
-    })).toEqual({
+    expect(
+      linkOidcIdentitySchema.parse({
+        issuer: " https://identity.example.org/tenant/ ",
+        subject: " provider-subject ",
+      }),
+    ).toEqual({
       issuer: "https://identity.example.org/tenant/",
       subject: "provider-subject",
     });
-    expect(linkOidcIdentitySchema.safeParse({ issuer: "http://identity.example.org", subject: "sub" }).success).toBe(false);
-    expect(linkOidcIdentitySchema.safeParse({ issuer: "https://user:pass@identity.example.org", subject: "sub" }).success).toBe(false);
-    expect(linkOidcIdentitySchema.safeParse({ issuer: "https://identity.example.org?x=1", subject: "sub" }).success).toBe(false);
-    expect(linkOidcIdentitySchema.safeParse({ issuer: "https://identity.example.org#frag", subject: "sub" }).success).toBe(false);
-    expect(linkOidcIdentitySchema.safeParse({ issuer: "https://identity.example.org/.well-known/openid-configuration", subject: "sub" }).success).toBe(false);
-    expect(linkOidcIdentitySchema.safeParse({ issuer: "https://identity.example.org", subject: "   " }).success).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "http://identity.example.org",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://user:pass@identity.example.org",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://identity.example.org?x=1",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://identity.example.org#frag",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://identity.example.org/.well-known/openid-configuration",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://identity.example.org",
+        subject: "   ",
+      }).success,
+    ).toBe(false);
   });
 
   it("validates admin OIDC provider configuration and allowed email domains", () => {
-    expect(saveAdminOidcProviderSchema.parse({
-      issuer: " https://identity.example.org ",
-      clientId: " concord ",
-      clientSecret: " secret-value ",
-      allowedEmailDomains: [" Company.COM ", "company.com", "sub.example.org"],
-    })).toEqual({
+    expect(
+      saveAdminOidcProviderSchema.parse({
+        issuer: " https://identity.example.org ",
+        clientId: " concord ",
+        clientSecret: " secret-value ",
+        allowedEmailDomains: [
+          " Company.COM ",
+          "company.com",
+          "sub.example.org",
+        ],
+      }),
+    ).toEqual({
       enabled: true,
       issuer: "https://identity.example.org",
       clientId: "concord",
@@ -880,10 +947,12 @@ describe("admin user management contracts", () => {
       autoProvisionUsers: true,
       allowedEmailDomains: ["company.com", "sub.example.org"],
     });
-    expect(saveAdminOidcProviderSchema.safeParse({
-      issuer: "https://identity.example.org",
-      clientId: "concord",
-      allowedEmailDomains: ["@company.com"],
-    }).success).toBe(false);
+    expect(
+      saveAdminOidcProviderSchema.safeParse({
+        issuer: "https://identity.example.org",
+        clientId: "concord",
+        allowedEmailDomains: ["@company.com"],
+      }).success,
+    ).toBe(false);
   });
 });

@@ -130,6 +130,7 @@ import {
   type DraftArtifactInput,
   type IndexedContextArtifact,
   type WorkspaceAction,
+  type WorkspaceRole,
 } from "@concord/contracts";
 import {
   mergeContextDraft,
@@ -179,6 +180,7 @@ import {
 } from "@concord/git";
 import { traverseContextNeighborhood, type ContextIndex } from "@concord/index";
 import {
+  decideAnalysisRead,
   decideSystemAction,
   decideWorkspaceAction,
   getWorkspaceActions,
@@ -249,6 +251,23 @@ const deterministicFakeExecutionProvenance = {
   provider: "concord",
 };
 
+function serializeWorkspace(
+  row: typeof workspaces.$inferSelect,
+  role: WorkspaceRole,
+) {
+  return {
+    ...row,
+    role,
+    actions: getWorkspaceActions(
+      role,
+      row.capabilities as Capability[],
+      row.archivedAt !== null,
+    ),
+    archivedAt: row.archivedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
 async function authorizeWorkspace(
   executor: SqlExecutor,
   userId: string,
@@ -263,12 +282,15 @@ async function authorizeWorkspace(
     access.role,
     access.capabilities,
     action,
+    access.archived,
   );
   if (decision.outcome !== "allow")
     throw new HttpError(
       403,
       decision.reason,
-      "You do not have permission to perform this action",
+      decision.reason === "workspace_archived"
+        ? "This workspace is archived. Restore it before making changes."
+        : "You do not have permission to perform this action",
     );
   return access;
 }
@@ -1191,17 +1213,23 @@ async function createOwnedApp(options: AppOptions) {
       workspaceId: string,
       executor: SqlExecutor = db,
     ) {
+      if (!idSchema.safeParse(workspaceId).success)
+        throw new HttpError(
+          400,
+          "invalid_workspace_id",
+          "Workspace ID is invalid",
+        );
       const access = await loadWorkspaceAccess(executor, userId, workspaceId);
-      const action =
-        access &&
-        decideWorkspaceAction(
-          access.role,
-          access.capabilities,
-          "reviews.manage",
-        ).outcome === "allow"
-          ? "reviews.manage"
-          : "engineering.use";
-      await authorizeWorkspace(executor, userId, workspaceId, action);
+      if (!access)
+        throw new HttpError(404, "not_found", "Workspace was not found");
+      const decision = decideAnalysisRead(access.role, access.capabilities);
+      if (decision.outcome !== "allow") {
+        throw new HttpError(
+          403,
+          decision.reason,
+          "You do not have permission to perform this action",
+        );
+      }
     }
 
     async function loadAnalysisSession(
@@ -1962,6 +1990,7 @@ async function createOwnedApp(options: AppOptions) {
           slug: workspaces.slug,
           capabilities: workspaces.capabilities,
           contextPublicationMode: workspaces.contextPublicationMode,
+          archivedAt: workspaces.archivedAt,
           role: workspaceMemberships.role,
           createdAt: workspaces.createdAt,
         })
@@ -1972,14 +2001,7 @@ async function createOwnedApp(options: AppOptions) {
         )
         .where(eq(workspaceMemberships.userId, user.id))
         .orderBy(asc(workspaces.name));
-      return rows.map((row) => ({
-        ...row,
-        actions: getWorkspaceActions(
-          row.role,
-          row.capabilities as Capability[],
-        ),
-        createdAt: row.createdAt.toISOString(),
-      }));
+      return rows.map(({ role, ...row }) => serializeWorkspace(row, role));
     });
 
     app.post("/api/workspaces", async (request, reply) => {
@@ -2016,15 +2038,7 @@ async function createOwnedApp(options: AppOptions) {
           );
         }
       }
-      return reply.code(201).send({
-        ...workspace,
-        role: "admin",
-        actions: getWorkspaceActions(
-          "admin",
-          workspace.capabilities as Capability[],
-        ),
-        createdAt: workspace.createdAt.toISOString(),
-      });
+      return reply.code(201).send(serializeWorkspace(workspace, "admin"));
     });
 
     registerAdminRoutes(app, db, options);
@@ -2208,7 +2222,18 @@ async function createOwnedApp(options: AppOptions) {
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
         return db.transaction(async (tx) => {
-          await authorizeWorkspace(tx, user.id, workspaceId, "workspace.setup");
+          const access = await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "workspace.setup",
+          );
+          if (access.archived)
+            throw new HttpError(
+              403,
+              "workspace_archived",
+              "This workspace is archived. Restore it before making changes.",
+            );
           const policy = commandAccessPolicySchema.parse(request.body);
           await tx
             .insert(commandAccessPolicies)
@@ -2257,6 +2282,13 @@ async function createOwnedApp(options: AppOptions) {
           .limit(1);
         if (!current)
           throw new HttpError(404, "not_found", "Workspace was not found");
+        if (current.archivedAt !== null && input.archived !== false) {
+          throw new HttpError(
+            409,
+            "workspace_archived",
+            "Restore the workspace before changing its settings",
+          );
+        }
         if (input.contextPublicationMode === "forgejo_review") {
           const [repository] = await tx
             .select()
@@ -2293,33 +2325,90 @@ async function createOwnedApp(options: AppOptions) {
               "Attach and synchronize the context repository through the current Forgejo connection before requiring review",
             );
         }
+        const patch: Partial<typeof workspaces.$inferInsert> = {};
+        if (input.name !== undefined) patch.name = input.name;
+        if (input.capabilities !== undefined)
+          patch.capabilities = input.capabilities;
+        if (input.contextPublicationMode !== undefined)
+          patch.contextPublicationMode = input.contextPublicationMode;
+        if (input.archived !== undefined)
+          patch.archivedAt = input.archived
+            ? (current.archivedAt ?? new Date())
+            : null;
         const [updated] = await tx
           .update(workspaces)
-          .set({ contextPublicationMode: input.contextPublicationMode })
+          .set(patch)
           .where(eq(workspaces.id, workspaceId))
           .returning();
-        await recordAudit(tx, {
-          workspaceId,
-          actorId: user.id,
-          action: "workspace.context_publication_mode_changed",
-          targetType: "workspace",
-          targetId: workspaceId,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: {
-            oldMode: current.contextPublicationMode,
-            newMode: input.contextPublicationMode,
-          },
-        });
-        return {
-          ...updated!,
-          role: access.role,
-          actions: getWorkspaceActions(
-            access.role,
-            access.capabilities as Capability[],
-          ),
-          createdAt: updated!.createdAt.toISOString(),
-        };
+        if (input.contextPublicationMode !== undefined) {
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.context_publication_mode_changed",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              oldMode: current.contextPublicationMode,
+              newMode: input.contextPublicationMode,
+            },
+          });
+        }
+        if (input.name !== undefined && input.name !== current.name) {
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.renamed",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: { oldName: current.name, newName: input.name },
+          });
+        }
+        if (
+          input.capabilities !== undefined &&
+          JSON.stringify([...input.capabilities].sort()) !==
+            JSON.stringify([...current.capabilities].sort())
+        ) {
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.capabilities_changed",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              oldCapabilities: current.capabilities,
+              newCapabilities: input.capabilities,
+            },
+          });
+        }
+        if (input.archived === true && current.archivedAt === null) {
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.archived",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+          });
+        }
+        if (input.archived === false && current.archivedAt !== null) {
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.restored",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+          });
+        }
+        return serializeWorkspace(updated!, access.role);
       });
       return reply.send(workspace);
     });

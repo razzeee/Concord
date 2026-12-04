@@ -4,8 +4,16 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PatchApiWorkspacesWorkspaceIdBodyCapabilitiesItem } from './patchApiWorkspacesWorkspaceIdBodyCapabilitiesItem';
 import type { PatchApiWorkspacesWorkspaceIdBodyContextPublicationMode } from './patchApiWorkspacesWorkspaceIdBodyContextPublicationMode';
 
 export type PatchApiWorkspacesWorkspaceIdBody = {
-  contextPublicationMode: PatchApiWorkspacesWorkspaceIdBodyContextPublicationMode;
+  /**
+     * @minLength 2
+     * @maxLength 100
+     */
+  name?: string;
+  capabilities?: PatchApiWorkspacesWorkspaceIdBodyCapabilitiesItem[];
+  contextPublicationMode?: PatchApiWorkspacesWorkspaceIdBodyContextPublicationMode;
+  archived?: boolean;
 };

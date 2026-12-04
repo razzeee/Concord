@@ -292,6 +292,7 @@ export const workspaces = pgTable(
     contextPublicationMode: contextPublicationMode("context_publication_mode")
       .notNull()
       .default("direct"),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

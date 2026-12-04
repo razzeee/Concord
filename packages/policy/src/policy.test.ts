@@ -5,6 +5,7 @@ import type {
   WorkspaceRole,
 } from "@concord/contracts";
 import {
+  decideAnalysisRead,
   decideContextPublication,
   decideSystemAction,
   decideWorkspaceAction,
@@ -109,6 +110,55 @@ describe("workspace policy", () => {
     expect(decideContextPublication("direct")).toEqual({ outcome: "allow" });
     expect(decideContextPublication("forgejo_review")).toEqual({
       outcome: "approval_required",
+    });
+  });
+
+  test("restricts archived workspaces to view and admin setup actions", () => {
+    const capabilities: Capability[] = [
+      "core",
+      "product",
+      "design",
+      "delivery",
+    ];
+    expect(getWorkspaceActions("admin", capabilities, true)).toEqual([
+      "workspace.view",
+      "workspace.setup",
+    ]);
+    expect(getWorkspaceActions("engineer", capabilities, true)).toEqual([
+      "workspace.view",
+    ]);
+    expect(getWorkspaceActions("viewer", capabilities, true)).toEqual([
+      "workspace.view",
+    ]);
+    expect(
+      decideWorkspaceAction("admin", capabilities, "product.use", true),
+    ).toEqual({ outcome: "deny", reason: "workspace_archived" });
+    expect(
+      decideWorkspaceAction("admin", capabilities, "members.manage", true),
+    ).toEqual({ outcome: "deny", reason: "workspace_archived" });
+    expect(
+      decideWorkspaceAction("admin", capabilities, "repositories.manage", true),
+    ).toEqual({ outcome: "deny", reason: "workspace_archived" });
+    expect(
+      decideWorkspaceAction("viewer", capabilities, "workspace.setup", true),
+    ).toEqual({ outcome: "deny", reason: "role_forbidden" });
+    expect(
+      decideWorkspaceAction(null, capabilities, "workspace.view", true),
+    ).toEqual({ outcome: "deny", reason: "membership_required" });
+  });
+
+  test("allows admins and engineers to read analysis history even on archived workspaces", () => {
+    expect(decideAnalysisRead("admin", ["core"])).toEqual({ outcome: "allow" });
+    expect(decideAnalysisRead("engineer", ["core"])).toEqual({
+      outcome: "allow",
+    });
+    expect(decideAnalysisRead("viewer", ["core"])).toEqual({
+      outcome: "deny",
+      reason: "role_forbidden",
+    });
+    expect(decideAnalysisRead(null, ["core"])).toEqual({
+      outcome: "deny",
+      reason: "membership_required",
     });
   });
 });
