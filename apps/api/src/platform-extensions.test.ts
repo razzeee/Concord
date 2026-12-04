@@ -2340,9 +2340,9 @@ describe.skipIf(!url)(
         setModelMock.mockRejectedValueOnce(new Error("invalid model id"));
         const failedSwitch = await app.inject({
           method: "POST",
-          url: `${baseUrl}/messages`,
+          url: `${baseUrl}/retry`,
           headers: { cookie: ownerCookie },
-          payload: { content: "Switch now", model: "gpt-4.1" },
+          payload: { model: "gpt-4.1" },
         });
         expect(failedSwitch.statusCode).toBe(400);
         expect(failedSwitch.json().error.code).toBe("model_switch_failed");
