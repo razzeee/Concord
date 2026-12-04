@@ -22,6 +22,10 @@
     "./interactive": {
       "types": "./dist/interactive.d.ts",
       "default": "./dist/interactive.js"
+    },
+    "./schedule-timing": {
+      "types": "./dist/schedule-timing.d.ts",
+      "default": "./dist/schedule-timing.js"
     }
   },
   "scripts": {

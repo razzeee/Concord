@@ -13,6 +13,8 @@ export type PostApiWorkspacesWorkspaceIdMembers201 = {
   email: string;
   /** @minLength 1 */
   name: string;
+  /** @nullable */
+  avatarUrl?: string | null;
   role: PostApiWorkspacesWorkspaceIdMembers201Role;
   aiValidationEnabled: boolean;
 };

@@ -54,7 +54,7 @@ start_penpot() {
     -e 'PENPOT_FLAGS=enable-registration enable-login-with-password enable-access-tokens disable-email-verification disable-secure-session-cookies disable-telemetry' \
     -e PENPOT_DATABASE_URI=postgresql://database/penpot -e PENPOT_DATABASE_USERNAME=penpot -e PENPOT_DATABASE_PASSWORD=fixture \
     -e PENPOT_REDIS_URI=redis://redis/0 -e PENPOT_OBJECTS_STORAGE_BACKEND=fs -e PENPOT_OBJECTS_STORAGE_FS_DIRECTORY=/opt/data/assets \
-    -v "${project}_penpot-assets:/opt/data/assets" docker.io/penpotapp/backend:2.17.2 >/dev/null
+    -v "${project}_penpot-assets:/opt/data/assets" docker.io/penpotapp/backend:2.19.5 >/dev/null
   export PENPOT_ENDPOINT="http://$("$engine" port "${project}_penpot" 6060/tcp)"
   for _ in {1..120}; do
     if curl -fsS --max-time 2 "$PENPOT_ENDPOINT/api/main/methods/get-profile" >/dev/null 2>&1; then return; fi
@@ -97,7 +97,7 @@ DATABASE_URL="postgres://postgres:fixture@${port}/postgres" pnpm db:migrate
 BEGIN;
 INSERT INTO users (name,email,password_hash) VALUES ('Reviewer','reviewer@example.test','fixture') RETURNING id AS uid \gset
 INSERT INTO workspaces (name,slug,capabilities) VALUES ('Recovery','recovery','{core,product}') RETURNING id AS wid \gset
-INSERT INTO workspace_memberships (workspace_id,user_id,role) VALUES (:'wid',:'uid','owner');
+INSERT INTO workspace_memberships (workspace_id,user_id,role) VALUES (:'wid',:'uid','admin');
 INSERT INTO repository_connections (workspace_id,kind,url,ref,current_revision,status) VALUES (:'wid','context',:'url','main',:'pin','current') RETURNING id AS repo \gset
 INSERT INTO context_index_runs (workspace_id,connection_id,revision,job_id,status,current) VALUES (:'wid',:'repo',:'pin','fixture','completed',true) RETURNING id AS run \gset
 INSERT INTO indexed_context_artifacts (run_id,path,stable_id,title,markdown,authoritative,search_document)

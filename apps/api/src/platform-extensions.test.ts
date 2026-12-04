@@ -10,372 +10,1231 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
-import { analysisSessions, contextIndexRuns, indexedContextArtifacts, penpotConnections, penpotSources, penpotSnapshots, proposalReviewInputs } from "@concord/database";
-import { contextDrafts, createDatabase, forgejoConnections, migrateDatabase, recordProfileUsage, repositoryConnections, users, workspaceAgentProfiles, workspaceMemberships, workspaces } from "@concord/database";
-import { decryptRepositoryCredential, encryptRepositoryCredential } from "@concord/git";
-import { bootstrapAdministrator, createSession, sessionCookieName } from "@concord/auth";
+import {
+  analysisSessions,
+  contextIndexRuns,
+  indexedContextArtifacts,
+  penpotConnections,
+  penpotSources,
+  penpotSnapshots,
+  proposalReviewInputs,
+} from "@concord/database";
+import {
+  contextDrafts,
+  createDatabase,
+  forgejoConnections,
+  migrateDatabase,
+  recordProfileUsage,
+  repositoryConnections,
+  users,
+  workspaceAgentProfiles,
+  workspaceMemberships,
+  workspaces,
+} from "@concord/database";
+import {
+  decryptRepositoryCredential,
+  encryptRepositoryCredential,
+} from "@concord/git";
+import {
+  bootstrapAdministrator,
+  createSession,
+  sessionCookieName,
+} from "@concord/auth";
 import { createApp } from "./app.js";
 
 const url = process.env.TEST_DATABASE_URL;
 
-describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView", () => {
-  const encryptionKey = Buffer.alloc(32, 9).toString("base64");
-  const database = createDatabase(url ?? "postgres://unused@localhost/unused");
-  let app: Awaited<ReturnType<typeof createApp>>;
-  const ownerEmail = `owner-${randomUUID()}@example.test`;
-  const engineerEmail = `eng-${randomUUID()}@example.test`;
-  const password = "correct-horse-battery-staple";
-  let ownerCookie = "";
-  let engineerCookie = "";
-  let workspaceId = "";
-  let otherWorkspaceId = "";
-  const productEmail = `product-${randomUUID()}@example.test`;
+describe.skipIf(!url)(
+  "Platform extensions: Agents, MCP, RevEngine, AgentsView",
+  () => {
+    const encryptionKey = Buffer.alloc(32, 9).toString("base64");
+    const database = createDatabase(
+      url ?? "postgres://unused@localhost/unused",
+    );
+    let app: Awaited<ReturnType<typeof createApp>>;
+    const ownerEmail = `owner-${randomUUID()}@example.test`;
+    const engineerEmail = `eng-${randomUUID()}@example.test`;
+    const password = "correct-horse-battery-staple";
+    let ownerCookie = "";
+    let engineerCookie = "";
+    let workspaceId = "";
+    let otherWorkspaceId = "";
+    const productEmail = `product-${randomUUID()}@example.test`;
 
-  beforeAll(async () => {
-    await migrateDatabase(url!);
-    await bootstrapAdministrator(database.db, ownerEmail, password);
-    const [owner] = await database.db.select().from(users).where(eq(users.email, ownerEmail));
-    const [engineer] = await database.db.insert(users).values({ name: "Engineer", email: engineerEmail, passwordHash: owner!.passwordHash, isAdministrator: false }).returning();
-    const [ws] = await database.db.insert(workspaces).values({ name: "Ext WS", slug: `ext-${randomUUID().slice(0, 8)}`, capabilities: ["core", "product", "design"] }).returning();
-    const [other] = await database.db.insert(workspaces).values({ name: "Other WS", slug: `other-${randomUUID().slice(0, 8)}`, capabilities: ["core"] }).returning();
-    workspaceId = ws!.id;
-    otherWorkspaceId = other!.id;
-    await database.db.insert(workspaceMemberships).values([
-      { workspaceId, userId: owner!.id, role: "owner" },
-      { workspaceId, userId: engineer!.id, role: "engineer" },
-      { workspaceId: otherWorkspaceId, userId: owner!.id, role: "owner" },
-    ]);
-
-    app = await createApp({
-      databaseUrl: url!,
-      webOrigin: "http://web.test",
-      publicApiUrl: "https://api.test",
-      cookieSecure: false,
-      repositoryEncryptionKey: encryptionKey,
-      forgejoProviderFactory: () => { throw new Error("unused"); },
-      logger: false,
-    });
-
-    const ownerSession = await createSession(database.db, owner!.id);
-    ownerCookie = `${sessionCookieName}=${ownerSession.token}`;
-    const engineerSession = await createSession(database.db, engineer!.id);
-    engineerCookie = `${sessionCookieName}=${engineerSession.token}`;
-  });
-
-  afterAll(async () => {
-    await app?.close();
-    if (workspaceId) await database.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
-    if (otherWorkspaceId) await database.db.delete(workspaces).where(eq(workspaces.id, otherWorkspaceId));
-    await database.db.delete(users).where(eq(users.email, ownerEmail));
-    await database.db.delete(users).where(eq(users.email, engineerEmail));
-    await database.db.delete(users).where(eq(users.email, productEmail));
-    await database.pool.end();
-  });
-
-  test("question responses require engineering access and reject duplicate or closed tasks", async () => {
-    const [owner] = await database.db.select().from(users).where(eq(users.email, ownerEmail));
-    const [engineer] = await database.db.select().from(users).where(eq(users.email, engineerEmail));
-    const [profile] = await database.db.insert(workspaceAgentProfiles).values({ workspaceId: otherWorkspaceId,
-      scope: "workspace_bot", name: "Questions", provider: "local", model: "test", createdByUserId: owner!.id }).returning();
-    const dir = await mkdtemp(join(tmpdir(), "workbench-question-"));
-    const session = await openInteractivePiSession({ storageDir: dir, worktreeDir: dir, model: "fixture", provider: "fixture" });
-    const open = vi.spyOn(workbench, "getOrOpenInteractiveSession").mockResolvedValue(session);
-    try {
-      const [thread] = await database.db.insert(interactiveThreads).values({ workspaceId: otherWorkspaceId,
-        agentProfileId: profile!.id, createdByUserId: owner!.id, title: "Questions", branch: "main", worktreePath: dir, storagePath: dir }).returning();
-      const url = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread!.id}/questions/7/respond`;
-      const post = (cookie: string, payload: object) => app.inject({ method: "POST", url, headers: { cookie }, payload });
-      await database.db.insert(workspaceMemberships).values({ workspaceId: otherWorkspaceId, userId: engineer!.id, role: "viewer" });
-      for (const payload of [{ kind: "dismissed" }, { kind: "answered", answers: [{ id: "color", values: ["blue"] }] }]) {
-        expect((await post(engineerCookie, payload)).statusCode).toBe(403);
-      }
-      expect(open).not.toHaveBeenCalled();
-      const respond = vi.spyOn(session, "respond");
-      for (const result of ["duplicate", "closed"] as const) {
-        respond.mockResolvedValueOnce(result);
-        expect((await post(ownerCookie, { kind: "dismissed" })).statusCode).toBe(409);
-      }
-    } finally {
-      open.mockRestore();
-      await session.close();
-      await rm(dir, { recursive: true, force: true });
-      await database.db.delete(workspaceAgentProfiles).where(eq(workspaceAgentProfiles.id, profile!.id));
-      await database.db.delete(workspaceMemberships).where(and(eq(workspaceMemberships.workspaceId, otherWorkspaceId), eq(workspaceMemberships.userId, engineer!.id)));
-    }
-  });
-
-  test("reports CI for the current PR head when Delivery is enabled", async () => {
-    const head = "b".repeat(40);
-    const forge = createServer((req, res) => {
-      const path = req.url?.split("?")[0];
-      const json = path?.endsWith("/pulls") ? [{ number: 2, title: "Changes", state: "open", head: { sha: head } }]
-        : path?.endsWith(`/commits/${head}/status`) ? { sha: head, state: "pending", total_count: 1, statuses: [{ status: "pending" }] } : null;
-      res.writeHead(json && req.method === "GET" ? 200 : 404, { "content-type": "application/json" });
-      res.end(JSON.stringify(json));
-    });
-    await new Promise<void>(resolve => forge.listen(0, "127.0.0.1", resolve));
-    const [ws] = await database.db.insert(workspaces).values({ name: "Delivery", slug: randomUUID(), capabilities: ["core", "delivery"] }).returning();
-    const root = `/api/workspaces/${ws!.id}`;
-    const headers = { cookie: ownerCookie };
-    try {
-      const [owner] = await database.db.select().from(users).where(eq(users.email, ownerEmail));
-      const [viewer] = await database.db.select().from(users).where(eq(users.email, engineerEmail));
+    beforeAll(async () => {
+      await migrateDatabase(url!);
+      await bootstrapAdministrator(database.db, ownerEmail, password);
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const [engineer] = await database.db
+        .insert(users)
+        .values({
+          name: "Engineer",
+          email: engineerEmail,
+          passwordHash: owner!.passwordHash,
+          isAdministrator: false,
+        })
+        .returning();
+      const [ws] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Ext WS",
+          slug: `ext-${randomUUID().slice(0, 8)}`,
+          capabilities: ["core", "product", "design"],
+        })
+        .returning();
+      const [other] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Other WS",
+          slug: `other-${randomUUID().slice(0, 8)}`,
+          capabilities: ["core"],
+        })
+        .returning();
+      workspaceId = ws!.id;
+      otherWorkspaceId = other!.id;
       await database.db.insert(workspaceMemberships).values([
-        { workspaceId: ws!.id, userId: owner!.id, role: "owner" }, { workspaceId: ws!.id, userId: viewer!.id, role: "viewer" },
+        { workspaceId, userId: owner!.id, role: "admin" },
+        { workspaceId, userId: engineer!.id, role: "engineer" },
+        { workspaceId: otherWorkspaceId, userId: owner!.id, role: "admin" },
       ]);
-      const encrypted = encryptRepositoryCredential({ token: "test-token" }, encryptionKey);
-      const [connection] = await database.db.insert(forgejoConnections).values({ workspaceId: ws!.id, baseUrl: `http://127.0.0.1:${(forge.address() as { port: number }).port}`,
-        accountId: 7, accountUsername: "test", apiTokenEncrypted: encrypted, webhookSecretEncrypted: encrypted }).returning();
-      await database.db.insert(repositoryConnections).values({ workspaceId: ws!.id, forgejoConnectionId: connection!.id,
-        fullName: "team/app", externalRepositoryId: 22, defaultBranch: "main", kind: "primary_application" });
-      const read = () => app.inject({ url: `${root}/pull-requests?delivery=true`, headers: { cookie: engineerCookie } });
-      const details = await read();
-      expect(details.statusCode, details.body).toBe(200);
-      expect(details.json()).toMatchObject({ pullRequests: [{ headSha: head, commitStatus: "pending" }], delivery: { unavailable: false } });
-      expect(details.json().delivery).not.toHaveProperty("issueLinks");
-      expect((await app.inject({ method: "POST", url: `${root}/delivery/issue-links`, headers })).statusCode).toBe(404);
-      expect((await app.inject({ method: "DELETE", url: `${root}/delivery/issue-links/${randomUUID()}`, headers })).statusCode).toBe(404);
-      await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, ws!.id));
-      expect((await read()).statusCode).toBe(403);
-    } finally {
-      forge.close();
-      await database.db.delete(workspaces).where(eq(workspaces.id, ws!.id));
-    }
-  });
 
-  test("manages workspace bot and user-specific agents with encrypted credentials and cross-user isolation", async () => {
-    // Engineer cannot create workspace_bot
-    const forbiddenBot = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/agents`,
-      headers: { cookie: engineerCookie },
-      payload: { scope: "workspace_bot", name: "Bot", provider: "anthropic", model: "claude-sonnet", credential: "sk-bot-secret" },
+      app = await createApp({
+        databaseUrl: url!,
+        webOrigin: "http://web.test",
+        publicApiUrl: "https://api.test",
+        cookieSecure: false,
+        repositoryEncryptionKey: encryptionKey,
+        forgejoProviderFactory: () => {
+          throw new Error("unused");
+        },
+        logger: false,
+      });
+
+      const ownerSession = await createSession(database.db, owner!.id);
+      ownerCookie = `${sessionCookieName}=${ownerSession.token}`;
+      const engineerSession = await createSession(database.db, engineer!.id);
+      engineerCookie = `${sessionCookieName}=${engineerSession.token}`;
     });
-    expect(forbiddenBot.statusCode).toBe(403);
 
-    // Owner creates workspace_bot
-    const createdBot = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/agents`,
-      headers: { cookie: ownerCookie },
-      payload: { scope: "workspace_bot", name: "Workspace Bot", provider: "anthropic", model: "claude-sonnet", credential: "sk-bot-secret" },
+    afterAll(async () => {
+      await app?.close();
+      if (workspaceId)
+        await database.db
+          .delete(workspaces)
+          .where(eq(workspaces.id, workspaceId));
+      if (otherWorkspaceId)
+        await database.db
+          .delete(workspaces)
+          .where(eq(workspaces.id, otherWorkspaceId));
+      await database.db.delete(users).where(eq(users.email, ownerEmail));
+      await database.db.delete(users).where(eq(users.email, engineerEmail));
+      await database.db.delete(users).where(eq(users.email, productEmail));
+      await database.pool.end();
     });
-    expect(createdBot.statusCode).toBe(201);
-    const bot = createdBot.json();
-    expect(bot.hasCredential).toBe(true);
-    expect(JSON.stringify(bot)).not.toContain("sk-bot-secret");
 
-    // Verify encrypted at rest
-    const [storedBot] = await database.db.select().from(workspaceAgentProfiles).where(eq(workspaceAgentProfiles.id, bot.id));
-    expect(decryptRepositoryCredential(storedBot!.encryptedCredential!, encryptionKey).token).toBe("sk-bot-secret");
-
-    // Engineer creates personal user_agent
-    const createdPersonal = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/agents`,
-      headers: { cookie: engineerCookie },
-      payload: { scope: "user_agent", name: "My Personal Agent", provider: "openrouter", model: "openai/gpt-5", credential: "sk-user-secret" },
+    test("question responses require engineering access and reject duplicate or closed tasks", async () => {
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const [engineer] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, engineerEmail));
+      const [profile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId: otherWorkspaceId,
+          scope: "workspace_bot",
+          name: "Questions",
+          provider: "local",
+          model: "test",
+          createdByUserId: owner!.id,
+        })
+        .returning();
+      const dir = await mkdtemp(join(tmpdir(), "workbench-question-"));
+      const session = await openInteractivePiSession({
+        storageDir: dir,
+        worktreeDir: dir,
+        model: "fixture",
+        provider: "fixture",
+      });
+      const open = vi
+        .spyOn(workbench, "getOrOpenInteractiveSession")
+        .mockResolvedValue(session);
+      try {
+        const [thread] = await database.db
+          .insert(interactiveThreads)
+          .values({
+            workspaceId: otherWorkspaceId,
+            agentProfileId: profile!.id,
+            createdByUserId: owner!.id,
+            title: "Questions",
+            branch: "main",
+            worktreePath: dir,
+            storagePath: dir,
+          })
+          .returning();
+        const url = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread!.id}/questions/7/respond`;
+        const post = (cookie: string, payload: object) =>
+          app.inject({ method: "POST", url, headers: { cookie }, payload });
+        await database.db.insert(workspaceMemberships).values({
+          workspaceId: otherWorkspaceId,
+          userId: engineer!.id,
+          role: "viewer",
+        });
+        for (const payload of [
+          { kind: "dismissed" },
+          { kind: "answered", answers: [{ id: "color", values: ["blue"] }] },
+        ]) {
+          expect((await post(engineerCookie, payload)).statusCode).toBe(403);
+        }
+        expect(open).not.toHaveBeenCalled();
+        const respond = vi.spyOn(session, "respond");
+        for (const result of ["duplicate", "closed"] as const) {
+          respond.mockResolvedValueOnce(result);
+          expect(
+            (await post(ownerCookie, { kind: "dismissed" })).statusCode,
+          ).toBe(409);
+        }
+      } finally {
+        open.mockRestore();
+        await session.close();
+        await rm(dir, { recursive: true, force: true });
+        await database.db
+          .delete(workspaceAgentProfiles)
+          .where(eq(workspaceAgentProfiles.id, profile!.id));
+        await database.db
+          .delete(workspaceMemberships)
+          .where(
+            and(
+              eq(workspaceMemberships.workspaceId, otherWorkspaceId),
+              eq(workspaceMemberships.userId, engineer!.id),
+            ),
+          );
+      }
     });
-    expect(createdPersonal.statusCode).toBe(201);
-    const personal = createdPersonal.json();
 
-    // Owner sees workspace_bot, but NEVER engineer's personal agent
-    const ownerList = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/agents`, headers: { cookie: ownerCookie } });
-    expect(ownerList.statusCode).toBe(200);
-    expect(ownerList.json().map((a: { id: string }) => a.id)).toEqual([bot.id]);
-
-    // Engineer sees both workspace_bot and their own personal agent
-    const engList = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/agents`, headers: { cookie: engineerCookie } });
-    expect(engList.statusCode).toBe(200);
-    expect(engList.json().map((a: { id: string }) => a.id)).toEqual([personal.id, bot.id]);
-
-    // Owner cannot edit or delete engineer's personal agent
-    const ownerDeletePersonal = await app.inject({ method: "DELETE", url: `/api/workspaces/${workspaceId}/agents/${personal.id}`, headers: { cookie: ownerCookie } });
-    expect(ownerDeletePersonal.statusCode).toBe(404);
-  });
-
-  test("accounts for repeated provider calls and restricts workspace and personal usage independently", async () => {
-    const [engineer] = await database.db.select().from(users).where(eq(users.email, engineerEmail));
-    const runId = randomUUID();
-    await database.db.insert(analysisSessions).values({
-      id: runId, workspaceId, requestedByUserId: engineer!.id, operationId: randomUUID(),
-      origin: { kind: "task", taskId: "usage" }, instruction: "Review usage", capabilities: ["core"],
-      executionProvenance: { agent: "pi-durable", adapter: "pi-durable", provider: "local", model: "test" },
+    test("reports CI for the current PR head when Delivery is enabled", async () => {
+      const head = "b".repeat(40);
+      const forge = createServer((req, res) => {
+        const path = req.url?.split("?")[0];
+        const json = path?.endsWith("/pulls")
+          ? [
+              {
+                number: 2,
+                title: "Changes",
+                state: "open",
+                head: { sha: head },
+              },
+            ]
+          : path?.endsWith(`/commits/${head}/status`)
+            ? {
+                sha: head,
+                state: "pending",
+                total_count: 1,
+                statuses: [{ status: "pending" }],
+              }
+            : null;
+        res.writeHead(json && req.method === "GET" ? 200 : 404, {
+          "content-type": "application/json",
+        });
+        res.end(JSON.stringify(json));
+      });
+      await new Promise<void>((resolve) =>
+        forge.listen(0, "127.0.0.1", resolve),
+      );
+      const [ws] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Delivery",
+          slug: randomUUID(),
+          capabilities: ["core", "delivery"],
+        })
+        .returning();
+      const root = `/api/workspaces/${ws!.id}`;
+      const headers = { cookie: ownerCookie };
+      try {
+        const [owner] = await database.db
+          .select()
+          .from(users)
+          .where(eq(users.email, ownerEmail));
+        const [viewer] = await database.db
+          .select()
+          .from(users)
+          .where(eq(users.email, engineerEmail));
+        await database.db.insert(workspaceMemberships).values([
+          { workspaceId: ws!.id, userId: owner!.id, role: "admin" },
+          { workspaceId: ws!.id, userId: viewer!.id, role: "viewer" },
+        ]);
+        const encrypted = encryptRepositoryCredential(
+          { token: "test-token" },
+          encryptionKey,
+        );
+        const [connection] = await database.db
+          .insert(forgejoConnections)
+          .values({
+            workspaceId: ws!.id,
+            baseUrl: `http://127.0.0.1:${(forge.address() as { port: number }).port}`,
+            accountId: 7,
+            accountUsername: "test",
+            apiTokenEncrypted: encrypted,
+            webhookSecretEncrypted: encrypted,
+          })
+          .returning();
+        await database.db.insert(repositoryConnections).values({
+          workspaceId: ws!.id,
+          forgejoConnectionId: connection!.id,
+          fullName: "team/app",
+          externalRepositoryId: 22,
+          defaultBranch: "main",
+          kind: "primary_application",
+        });
+        const read = () =>
+          app.inject({
+            url: `${root}/pull-requests?delivery=true`,
+            headers: { cookie: engineerCookie },
+          });
+        const details = await read();
+        expect(details.statusCode, details.body).toBe(200);
+        expect(details.json()).toMatchObject({
+          pullRequests: [{ headSha: head, commitStatus: "pending" }],
+          delivery: { unavailable: false },
+        });
+        expect(details.json().delivery).not.toHaveProperty("issueLinks");
+        expect(
+          (
+            await app.inject({
+              method: "POST",
+              url: `${root}/delivery/issue-links`,
+              headers,
+            })
+          ).statusCode,
+        ).toBe(404);
+        expect(
+          (
+            await app.inject({
+              method: "DELETE",
+              url: `${root}/delivery/issue-links/${randomUUID()}`,
+              headers,
+            })
+          ).statusCode,
+        ).toBe(404);
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core"] })
+          .where(eq(workspaces.id, ws!.id));
+        expect((await read()).statusCode).toBe(403);
+      } finally {
+        forge.close();
+        await database.db.delete(workspaces).where(eq(workspaces.id, ws!.id));
+      }
     });
-    const bot = { id: randomUUID(), workspaceId, ownerUserId: null };
-    const save = recordProfileUsage(database.db, bot, "analysis", runId);
-    const report = { callId: randomUUID(), provider: "local", model: "test", inputTokens: 5, outputTokens: 0, costUsd: 0 };
-    await save(report);
-    await save({ ...report, inputTokens: 10 });
-    await save({ ...report, callId: randomUUID(), costUsd: null, outputTokens: null });
-    await recordProfileUsage(database.db, { ...bot, ownerUserId: engineer!.id }, "workbench", runId)({ ...report, callId: randomUUID() });
-    await recordProfileUsage(database.db, { ...bot, workspaceId: otherWorkspaceId }, "analysis", runId)({ ...report, callId: randomUUID() });
 
-    const endpoint = `/api/workspaces/${workspaceId}/ai-usage`;
-    const get = (scope: string, cookie: string, id?: string) =>
-      app.inject({ url: `${endpoint}?scope=${scope}${id ? `&runId=${id}` : ""}`, headers: { cookie } });
-    const workspace = await get("workspace_bot", ownerCookie, runId);
-    expect(workspace.statusCode, workspace.body).toBe(200);
-    expect(workspace.json()).toMatchObject({
-      totals: { calls: 2, inputTokens: 15, outputTokens: 0, missingOutput: 1, costUsd: 0, missingCost: 1 },
-      runs: [{ runId, kind: "analysis", calls: 2, models: ["local/test"] }],
+    test("renames, archives, restores, and deletes workbench threads", async () => {
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const [engineer] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, engineerEmail));
+      const [profile] = await database.db
+        .insert(workspaceAgentProfiles)
+        .values({
+          workspaceId: otherWorkspaceId,
+          scope: "workspace_bot",
+          name: "Lifecycle",
+          provider: "local",
+          model: "test",
+          createdByUserId: owner!.id,
+        })
+        .returning();
+      const dir = await mkdtemp(join(tmpdir(), "workbench-lifecycle-"));
+      try {
+        await database.db.insert(workspaceMemberships).values({
+          workspaceId: otherWorkspaceId,
+          userId: engineer!.id,
+          role: "viewer",
+        });
+        const [thread] = await database.db
+          .insert(interactiveThreads)
+          .values({
+            workspaceId: otherWorkspaceId,
+            agentProfileId: profile!.id,
+            createdByUserId: owner!.id,
+            title: "Original title",
+            branch: "concord/impl-original",
+            worktreePath: join(dir, "wt"),
+            storagePath: join(dir, "storage"),
+          })
+          .returning();
+        const url = `/api/workspaces/${otherWorkspaceId}/workbench/threads/${thread!.id}`;
+
+        expect(
+          (
+            await app.inject({
+              method: "PATCH",
+              url,
+              headers: { cookie: engineerCookie },
+              payload: { title: "Nope" },
+            })
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await app.inject({
+              method: "DELETE",
+              url,
+              headers: { cookie: engineerCookie },
+            })
+          ).statusCode,
+        ).toBe(403);
+
+        expect(
+          (
+            await app.inject({
+              method: "PATCH",
+              url,
+              headers: { cookie: ownerCookie },
+              payload: {},
+            })
+          ).statusCode,
+        ).toBe(400);
+
+        const renamed = await app.inject({
+          method: "PATCH",
+          url,
+          headers: { cookie: ownerCookie },
+          payload: { title: "Renamed thread" },
+        });
+        expect(renamed.statusCode, renamed.body).toBe(200);
+        expect(renamed.json()).toMatchObject({
+          id: thread!.id,
+          title: "Renamed thread",
+          status: "active",
+        });
+
+        const archived = await app.inject({
+          method: "PATCH",
+          url,
+          headers: { cookie: ownerCookie },
+          payload: { status: "archived" },
+        });
+        expect(archived.statusCode, archived.body).toBe(200);
+        expect(archived.json()).toMatchObject({
+          id: thread!.id,
+          status: "archived",
+        });
+
+        const restored = await app.inject({
+          method: "PATCH",
+          url,
+          headers: { cookie: ownerCookie },
+          payload: { status: "active" },
+        });
+        expect(restored.statusCode, restored.body).toBe(200);
+        expect(restored.json()).toMatchObject({
+          id: thread!.id,
+          status: "active",
+        });
+
+        await database.db
+          .update(interactiveThreads)
+          .set({ status: "merged" })
+          .where(eq(interactiveThreads.id, thread!.id));
+        expect(
+          (
+            await app.inject({
+              method: "PATCH",
+              url,
+              headers: { cookie: ownerCookie },
+              payload: { status: "archived" },
+            })
+          ).statusCode,
+        ).toBe(409);
+
+        const deleted = await app.inject({
+          method: "DELETE",
+          url,
+          headers: { cookie: ownerCookie },
+        });
+        expect(deleted.statusCode, deleted.body).toBe(204);
+
+        const remaining = await database.db
+          .select()
+          .from(interactiveThreads)
+          .where(eq(interactiveThreads.id, thread!.id));
+        expect(remaining).toHaveLength(0);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+        await database.db
+          .delete(workspaceAgentProfiles)
+          .where(eq(workspaceAgentProfiles.id, profile!.id));
+        await database.db
+          .delete(workspaceMemberships)
+          .where(
+            and(
+              eq(workspaceMemberships.workspaceId, otherWorkspaceId),
+              eq(workspaceMemberships.userId, engineer!.id),
+            ),
+          );
+      }
     });
-    expect((await get("workspace_bot", ownerCookie, randomUUID())).json()).toMatchObject({ totals: { calls: 0, costUsd: null }, runs: [] });
-    expect((await get("workspace_bot", engineerCookie)).statusCode).toBe(403);
-    const sessionUrl = `/api/workspaces/${workspaceId}/analysis-sessions/${runId}/usage`;
-    const sessionUsage = await app.inject({ url: `${sessionUrl}?scope=workspace_bot`, headers: { cookie: engineerCookie } });
-    expect(sessionUsage.statusCode, sessionUsage.body).toBe(200);
-    expect(sessionUsage.json().runs).toMatchObject([{ calls: 2, kind: "analysis" }]);
-    expect((await app.inject({ url: `${sessionUrl}?scope=user_agent`, headers: { cookie: engineerCookie } })).json().runs).toEqual([]);
-    expect((await app.inject({ url: `${sessionUrl.replace(runId, randomUUID())}?scope=workspace_bot`, headers: { cookie: engineerCookie } })).statusCode).toBe(404);
-    expect((await get("user_agent", engineerCookie)).json()).toMatchObject({ totals: { calls: 1, costUsd: 0, missingCost: 0 }, runs: [{ kind: "workbench" }] });
-    expect((await get("user_agent", ownerCookie)).json().runs).toEqual([]);
-    expect((await app.inject({ url: `${endpoint.replace(workspaceId, otherWorkspaceId)}?scope=user_agent`, headers: { cookie: engineerCookie } })).statusCode).toBe(404);
-    expect((await get("workspace_bot", "")).statusCode).toBe(401);
-    await database.db.delete(analysisSessions).where(eq(analysisSessions.id, runId));
-  });
 
-  test("mapping a requirement binds the displayed artifact revision and design object snapshot", async () => {
-    const [ws] = await database.db.insert(workspaces).values({ name: "Design mappings", slug: `design-${randomUUID()}`, capabilities: ["core", "design"] }).returning();
-    const [owner] = await database.db.select().from(users).where(eq(users.email, ownerEmail));
-    const workspaceId = ws!.id;
-    try {
-      await database.db.insert(workspaceMemberships).values({ workspaceId, userId: owner!.id, role: "designer" });
-      const artifactRevision = "b".repeat(40);
-      const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", currentRevision: artifactRevision, status: "current" }).returning();
-      const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: repo!.id, revision: artifactRevision, status: "completed", current: true, jobId: randomUUID() }).returning();
-      await database.db.insert(indexedContextArtifacts).values({ runId: run!.id, path: "context/design/refunds.md", type: "requirement", stableId: "refunds", markdown: "Refund dialog", authoritative: true, searchDocument: "refunds" });
-      const [conn] = await database.db.insert(penpotConnections).values({ workspaceId, baseUrl: "https://design.example", accountName: "Designer", accountId: randomUUID(), apiTokenEncrypted: "unused" }).returning();
-      const [source] = await database.db.insert(penpotSources).values({ connectionId: conn!.id, fileId: randomUUID(), name: "Refunds", status: "current" }).returning();
-      const board = { id: randomUUID(), kind: "board" as const, name: "Refund screen", pageId: null, sourceUrl: "https://design.example/board" };
-      const snapshot = async (revision: string, objects: typeof board[]) => {
-        const [snap] = await database.db.insert(penpotSnapshots).values({ sourceId: source!.id, sourceGeneration: 1, sourceRevision: revision, checksum: "a".repeat(64),
-          sourceUrl: board.sourceUrl, sourceModifiedAt: new Date(), objects, documentKey: revision, documentChecksum: "c".repeat(64), documentBytes: 2 }).returning();
-        await database.db.update(penpotSources).set({ currentSnapshotId: snap!.id }).where(eq(penpotSources.id, source!.id));
-        return snap!.id;
+    test("manages workspace bot and user-specific agents with encrypted credentials and cross-user isolation", async () => {
+      // Engineer cannot create workspace_bot
+      const forbiddenBot = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/agents`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          scope: "workspace_bot",
+          name: "Bot",
+          provider: "anthropic",
+          model: "claude-sonnet",
+          credential: "sk-bot-secret",
+        },
+      });
+      expect(forbiddenBot.statusCode).toBe(403);
+
+      // Owner creates workspace_bot
+      const createdBot = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/agents`,
+        headers: { cookie: ownerCookie },
+        payload: {
+          scope: "workspace_bot",
+          name: "Workspace Bot",
+          provider: "anthropic",
+          model: "claude-sonnet",
+          credential: "sk-bot-secret",
+        },
+      });
+      expect(createdBot.statusCode).toBe(201);
+      const bot = createdBot.json();
+      expect(bot.hasCredential).toBe(true);
+      expect(JSON.stringify(bot)).not.toContain("sk-bot-secret");
+
+      // Verify encrypted at rest
+      const [storedBot] = await database.db
+        .select()
+        .from(workspaceAgentProfiles)
+        .where(eq(workspaceAgentProfiles.id, bot.id));
+      expect(
+        decryptRepositoryCredential(
+          storedBot!.encryptedCredential!,
+          encryptionKey,
+        ).token,
+      ).toBe("sk-bot-secret");
+
+      // Engineer creates personal user_agent
+      const createdPersonal = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/agents`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          scope: "user_agent",
+          name: "My Personal Agent",
+          provider: "openrouter",
+          model: "openai/gpt-5",
+          credential: "sk-user-secret",
+        },
+      });
+      expect(createdPersonal.statusCode).toBe(201);
+      const personal = createdPersonal.json();
+
+      // Owner sees workspace_bot, but NEVER engineer's personal agent
+      const ownerList = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/agents`,
+        headers: { cookie: ownerCookie },
+      });
+      expect(ownerList.statusCode).toBe(200);
+      expect(ownerList.json().map((a: { id: string }) => a.id)).toEqual([
+        bot.id,
+      ]);
+
+      // Engineer sees both workspace_bot and their own personal agent
+      const engList = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/agents`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(engList.statusCode).toBe(200);
+      expect(engList.json().map((a: { id: string }) => a.id)).toEqual([
+        personal.id,
+        bot.id,
+      ]);
+
+      // Owner cannot edit or delete engineer's personal agent
+      const ownerDeletePersonal = await app.inject({
+        method: "DELETE",
+        url: `/api/workspaces/${workspaceId}/agents/${personal.id}`,
+        headers: { cookie: ownerCookie },
+      });
+      expect(ownerDeletePersonal.statusCode).toBe(404);
+    });
+
+    test("accounts for repeated provider calls and restricts workspace and personal usage independently", async () => {
+      const [engineer] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, engineerEmail));
+      const runId = randomUUID();
+      await database.db.insert(analysisSessions).values({
+        id: runId,
+        workspaceId,
+        requestedByUserId: engineer!.id,
+        operationId: randomUUID(),
+        origin: { kind: "task", taskId: "usage" },
+        instruction: "Review usage",
+        capabilities: ["core"],
+        executionProvenance: {
+          agent: "pi-durable",
+          adapter: "pi-durable",
+          provider: "local",
+          model: "test",
+        },
+      });
+      const bot = { id: randomUUID(), workspaceId, ownerUserId: null };
+      const save = recordProfileUsage(database.db, bot, "analysis", runId);
+      const report = {
+        callId: randomUUID(),
+        provider: "local",
+        model: "test",
+        inputTokens: 5,
+        outputTokens: 0,
+        costUsd: 0,
       };
-      const first = await snapshot("1", [board]);
-      const headers = { cookie: ownerCookie };
-      const url = `/api/workspaces/${workspaceId}/stories/refunds/design-links`;
-      const link = (snapshotId: string) => app.inject({ method: "POST", url, headers, payload: { penpotSourceId: source!.id, penpotObjectId: board.id, snapshotId, artifactRevision } });
-      const added = await link(first);
-      expect(added.statusCode, added.body).toBe(201);
-      expect(added.json()).toMatchObject({ artifactRevision, pinnedSnapshotId: first, createdByUserId: owner!.id });
-      const second = await snapshot("2", [board]);
-      expect((await link(first)).statusCode).toBe(409);
-      expect((await app.inject({ url, headers })).json().links).toMatchObject([{ pinnedSnapshotId: first, stale: true, unavailable: false }]);
-      expect((await link(second)).json()).toMatchObject({ id: added.json().id, pinnedSnapshotId: second });
-      await snapshot("3", []);
-      expect((await app.inject({ url, headers })).json().links).toMatchObject([{ pinnedSnapshotId: second, unavailable: true }]);
-      await database.db.update(repositoryConnections).set({ currentRevision: "d".repeat(40) }).where(eq(repositoryConnections.id, repo!.id));
-      expect((await link(second)).json().error.code).toBe("artifact_revision_unavailable");
-      expect((await app.inject({ url: url.replace(workspaceId, otherWorkspaceId), headers })).statusCode).toBe(403);
-      expect((await app.inject({ method: "DELETE", url: `${url}/${added.json().id}`, headers })).statusCode).toBe(200);
-      expect((await app.inject({ url, headers })).json().links).toEqual([]);
-    } finally {
-      await database.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
-    }
-  });
+      await save(report);
+      await save({ ...report, inputTokens: 10 });
+      await save({
+        ...report,
+        callId: randomUUID(),
+        costUsd: null,
+        outputTokens: null,
+      });
+      await recordProfileUsage(
+        database.db,
+        { ...bot, ownerUserId: engineer!.id },
+        "workbench",
+        runId,
+      )({ ...report, callId: randomUUID() });
+      await recordProfileUsage(
+        database.db,
+        { ...bot, workspaceId: otherWorkspaceId },
+        "analysis",
+        runId,
+      )({ ...report, callId: randomUUID() });
 
-  test("feature reviews retain only scoped requirement excerpts and require Product access", async () => {
-    const [owner] = await database.db.select().from(users).where(eq(users.email, ownerEmail));
-    const [ws] = await database.db.insert(workspaces).values({ name: "Proposal", slug: `proposal-${randomUUID()}`, capabilities: ["core", "product", "design"] }).returning();
-    const workspaceId = ws!.id;
-    const revision = "c".repeat(40);
-    try {
-      await database.db.insert(workspaceMemberships).values({ workspaceId, userId: owner!.id, role: "product_contributor" });
-      const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context", currentRevision: revision, status: "current" }).returning();
-      const [run] = await database.db.insert(contextIndexRuns).values({ workspaceId, connectionId: repo!.id, revision, status: "completed", current: true, jobId: randomUUID() }).returning();
-      await database.db.insert(indexedContextArtifacts).values((["product", "design"] as const).map(capability => ({
-        runId: run!.id, path: `context/${capability}/requirements/refunds.md`, type: "requirement" as const,
-        capabilities: [capability], markdown: `Only for ${capability}`, authoritative: true, searchDocument: "refunds",
-      })));
-      const [draft] = await database.db.insert(contextDrafts).values({ workspaceId, connectionId: repo!.id, path: "context/product/features/refunds.md", baseRevision: revision,
-        artifact: { id: "refunds", type: "feature", title: "Refunds", status: "proposed", capabilities: ["product"], owners: ["Payments"], relationships: [], markdown: "Partial refunds" }, renderedMarkdown: "Partial refunds" }).returning();
-      const designPath = "context/design/screens/confirmation.md";
-      await database.db.insert(indexedContextArtifacts).values({ runId: run!.id, path: designPath, type: "screen", capabilities: ["design"], markdown: "Refund confirmation", authoritative: true, searchDocument: "confirmation" });
-      const [profile] = await database.db.insert(workspaceAgentProfiles).values({ workspaceId, scope: "workspace_bot", name: "Product", provider: "local", model: "test",
-        allowedCapabilities: ["product"], createdByUserId: owner!.id }).returning();
-      const request = (preflightDigest?: string, preview = false) => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review${preview ? "/preflight" : ""}`, headers: { cookie: ownerCookie }, payload: { agentProfileId: profile!.id, preflightDigest } });
-      await database.db.update(workspaces).set({ capabilities: ["core", "product"] }).where(eq(workspaces.id, workspaceId));
-      const product = await request(undefined, true);
-      expect(product.statusCode, product.body).toBe(200);
-      expect(product.json()).toMatchObject({ baseRevision: revision, context: { revision, excerpts: 1 }, code: { revision: null, excerpts: 0, note: "The selected profile cannot read application code." },
-        designs: [], designNotes: ["Design is not enabled in this workspace."] });
-      expect((await request()).statusCode).toBe(409);
-      expect(await database.db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId))).toHaveLength(0);
-      await database.db.update(contextDrafts).set({ renderedMarkdown: "Revised partial refunds", updatedAt: new Date() }).where(eq(contextDrafts.id, draft!.id));
-      expect((await request(product.json().digest)).statusCode).toBe(409);
-      expect(await database.db.select().from(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId))).toHaveLength(0);
-      const refreshed = await request(undefined, true);
-      expect(refreshed.json().contentHash).not.toEqual(product.json().contentHash);
-      const queued = await request(refreshed.json().digest);
-      expect(queued.statusCode, queued.body).toBe(202);
-      const [input] = await database.db.select().from(proposalReviewInputs).where(eq(proposalReviewInputs.sessionId, queued.json().sessionId));
-      expect(input?.evidence).toMatchObject({ contextRevision: revision, codeRevision: null, designSnapshotIds: [], designTargets: [], contextExcerpts: [{ path: "context/product/requirements/refunds.md", content: "Only for product" }] });
-      expect(input?.instruction).not.toContain("Only for design");
-      await database.db.update(workspaces).set({ capabilities: ["core", "product", "design"] }).where(eq(workspaces.id, workspaceId));
-      expect((await request(undefined, true)).json().designNotes).toEqual(["The selected profile cannot read Design."]);
-      await database.db.update(workspaceAgentProfiles).set({ allowedCapabilities: ["core", "product", "design"] }).where(eq(workspaceAgentProfiles.id, profile!.id));
-      const emptyDesign = await request(undefined, true);
-      expect(emptyDesign.json()).toMatchObject({ code: { revision: null, note: "code repository is not configured" }, designNotes: ["No Penpot snapshots available."] });
-      const [connection] = await database.db.insert(penpotConnections).values({ workspaceId, baseUrl: "https://design.example", accountName: "Designer", accountId: randomUUID(), apiTokenEncrypted: "unused", status: "current" }).returning();
-      const [source] = await database.db.insert(penpotSources).values({ connectionId: connection!.id, fileId: randomUUID(), name: "Refund screen", status: "current" }).returning();
-      const [snapshot] = await database.db.insert(penpotSnapshots).values({ sourceId: source!.id, sourceGeneration: 1, sourceRevision: "7", checksum: "a".repeat(64), sourceUrl: "https://design.example/refund", sourceModifiedAt: new Date(), objects: [], documentKey: "fixture", documentChecksum: "c".repeat(64), documentBytes: 2 }).returning();
-      await database.db.update(penpotSources).set({ currentSnapshotId: snapshot!.id }).where(eq(penpotSources.id, source!.id));
-      expect((await request(emptyDesign.json().digest)).statusCode).toBe(409);
-      const design = await request(undefined, true);
-      expect(design.json()).toMatchObject({ designs: [{ name: "Refund screen", revision: "7", snapshotId: snapshot!.id }], designNotes: [expect.stringContaining("Only indexed object metadata")] });
-      const designReview = await request(design.json().digest);
-      expect(designReview.statusCode, designReview.body).toBe(202);
-      const [withDesign] = await database.db.select().from(proposalReviewInputs).where(eq(proposalReviewInputs.sessionId, designReview.json().sessionId));
-      expect(withDesign?.evidence.designTargets).toEqual([designPath]);
-      expect(withDesign?.evidence.designSnapshotIds).toEqual([snapshot!.id]);
-      await database.db.update(workspaces).set({ capabilities: ["core"] }).where(eq(workspaces.id, workspaceId));
-      expect((await request()).statusCode).toBe(403);
-      expect((await request(undefined, true)).statusCode).toBe(403);
-    } finally {
-      await database.db.delete(analysisSessions).where(eq(analysisSessions.workspaceId, workspaceId));
-      await database.db.delete(workspaces).where(eq(workspaces.id, workspaceId));
-    }
-  });
-
-  test("recovers a completed story review after worker exit without calling the provider twice", async () => {
-    const [repo] = await database.db.insert(repositoryConnections).values({ workspaceId, kind: "context" }).returning();
-    const [draft] = await database.db.insert(contextDrafts).values({
-      workspaceId, connectionId: repo!.id, path: "context/product/stories/refund.md", baseRevision: "a".repeat(40),
-      artifact: { id: "refund", title: "Refund", type: "story", status: "proposed", capabilities: ["product"], relationships: [], owners: [], markdown: "Require a payment reference." },
-      renderedMarkdown: "Require a payment reference.",
-    }).returning();
-    const findings = { feasibility: "needs_clarification", summary: "Define the missing-reference case.", affectedFiles: [] as { path: string; reason: string }[],
-      suggestedDesignLinks: [] as { target: string; reason: string }[], recommendations: [], questions: [] };
-    let providerCalls = 0;
-    const provider = createServer((_req, res) => {
-      providerCalls++;
-      const choice = { index: 0, delta: { role: "assistant", content: JSON.stringify({
-        ...findings, storyAssessment: { acceptanceGaps: [], requirementConflicts: [] },
-      }) }, finish_reason: "stop" };
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      res.end(`data: ${JSON.stringify({ id: "review", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [choice] })}\n\ndata: [DONE]\n\n`);
+      const endpoint = `/api/workspaces/${workspaceId}/ai-usage`;
+      const get = (scope: string, cookie: string, id?: string) =>
+        app.inject({
+          url: `${endpoint}?scope=${scope}${id ? `&runId=${id}` : ""}`,
+          headers: { cookie },
+        });
+      const workspace = await get("workspace_bot", ownerCookie, runId);
+      expect(workspace.statusCode, workspace.body).toBe(200);
+      expect(workspace.json()).toMatchObject({
+        totals: {
+          calls: 2,
+          inputTokens: 15,
+          outputTokens: 0,
+          missingOutput: 1,
+          costUsd: 0,
+          missingCost: 1,
+        },
+        runs: [{ runId, kind: "analysis", calls: 2, models: ["local/test"] }],
+      });
+      expect(
+        (await get("workspace_bot", ownerCookie, randomUUID())).json(),
+      ).toMatchObject({ totals: { calls: 0, costUsd: null }, runs: [] });
+      expect((await get("workspace_bot", engineerCookie)).statusCode).toBe(403);
+      const sessionUrl = `/api/workspaces/${workspaceId}/analysis-sessions/${runId}/usage`;
+      const sessionUsage = await app.inject({
+        url: `${sessionUrl}?scope=workspace_bot`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(sessionUsage.statusCode, sessionUsage.body).toBe(200);
+      expect(sessionUsage.json().runs).toMatchObject([
+        { calls: 2, kind: "analysis" },
+      ]);
+      expect(
+        (
+          await app.inject({
+            url: `${sessionUrl}?scope=user_agent`,
+            headers: { cookie: engineerCookie },
+          })
+        ).json().runs,
+      ).toEqual([]);
+      expect(
+        (
+          await app.inject({
+            url: `${sessionUrl.replace(runId, randomUUID())}?scope=workspace_bot`,
+            headers: { cookie: engineerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
+      expect((await get("user_agent", engineerCookie)).json()).toMatchObject({
+        totals: { calls: 1, costUsd: 0, missingCost: 0 },
+        runs: [{ kind: "workbench" }],
+      });
+      expect((await get("user_agent", ownerCookie)).json().runs).toEqual([]);
+      expect(
+        (
+          await app.inject({
+            url: `${endpoint.replace(workspaceId, otherWorkspaceId)}?scope=user_agent`,
+            headers: { cookie: engineerCookie },
+          })
+        ).statusCode,
+      ).toBe(404);
+      expect((await get("workspace_bot", "")).statusCode).toBe(401);
+      await database.db
+        .delete(analysisSessions)
+        .where(eq(analysisSessions.id, runId));
     });
-    await new Promise<void>(resolve => provider.listen(0, "127.0.0.1", resolve));
-    try {
-      const headers = { cookie: ownerCookie };
-      const baseUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
-      const bot = await app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/agents`, headers,
-        payload: { scope: "workspace_bot", name: "Story review", provider: "openai", model: "test-model", baseUrl, credential: "fixture" } });
-      const url = `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review`;
-      const [contributor] = await database.db.insert(users).values({ name: "Product", email: productEmail, passwordHash: "unused" }).returning();
-      await database.db.insert(workspaceMemberships).values({ workspaceId, userId: contributor!.id, role: "product_contributor" });
-      const productHeaders = { cookie: `${sessionCookieName}=${(await createSession(database.db, contributor!.id)).token}` };
-      const review = () => app.inject({ method: "POST", url, headers: productHeaders, payload: { agentProfileId: bot.json().id } });
-      expect((await review()).statusCode).toBe(403);
-      await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/agents/${bot.json().id}`, headers, payload: { allowedCapabilities: ["core", "product"] } });
-      expect((await app.inject({ url, headers })).json()).toEqual({ report: null, sourcesChanged: false, session: null });
-      const queued = await review();
-      expect(queued.statusCode, queued.body).toBe(202);
-      const sessionId = queued.json().sessionId;
-      const runWorker = (id: string, interrupt = false) => promisify(execFile)(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+
+    test("mapping a requirement binds the displayed artifact revision and design object snapshot", async () => {
+      const [ws] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Design mappings",
+          slug: `design-${randomUUID()}`,
+          capabilities: ["core", "design"],
+        })
+        .returning();
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const workspaceId = ws!.id;
+      try {
+        await database.db
+          .insert(workspaceMemberships)
+          .values({ workspaceId, userId: owner!.id, role: "designer" });
+        const artifactRevision = "b".repeat(40);
+        const [repo] = await database.db
+          .insert(repositoryConnections)
+          .values({
+            workspaceId,
+            kind: "context",
+            currentRevision: artifactRevision,
+            status: "current",
+          })
+          .returning();
+        const [run] = await database.db
+          .insert(contextIndexRuns)
+          .values({
+            workspaceId,
+            connectionId: repo!.id,
+            revision: artifactRevision,
+            status: "completed",
+            current: true,
+            jobId: randomUUID(),
+          })
+          .returning();
+        await database.db.insert(indexedContextArtifacts).values({
+          runId: run!.id,
+          path: "context/design/refunds.md",
+          type: "requirement",
+          stableId: "refunds",
+          markdown: "Refund dialog",
+          authoritative: true,
+          searchDocument: "refunds",
+        });
+        const [conn] = await database.db
+          .insert(penpotConnections)
+          .values({
+            workspaceId,
+            baseUrl: "https://design.example",
+            accountName: "Designer",
+            accountId: randomUUID(),
+            apiTokenEncrypted: "unused",
+          })
+          .returning();
+        const [source] = await database.db
+          .insert(penpotSources)
+          .values({
+            connectionId: conn!.id,
+            fileId: randomUUID(),
+            name: "Refunds",
+            status: "current",
+          })
+          .returning();
+        const board = {
+          id: randomUUID(),
+          kind: "board" as const,
+          name: "Refund screen",
+          pageId: null,
+          sourceUrl: "https://design.example/board",
+        };
+        const snapshot = async (
+          revision: string,
+          objects: (typeof board)[],
+        ) => {
+          const [snap] = await database.db
+            .insert(penpotSnapshots)
+            .values({
+              sourceId: source!.id,
+              sourceGeneration: 1,
+              sourceRevision: revision,
+              checksum: "a".repeat(64),
+              sourceUrl: board.sourceUrl,
+              sourceModifiedAt: new Date(),
+              objects,
+              documentKey: revision,
+              documentChecksum: "c".repeat(64),
+              documentBytes: 2,
+            })
+            .returning();
+          await database.db
+            .update(penpotSources)
+            .set({ currentSnapshotId: snap!.id })
+            .where(eq(penpotSources.id, source!.id));
+          return snap!.id;
+        };
+        const first = await snapshot("1", [board]);
+        const headers = { cookie: ownerCookie };
+        const url = `/api/workspaces/${workspaceId}/stories/refunds/design-links`;
+        const link = (snapshotId: string) =>
+          app.inject({
+            method: "POST",
+            url,
+            headers,
+            payload: {
+              penpotSourceId: source!.id,
+              penpotObjectId: board.id,
+              snapshotId,
+              artifactRevision,
+            },
+          });
+        const added = await link(first);
+        expect(added.statusCode, added.body).toBe(201);
+        expect(added.json()).toMatchObject({
+          artifactRevision,
+          pinnedSnapshotId: first,
+          createdByUserId: owner!.id,
+        });
+        const second = await snapshot("2", [board]);
+        expect((await link(first)).statusCode).toBe(409);
+        expect((await app.inject({ url, headers })).json().links).toMatchObject(
+          [{ pinnedSnapshotId: first, stale: true, unavailable: false }],
+        );
+        expect((await link(second)).json()).toMatchObject({
+          id: added.json().id,
+          pinnedSnapshotId: second,
+        });
+        await snapshot("3", []);
+        expect((await app.inject({ url, headers })).json().links).toMatchObject(
+          [{ pinnedSnapshotId: second, unavailable: true }],
+        );
+        await database.db
+          .update(repositoryConnections)
+          .set({ currentRevision: "d".repeat(40) })
+          .where(eq(repositoryConnections.id, repo!.id));
+        expect((await link(second)).json().error.code).toBe(
+          "artifact_revision_unavailable",
+        );
+        expect(
+          (
+            await app.inject({
+              url: url.replace(workspaceId, otherWorkspaceId),
+              headers,
+            })
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await app.inject({
+              method: "DELETE",
+              url: `${url}/${added.json().id}`,
+              headers,
+            })
+          ).statusCode,
+        ).toBe(200);
+        expect((await app.inject({ url, headers })).json().links).toEqual([]);
+      } finally {
+        await database.db
+          .delete(workspaces)
+          .where(eq(workspaces.id, workspaceId));
+      }
+    });
+
+    test("feature reviews retain only scoped requirement excerpts and require Product access", async () => {
+      const [owner] = await database.db
+        .select()
+        .from(users)
+        .where(eq(users.email, ownerEmail));
+      const [ws] = await database.db
+        .insert(workspaces)
+        .values({
+          name: "Proposal",
+          slug: `proposal-${randomUUID()}`,
+          capabilities: ["core", "product", "design"],
+        })
+        .returning();
+      const workspaceId = ws!.id;
+      const revision = "c".repeat(40);
+      try {
+        await database.db
+          .insert(workspaceMemberships)
+          .values({ workspaceId, userId: owner!.id, role: "product_owner" });
+        const [repo] = await database.db
+          .insert(repositoryConnections)
+          .values({
+            workspaceId,
+            kind: "context",
+            currentRevision: revision,
+            status: "current",
+          })
+          .returning();
+        const [run] = await database.db
+          .insert(contextIndexRuns)
+          .values({
+            workspaceId,
+            connectionId: repo!.id,
+            revision,
+            status: "completed",
+            current: true,
+            jobId: randomUUID(),
+          })
+          .returning();
+        await database.db.insert(indexedContextArtifacts).values(
+          (["product", "design"] as const).map((capability) => ({
+            runId: run!.id,
+            path: `context/${capability}/requirements/refunds.md`,
+            type: "requirement" as const,
+            capabilities: [capability],
+            markdown: `Only for ${capability}`,
+            authoritative: true,
+            searchDocument: "refunds",
+          })),
+        );
+        const [draft] = await database.db
+          .insert(contextDrafts)
+          .values({
+            workspaceId,
+            connectionId: repo!.id,
+            path: "context/product/features/refunds.md",
+            baseRevision: revision,
+            artifact: {
+              id: "refunds",
+              type: "feature",
+              title: "Refunds",
+              status: "proposed",
+              capabilities: ["product"],
+              owners: ["Payments"],
+              relationships: [],
+              markdown: "Partial refunds",
+            },
+            renderedMarkdown: "Partial refunds",
+          })
+          .returning();
+        const designPath = "context/design/screens/confirmation.md";
+        await database.db.insert(indexedContextArtifacts).values({
+          runId: run!.id,
+          path: designPath,
+          type: "screen",
+          capabilities: ["design"],
+          markdown: "Refund confirmation",
+          authoritative: true,
+          searchDocument: "confirmation",
+        });
+        const [profile] = await database.db
+          .insert(workspaceAgentProfiles)
+          .values({
+            workspaceId,
+            scope: "workspace_bot",
+            name: "Product",
+            provider: "local",
+            model: "test",
+            allowedCapabilities: ["product"],
+            createdByUserId: owner!.id,
+          })
+          .returning();
+        const request = (preflightDigest?: string, preview = false) =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review${preview ? "/preflight" : ""}`,
+            headers: { cookie: ownerCookie },
+            payload: { agentProfileId: profile!.id, preflightDigest },
+          });
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product"] })
+          .where(eq(workspaces.id, workspaceId));
+        const product = await request(undefined, true);
+        expect(product.statusCode, product.body).toBe(200);
+        expect(product.json()).toMatchObject({
+          baseRevision: revision,
+          context: { revision, excerpts: 1 },
+          code: {
+            revision: null,
+            excerpts: 0,
+            note: "The selected profile cannot read application code.",
+          },
+          designs: [],
+          designNotes: ["Design is not enabled in this workspace."],
+        });
+        expect((await request()).statusCode).toBe(409);
+        expect(
+          await database.db
+            .select()
+            .from(analysisSessions)
+            .where(eq(analysisSessions.workspaceId, workspaceId)),
+        ).toHaveLength(0);
+        await database.db
+          .update(contextDrafts)
+          .set({
+            renderedMarkdown: "Revised partial refunds",
+            updatedAt: new Date(),
+          })
+          .where(eq(contextDrafts.id, draft!.id));
+        expect((await request(product.json().digest)).statusCode).toBe(409);
+        expect(
+          await database.db
+            .select()
+            .from(analysisSessions)
+            .where(eq(analysisSessions.workspaceId, workspaceId)),
+        ).toHaveLength(0);
+        const refreshed = await request(undefined, true);
+        expect(refreshed.json().contentHash).not.toEqual(
+          product.json().contentHash,
+        );
+        const queued = await request(refreshed.json().digest);
+        expect(queued.statusCode, queued.body).toBe(202);
+        const [input] = await database.db
+          .select()
+          .from(proposalReviewInputs)
+          .where(eq(proposalReviewInputs.sessionId, queued.json().sessionId));
+        expect(input?.evidence).toMatchObject({
+          contextRevision: revision,
+          codeRevision: null,
+          designSnapshotIds: [],
+          designTargets: [],
+          contextExcerpts: [
+            {
+              path: "context/product/requirements/refunds.md",
+              content: "Only for product",
+            },
+          ],
+        });
+        expect(input?.instruction).not.toContain("Only for design");
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core", "product", "design"] })
+          .where(eq(workspaces.id, workspaceId));
+        expect((await request(undefined, true)).json().designNotes).toEqual([
+          "The selected profile cannot read Design.",
+        ]);
+        await database.db
+          .update(workspaceAgentProfiles)
+          .set({ allowedCapabilities: ["core", "product", "design"] })
+          .where(eq(workspaceAgentProfiles.id, profile!.id));
+        const emptyDesign = await request(undefined, true);
+        expect(emptyDesign.json()).toMatchObject({
+          code: { revision: null, note: "code repository is not configured" },
+          designNotes: ["No Penpot snapshots available."],
+        });
+        const [connection] = await database.db
+          .insert(penpotConnections)
+          .values({
+            workspaceId,
+            baseUrl: "https://design.example",
+            accountName: "Designer",
+            accountId: randomUUID(),
+            apiTokenEncrypted: "unused",
+            status: "current",
+          })
+          .returning();
+        const [source] = await database.db
+          .insert(penpotSources)
+          .values({
+            connectionId: connection!.id,
+            fileId: randomUUID(),
+            name: "Refund screen",
+            status: "current",
+          })
+          .returning();
+        const [snapshot] = await database.db
+          .insert(penpotSnapshots)
+          .values({
+            sourceId: source!.id,
+            sourceGeneration: 1,
+            sourceRevision: "7",
+            checksum: "a".repeat(64),
+            sourceUrl: "https://design.example/refund",
+            sourceModifiedAt: new Date(),
+            objects: [],
+            documentKey: "fixture",
+            documentChecksum: "c".repeat(64),
+            documentBytes: 2,
+          })
+          .returning();
+        await database.db
+          .update(penpotSources)
+          .set({ currentSnapshotId: snapshot!.id })
+          .where(eq(penpotSources.id, source!.id));
+        expect((await request(emptyDesign.json().digest)).statusCode).toBe(409);
+        const design = await request(undefined, true);
+        expect(design.json()).toMatchObject({
+          designs: [
+            { name: "Refund screen", revision: "7", snapshotId: snapshot!.id },
+          ],
+          designNotes: [
+            expect.stringContaining("Only indexed object metadata"),
+          ],
+        });
+        const designReview = await request(design.json().digest);
+        expect(designReview.statusCode, designReview.body).toBe(202);
+        const [withDesign] = await database.db
+          .select()
+          .from(proposalReviewInputs)
+          .where(
+            eq(proposalReviewInputs.sessionId, designReview.json().sessionId),
+          );
+        expect(withDesign?.evidence.designTargets).toEqual([designPath]);
+        expect(withDesign?.evidence.designSnapshotIds).toEqual([snapshot!.id]);
+        await database.db
+          .update(workspaces)
+          .set({ capabilities: ["core"] })
+          .where(eq(workspaces.id, workspaceId));
+        expect((await request()).statusCode).toBe(403);
+        expect((await request(undefined, true)).statusCode).toBe(403);
+      } finally {
+        await database.db
+          .delete(analysisSessions)
+          .where(eq(analysisSessions.workspaceId, workspaceId));
+        await database.db
+          .delete(workspaces)
+          .where(eq(workspaces.id, workspaceId));
+      }
+    });
+
+    test("recovers a completed story review after worker exit without calling the provider twice", async () => {
+      const [repo] = await database.db
+        .insert(repositoryConnections)
+        .values({ workspaceId, kind: "context" })
+        .returning();
+      const [draft] = await database.db
+        .insert(contextDrafts)
+        .values({
+          workspaceId,
+          connectionId: repo!.id,
+          path: "context/product/stories/refund.md",
+          baseRevision: "a".repeat(40),
+          artifact: {
+            id: "refund",
+            title: "Refund",
+            type: "story",
+            status: "proposed",
+            capabilities: ["product"],
+            relationships: [],
+            owners: [],
+            markdown: "Require a payment reference.",
+          },
+          renderedMarkdown: "Require a payment reference.",
+        })
+        .returning();
+      const findings = {
+        feasibility: "needs_clarification",
+        summary: "Define the missing-reference case.",
+        affectedFiles: [] as { path: string; reason: string }[],
+        suggestedDesignLinks: [] as { target: string; reason: string }[],
+        recommendations: [],
+        questions: [],
+      };
+      let providerCalls = 0;
+      const provider = createServer((_req, res) => {
+        providerCalls++;
+        const choice = {
+          index: 0,
+          delta: {
+            role: "assistant",
+            content: JSON.stringify({
+              ...findings,
+              storyAssessment: { acceptanceGaps: [], requirementConflicts: [] },
+            }),
+          },
+          finish_reason: "stop",
+        };
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.end(
+          `data: ${JSON.stringify({ id: "review", object: "chat.completion.chunk", created: 1, model: "test-model", choices: [choice] })}\n\ndata: [DONE]\n\n`,
+        );
+      });
+      await new Promise<void>((resolve) =>
+        provider.listen(0, "127.0.0.1", resolve),
+      );
+      try {
+        const headers = { cookie: ownerCookie };
+        const baseUrl = `http://127.0.0.1:${(provider.address() as { port: number }).port}/v1`;
+        const bot = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/agents`,
+          headers,
+          payload: {
+            scope: "workspace_bot",
+            name: "Story review",
+            provider: "openai",
+            model: "test-model",
+            baseUrl,
+            credential: "fixture",
+          },
+        });
+        const url = `/api/workspaces/${workspaceId}/drafts/${draft!.id}/ai-review`;
+        const [contributor] = await database.db
+          .insert(users)
+          .values({
+            name: "Product",
+            email: productEmail,
+            passwordHash: "unused",
+          })
+          .returning();
+        await database.db.insert(workspaceMemberships).values({
+          workspaceId,
+          userId: contributor!.id,
+          role: "product_owner",
+        });
+        const productHeaders = {
+          cookie: `${sessionCookieName}=${(await createSession(database.db, contributor!.id)).token}`,
+        };
+        const review = () =>
+          app.inject({
+            method: "POST",
+            url,
+            headers: productHeaders,
+            payload: { agentProfileId: bot.json().id },
+          });
+        expect((await review()).statusCode).toBe(403);
+        await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}/agents/${bot.json().id}`,
+          headers,
+          payload: { allowedCapabilities: ["core", "product"] },
+        });
+        expect((await app.inject({ url, headers })).json()).toEqual({
+          report: null,
+          sourcesChanged: false,
+          session: null,
+        });
+        const queued = await review();
+        expect(queued.statusCode, queued.body).toBe(202);
+        const sessionId = queued.json().sessionId;
+        const runWorker = (id: string, interrupt = false) =>
+          promisify(execFile)(
+            process.execPath,
+            [
+              "--import",
+              "tsx",
+              "--input-type=module",
+              "-e",
+              `
         import { createDatabase, analysisSessionAttempts, jobOutbox } from "@concord/database";
         import { desc, eq } from "drizzle-orm";
         import { resolvePiDurableAdapter } from "../worker/src/pi-durable-runtime.ts";
@@ -387,507 +1246,845 @@ describe.skipIf(!url)("Platform extensions: Agents, MCP, RevEngine, AgentsView",
         if (process.argv[3] === "interrupt") adapter.persistReport = () => process.exit(73);
         await processAnalysisSession(db.db, row.payload, row.id, adapter);
         await db.pool.end();
-      `, id, encryptionKey, interrupt ? "interrupt" : "finish"], { cwd: new URL("../", import.meta.url) });
-      await expect(runWorker(sessionId, true)).rejects.toMatchObject({ code: 73 });
-      expect(providerCalls).toBe(1);
-      expect((await app.inject({ url, headers })).json()).toMatchObject({ report: null, session: { status: "running" } });
-      await runWorker(sessionId);
-      const saved = (await app.inject({ url, headers })).json();
-      expect(saved).toMatchObject({ session: { status: "completed" }, report: { ...findings, sessionId, baseRevision: draft!.baseRevision } });
-      expect(providerCalls).toBe(1);
-      findings.affectedFiles.push({ path: "src/not-in-evidence.ts", reason: "Invented reference" });
-      const secondId = (await review()).json().sessionId;
-      await runWorker(secondId);
-      expect((await app.inject({ url, headers })).json()).toMatchObject({ report: saved.report, sourcesChanged: false, session: { status: "failed", retryable: true } });
-      const act = (id: string, action: string) => app.inject({ method: "POST", url: `/api/workspaces/${workspaceId}/analysis-sessions/${id}/${action}`, headers: productHeaders, payload: {} });
-      const setPermission = async (aiValidationEnabled: boolean) => {
-        const response = await app.inject({ method: "PATCH", url: `/api/workspaces/${workspaceId}/members/${contributor!.id}`,
-          headers, payload: { aiValidationEnabled } });
-        expect(response.statusCode, response.body).toBe(200);
-      };
-      const queuedBeforeRevocation = (await review()).json().sessionId;
-      await setPermission(false);
-      expect((await act(secondId, "retry")).statusCode).toBe(403);
-      await runWorker(queuedBeforeRevocation);
-      const [denied] = await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, queuedBeforeRevocation));
-      expect(denied).toMatchObject({ status: "failed", errorCode: "analysis_access_denied" });
-      expect(providerCalls).toBe(2);
-      await setPermission(true);
-      findings.affectedFiles.length = 0;
-      const retried = await act(secondId, "retry");
-      expect(retried.statusCode, retried.body).toBe(202);
-      await runWorker(secondId);
-      expect((await app.inject({ url, headers })).json()).toMatchObject({ report: { sessionId: secondId } });
-      const [afterRetry] = await database.db.select().from(analysisSessions).where(eq(analysisSessions.id, secondId));
-      expect(afterRetry?.status).toBe("completed");
-      const thirdId = (await review()).json().sessionId;
-      expect((await act(thirdId, "cancel")).statusCode).toBe(200);
-      await runWorker(thirdId);
-      expect(providerCalls).toBe(3);
-      expect((await app.inject({ url, headers })).json()).toMatchObject({ session: { status: "cancelled" }, report: { sessionId: secondId } });
-      findings.suggestedDesignLinks.push({ target: "context/design/screens/unseen.md", reason: "Not in the reviewed evidence" });
-      await runWorker((await review()).json().sessionId);
-      expect((await app.inject({ url, headers })).json()).toMatchObject({ session: { status: "failed", retryable: true }, report: { sessionId: secondId } });
-      expect((await app.inject({ url: url.replace(workspaceId, otherWorkspaceId), headers })).statusCode).toBe(404);
-    } finally {
-      provider.close();
-    }
-  }, 60_000);
+      `,
+              id,
+              encryptionKey,
+              interrupt ? "interrupt" : "finish",
+            ],
+            { cwd: new URL("../", import.meta.url) },
+          );
+        await expect(runWorker(sessionId, true)).rejects.toMatchObject({
+          code: 73,
+        });
+        expect(providerCalls).toBe(1);
+        expect((await app.inject({ url, headers })).json()).toMatchObject({
+          report: null,
+          session: { status: "running" },
+        });
+        await runWorker(sessionId);
+        const saved = (await app.inject({ url, headers })).json();
+        expect(saved).toMatchObject({
+          session: { status: "completed" },
+          report: { ...findings, sessionId, baseRevision: draft!.baseRevision },
+        });
+        expect(providerCalls).toBe(1);
+        findings.affectedFiles.push({
+          path: "src/not-in-evidence.ts",
+          reason: "Invented reference",
+        });
+        const secondId = (await review()).json().sessionId;
+        await runWorker(secondId);
+        expect((await app.inject({ url, headers })).json()).toMatchObject({
+          report: saved.report,
+          sourcesChanged: false,
+          session: { status: "failed", retryable: true },
+        });
+        const act = (id: string, action: string) =>
+          app.inject({
+            method: "POST",
+            url: `/api/workspaces/${workspaceId}/analysis-sessions/${id}/${action}`,
+            headers: productHeaders,
+            payload: {},
+          });
+        const setPermission = async (aiValidationEnabled: boolean) => {
+          const response = await app.inject({
+            method: "PATCH",
+            url: `/api/workspaces/${workspaceId}/members/${contributor!.id}`,
+            headers,
+            payload: { aiValidationEnabled },
+          });
+          expect(response.statusCode, response.body).toBe(200);
+        };
+        const queuedBeforeRevocation = (await review()).json().sessionId;
+        await setPermission(false);
+        expect((await act(secondId, "retry")).statusCode).toBe(403);
+        await runWorker(queuedBeforeRevocation);
+        const [denied] = await database.db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, queuedBeforeRevocation));
+        expect(denied).toMatchObject({
+          status: "failed",
+          errorCode: "analysis_access_denied",
+        });
+        expect(providerCalls).toBe(2);
+        await setPermission(true);
+        findings.affectedFiles.length = 0;
+        const retried = await act(secondId, "retry");
+        expect(retried.statusCode, retried.body).toBe(202);
+        await runWorker(secondId);
+        expect((await app.inject({ url, headers })).json()).toMatchObject({
+          report: { sessionId: secondId },
+        });
+        const [afterRetry] = await database.db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.id, secondId));
+        expect(afterRetry?.status).toBe("completed");
+        const thirdId = (await review()).json().sessionId;
+        expect((await act(thirdId, "cancel")).statusCode).toBe(200);
+        await runWorker(thirdId);
+        expect(providerCalls).toBe(3);
+        expect((await app.inject({ url, headers })).json()).toMatchObject({
+          session: { status: "cancelled" },
+          report: { sessionId: secondId },
+        });
+        findings.suggestedDesignLinks.push({
+          target: "context/design/screens/unseen.md",
+          reason: "Not in the reviewed evidence",
+        });
+        await runWorker((await review()).json().sessionId);
+        expect((await app.inject({ url, headers })).json()).toMatchObject({
+          session: { status: "failed", retryable: true },
+          report: { sessionId: secondId },
+        });
+        expect(
+          (
+            await app.inject({
+              url: url.replace(workspaceId, otherWorkspaceId),
+              headers,
+            })
+          ).statusCode,
+        ).toBe(404);
+      } finally {
+        provider.close();
+      }
+    }, 60_000);
 
-  test("records RevEngine reviews, decides findings, and reflects them in AgentsView analytics & MCP", async () => {
-    const createReview = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
-      headers: { cookie: engineerCookie },
-      payload: {
-        mode: "human",
-        baseRevision: "a".repeat(40),
-        headRevision: "b".repeat(40),
-        pullRequestNumber: 12,
-        mergeAdvice: "Address 1 high-severity finding before merging.",
-        summary: "Found one unchecked edge case in payment retry.",
-        model: "anthropic/claude-opus-5.5",
-        verifierModel: "anthropic/claude-opus-5.5",
-        findings: [{
-          filePath: "src/receipt.ts",
-          startLine: 14,
-          endLine: 22,
-          severity: "high",
-          verifiersConfirmed: 3,
-          title: "Missing idempotency guard on retry",
-          body: "Retrying after a partial timeout can emit duplicate receipts.",
-        }],
-      },
-    });
-    expect(createReview.statusCode).toBe(201);
-    const review = createReview.json();
-    expect(review.findings).toHaveLength(1);
-    const findingId = review.findings[0].id;
+    test("records RevEngine reviews, decides findings, and reflects them in AgentsView analytics & MCP", async () => {
+      const createReview = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          mode: "human",
+          baseRevision: "a".repeat(40),
+          headRevision: "b".repeat(40),
+          pullRequestNumber: 12,
+          mergeAdvice: "Address 1 high-severity finding before merging.",
+          summary: "Found one unchecked edge case in payment retry.",
+          model: "anthropic/claude-opus-5.5",
+          verifierModel: "anthropic/claude-opus-5.5",
+          findings: [
+            {
+              filePath: "src/receipt.ts",
+              startLine: 14,
+              endLine: 22,
+              severity: "high",
+              verifiersConfirmed: 3,
+              title: "Missing idempotency guard on retry",
+              body: "Retrying after a partial timeout can emit duplicate receipts.",
+            },
+          ],
+        },
+      });
+      expect(createReview.statusCode).toBe(201);
+      const review = createReview.json();
+      expect(review.findings).toHaveLength(1);
+      const findingId = review.findings[0].id;
 
-    // Mark finding fixed
-    const decided = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`,
-      headers: { cookie: ownerCookie },
-      payload: { decision: "fixed", note: "Added idempotency key in commit cccc" },
-    });
-    expect(decided.statusCode).toBe(200);
-    expect(decided.json().decision).toBe("fixed");
+      // Mark finding fixed
+      const decided = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/rev-engine/findings/${findingId}/decision`,
+        headers: { cookie: ownerCookie },
+        payload: {
+          decision: "fixed",
+          note: "Added idempotency key in commit cccc",
+        },
+      });
+      expect(decided.statusCode).toBe(200);
+      expect(decided.json().decision).toBe("fixed");
 
-    // AgentsView analytics & export
-    const analytics = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/agentsview/analytics`, headers: { cookie: ownerCookie } });
-    expect(analytics.statusCode).toBe(200);
-    expect(analytics.json().totals.revEngineReviews).toBe(1);
-    expect(analytics.json().totals.revEngineFixedFindings).toBe(1);
+      // AgentsView analytics & export
+      const analytics = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/agentsview/analytics`,
+        headers: { cookie: ownerCookie },
+      });
+      expect(analytics.statusCode).toBe(200);
+      expect(analytics.json().totals.revEngineReviews).toBe(1);
+      expect(analytics.json().totals.revEngineFixedFindings).toBe(1);
 
-    const exported = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/agentsview/export`, headers: { cookie: ownerCookie } });
-    expect(exported.statusCode).toBe(200);
-    expect(exported.json().format).toBe("concord-agentsview-v1");
+      const exported = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/agentsview/export`,
+        headers: { cookie: ownerCookie },
+      });
+      expect(exported.statusCode).toBe(200);
+      expect(exported.json().format).toBe("concord-agentsview-v1");
 
-    // MCP initialize, tools/list, and tools/call
-    const mcpInit = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { cookie: engineerCookie },
-      payload: { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
-    });
-    expect(mcpInit.statusCode).toBe(200);
-    expect(mcpInit.json().result.serverInfo.name).toBe("concord-mcp");
+      // MCP initialize, tools/list, and tools/call
+      const mcpInit = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+      });
+      expect(mcpInit.statusCode).toBe(200);
+      expect(mcpInit.json().result.serverInfo.name).toBe("concord-mcp");
 
-    const mcpTools = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { cookie: engineerCookie },
-      payload: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
-    });
-    expect(mcpTools.statusCode).toBe(200);
-    expect(mcpTools.json().result.tools.map((t: { name: string }) => t.name)).toContain("list_rev_engine_reviews");
+      const mcpTools = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
+      });
+      expect(mcpTools.statusCode).toBe(200);
+      expect(
+        mcpTools.json().result.tools.map((t: { name: string }) => t.name),
+      ).toContain("list_rev_engine_reviews");
 
-    const mcpCall = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { cookie: engineerCookie },
-      payload: { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_rev_engine_reviews", arguments: {} } },
-    });
-    expect(mcpCall.statusCode).toBe(200);
-    const parsed = JSON.parse(mcpCall.json().result.content[0].text);
-    expect(parsed.reviews).toHaveLength(1);
-    expect(parsed.reviews[0].findings[0].decision).toBe("fixed");
+      const mcpCall = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: { name: "list_rev_engine_reviews", arguments: {} },
+        },
+      });
+      expect(mcpCall.statusCode).toBe(200);
+      const parsed = JSON.parse(mcpCall.json().result.content[0].text);
+      expect(parsed.reviews).toHaveLength(1);
+      expect(parsed.reviews[0].findings[0].decision).toBe("fixed");
 
-    // Cross-workspace MCP access denied for non-member engineer
-    const mcpCross = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${otherWorkspaceId}/mcp`,
-      headers: { cookie: engineerCookie },
-      payload: { jsonrpc: "2.0", id: 4, method: "tools/list", params: {} },
-    });
-    expect(mcpCross.statusCode).toBe(404);
+      // Cross-workspace MCP access denied for non-member engineer
+      const mcpCross = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${otherWorkspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: { jsonrpc: "2.0", id: 4, method: "tools/list", params: {} },
+      });
+      expect(mcpCross.statusCode).toBe(404);
 
-    // MCP write tools: start_analysis_session, record_rev_engine_review, decide_rev_engine_finding
-    const mcpStart = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { cookie: engineerCookie },
-      payload: { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "start_analysis_session", arguments: { originKind: "task", reference: "mcp-task-1", instruction: "Review via MCP" } } },
-    });
-    expect(mcpStart.statusCode).toBe(200);
-    const started = JSON.parse(mcpStart.json().result.content[0].text);
-    expect(started.status).toBe("queued");
-
-    const mcpRecord = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { cookie: engineerCookie },
-      payload: {
-        jsonrpc: "2.0",
-        id: 6,
-        method: "tools/call",
-        params: {
-          name: "record_rev_engine_review",
-          arguments: {
-            analysisSessionId: started.sessionId,
-            mode: "agent",
-            baseRevision: "c".repeat(40),
-            headRevision: "d".repeat(40),
-            mergeAdvice: "Ready after minor fix",
-            summary: "Agent swarm review",
-            model: "deepseek/deepseek-v4.1-flash",
-            findings: [{ filePath: "src/app.ts", startLine: 5, endLine: 8, severity: "medium", title: "Unused branch", body: "Remove dead branch" }],
+      // MCP write tools: start_analysis_session, record_rev_engine_review, decide_rev_engine_finding
+      const mcpStart = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          jsonrpc: "2.0",
+          id: 5,
+          method: "tools/call",
+          params: {
+            name: "start_analysis_session",
+            arguments: {
+              originKind: "task",
+              reference: "mcp-task-1",
+              instruction: "Review via MCP",
+            },
           },
         },
-      },
-    });
-    expect(mcpRecord.statusCode).toBe(200);
-    expect(JSON.parse(mcpRecord.json().result.content[0].text).findingsCount).toBe(1);
+      });
+      expect(mcpStart.statusCode).toBe(200);
+      const started = JSON.parse(mcpStart.json().result.content[0].text);
+      expect(started.status).toBe("queued");
 
-    // AgentsView transcript search finds the MCP-started session
-    const searchRes = await app.inject({
-      method: "GET",
-      url: `/api/workspaces/${workspaceId}/agentsview/search?q=Review+via+MCP`,
-      headers: { cookie: engineerCookie },
-    });
-    expect(searchRes.statusCode).toBe(200);
-    expect(searchRes.json().length).toBeGreaterThanOrEqual(1);
-    expect(searchRes.json()[0].sessionId).toBe(started.sessionId);
-
-    // MCP personal Bearer token: create, authenticate without cookie, block cross-workspace, revoke
-    const createTok = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp/tokens`,
-      headers: { cookie: engineerCookie },
-      payload: { name: "CLI token" },
-    });
-    expect(createTok.statusCode).toBe(201);
-    const { token: tokMeta, secret: tokSecret } = createTok.json();
-    expect(tokSecret.startsWith("concord_mcp_")).toBe(true);
-
-    const mcpBearer = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { authorization: `Bearer ${tokSecret}` },
-      payload: { jsonrpc: "2.0", id: 7, method: "tools/list", params: {} },
-    });
-    expect(mcpBearer.statusCode).toBe(200);
-    expect(mcpBearer.json().result.tools).toEqual(mcpTools.json().result.tools);
-
-    const mcpBearerOtherWs = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${otherWorkspaceId}/mcp`,
-      headers: { authorization: `Bearer ${tokSecret}` },
-      payload: { jsonrpc: "2.0", id: 8, method: "tools/list", params: {} },
-    });
-    expect(mcpBearerOtherWs.statusCode).toBe(401);
-
-    const revokeTok = await app.inject({
-      method: "DELETE",
-      url: `/api/workspaces/${workspaceId}/mcp/tokens/${tokMeta.id}`,
-      headers: { cookie: engineerCookie },
-    });
-    expect(revokeTok.statusCode).toBe(204);
-
-    const mcpBearerAfterRevoke = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { authorization: `Bearer ${tokSecret}` },
-      payload: { jsonrpc: "2.0", id: 9, method: "tools/list", params: {} },
-    });
-    expect(mcpBearerAfterRevoke.statusCode).toBe(401);
-  });
-
-  test("auto-discovers provider and models from an OpenAI-compatible endpoint", async () => {
-    let seenAuth = "";
-    const mockServer = createServer((req, res) => {
-      seenAuth = String(req.headers.authorization ?? "");
-      if (req.url === "/v1/models") {
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ data: [{ id: "model-b", name: "Model B" }, { id: "model-a" }] }));
-        return;
-      }
-      res.writeHead(404);
-      res.end();
-    });
-    await new Promise<void>((resolve) => mockServer.listen(0, "127.0.0.1", resolve));
-    const port = (mockServer.address() as { port: number }).port;
-    try {
-      const res = await app.inject({
+      const mcpRecord = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/agents/discover`,
+        url: `/api/workspaces/${workspaceId}/mcp`,
         headers: { cookie: engineerCookie },
-        payload: { baseUrl: `http://127.0.0.1:${port}`, credential: "sk-discover-test" },
+        payload: {
+          jsonrpc: "2.0",
+          id: 6,
+          method: "tools/call",
+          params: {
+            name: "record_rev_engine_review",
+            arguments: {
+              analysisSessionId: started.sessionId,
+              mode: "agent",
+              baseRevision: "c".repeat(40),
+              headRevision: "d".repeat(40),
+              mergeAdvice: "Ready after minor fix",
+              summary: "Agent swarm review",
+              model: "deepseek/deepseek-v4.1-flash",
+              findings: [
+                {
+                  filePath: "src/app.ts",
+                  startLine: 5,
+                  endLine: 8,
+                  severity: "medium",
+                  title: "Unused branch",
+                  body: "Remove dead branch",
+                },
+              ],
+            },
+          },
+        },
       });
-      expect(res.statusCode).toBe(200);
-      expect(seenAuth).toBe("Bearer sk-discover-test");
-      expect(res.json()).toEqual({
-        provider: "openai-compatible",
-        baseUrl: `http://127.0.0.1:${port}/v1`,
-        models: [
-          { id: "model-a", name: "model-a" },
-          { id: "model-b", name: "Model B" },
-        ],
-      });
-    } finally {
-      mockServer.close();
-    }
-  });
+      expect(mcpRecord.statusCode).toBe(200);
+      expect(
+        JSON.parse(mcpRecord.json().result.content[0].text).findingsCount,
+      ).toBe(1);
 
-  test("implements a story on a new Forgejo branch and opens a pull request", async () => {
-    const forgejoCalls: string[] = [];
-    const mockForgejo = createServer((req, res) => {
-      forgejoCalls.push(`${req.method} ${req.url}`);
-      if (req.method === "POST" && req.url === "/api/v1/repos/team/app/branches") {
-        res.writeHead(201, { "content-type": "application/json" });
-        res.end(JSON.stringify({ name: "concord/impl-test" }));
-        return;
-      }
-      if (req.method === "GET" && req.url?.startsWith("/api/v1/repos/team/app/contents/")) {
+      // AgentsView transcript search finds the MCP-started session
+      const searchRes = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/agentsview/search?q=Review+via+MCP`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(searchRes.statusCode).toBe(200);
+      expect(searchRes.json().length).toBeGreaterThanOrEqual(1);
+      expect(searchRes.json()[0].sessionId).toBe(started.sessionId);
+
+      // MCP personal Bearer token: create, authenticate without cookie, block cross-workspace, revoke
+      const createTok = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp/tokens`,
+        headers: { cookie: engineerCookie },
+        payload: { name: "CLI token" },
+      });
+      expect(createTok.statusCode).toBe(201);
+      const { token: tokMeta, secret: tokSecret } = createTok.json();
+      expect(tokSecret.startsWith("concord_mcp_")).toBe(true);
+
+      const mcpBearer = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { authorization: `Bearer ${tokSecret}` },
+        payload: { jsonrpc: "2.0", id: 7, method: "tools/list", params: {} },
+      });
+      expect(mcpBearer.statusCode).toBe(200);
+      expect(mcpBearer.json().result.tools).toEqual(
+        mcpTools.json().result.tools,
+      );
+
+      const mcpBearerOtherWs = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${otherWorkspaceId}/mcp`,
+        headers: { authorization: `Bearer ${tokSecret}` },
+        payload: { jsonrpc: "2.0", id: 8, method: "tools/list", params: {} },
+      });
+      expect(mcpBearerOtherWs.statusCode).toBe(401);
+
+      const revokeTok = await app.inject({
+        method: "DELETE",
+        url: `/api/workspaces/${workspaceId}/mcp/tokens/${tokMeta.id}`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(revokeTok.statusCode).toBe(204);
+
+      const mcpBearerAfterRevoke = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { authorization: `Bearer ${tokSecret}` },
+        payload: { jsonrpc: "2.0", id: 9, method: "tools/list", params: {} },
+      });
+      expect(mcpBearerAfterRevoke.statusCode).toBe(401);
+    });
+
+    test("auto-discovers provider and models from an OpenAI-compatible endpoint", async () => {
+      let seenAuth = "";
+      const mockServer = createServer((req, res) => {
+        seenAuth = String(req.headers.authorization ?? "");
+        if (req.url === "/v1/models") {
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              data: [{ id: "model-b", name: "Model B" }, { id: "model-a" }],
+            }),
+          );
+          return;
+        }
         res.writeHead(404);
         res.end();
-        return;
+      });
+      await new Promise<void>((resolve) =>
+        mockServer.listen(0, "127.0.0.1", resolve),
+      );
+      const port = (mockServer.address() as { port: number }).port;
+      try {
+        const res = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/agents/discover`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            baseUrl: `http://127.0.0.1:${port}`,
+            credential: "sk-discover-test",
+          },
+        });
+        expect(res.statusCode).toBe(200);
+        expect(seenAuth).toBe("Bearer sk-discover-test");
+        expect(res.json()).toEqual({
+          provider: "openai-compatible",
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          models: [
+            { id: "model-a", name: "model-a" },
+            { id: "model-b", name: "Model B" },
+          ],
+        });
+      } finally {
+        mockServer.close();
       }
-      if (req.method === "POST" && req.url === "/api/v1/repos/team/app/contents/src/hello.ts") {
-        res.writeHead(201, { "content-type": "application/json" });
-        res.end(JSON.stringify({ content: { path: "src/hello.ts" } }));
-        return;
+    });
+
+    test("reuses saved credential on same-origin discovery and updates agent profile fields", async () => {
+      async function startMockModelsServer(models: Array<{ id: string }>) {
+        let seenAuth = "";
+        const server = createServer((req, res) => {
+          seenAuth = String(req.headers.authorization ?? "");
+          if (req.url === "/v1/models") {
+            res.writeHead(200, { "content-type": "application/json" });
+            res.end(JSON.stringify({ data: models }));
+            return;
+          }
+          res.writeHead(404);
+          res.end();
+        });
+        await new Promise<void>((resolve) =>
+          server.listen(0, "127.0.0.1", resolve),
+        );
+        const port = (server.address() as { port: number }).port;
+        return {
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          getSeenAuth: () => seenAuth,
+          close: () => server.close(),
+        };
       }
-      if (req.method === "POST" && req.url === "/api/v1/repos/team/app/pulls") {
-        res.writeHead(201, { "content-type": "application/json" });
-        res.end(JSON.stringify({ number: 7, html_url: "http://forgejo:3000/team/app/pulls/7" }));
-        return;
+
+      const primary = await startMockModelsServer([
+        { id: "gpt-6.2-sol-us" },
+        { id: "claude-sonnet" },
+      ]);
+      const other = await startMockModelsServer([{ id: "other-model" }]);
+
+      try {
+        const created = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/agents`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            scope: "user_agent",
+            name: "LiteLLM",
+            provider: "openai-compatible",
+            model: "gpt-6.2-sol-us",
+            baseUrl: primary.baseUrl,
+            credential: "sk-saved-secret",
+          },
+        });
+        expect(created.statusCode).toBe(201);
+        const agentId = created.json().id as string;
+
+        const sameOrigin = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/agents/discover`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            agentId,
+            baseUrl: primary.baseUrl,
+          },
+        });
+        expect(sameOrigin.statusCode).toBe(200);
+        expect(primary.getSeenAuth()).toBe("Bearer sk-saved-secret");
+
+        const differentOrigin = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/agents/discover`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            agentId,
+            baseUrl: other.baseUrl,
+          },
+        });
+        expect(differentOrigin.statusCode).toBe(200);
+        expect(other.getSeenAuth()).toBe("");
+
+        const updated = await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}/agents/${agentId}`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            name: "LiteLLM Updated",
+            provider: "openai-compatible",
+            model: "claude-sonnet",
+            baseUrl: primary.baseUrl,
+          },
+        });
+        expect(updated.statusCode).toBe(200);
+        expect(updated.json()).toMatchObject({
+          id: agentId,
+          name: "LiteLLM Updated",
+          model: "claude-sonnet",
+          hasCredential: true,
+        });
+
+        const cleared = await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}/agents/${agentId}`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            credential: null,
+          },
+        });
+        expect(cleared.statusCode).toBe(200);
+        expect(cleared.json().hasCredential).toBe(false);
+      } finally {
+        primary.close();
+        other.close();
       }
-      res.writeHead(404);
-      res.end();
     });
-    const mockLlm = createServer((_req, res) => {
-      res.writeHead(200, { "content-type": "text/event-stream" });
-      const payload = JSON.stringify({
-        summary: "Added greeting helper for story",
-        commitMessage: "Add greeting helper",
-        pullRequestTitle: "Implement greeting story",
-        pullRequestBody: "Adds src/hello.ts",
-        changes: [{ path: "src/hello.ts", action: "create", content: "export const hello = () => 'world';\n" }],
-      });
-      res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "impl-model", choices: [{ index: 0, delta: { role: "assistant", content: payload }, finish_reason: null }] })}\n\n`);
-      res.write(`data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "impl-model", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
-      res.write("data: [DONE]\n\n");
-      res.end();
-    });
-    await new Promise<void>((resolve) => mockForgejo.listen(0, "127.0.0.1", resolve));
-    await new Promise<void>((resolve) => mockLlm.listen(0, "127.0.0.1", resolve));
-    const forgejoPort = (mockForgejo.address() as { port: number }).port;
-    const llmPort = (mockLlm.address() as { port: number }).port;
 
-    try {
-      const [fj] = await database.db.insert(forgejoConnections).values({
-        workspaceId,
-        baseUrl: `http://127.0.0.1:${forgejoPort}`,
-        apiTokenEncrypted: encryptRepositoryCredential({ token: "forgejo-test-token" }, encryptionKey),
-        webhookSecretEncrypted: encryptRepositoryCredential({ token: "wh-secret" }, encryptionKey),
-        accountId: 99,
-        accountUsername: "team",
-        status: "current",
-      }).returning();
-      await database.db.insert(repositoryConnections).values({
-        workspaceId,
-        forgejoConnectionId: fj!.id,
-        externalRepositoryId: 501,
-        fullName: "team/app",
-        defaultBranch: "main",
-        kind: "primary_application",
-        url: `http://127.0.0.1:${forgejoPort}/team/app.git`,
-        ref: "main",
-        status: "current",
-        currentRevision: "d".repeat(40),
-        synchronizedAt: new Date(),
+    test("implements a story on a new Forgejo branch and opens a pull request", async () => {
+      const forgejoCalls: string[] = [];
+      const mockForgejo = createServer((req, res) => {
+        forgejoCalls.push(`${req.method} ${req.url}`);
+        if (
+          req.method === "POST" &&
+          req.url === "/api/v1/repos/team/app/branches"
+        ) {
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({ name: "concord/impl-test" }));
+          return;
+        }
+        if (
+          req.method === "GET" &&
+          req.url?.startsWith("/api/v1/repos/team/app/contents/")
+        ) {
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        if (
+          req.method === "POST" &&
+          req.url === "/api/v1/repos/team/app/contents/src/hello.ts"
+        ) {
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(JSON.stringify({ content: { path: "src/hello.ts" } }));
+          return;
+        }
+        if (
+          req.method === "POST" &&
+          req.url === "/api/v1/repos/team/app/pulls"
+        ) {
+          res.writeHead(201, { "content-type": "application/json" });
+          res.end(
+            JSON.stringify({
+              number: 7,
+              html_url: "http://forgejo:3000/team/app/pulls/7",
+            }),
+          );
+          return;
+        }
+        res.writeHead(404);
+        res.end();
       });
-      const createdAgent = await app.inject({
+      const mockLlm = createServer((_req, res) => {
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        const payload = JSON.stringify({
+          summary: "Added greeting helper for story",
+          commitMessage: "Add greeting helper",
+          pullRequestTitle: "Implement greeting story",
+          pullRequestBody: "Adds src/hello.ts",
+          changes: [
+            {
+              path: "src/hello.ts",
+              action: "create",
+              content: "export const hello = () => 'world';\n",
+            },
+          ],
+        });
+        res.write(
+          `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "impl-model", choices: [{ index: 0, delta: { role: "assistant", content: payload }, finish_reason: null }] })}\n\n`,
+        );
+        res.write(
+          `data: ${JSON.stringify({ id: "c1", object: "chat.completion.chunk", created: 1, model: "impl-model", choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`,
+        );
+        res.write("data: [DONE]\n\n");
+        res.end();
+      });
+      await new Promise<void>((resolve) =>
+        mockForgejo.listen(0, "127.0.0.1", resolve),
+      );
+      await new Promise<void>((resolve) =>
+        mockLlm.listen(0, "127.0.0.1", resolve),
+      );
+      const forgejoPort = (mockForgejo.address() as { port: number }).port;
+      const llmPort = (mockLlm.address() as { port: number }).port;
+
+      try {
+        const [fj] = await database.db
+          .insert(forgejoConnections)
+          .values({
+            workspaceId,
+            baseUrl: `http://127.0.0.1:${forgejoPort}`,
+            apiTokenEncrypted: encryptRepositoryCredential(
+              { token: "forgejo-test-token" },
+              encryptionKey,
+            ),
+            webhookSecretEncrypted: encryptRepositoryCredential(
+              { token: "wh-secret" },
+              encryptionKey,
+            ),
+            accountId: 99,
+            accountUsername: "team",
+            status: "current",
+          })
+          .returning();
+        await database.db.insert(repositoryConnections).values({
+          workspaceId,
+          forgejoConnectionId: fj!.id,
+          externalRepositoryId: 501,
+          fullName: "team/app",
+          defaultBranch: "main",
+          kind: "primary_application",
+          url: `http://127.0.0.1:${forgejoPort}/team/app.git`,
+          ref: "main",
+          status: "current",
+          currentRevision: "d".repeat(40),
+          synchronizedAt: new Date(),
+        });
+        const createdAgent = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/agents`,
+          headers: { cookie: ownerCookie },
+          payload: {
+            scope: "workspace_bot",
+            name: "Impl Bot",
+            provider: "openai",
+            model: "impl-model",
+            baseUrl: `http://127.0.0.1:${llmPort}/v1`,
+            credential: "sk-impl",
+          },
+        });
+        expect(createdAgent.statusCode).toBe(201);
+        const implRes = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/stories/implement`,
+          headers: { cookie: engineerCookie },
+          payload: {
+            instruction: "Add a hello world helper",
+            agentProfileId: createdAgent.json().id,
+          },
+        });
+        expect(implRes.statusCode).toBe(201);
+        const body = implRes.json();
+        expect(body.pullRequestNumber).toBe(7);
+        expect(body.changedFiles).toEqual([
+          { path: "src/hello.ts", action: "create" },
+        ]);
+        expect(body.branch.startsWith("concord/impl-")).toBe(true);
+        expect(forgejoCalls).toContain("POST /api/v1/repos/team/app/branches");
+        expect(forgejoCalls).toContain(
+          "POST /api/v1/repos/team/app/contents/src/hello.ts",
+        );
+        expect(forgejoCalls).toContain("POST /api/v1/repos/team/app/pulls");
+      } finally {
+        mockForgejo.close();
+        mockLlm.close();
+      }
+    });
+
+    test("manages multi-use-case agent skills, filters by useCase, and exposes them via MCP", async () => {
+      const createSkill = await app.inject({
         method: "POST",
-        url: `/api/workspaces/${workspaceId}/agents`,
+        url: `/api/workspaces/${workspaceId}/skills`,
         headers: { cookie: ownerCookie },
-        payload: { scope: "workspace_bot", name: "Impl Bot", provider: "openai", model: "impl-model", baseUrl: `http://127.0.0.1:${llmPort}/v1`, credential: "sk-impl" },
+        payload: {
+          name: "Security & Acceptance Standards",
+          description: "Shared across PO, implementation, and review",
+          instructions:
+            "Always include negative test cases and Zod validation.",
+          useCases: ["po", "implementation", "review"],
+        },
       });
-      expect(createdAgent.statusCode).toBe(201);
-      const implRes = await app.inject({
-        method: "POST",
-        url: `/api/workspaces/${workspaceId}/stories/implement`,
-        headers: { cookie: engineerCookie },
-        payload: { instruction: "Add a hello world helper", agentProfileId: createdAgent.json().id },
-      });
-      expect(implRes.statusCode).toBe(201);
-      const body = implRes.json();
-      expect(body.pullRequestNumber).toBe(7);
-      expect(body.changedFiles).toEqual([{ path: "src/hello.ts", action: "create" }]);
-      expect(body.branch.startsWith("concord/impl-")).toBe(true);
-      expect(forgejoCalls).toContain("POST /api/v1/repos/team/app/branches");
-      expect(forgejoCalls).toContain("POST /api/v1/repos/team/app/contents/src/hello.ts");
-      expect(forgejoCalls).toContain("POST /api/v1/repos/team/app/pulls");
-    } finally {
-      mockForgejo.close();
-      mockLlm.close();
-    }
-  });
+      expect(createSkill.statusCode).toBe(201);
+      const skill = createSkill.json();
+      expect(skill.useCases).toEqual(["po", "implementation", "review"]);
 
-  test("manages multi-use-case agent skills, filters by useCase, and exposes them via MCP", async () => {
-    const createSkill = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/skills`,
-      headers: { cookie: ownerCookie },
-      payload: {
-        name: "Security & Acceptance Standards",
-        description: "Shared across PO, implementation, and review",
-        instructions: "Always include negative test cases and Zod validation.",
-        useCases: ["po", "implementation", "review"],
-      },
-    });
-    expect(createSkill.statusCode).toBe(201);
-    const skill = createSkill.json();
-    expect(skill.useCases).toEqual(["po", "implementation", "review"]);
-
-    const poSkills = await app.inject({
-      method: "GET",
-      url: `/api/workspaces/${workspaceId}/skills?useCase=po`,
-      headers: { cookie: engineerCookie },
-    });
-    expect(poSkills.statusCode).toBe(200);
-    expect(poSkills.json().map((s: { id: string }) => s.id)).toContain(skill.id);
-
-    const designSkills = await app.inject({
-      method: "GET",
-      url: `/api/workspaces/${workspaceId}/skills?useCase=design`,
-      headers: { cookie: engineerCookie },
-    });
-    expect(designSkills.statusCode).toBe(200);
-    expect(designSkills.json().map((s: { id: string }) => s.id)).not.toContain(skill.id);
-
-    const mcpSkills = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/mcp`,
-      headers: { cookie: engineerCookie },
-      payload: { jsonrpc: "2.0", id: 20, method: "tools/call", params: { name: "list_skills", arguments: { useCase: "review" } } },
-    });
-    expect(mcpSkills.statusCode).toBe(200);
-    expect(JSON.parse(mcpSkills.json().result.content[0].text).skills.map((s: { id: string }) => s.id)).toContain(skill.id);
-
-    // Import upstream SKILL.md, refresh when upstream changes, and export skills-lock.json
-    let skillBody = "---\nname: Upstream Skill\ndescription: Version 1\n---\nFollow rule v1.\n";
-    const mockSkillHost = createServer((_req, res) => {
-      res.writeHead(200, { "content-type": "text/markdown" });
-      res.end(skillBody);
-    });
-    await new Promise<void>((resolve) => mockSkillHost.listen(0, "127.0.0.1", resolve));
-    const port = (mockSkillHost.address() as { port: number }).port;
-    try {
-      const imported = await app.inject({
-        method: "POST",
-        url: `/api/workspaces/${workspaceId}/skills/import`,
-        headers: { cookie: ownerCookie },
-        payload: { reference: `http://127.0.0.1:${port}/skills/demo/SKILL.md`, useCases: ["implementation", "review"] },
-      });
-      expect(imported.statusCode).toBe(201);
-      const imp = imported.json();
-      expect(imp.name).toBe("Upstream Skill");
-      expect(imp.computedHash).toMatch(/^[0-9a-f]{64}$/);
-
-      // Unchanged refresh
-      const refreshSame = await app.inject({
-        method: "POST",
-        url: `/api/workspaces/${workspaceId}/skills/${imp.id}/refresh`,
-        headers: { cookie: ownerCookie },
-        payload: {},
-      });
-      expect(refreshSame.statusCode).toBe(200);
-      expect(refreshSame.json().updated).toBe(false);
-
-      // Upstream updates -> refresh detects hash change
-      skillBody = "---\nname: Upstream Skill\ndescription: Version 2\n---\nFollow rule v2.\n";
-      const refreshUpdated = await app.inject({
-        method: "POST",
-        url: `/api/workspaces/${workspaceId}/skills/${imp.id}/refresh`,
-        headers: { cookie: ownerCookie },
-        payload: {},
-      });
-      expect(refreshUpdated.statusCode).toBe(200);
-      expect(refreshUpdated.json().updated).toBe(true);
-      expect(refreshUpdated.json().skill.instructions).toContain("Follow rule v2.");
-      expect(refreshUpdated.json().skill.computedHash).not.toBe(imp.computedHash);
-
-      // Export skills-lock.json
-      const lockRes = await app.inject({
+      const poSkills = await app.inject({
         method: "GET",
-        url: `/api/workspaces/${workspaceId}/skills/lockfile`,
+        url: `/api/workspaces/${workspaceId}/skills?useCase=po`,
         headers: { cookie: engineerCookie },
       });
-      expect(lockRes.statusCode).toBe(200);
-      expect(lockRes.json().version).toBe(1);
-      expect(lockRes.json().skills["upstream-skill"].computedHash).toBe(refreshUpdated.json().skill.computedHash);
-    } finally {
-      mockSkillHost.close();
-    }
-  });
+      expect(poSkills.statusCode).toBe(200);
+      expect(poSkills.json().map((s: { id: string }) => s.id)).toContain(
+        skill.id,
+      );
 
-  test("automatically closes earlier open RevEngine findings not reproduced on a newer head revision", async () => {
-    const first = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
-      headers: { cookie: engineerCookie },
-      payload: {
-        mode: "human",
-        baseRevision: "1".repeat(40),
-        headRevision: "2".repeat(40),
-        mergeAdvice: "Fix two issues",
-        summary: "Initial review",
-        model: "anthropic/claude-opus-5.5",
-        findings: [
-          { filePath: "src/a.ts", startLine: 10, endLine: 12, severity: "high", title: "Fixed bug", body: "Will be resolved" },
-          { filePath: "src/b.ts", startLine: 20, endLine: 25, severity: "medium", title: "Remaining bug", body: "Still present" },
-        ],
-      },
+      const designSkills = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/skills?useCase=design`,
+        headers: { cookie: engineerCookie },
+      });
+      expect(designSkills.statusCode).toBe(200);
+      expect(
+        designSkills.json().map((s: { id: string }) => s.id),
+      ).not.toContain(skill.id);
+
+      const mcpSkills = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          jsonrpc: "2.0",
+          id: 20,
+          method: "tools/call",
+          params: { name: "list_skills", arguments: { useCase: "review" } },
+        },
+      });
+      expect(mcpSkills.statusCode).toBe(200);
+      expect(
+        JSON.parse(mcpSkills.json().result.content[0].text).skills.map(
+          (s: { id: string }) => s.id,
+        ),
+      ).toContain(skill.id);
+
+      // Import upstream SKILL.md, refresh when upstream changes, and export skills-lock.json
+      let skillBody =
+        "---\nname: Upstream Skill\ndescription: Version 1\n---\nFollow rule v1.\n";
+      const mockSkillHost = createServer((_req, res) => {
+        res.writeHead(200, { "content-type": "text/markdown" });
+        res.end(skillBody);
+      });
+      await new Promise<void>((resolve) =>
+        mockSkillHost.listen(0, "127.0.0.1", resolve),
+      );
+      const port = (mockSkillHost.address() as { port: number }).port;
+      try {
+        const imported = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/skills/import`,
+          headers: { cookie: ownerCookie },
+          payload: {
+            reference: `http://127.0.0.1:${port}/skills/demo/SKILL.md`,
+            useCases: ["implementation", "review"],
+          },
+        });
+        expect(imported.statusCode).toBe(201);
+        const imp = imported.json();
+        expect(imp.name).toBe("Upstream Skill");
+        expect(imp.computedHash).toMatch(/^[0-9a-f]{64}$/);
+
+        // Unchanged refresh
+        const refreshSame = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/skills/${imp.id}/refresh`,
+          headers: { cookie: ownerCookie },
+          payload: {},
+        });
+        expect(refreshSame.statusCode).toBe(200);
+        expect(refreshSame.json().updated).toBe(false);
+
+        // Upstream updates -> refresh detects hash change
+        skillBody =
+          "---\nname: Upstream Skill\ndescription: Version 2\n---\nFollow rule v2.\n";
+        const refreshUpdated = await app.inject({
+          method: "POST",
+          url: `/api/workspaces/${workspaceId}/skills/${imp.id}/refresh`,
+          headers: { cookie: ownerCookie },
+          payload: {},
+        });
+        expect(refreshUpdated.statusCode).toBe(200);
+        expect(refreshUpdated.json().updated).toBe(true);
+        expect(refreshUpdated.json().skill.instructions).toContain(
+          "Follow rule v2.",
+        );
+        expect(refreshUpdated.json().skill.computedHash).not.toBe(
+          imp.computedHash,
+        );
+
+        // Export skills-lock.json
+        const lockRes = await app.inject({
+          method: "GET",
+          url: `/api/workspaces/${workspaceId}/skills/lockfile`,
+          headers: { cookie: engineerCookie },
+        });
+        expect(lockRes.statusCode).toBe(200);
+        expect(lockRes.json().version).toBe(1);
+        expect(lockRes.json().skills["upstream-skill"].computedHash).toBe(
+          refreshUpdated.json().skill.computedHash,
+        );
+      } finally {
+        mockSkillHost.close();
+      }
     });
-    expect(first.statusCode).toBe(201);
-    const [fixedBug, remainingBug] = first.json().findings;
 
-    // Follow-up review on newer headRevision reports only "Remaining bug"
-    const second = await app.inject({
-      method: "POST",
-      url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
-      headers: { cookie: engineerCookie },
-      payload: {
-        mode: "human",
-        baseRevision: "1".repeat(40),
-        headRevision: "3".repeat(40),
-        mergeAdvice: "One remaining issue",
-        summary: "Follow-up review",
-        model: "anthropic/claude-opus-5.5",
-        findings: [
-          { filePath: "src/b.ts", startLine: 21, endLine: 26, severity: "medium", title: "Remaining bug", body: "Still present" },
-        ],
-      },
+    test("automatically closes earlier open RevEngine findings not reproduced on a newer head revision", async () => {
+      const first = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          mode: "human",
+          baseRevision: "1".repeat(40),
+          headRevision: "2".repeat(40),
+          mergeAdvice: "Fix two issues",
+          summary: "Initial review",
+          model: "anthropic/claude-opus-5.5",
+          findings: [
+            {
+              filePath: "src/a.ts",
+              startLine: 10,
+              endLine: 12,
+              severity: "high",
+              title: "Fixed bug",
+              body: "Will be resolved",
+            },
+            {
+              filePath: "src/b.ts",
+              startLine: 20,
+              endLine: 25,
+              severity: "medium",
+              title: "Remaining bug",
+              body: "Still present",
+            },
+          ],
+        },
+      });
+      expect(first.statusCode).toBe(201);
+      const [fixedBug, remainingBug] = first.json().findings;
+
+      // Follow-up review on newer headRevision reports only "Remaining bug"
+      const second = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          mode: "human",
+          baseRevision: "1".repeat(40),
+          headRevision: "3".repeat(40),
+          mergeAdvice: "One remaining issue",
+          summary: "Follow-up review",
+          model: "anthropic/claude-opus-5.5",
+          findings: [
+            {
+              filePath: "src/b.ts",
+              startLine: 21,
+              endLine: 26,
+              severity: "medium",
+              title: "Remaining bug",
+              body: "Still present",
+            },
+          ],
+        },
+      });
+      expect(second.statusCode).toBe(201);
+
+      const list = await app.inject({
+        method: "GET",
+        url: `/api/workspaces/${workspaceId}/rev-engine/reviews`,
+        headers: { cookie: engineerCookie },
+      });
+      const firstReloaded = list
+        .json()
+        .find((r: { id: string }) => r.id === first.json().id);
+      expect(
+        firstReloaded.findings.find(
+          (f: { id: string }) => f.id === fixedBug.id,
+        ),
+      ).toMatchObject({ decision: "fixed" });
+      expect(
+        firstReloaded.findings.find((f: { id: string }) => f.id === fixedBug.id)
+          .decisionNote,
+      ).toContain("Auto-closed");
+      expect(
+        firstReloaded.findings.find(
+          (f: { id: string }) => f.id === remainingBug.id,
+        ),
+      ).toMatchObject({ decision: "open" });
     });
-    expect(second.statusCode).toBe(201);
-
-    const list = await app.inject({ method: "GET", url: `/api/workspaces/${workspaceId}/rev-engine/reviews`, headers: { cookie: engineerCookie } });
-    const firstReloaded = list.json().find((r: { id: string }) => r.id === first.json().id);
-    expect(firstReloaded.findings.find((f: { id: string }) => f.id === fixedBug.id)).toMatchObject({ decision: "fixed" });
-    expect(firstReloaded.findings.find((f: { id: string }) => f.id === fixedBug.id).decisionNote).toContain("Auto-closed");
-    expect(firstReloaded.findings.find((f: { id: string }) => f.id === remainingBug.id)).toMatchObject({ decision: "open" });
-  });
-});
+  },
+);

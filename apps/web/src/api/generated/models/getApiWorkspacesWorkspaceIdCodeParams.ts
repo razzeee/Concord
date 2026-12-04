@@ -7,6 +7,4 @@
 
 export type GetApiWorkspacesWorkspaceIdCodeParams = {
   q?: string;
-  scope?: string;
-  symbolKind?: string | string[];
 };

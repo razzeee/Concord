@@ -1,12 +1,76 @@
 import { describe, expect, it } from "vitest";
-import { addWorkspaceMemberSchema, applicationFileDetailSchema, applicationIndexCoverageSchema, applicationReindexJobSchema, applicationRepositorySnapshotFileSchema, applicationRepositorySnapshotRequestSchema, applicationRepositorySnapshotResponseSchema, codeSearchCollectionSchema, codeSearchFiltersSchema, contextDraftPathSchema, contextDraftPublicationJobSchema, contextDraftSchema, contextPublicationModeSchema, contextReindexJobSchema, contextReviewOpeningJobSchema, contextReviewSchema, contextReviewStateSchema, coverageExclusionReasonSchema, createWorkspaceSchema, fileSearchResultSchema, forgejoConnectionSchema, forgejoConnectionStatusSchema, forgejoErrorCodeSchema, forgejoRepositorySelectionSchema, forgejoRepositorySummarySchema, forgejoWebhookDeliveryDedupeKey, forgejoWebhookDeliveryKeySchema, forgejoWebhookDeliveryStatusSchema, forgejoWebhookJobSchema, repositoryConnectionSchema, repositorySynchronizationJobSchema, resolveContextDraftSchema, saveForgejoConnectionSchema, sessionSchema, symbolSearchResultSchema, testForgejoConnectionSchema, themePreferenceSchema, updateThemePreferenceSchema, updateWorkspaceSchema, workspaceJobSchema, workspaceRoleSchema, workspaceSchema } from "./index.js";
+import {
+  addWorkspaceMemberSchema,
+  adminUserSchema,
+  applicationFileDetailSchema,
+  applicationIndexCoverageSchema,
+  applicationReindexJobSchema,
+  applicationRepositorySnapshotFileSchema,
+  applicationRepositorySnapshotRequestSchema,
+  applicationRepositorySnapshotResponseSchema,
+  codeSearchCollectionSchema,
+  codeSearchFiltersSchema,
+  contextDraftPathSchema,
+  contextDraftPublicationJobSchema,
+  contextDraftSchema,
+  contextPublicationModeSchema,
+  contextReindexJobSchema,
+  contextReviewOpeningJobSchema,
+  contextReviewSchema,
+  contextReviewStateSchema,
+  coverageExclusionReasonSchema,
+  createAdminUserSchema,
+  createWorkspaceSchema,
+  fileSearchResultSchema,
+  forgejoConnectionSchema,
+  forgejoConnectionStatusSchema,
+  forgejoErrorCodeSchema,
+  forgejoRepositorySelectionSchema,
+  forgejoRepositorySummarySchema,
+  forgejoWebhookDeliveryDedupeKey,
+  forgejoWebhookDeliveryKeySchema,
+  forgejoWebhookDeliveryStatusSchema,
+  forgejoWebhookJobSchema,
+  linkOidcIdentitySchema,
+  repositoryConnectionSchema,
+  repositorySynchronizationJobSchema,
+  resolveContextDraftSchema,
+  saveAdminOidcProviderSchema,
+  saveForgejoConnectionSchema,
+  sessionSchema,
+  testForgejoConnectionSchema,
+  themePreferenceSchema,
+  updateAdminUserSchema,
+  updateThemePreferenceSchema,
+  updateWorkspaceSchema,
+  workspaceJobSchema,
+  workspaceRoleSchema,
+  workspaceSchema,
+} from "./index.js";
 
 describe("workspace contract", () => {
   it("defines strict account theme preferences", () => {
     expect(themePreferenceSchema.options).toEqual(["system", "light", "dark"]);
-    expect(updateThemePreferenceSchema.parse({ themePreference: "dark" })).toEqual({ themePreference: "dark" });
-    expect(updateThemePreferenceSchema.safeParse({ themePreference: "light", userId: crypto.randomUUID() }).success).toBe(false);
-    expect(sessionSchema.parse({ user: { id: crypto.randomUUID(), email: "user@example.com", name: "User", isAdministrator: false, themePreference: "system" } }).user.themePreference).toBe("system");
+    expect(
+      updateThemePreferenceSchema.parse({ themePreference: "dark" }),
+    ).toEqual({ themePreference: "dark" });
+    expect(
+      updateThemePreferenceSchema.safeParse({
+        themePreference: "light",
+        userId: crypto.randomUUID(),
+      }).success,
+    ).toBe(false);
+    expect(
+      sessionSchema.parse({
+        user: {
+          id: crypto.randomUUID(),
+          email: "user@example.com",
+          name: "User",
+          isAdministrator: false,
+          themePreference: "system",
+        },
+      }).user.themePreference,
+    ).toBe("system");
   });
 
   it("requires the core capability", () => {
@@ -19,41 +83,137 @@ describe("workspace contract", () => {
   });
 
   it("rejects duplicate capabilities", () => {
-    expect(createWorkspaceSchema.safeParse({ name: "Concord", slug: "concord", capabilities: ["core", "core"] }).success).toBe(false);
+    expect(
+      createWorkspaceSchema.safeParse({
+        name: "Concord",
+        slug: "concord",
+        capabilities: ["core", "core"],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("rejects reserved workspace slugs", () => {
+    for (const slug of [
+      "login",
+      "admin",
+      "workspaces",
+      "api",
+      "health",
+      "assets",
+    ]) {
+      expect(
+        createWorkspaceSchema.safeParse({
+          name: "Reserved",
+          slug,
+          capabilities: ["core"],
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      createWorkspaceSchema.safeParse({
+        name: "Acme",
+        slug: "acme",
+        capabilities: ["core"],
+      }).success,
+    ).toBe(true);
   });
 
   it("defines every workspace role", () => {
-    expect(workspaceRoleSchema.options).toEqual(["owner", "product_contributor", "designer", "engineer", "reviewer", "viewer"]);
+    expect(workspaceRoleSchema.options).toEqual([
+      "admin",
+      "product_owner",
+      "designer",
+      "engineer",
+      "viewer",
+    ]);
   });
 
   it("normalizes member email addresses", () => {
-    expect(addWorkspaceMemberSchema.parse({ email: " Member@Example.com ", role: "viewer" }).email).toBe("member@example.com");
+    expect(
+      addWorkspaceMemberSchema.parse({
+        email: " Member@Example.com ",
+        role: "viewer",
+      }).email,
+    ).toBe("member@example.com");
   });
 
   it("requires the requesting user in workspace jobs", () => {
-    expect(workspaceJobSchema.safeParse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), action: "workspace.setup" }).success).toBe(false);
-    expect(workspaceJobSchema.safeParse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "product.use" }).success).toBe(false);
-    expect(workspaceJobSchema.parse({ workspaceId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "workspace.setup", systemOperation: true })).toMatchObject({ systemOperation: true });
+    expect(
+      workspaceJobSchema.safeParse({
+        workspaceId: crypto.randomUUID(),
+        operationId: crypto.randomUUID(),
+        action: "workspace.setup",
+      }).success,
+    ).toBe(false);
+    expect(
+      workspaceJobSchema.safeParse({
+        workspaceId: crypto.randomUUID(),
+        operationId: crypto.randomUUID(),
+        requestedByUserId: crypto.randomUUID(),
+        action: "product.use",
+      }).success,
+    ).toBe(false);
+    expect(
+      workspaceJobSchema.parse({
+        workspaceId: crypto.randomUUID(),
+        operationId: crypto.randomUUID(),
+        requestedByUserId: crypto.randomUUID(),
+        action: "workspace.setup",
+        systemOperation: true,
+      }),
+    ).toMatchObject({ systemOperation: true });
   });
 
   it("publishes workspace context directly unless review mode is explicitly selected", () => {
-    expect(contextPublicationModeSchema.options).toEqual(["direct", "forgejo_review"]);
-    expect(updateWorkspaceSchema.parse({ contextPublicationMode: "forgejo_review" })).toEqual({ contextPublicationMode: "forgejo_review" });
-    expect(updateWorkspaceSchema.safeParse({ contextPublicationMode: "forgejo_review", capabilities: ["core"] }).success).toBe(false);
+    expect(contextPublicationModeSchema.options).toEqual([
+      "direct",
+      "forgejo_review",
+    ]);
+    expect(
+      updateWorkspaceSchema.parse({ contextPublicationMode: "forgejo_review" }),
+    ).toEqual({ contextPublicationMode: "forgejo_review" });
+    expect(
+      updateWorkspaceSchema.parse({
+        name: "Renamed",
+        capabilities: ["core", "product"],
+        archived: false,
+      }),
+    ).toEqual({
+      name: "Renamed",
+      capabilities: ["core", "product"],
+      archived: false,
+    });
+    expect(updateWorkspaceSchema.safeParse({}).success).toBe(false);
+    expect(
+      updateWorkspaceSchema.safeParse({ capabilities: ["product"] }).success,
+    ).toBe(false);
+    expect(
+      updateWorkspaceSchema.safeParse({
+        contextPublicationMode: "forgejo_review",
+        slug: "cannot-change-slug",
+      }).success,
+    ).toBe(false);
 
     const workspace = {
       id: crypto.randomUUID(),
       name: "Concord",
       slug: "concord",
       capabilities: ["core"],
-      role: "owner",
+      role: "admin",
       actions: ["workspace.view"],
       contextPublicationMode: "direct",
+      archivedAt: null,
       createdAt: "2026-09-03T12:00:00.000Z",
     };
     expect(workspaceSchema.parse(workspace)).toEqual(workspace);
-    const { contextPublicationMode: _, ...legacyWorkspace } = workspace;
-    expect(workspaceSchema.parse(legacyWorkspace).contextPublicationMode).toBe("direct");
+    const {
+      contextPublicationMode: _,
+      archivedAt: _archivedAt,
+      ...legacyWorkspace
+    } = workspace;
+    const parsedLegacy = workspaceSchema.parse(legacyWorkspace);
+    expect(parsedLegacy.contextPublicationMode).toBe("direct");
+    expect(parsedLegacy.archivedAt).toBeNull();
   });
 
   it("keeps repository credentials out of public connections and queued jobs", () => {
@@ -71,7 +231,12 @@ describe("workspace contract", () => {
       provider: null,
     };
     expect(repositoryConnectionSchema.parse(connection)).toEqual(connection);
-    expect(repositoryConnectionSchema.safeParse({ ...connection, credential: { token: "secret" } }).success).toBe(false);
+    expect(
+      repositoryConnectionSchema.safeParse({
+        ...connection,
+        credential: { token: "secret" },
+      }).success,
+    ).toBe(false);
 
     const job = {
       workspaceId: connection.workspaceId,
@@ -82,7 +247,12 @@ describe("workspace contract", () => {
       action: "repositories.manage",
     };
     expect(repositorySynchronizationJobSchema.parse(job)).toEqual(job);
-    expect(repositorySynchronizationJobSchema.safeParse({ ...job, credential: { token: "secret" } }).success).toBe(false);
+    expect(
+      repositorySynchronizationJobSchema.safeParse({
+        ...job,
+        credential: { token: "secret" },
+      }).success,
+    ).toBe(false);
   });
 
   it("requires nullable provider metadata on repository connections", () => {
@@ -108,33 +278,100 @@ describe("workspace contract", () => {
 
     expect(repositoryConnectionSchema.parse(connection)).toEqual(connection);
     const { provider: _, ...withoutProvider } = connection;
-    expect(repositoryConnectionSchema.safeParse(withoutProvider).success).toBe(false);
+    expect(repositoryConnectionSchema.safeParse(withoutProvider).success).toBe(
+      false,
+    );
   });
 
   it("defines strict accessible repository summaries and context/application selections", () => {
-    const repository = { externalRepositoryId: 84, fullName: "team/context", defaultBranch: "main" };
-    expect(forgejoRepositorySummarySchema.parse(repository)).toEqual(repository);
-    expect(forgejoRepositorySummarySchema.safeParse({ ...repository, token: "secret-token" }).success).toBe(false);
-    expect(forgejoRepositorySelectionSchema.parse({ kind: "context", externalRepositoryId: 84 })).toEqual({ kind: "context", externalRepositoryId: 84 });
-    expect(forgejoRepositorySelectionSchema.parse({ kind: "primary_application", externalRepositoryId: 85 })).toEqual({ kind: "primary_application", externalRepositoryId: 85 });
-    expect(forgejoRepositorySelectionSchema.safeParse({ kind: "other", externalRepositoryId: 84 }).success).toBe(false);
+    const repository = {
+      externalRepositoryId: 84,
+      fullName: "team/context",
+      defaultBranch: "main",
+    };
+    expect(forgejoRepositorySummarySchema.parse(repository)).toEqual(
+      repository,
+    );
+    expect(
+      forgejoRepositorySummarySchema.safeParse({
+        ...repository,
+        token: "secret-token",
+      }).success,
+    ).toBe(false);
+    expect(
+      forgejoRepositorySelectionSchema.parse({
+        kind: "context",
+        externalRepositoryId: 84,
+      }),
+    ).toEqual({ kind: "context", externalRepositoryId: 84 });
+    expect(
+      forgejoRepositorySelectionSchema.parse({
+        kind: "primary_application",
+        externalRepositoryId: 85,
+      }),
+    ).toEqual({ kind: "primary_application", externalRepositoryId: 85 });
+    expect(
+      forgejoRepositorySelectionSchema.safeParse({
+        kind: "other",
+        externalRepositoryId: 84,
+      }).success,
+    ).toBe(false);
   });
 
   it("allows only canonical, traversal-safe draft paths and reference-only publication jobs", () => {
-    expect(contextDraftPathSchema.parse("context/product/features/checkout.md")).toBe("context/product/features/checkout.md");
-    expect(contextDraftPathSchema.safeParse("context/product/personas/shopper.md").success).toBe(true);
-    expect(contextDraftPathSchema.safeParse("context/product/journeys/return-purchase.md").success).toBe(true);
-    expect(contextDraftPathSchema.safeParse("context/product/features/../../../outside.md").success).toBe(false);
-    const job = { workspaceId: crypto.randomUUID(), draftId: crypto.randomUUID(), operationId: crypto.randomUUID(), requestedByUserId: crypto.randomUUID(), action: "product.use" };
+    expect(
+      contextDraftPathSchema.parse("context/product/features/checkout.md"),
+    ).toBe("context/product/features/checkout.md");
+    expect(
+      contextDraftPathSchema.safeParse("context/product/personas/shopper.md")
+        .success,
+    ).toBe(true);
+    expect(
+      contextDraftPathSchema.safeParse(
+        "context/product/journeys/return-purchase.md",
+      ).success,
+    ).toBe(true);
+    expect(
+      contextDraftPathSchema.safeParse(
+        "context/product/features/../../../outside.md",
+      ).success,
+    ).toBe(false);
+    const job = {
+      workspaceId: crypto.randomUUID(),
+      draftId: crypto.randomUUID(),
+      operationId: crypto.randomUUID(),
+      requestedByUserId: crypto.randomUUID(),
+      action: "product.use",
+    };
     expect(contextDraftPublicationJobSchema.parse(job)).toEqual(job);
-    expect(contextDraftPublicationJobSchema.safeParse({ ...job, content: "must remain in the draft record" }).success).toBe(false);
+    expect(
+      contextDraftPublicationJobSchema.safeParse({
+        ...job,
+        content: "must remain in the draft record",
+      }).success,
+    ).toBe(false);
   });
 
   it("accepts only an explicit target revision and artifact for conflict resolution", () => {
-    const artifact = { id: "feature-payments", type: "feature", title: "Payments", status: "active", owners: ["product@example.com"], capabilities: ["product"], relationships: [], markdown: "Resolved.\n" };
+    const artifact = {
+      id: "feature-payments",
+      type: "feature",
+      title: "Payments",
+      status: "active",
+      owners: ["product@example.com"],
+      capabilities: ["product"],
+      relationships: [],
+      markdown: "Resolved.\n",
+    };
     const input = { targetRevision: "a".repeat(40), artifact };
     expect(resolveContextDraftSchema.parse(input)).toEqual(input);
-    expect(resolveContextDraftSchema.safeParse({ ...input, conflicts: [], publicationOperationId: crypto.randomUUID() }).success).toBe(false);
+    expect(
+      resolveContextDraftSchema.safeParse({
+        ...input,
+        conflicts: [],
+        publicationOperationId: crypto.randomUUID(),
+      }).success,
+    ).toBe(false);
   });
 
   it("exposes nested review state and keeps review jobs reference-only", () => {
@@ -150,7 +387,11 @@ describe("workspace contract", () => {
       generation: 1,
       target: { branch: "main", revision },
       head: { branch: `concord/context/${draftId}`, revision: "b".repeat(40) },
-      pullRequest: { id: 71, number: 12, url: "https://forge.example.test/team/context/pulls/12" },
+      pullRequest: {
+        id: 71,
+        number: 12,
+        url: "https://forge.example.test/team/context/pulls/12",
+      },
       approval: null,
       merge: null,
       closedAt: null,
@@ -158,16 +399,33 @@ describe("workspace contract", () => {
       createdAt: "2026-09-03T12:00:00.000Z",
       updatedAt: "2026-09-03T12:01:00.000Z",
     };
-    expect(contextReviewStateSchema.options).toEqual(["open", "approved", "merged", "closed", "stale", "unavailable"]);
+    expect(contextReviewStateSchema.options).toEqual([
+      "open",
+      "approved",
+      "merged",
+      "closed",
+      "stale",
+      "unavailable",
+    ]);
     expect(contextReviewSchema.parse(review)).toEqual(review);
 
     const draft = {
       id: draftId,
+      number: 1,
       workspaceId,
       path: "context/product/features/checkout.md",
       baseRevision: revision,
       status: "reviewing",
-      artifact: { id: "checkout", type: "feature", title: "Checkout", status: "active", owners: [], capabilities: ["product"], relationships: [], markdown: "Review me.\n" },
+      artifact: {
+        id: "checkout",
+        type: "feature",
+        title: "Checkout",
+        status: "active",
+        owners: [],
+        capabilities: ["product"],
+        relationships: [],
+        markdown: "Review me.\n",
+      },
       markdown: "Review me.\n",
       conflictRevision: null,
       conflicts: [],
@@ -181,13 +439,34 @@ describe("workspace contract", () => {
     };
     expect(contextDraftSchema.parse(draft)).toEqual(draft);
 
-    const openingJob = { workspaceId, draftId, reviewId, generation: 1, operationId, requestedByUserId: crypto.randomUUID(), action: "product.use" };
+    const openingJob = {
+      workspaceId,
+      draftId,
+      reviewId,
+      generation: 1,
+      operationId,
+      requestedByUserId: crypto.randomUUID(),
+      action: "product.use",
+    };
     expect(contextReviewOpeningJobSchema.parse(openingJob)).toEqual(openingJob);
-    expect(contextReviewOpeningJobSchema.safeParse({ ...openingJob, content: "not stable outbox data" }).success).toBe(false);
+    expect(
+      contextReviewOpeningJobSchema.safeParse({
+        ...openingJob,
+        content: "not stable outbox data",
+      }).success,
+    ).toBe(false);
 
-    const reindexJob = { workspaceId, connectionId, generation: 2, revision, operationId: crypto.randomUUID() };
+    const reindexJob = {
+      workspaceId,
+      connectionId,
+      generation: 2,
+      revision,
+      operationId: crypto.randomUUID(),
+    };
     expect(contextReindexJobSchema.parse(reindexJob)).toEqual(reindexJob);
-    expect(contextReindexJobSchema.safeParse({ ...reindexJob, files: [] }).success).toBe(false);
+    expect(
+      contextReindexJobSchema.safeParse({ ...reindexJob, files: [] }).success,
+    ).toBe(false);
   });
 });
 
@@ -202,78 +481,291 @@ describe("application code index contracts", () => {
       isolationKey: "22222222-2222-4222-8222-222222222222",
       credential: { token: "secret" },
     };
-    expect(applicationRepositorySnapshotRequestSchema.parse(request)).toEqual(request);
-    expect(applicationRepositorySnapshotRequestSchema.safeParse({ ...request, ref: "main" }).success).toBe(false);
-    expect(applicationRepositorySnapshotRequestSchema.safeParse({ ...request, isolationKey: "shared" }).success).toBe(false);
+    expect(applicationRepositorySnapshotRequestSchema.parse(request)).toEqual(
+      request,
+    );
+    expect(
+      applicationRepositorySnapshotRequestSchema.safeParse({
+        ...request,
+        ref: "main",
+      }).success,
+    ).toBe(false);
+    expect(
+      applicationRepositorySnapshotRequestSchema.safeParse({
+        ...request,
+        isolationKey: "shared",
+      }).success,
+    ).toBe(false);
 
-    const file = { path: "src/main.ts", content: "x".repeat(1024 * 1024), byteCount: 1024 * 1024, language: null };
+    const file = {
+      path: "src/main.ts",
+      content: "x".repeat(1024 * 1024),
+      byteCount: 1024 * 1024,
+      language: null,
+    };
     expect(applicationRepositorySnapshotFileSchema.parse(file)).toEqual(file);
-    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, content: `${file.content}x` }).success).toBe(false);
-    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, byteCount: file.byteCount + 1 }).success).toBe(false);
-    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, content: "é".repeat(600_000), byteCount: 1_200_000 }).success).toBe(false);
-    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, executable: true }).success).toBe(false);
-    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, path: "src/../secret.ts" }).success).toBe(false);
-    expect(applicationRepositorySnapshotFileSchema.safeParse({ ...file, path: "src//main.ts" }).success).toBe(false);
+    expect(
+      applicationRepositorySnapshotFileSchema.safeParse({
+        ...file,
+        content: `${file.content}x`,
+      }).success,
+    ).toBe(false);
+    expect(
+      applicationRepositorySnapshotFileSchema.safeParse({
+        ...file,
+        byteCount: file.byteCount + 1,
+      }).success,
+    ).toBe(false);
+    expect(
+      applicationRepositorySnapshotFileSchema.safeParse({
+        ...file,
+        content: "é".repeat(600_000),
+        byteCount: 1_200_000,
+      }).success,
+    ).toBe(false);
+    expect(
+      applicationRepositorySnapshotFileSchema.safeParse({
+        ...file,
+        executable: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      applicationRepositorySnapshotFileSchema.safeParse({
+        ...file,
+        path: "src/../secret.ts",
+      }).success,
+    ).toBe(false);
+    expect(
+      applicationRepositorySnapshotFileSchema.safeParse({
+        ...file,
+        path: "src//main.ts",
+      }).success,
+    ).toBe(false);
 
-    const coverage = { totalFileCount: 10_001, indexedFileCount: 10_001, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
-    expect(applicationRepositorySnapshotResponseSchema.safeParse({ revision, files: Array(10_001).fill({ path: "src/main.ts", content: "", byteCount: 0, language: null }), coverage }).success).toBe(false);
-    expect(applicationRepositorySnapshotResponseSchema.safeParse({ revision, files: [], exclusions: [], coverage: { ...coverage, totalFileCount: 0, indexedFileCount: 0 } }).success).toBe(false);
+    const coverage = {
+      totalFileCount: 10_001,
+      indexedFileCount: 10_001,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    expect(
+      applicationRepositorySnapshotResponseSchema.safeParse({
+        revision,
+        files: Array(10_001).fill({
+          path: "src/main.ts",
+          content: "",
+          byteCount: 0,
+          language: null,
+        }),
+        coverage,
+      }).success,
+    ).toBe(false);
+    expect(
+      applicationRepositorySnapshotResponseSchema.safeParse({
+        revision,
+        files: [],
+        exclusions: [],
+        coverage: { ...coverage, totalFileCount: 0, indexedFileCount: 0 },
+      }).success,
+    ).toBe(false);
   });
 
   it("enumerates exclusions and rejects negative coverage counts", () => {
-    expect(coverageExclusionReasonSchema.options).toEqual(["binary", "oversized", "generated", "ignored", "policyDenied", "symlink"]);
+    expect(coverageExclusionReasonSchema.options).toEqual([
+      "binary",
+      "oversized",
+      "generated",
+      "ignored",
+      "policyDenied",
+      "symlink",
+    ]);
     const coverage = {
       totalFileCount: 8,
       indexedFileCount: 2,
       excludedFileCount: 6,
-      exclusionCounts: { binary: 1, oversized: 1, generated: 1, ignored: 1, policyDenied: 1, symlink: 1 },
+      exclusionCounts: {
+        binary: 1,
+        oversized: 1,
+        generated: 1,
+        ignored: 1,
+        policyDenied: 1,
+        symlink: 1,
+      },
     };
     expect(applicationIndexCoverageSchema.parse(coverage)).toEqual(coverage);
-    expect(applicationIndexCoverageSchema.safeParse({ ...coverage, indexedFileCount: -1 }).success).toBe(false);
-    expect(applicationIndexCoverageSchema.safeParse({ ...coverage, exclusionCounts: { ...coverage.exclusionCounts, binary: -1 } }).success).toBe(false);
+    expect(
+      applicationIndexCoverageSchema.safeParse({
+        ...coverage,
+        indexedFileCount: -1,
+      }).success,
+    ).toBe(false);
+    expect(
+      applicationIndexCoverageSchema.safeParse({
+        ...coverage,
+        exclusionCounts: { ...coverage.exclusionCounts, binary: -1 },
+      }).success,
+    ).toBe(false);
   });
 
   it("bounds code search and keeps the application job reference-only", () => {
-    expect(codeSearchFiltersSchema.parse({ q: "account", scope: "all", symbolKinds: ["class", "method"] })).toEqual({ q: "account", scope: "all", symbolKinds: ["class", "method"] });
-    expect(codeSearchFiltersSchema.safeParse({ q: "x".repeat(201), scope: "files", symbolKinds: [] }).success).toBe(false);
+    expect(codeSearchFiltersSchema.parse({ q: "account" })).toEqual({
+      q: "account",
+    });
+    expect(
+      codeSearchFiltersSchema.safeParse({
+        q: "x".repeat(201),
+      }).success,
+    ).toBe(false);
 
-    const job = { workspaceId: crypto.randomUUID(), connectionId, generation: 1, revision, operationId: crypto.randomUUID() };
+    const job = {
+      workspaceId: crypto.randomUUID(),
+      connectionId,
+      generation: 1,
+      revision,
+      operationId: crypto.randomUUID(),
+    };
     expect(applicationReindexJobSchema.parse(job)).toEqual(job);
-    expect(applicationReindexJobSchema.safeParse({ ...job, files: [] }).success).toBe(false);
+    expect(
+      applicationReindexJobSchema.safeParse({ ...job, files: [] }).success,
+    ).toBe(false);
   });
 
-  it("requires revision provenance on file and symbol results, collections, and file detail", () => {
-    const base = { connectionId, sourceGeneration: 1, revision, path: "src/main.ts" };
-    const file = { ...base, checksum: "b".repeat(64), byteCount: 12, language: "typescript" };
-    const symbol = { ...base, name: "main", kind: "function", startLine: 1, startColumn: 1, endLine: 1, endColumn: 19 };
+  it("requires revision provenance on file results, collections, and file detail", () => {
+    const base = {
+      connectionId,
+      sourceGeneration: 1,
+      revision,
+      path: "src/main.ts",
+    };
+    const file = {
+      ...base,
+      checksum: "b".repeat(64),
+      byteCount: 12,
+      language: "typescript",
+    };
     expect(fileSearchResultSchema.parse(file)).toEqual(file);
-    expect(symbolSearchResultSchema.parse(symbol)).toEqual(symbol);
-    expect(fileSearchResultSchema.safeParse({ ...file, connectionId: undefined }).success).toBe(false);
-    expect(fileSearchResultSchema.safeParse({ ...file, sourceGeneration: undefined }).success).toBe(false);
-    expect(symbolSearchResultSchema.safeParse({ ...symbol, revision: undefined }).success).toBe(false);
+    expect(
+      fileSearchResultSchema.safeParse({ ...file, connectionId: undefined })
+        .success,
+    ).toBe(false);
+    expect(
+      fileSearchResultSchema.safeParse({ ...file, sourceGeneration: undefined })
+        .success,
+    ).toBe(false);
 
-    const filters = { q: "main", scope: "all", symbolKinds: [] };
-    const repository = { connectionId, kind: "primary_application", url: "https://git.example.test/team/application.git", ref: "main", fullName: "team/application" };
-    const coverage = { totalFileCount: 1, indexedFileCount: 1, excludedFileCount: 0, exclusionCounts: { binary: 0, oversized: 0, generated: 0, ignored: 0, policyDenied: 0, symlink: 0 } };
-    const metadata = { repository, indexedRevision: revision, sourceRevision: revision, sourceStatus: "current", sourceErrorCode: null, indexStatus: "current", coverage };
-    expect(codeSearchCollectionSchema.parse({ ...metadata, filters, fileMatchCount: 1, symbolMatchCount: 1, files: [file], symbols: [symbol] })).toBeDefined();
-    expect(codeSearchCollectionSchema.safeParse({ ...metadata, filters, fileMatchCount: 0, symbolMatchCount: 1, files: [file], symbols: [symbol] }).success).toBe(false);
-    expect(applicationFileDetailSchema.parse({ ...metadata, ...file, content: "function main() {}", symbols: [symbol] })).toMatchObject(base);
-    expect(applicationFileDetailSchema.safeParse({ ...metadata, ...file, content: "function main() {}", symbols: [symbol], ref: "latest" }).success).toBe(false);
-    expect(codeSearchCollectionSchema.safeParse({ ...metadata, repository: { ...repository, kind: "context" }, filters, fileMatchCount: 1, symbolMatchCount: 1, files: [file], symbols: [symbol] }).success).toBe(false);
-    expect(applicationFileDetailSchema.safeParse({ ...metadata, ...file, content: "function main() {}", symbols: [{ ...symbol, path: undefined }] }).success).toBe(false);
+    const filters = { q: "main" };
+    const repository = {
+      connectionId,
+      kind: "primary_application",
+      url: "https://git.example.test/team/application.git",
+      ref: "main",
+      fullName: "team/application",
+    };
+    const coverage = {
+      totalFileCount: 1,
+      indexedFileCount: 1,
+      excludedFileCount: 0,
+      exclusionCounts: {
+        binary: 0,
+        oversized: 0,
+        generated: 0,
+        ignored: 0,
+        policyDenied: 0,
+        symlink: 0,
+      },
+    };
+    const metadata = {
+      repository,
+      indexedRevision: revision,
+      sourceRevision: revision,
+      sourceStatus: "current",
+      sourceErrorCode: null,
+      indexStatus: "current",
+      coverage,
+    };
+    expect(
+      codeSearchCollectionSchema.parse({
+        ...metadata,
+        filters,
+        fileMatchCount: 1,
+        files: [file],
+      }),
+    ).toBeDefined();
+    expect(
+      codeSearchCollectionSchema.safeParse({
+        ...metadata,
+        filters,
+        fileMatchCount: 0,
+        files: [file],
+      }).success,
+    ).toBe(false);
+    expect(
+      applicationFileDetailSchema.parse({
+        ...metadata,
+        ...file,
+        content: "function main() {}",
+      }),
+    ).toMatchObject(base);
+    expect(
+      applicationFileDetailSchema.safeParse({
+        ...metadata,
+        ...file,
+        content: "function main() {}",
+        ref: "latest",
+      }).success,
+    ).toBe(false);
+    expect(
+      codeSearchCollectionSchema.safeParse({
+        ...metadata,
+        repository: { ...repository, kind: "context" },
+        filters,
+        fileMatchCount: 1,
+        files: [file],
+      }).success,
+    ).toBe(false);
   });
 });
 
 describe("Forgejo connection contract", () => {
   it("normalizes strict save and test input", () => {
-    const input = { baseUrl: " https://forge.example.test/git/// ", token: "secret-token" };
+    const input = {
+      baseUrl: " https://forge.example.test/git/// ",
+      token: "secret-token",
+    };
 
-    expect(saveForgejoConnectionSchema.parse(input)).toEqual({ baseUrl: "https://forge.example.test/git", token: "secret-token" });
-    expect(testForgejoConnectionSchema.parse(input)).toEqual({ baseUrl: "https://forge.example.test/git", token: "secret-token" });
-    expect(saveForgejoConnectionSchema.safeParse({ ...input, webhookSecret: "must-be-generated-server-side" }).success).toBe(false);
-    expect(saveForgejoConnectionSchema.safeParse({ baseUrl: "https://user:password@forge.example.test", token: "secret-token" }).success).toBe(false);
-    expect(saveForgejoConnectionSchema.safeParse({ baseUrl: "https://forge.example.test?token=secret", token: "secret-token" }).success).toBe(false);
+    expect(saveForgejoConnectionSchema.parse(input)).toEqual({
+      baseUrl: "https://forge.example.test/git",
+      token: "secret-token",
+    });
+    expect(testForgejoConnectionSchema.parse(input)).toEqual({
+      baseUrl: "https://forge.example.test/git",
+      token: "secret-token",
+    });
+    expect(
+      saveForgejoConnectionSchema.safeParse({
+        ...input,
+        webhookSecret: "must-be-generated-server-side",
+      }).success,
+    ).toBe(false);
+    expect(
+      saveForgejoConnectionSchema.safeParse({
+        baseUrl: "https://user:password@forge.example.test",
+        token: "secret-token",
+      }).success,
+    ).toBe(false);
+    expect(
+      saveForgejoConnectionSchema.safeParse({
+        baseUrl: "https://forge.example.test?token=secret",
+        token: "secret-token",
+      }).success,
+    ).toBe(false);
   });
 
   it("exposes credential state without exposing either secret", () => {
@@ -291,14 +783,37 @@ describe("Forgejo connection contract", () => {
     };
 
     expect(forgejoConnectionSchema.parse(connection)).toEqual(connection);
-    expect(forgejoConnectionSchema.safeParse({ ...connection, token: "secret-token" }).success).toBe(false);
-    expect(forgejoConnectionSchema.safeParse({ ...connection, webhookSecret: "webhook-secret" }).success).toBe(false);
-    expect(forgejoConnectionSchema.safeParse({ ...connection, apiTokenEncrypted: "ciphertext" }).success).toBe(false);
-    expect(forgejoConnectionSchema.safeParse({ ...connection, webhookSecretEncrypted: "ciphertext" }).success).toBe(false);
+    expect(
+      forgejoConnectionSchema.safeParse({
+        ...connection,
+        token: "secret-token",
+      }).success,
+    ).toBe(false);
+    expect(
+      forgejoConnectionSchema.safeParse({
+        ...connection,
+        webhookSecret: "webhook-secret",
+      }).success,
+    ).toBe(false);
+    expect(
+      forgejoConnectionSchema.safeParse({
+        ...connection,
+        apiTokenEncrypted: "ciphertext",
+      }).success,
+    ).toBe(false);
+    expect(
+      forgejoConnectionSchema.safeParse({
+        ...connection,
+        webhookSecretEncrypted: "ciphertext",
+      }).success,
+    ).toBe(false);
   });
 
   it("defines stable provider status and error values", () => {
-    expect(forgejoConnectionStatusSchema.options).toEqual(["current", "unavailable"]);
+    expect(forgejoConnectionStatusSchema.options).toEqual([
+      "current",
+      "unavailable",
+    ]);
     expect(forgejoErrorCodeSchema.options).toEqual([
       "forgejo_credential_revoked",
       "forgejo_rate_limited",
@@ -306,7 +821,12 @@ describe("Forgejo connection contract", () => {
       "forgejo_invalid_webhook_signature",
       "forgejo_invalid_webhook_payload",
     ]);
-    expect(forgejoWebhookDeliveryStatusSchema.options).toEqual(["pending", "processed", "ignored", "failed"]);
+    expect(forgejoWebhookDeliveryStatusSchema.options).toEqual([
+      "pending",
+      "processed",
+      "ignored",
+      "failed",
+    ]);
   });
 
   it("scopes delivery deduplication to a connection and queues references only", () => {
@@ -314,12 +834,152 @@ describe("Forgejo connection contract", () => {
     const delivery = { connectionId, deliveryId: "delivery-123" };
 
     expect(forgejoWebhookDeliveryKeySchema.parse(delivery)).toEqual(delivery);
-    expect(forgejoWebhookDeliveryDedupeKey(delivery)).toBe(`${connectionId}:delivery-123`);
-    expect(forgejoWebhookDeliveryDedupeKey({ ...delivery, connectionId: crypto.randomUUID() })).not.toBe(forgejoWebhookDeliveryDedupeKey(delivery));
-    expect(forgejoWebhookDeliveryDedupeKey({ ...delivery, deliveryId: "delivery-124" })).not.toBe(forgejoWebhookDeliveryDedupeKey(delivery));
+    expect(forgejoWebhookDeliveryDedupeKey(delivery)).toBe(
+      `${connectionId}:delivery-123`,
+    );
+    expect(
+      forgejoWebhookDeliveryDedupeKey({
+        ...delivery,
+        connectionId: crypto.randomUUID(),
+      }),
+    ).not.toBe(forgejoWebhookDeliveryDedupeKey(delivery));
+    expect(
+      forgejoWebhookDeliveryDedupeKey({
+        ...delivery,
+        deliveryId: "delivery-124",
+      }),
+    ).not.toBe(forgejoWebhookDeliveryDedupeKey(delivery));
     expect(forgejoWebhookJobSchema.parse(delivery)).toEqual(delivery);
-    expect(forgejoWebhookJobSchema.safeParse({ ...delivery, rawBody: "{\"token\":\"secret\"}" }).success).toBe(false);
-    expect(forgejoWebhookJobSchema.safeParse({ ...delivery, checksum: "a".repeat(64) }).success).toBe(false);
-    expect(forgejoWebhookJobSchema.safeParse({ deliveryId: delivery.deliveryId }).success).toBe(false);
+    expect(
+      forgejoWebhookJobSchema.safeParse({
+        ...delivery,
+        rawBody: '{"token":"secret"}',
+      }).success,
+    ).toBe(false);
+    expect(
+      forgejoWebhookJobSchema.safeParse({
+        ...delivery,
+        checksum: "a".repeat(64),
+      }).success,
+    ).toBe(false);
+    expect(
+      forgejoWebhookJobSchema.safeParse({ deliveryId: delivery.deliveryId })
+        .success,
+    ).toBe(false);
+  });
+});
+
+describe("admin user management contracts", () => {
+  it("normalizes user creation input and rejects weak passwords or password hashes in responses", () => {
+    const parsed = createAdminUserSchema.parse({
+      name: "  Ada Lovelace  ",
+      email: "  Ada@Example.com ",
+      password: "a-very-long-password",
+    });
+    expect(parsed).toEqual({
+      name: "Ada Lovelace",
+      email: "ada@example.com",
+      password: "a-very-long-password",
+      isAdministrator: false,
+    });
+    expect(
+      createAdminUserSchema.safeParse({ ...parsed, password: "short" }).success,
+    ).toBe(false);
+    expect(updateAdminUserSchema.safeParse({}).success).toBe(false);
+    expect(
+      updateAdminUserSchema.safeParse({ isAdministrator: true }).success,
+    ).toBe(true);
+    expect(
+      updateAdminUserSchema.safeParse({ password: "new-long-password" })
+        .success,
+    ).toBe(true);
+    expect(
+      adminUserSchema.safeParse({
+        id: crypto.randomUUID(),
+        email: "ada@example.com",
+        name: "Ada Lovelace",
+        isAdministrator: false,
+        createdAt: "2026-09-03T12:00:00.000Z",
+        oidcIdentities: [],
+        passwordHash: "must-never-appear",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates exact HTTPS OIDC issuer URLs without credentials, query, fragment, or discovery suffix", () => {
+    expect(
+      linkOidcIdentitySchema.parse({
+        issuer: " https://identity.example.org/tenant/ ",
+        subject: " provider-subject ",
+      }),
+    ).toEqual({
+      issuer: "https://identity.example.org/tenant/",
+      subject: "provider-subject",
+    });
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "http://identity.example.org",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://user:pass@identity.example.org",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://identity.example.org?x=1",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://identity.example.org#frag",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://identity.example.org/.well-known/openid-configuration",
+        subject: "sub",
+      }).success,
+    ).toBe(false);
+    expect(
+      linkOidcIdentitySchema.safeParse({
+        issuer: "https://identity.example.org",
+        subject: "   ",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("validates admin OIDC provider configuration and allowed email domains", () => {
+    expect(
+      saveAdminOidcProviderSchema.parse({
+        issuer: " https://identity.example.org ",
+        clientId: " concord ",
+        clientSecret: " secret-value ",
+        allowedEmailDomains: [
+          " Company.COM ",
+          "company.com",
+          "sub.example.org",
+        ],
+      }),
+    ).toEqual({
+      enabled: true,
+      issuer: "https://identity.example.org",
+      clientId: "concord",
+      clientSecret: "secret-value",
+      autoProvisionUsers: true,
+      allowedEmailDomains: ["company.com", "sub.example.org"],
+    });
+    expect(
+      saveAdminOidcProviderSchema.safeParse({
+        issuer: "https://identity.example.org",
+        clientId: "concord",
+        allowedEmailDomains: ["@company.com"],
+      }).success,
+    ).toBe(false);
   });
 });

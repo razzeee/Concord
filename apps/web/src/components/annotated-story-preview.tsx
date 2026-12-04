@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import remarkGfm from "remark-gfm";
 import { Streamdown } from "streamdown";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   AlertTriangleIcon,
   CheckIcon,
@@ -44,7 +45,8 @@ const CATEGORY_STYLE: Record<
     dot: "bg-destructive",
     badge: "border-destructive/25 bg-destructive/10 text-destructive",
     mark: "bg-destructive/12 border-b-2 border-destructive/65 text-foreground",
-    markActive: "bg-destructive/22 border-b-2 border-destructive text-foreground",
+    markActive:
+      "bg-destructive/22 border-b-2 border-destructive text-foreground",
     label: "Requirement conflict",
   },
   design_conflict: {
@@ -52,7 +54,8 @@ const CATEGORY_STYLE: Record<
     dot: "bg-destructive/85",
     badge: "border-destructive/25 bg-destructive/10 text-destructive",
     mark: "bg-destructive/10 border-b-2 border-destructive/60 text-foreground",
-    markActive: "bg-destructive/20 border-b-2 border-destructive text-foreground",
+    markActive:
+      "bg-destructive/20 border-b-2 border-destructive text-foreground",
     label: "Design conflict",
   },
   risk: {
@@ -81,12 +84,20 @@ const CATEGORY_STYLE: Record<
   },
 };
 
-function matchesFilter(finding: StoryInlineFinding, filter: FilterKey): boolean {
+function matchesFilter(
+  finding: StoryInlineFinding,
+  filter: FilterKey,
+): boolean {
   if (filter === "all") return true;
   if (filter === "gaps") return finding.category === "acceptance_gap";
-  if (filter === "conflicts") return finding.category === "requirement_conflict" || finding.category === "design_conflict";
+  if (filter === "conflicts")
+    return (
+      finding.category === "requirement_conflict" ||
+      finding.category === "design_conflict"
+    );
   if (filter === "risks") return finding.category === "risk";
-  if (filter === "recommendations") return finding.category === "recommendation";
+  if (filter === "recommendations")
+    return finding.category === "recommendation";
   return true;
 }
 
@@ -112,16 +123,24 @@ function HighlightedBlockText({
       start: f.match!.start,
       end: f.match!.end,
     }))
-    .sort((a, b) => a.start - b.start || (b.end - b.start) - (a.end - a.start));
+    .sort((a, b) => a.start - b.start || b.end - b.start - (a.end - a.start));
 
-  const merged: Array<{ start: number; end: number; findings: StoryInlineFinding[] }> = [];
+  const merged: Array<{
+    start: number;
+    end: number;
+    findings: StoryInlineFinding[];
+  }> = [];
   for (const range of rawRanges) {
     const last = merged[merged.length - 1];
     if (last && range.start < last.end) {
       last.end = Math.max(last.end, range.end);
       last.findings.push(range.finding);
     } else {
-      merged.push({ start: range.start, end: range.end, findings: [range.finding] });
+      merged.push({
+        start: range.start,
+        end: range.end,
+        findings: [range.finding],
+      });
     }
   }
 
@@ -133,7 +152,10 @@ function HighlightedBlockText({
 
   for (const group of merged) {
     if (group.start > cursor) {
-      segments.push({ kind: "plain", text: block.text.slice(cursor, group.start) });
+      segments.push({
+        kind: "plain",
+        text: block.text.slice(cursor, group.start),
+      });
     }
     segments.push({
       kind: "mark",
@@ -152,7 +174,9 @@ function HighlightedBlockText({
         if (seg.kind === "plain") {
           return <span key={idx}>{seg.text}</span>;
         }
-        const activeInGroup = seg.findings.find((f) => f.id === activeFindingId);
+        const activeInGroup = seg.findings.find(
+          (f) => f.id === activeFindingId,
+        );
         const primary = activeInGroup ?? seg.findings[0]!;
         const style = CATEGORY_STYLE[primary.category];
         const isActive = Boolean(activeInGroup);
@@ -182,7 +206,9 @@ function HighlightedBlockText({
                     aria-label={`Jump to finding ${ordinal + 1}`}
                     className={cn(
                       "inline-flex size-4 -translate-y-0.5 items-center justify-center rounded-full text-[10px] font-semibold leading-none tabular-nums transition-colors",
-                      fActive ? "bg-foreground text-background" : "bg-card text-foreground ring-1 ring-border hover:bg-accent",
+                      fActive
+                        ? "bg-foreground text-background"
+                        : "bg-card text-foreground ring-1 ring-border hover:bg-accent",
                     )}
                   >
                     {ordinal + 1}
@@ -218,6 +244,7 @@ function InlineStoryFindingCard({
   onApply?: (finding: StoryInlineFinding) => void;
   onFocusInEditor?: (section: StorySectionKey, quote: string) => void;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const style = CATEGORY_STYLE[finding.category];
   const isRisk = finding.category === "risk";
 
@@ -236,11 +263,16 @@ function InlineStoryFindingCard({
       onClick={() => onSelect(finding.id)}
       className={cn(
         "relative overflow-hidden rounded-md border bg-card text-card-foreground transition-shadow",
-        isActive ? "border-primary/55 ring-1 ring-primary/30 shadow-xs" : "border-border/85",
+        isActive
+          ? "border-primary/55 ring-1 ring-primary/30 shadow-xs"
+          : "border-border/85",
       )}
     >
       {!isRisk ? <h5 className="sr-only">{style.label} · AI finding</h5> : null}
-      <div className={cn("absolute inset-y-0 left-0 w-[3px]", style.rail)} aria-hidden="true" />
+      <div
+        className={cn("absolute inset-y-0 left-0 w-[3px]", style.rail)}
+        aria-hidden="true"
+      />
       <div className="flex flex-col gap-2 py-2.5 pr-3.5 pl-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -254,19 +286,25 @@ function InlineStoryFindingCard({
               {style.label}
             </span>
             {finding.category === "recommendation" ? (
-              <span className="text-[13px] font-semibold leading-snug text-foreground">{finding.title}</span>
+              <span className="text-[13px] font-semibold leading-snug text-foreground">
+                {finding.title}
+              </span>
             ) : null}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
             <span>AI finding</span>
             {ordinal !== undefined ? (
-              <span className="font-mono text-[10.5px] tabular-nums">#{ordinal + 1}</span>
+              <span className="font-mono text-[10.5px] tabular-nums">
+                #{ordinal + 1}
+              </span>
             ) : null}
           </div>
         </div>
 
-        <p className="max-w-[70ch] text-[13px] leading-[1.55] text-foreground/90">{finding.detail}</p>
+        <p className="max-w-[70ch] text-[13px] leading-[1.55] text-foreground/90">
+          {finding.detail}
+        </p>
 
         {finding.draftQuote ? (
           <blockquote className="border-l-2 border-border pl-2.5 text-xs italic leading-relaxed text-muted-foreground">
@@ -276,7 +314,9 @@ function InlineStoryFindingCard({
 
         {finding.requirement ? (
           <div className="flex flex-col gap-1 rounded-sm border border-border/70 bg-muted/40 px-2.5 py-2 text-xs">
-            <blockquote className="leading-relaxed text-foreground/85">{finding.requirement.quote}</blockquote>
+            <blockquote className="leading-relaxed text-foreground/85">
+              {finding.requirement.quote}
+            </blockquote>
             <small className="break-all font-mono text-[10.5px] text-muted-foreground">
               {finding.requirement.path} @ {finding.contextRevision}
             </small>
@@ -286,22 +326,25 @@ function InlineStoryFindingCard({
         {finding.designObject ? (
           <div className="flex flex-col gap-1 rounded-sm border border-border/70 bg-muted/40 px-2.5 py-2 text-xs">
             <span className="text-[11px] text-muted-foreground">
-              Human-confirmed mapping · artifact {finding.designObject.artifactRevision ?? "revision unknown"}
+              Human-confirmed mapping · artifact{" "}
+              {finding.designObject.artifactRevision ?? "revision unknown"}
             </span>
             <a
               className="break-all font-mono text-[11px] text-primary underline underline-offset-4"
-              href={`/workspaces/${workspaceId}/design-evidence?${new URLSearchParams({
+              href={`/${workspaceSlug}/design-evidence?${new URLSearchParams({
                 source: finding.designObject.sourceId,
                 snapshot: finding.designObject.snapshotId,
                 object: finding.designObject.objectId,
               })}`}
             >
-              {finding.designObject.name} · snapshot {finding.designObject.snapshotId} · object {finding.designObject.objectId}
+              {finding.designObject.name} · snapshot{" "}
+              {finding.designObject.snapshotId} · object{" "}
+              {finding.designObject.objectId}
             </a>
           </div>
         ) : null}
 
-        {(finding.draftQuote || (finding.addAction && onApply)) ? (
+        {finding.draftQuote || (finding.addAction && onApply) ? (
           <div
             className="mt-0.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/55 pt-2"
             onClick={(event) => event.stopPropagation()}
@@ -314,7 +357,9 @@ function InlineStoryFindingCard({
                 Saved story · {finding.draftContentHash}
               </small>
             ) : (
-              <span className="text-[11px] text-muted-foreground">Advisory suggestion</span>
+              <span className="text-[11px] text-muted-foreground">
+                Advisory suggestion
+              </span>
             )}
             <div className="flex shrink-0 flex-wrap items-center gap-1.5">
               {finding.draftQuote && onFocusInEditor ? (
@@ -323,7 +368,9 @@ function InlineStoryFindingCard({
                   variant="ghost"
                   size="sm"
                   className="h-6 shrink-0 gap-1 px-2 text-[11px] text-muted-foreground hover:text-foreground"
-                  onClick={() => onFocusInEditor(finding.targetSection, finding.draftQuote!)}
+                  onClick={() =>
+                    onFocusInEditor(finding.targetSection, finding.draftQuote!)
+                  }
                 >
                   <PencilLineIcon className="size-3" />
                   Edit passage
@@ -338,7 +385,11 @@ function InlineStoryFindingCard({
                   disabled={disabled}
                   onClick={() => onApply(finding)}
                 >
-                  {applied ? <CheckIcon className="size-3 text-success" /> : <PlusIcon className="size-3" />}
+                  {applied ? (
+                    <CheckIcon className="size-3 text-success" />
+                  ) : (
+                    <PlusIcon className="size-3" />
+                  )}
                   {applied ? "Added" : finding.addAction.label}
                 </Button>
               ) : null}
@@ -387,18 +438,29 @@ export function AnnotatedStoryPreview({
   const containerRef = useRef<HTMLDivElement>(null);
   const [filter, setFilter] = useState<FilterKey>("all");
   const [showInline, setShowInline] = useState(true);
-  const [internalActiveFindingId, setInternalActiveFindingId] = useState<string | null>(null);
+  const [internalActiveFindingId, setInternalActiveFindingId] = useState<
+    string | null
+  >(null);
   const [appliedIds, setAppliedIds] = useState<Set<string>>(() => new Set());
 
-  const activeFindingId = controlledActiveFindingId !== undefined ? controlledActiveFindingId : internalActiveFindingId;
+  const activeFindingId =
+    controlledActiveFindingId !== undefined
+      ? controlledActiveFindingId
+      : internalActiveFindingId;
   const setActiveFindingId = (id: string | null) => {
     if (onSelectFinding) onSelectFinding(id);
     else setInternalActiveFindingId(id);
   };
   const marksVisible = showInline || Boolean(activeFindingId);
 
-  const descriptionBlocks = useMemo(() => parseStoryBlocks(description, "description"), [description]);
-  const criteriaBlocks = useMemo(() => parseStoryBlocks(acceptanceCriteria, "acceptance_criteria"), [acceptanceCriteria]);
+  const descriptionBlocks = useMemo(
+    () => parseStoryBlocks(description, "description"),
+    [description],
+  );
+  const criteriaBlocks = useMemo(
+    () => parseStoryBlocks(acceptanceCriteria, "acceptance_criteria"),
+    [acceptanceCriteria],
+  );
 
   const allFindings = useMemo(() => {
     if (!report) return [];
@@ -407,7 +469,9 @@ export function AnnotatedStoryPreview({
 
   const effectiveFilter = useMemo<FilterKey>(() => {
     if (!activeFindingId || filter === "all") return filter;
-    const activeFinding = allFindings.find((item) => item.id === activeFindingId);
+    const activeFinding = allFindings.find(
+      (item) => item.id === activeFindingId,
+    );
     if (activeFinding && !matchesFilter(activeFinding, filter)) return "all";
     return filter;
   }, [activeFindingId, allFindings, filter]);
@@ -430,14 +494,20 @@ export function AnnotatedStoryPreview({
     let recommendations = 0;
     for (const item of allFindings) {
       if (item.category === "acceptance_gap") gaps += 1;
-      else if (item.category === "requirement_conflict" || item.category === "design_conflict") conflicts += 1;
+      else if (
+        item.category === "requirement_conflict" ||
+        item.category === "design_conflict"
+      )
+        conflicts += 1;
       else if (item.category === "risk") risks += 1;
       else if (item.category === "recommendation") recommendations += 1;
     }
     return { gaps, conflicts, risks, recommendations };
   }, [allFindings]);
 
-  const activeIndex = activeFindingId ? visibleFindings.findIndex((f) => f.id === activeFindingId) : -1;
+  const activeIndex = activeFindingId
+    ? visibleFindings.findIndex((f) => f.id === activeFindingId)
+    : -1;
 
   function stepFinding(delta: number) {
     if (!visibleFindings.length) return;
@@ -447,20 +517,27 @@ export function AnnotatedStoryPreview({
         ? delta > 0
           ? 0
           : visibleFindings.length - 1
-        : (activeIndex + delta + visibleFindings.length) % visibleFindings.length;
+        : (activeIndex + delta + visibleFindings.length) %
+          visibleFindings.length;
     setActiveFindingId(visibleFindings[nextIdx]!.id);
   }
 
   useEffect(() => {
     if (!activeFindingId || !containerRef.current) return;
-    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(activeFindingId) : activeFindingId;
-    const target = containerRef.current.querySelector<HTMLElement>(`[data-story-finding-id="${escaped}"]`);
+    const escaped =
+      typeof CSS !== "undefined" && CSS.escape
+        ? CSS.escape(activeFindingId)
+        : activeFindingId;
+    const target = containerRef.current.querySelector<HTMLElement>(
+      `[data-story-finding-id="${escaped}"]`,
+    );
     if (target) {
       target.scrollIntoView({ behavior: "smooth", block: "center" });
     }
   }, [activeFindingId]);
 
-  const appliedKey = (findingId: string) => `${report?.sessionId ?? ""}:${findingId}`;
+  const appliedKey = (findingId: string) =>
+    `${report?.sessionId ?? ""}:${findingId}`;
 
   function handleApply(finding: StoryInlineFinding) {
     if (!finding.addAction || !addFinding) return;
@@ -513,7 +590,11 @@ export function AnnotatedStoryPreview({
     );
   }
 
-  function renderSection(section: StorySectionKey, blocks: StoryTextBlock[], emptyCopy: string) {
+  function renderSection(
+    section: StorySectionKey,
+    blocks: StoryTextBlock[],
+    emptyCopy: string,
+  ) {
     const sectionFindings = marksVisible
       ? visibleFindings.filter((f) => f.targetSection === section)
       : [];
@@ -532,7 +613,10 @@ export function AnnotatedStoryPreview({
       <div className="flex flex-col gap-2.5">
         {blocks.map((block) => {
           const blockFindings = sectionFindings.filter(
-            (f) => f.match && f.match.section === section && f.match.blockIndex === block.index,
+            (f) =>
+              f.match &&
+              f.match.section === section &&
+              f.match.blockIndex === block.index,
           );
           const hasMarks = blockFindings.length > 0;
 
@@ -541,7 +625,10 @@ export function AnnotatedStoryPreview({
               {hasMarks ? (
                 block.kind === "list_item" ? (
                   <div className="flex items-start gap-2.5 text-sm">
-                    <span className="mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground/70" aria-hidden="true" />
+                    <span
+                      className="mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground/70"
+                      aria-hidden="true"
+                    />
                     <HighlightedBlockText
                       block={block}
                       findings={blockFindings}
@@ -563,12 +650,20 @@ export function AnnotatedStoryPreview({
                 )
               ) : (
                 <div className={cn("text-sm", markdownClassName)}>
-                  <Streamdown mode="static" remarkPlugins={[remarkGfm]} components={{ img: () => null }}>
+                  <Streamdown
+                    mode="static"
+                    remarkPlugins={[remarkGfm]}
+                    components={{ img: () => null }}
+                  >
                     {block.raw}
                   </Streamdown>
                 </div>
               )}
-              {hasMarks ? <div className={cn(block.kind === "list_item" && "sm:ml-4")}>{renderFindingsList(blockFindings)}</div> : null}
+              {hasMarks ? (
+                <div className={cn(block.kind === "list_item" && "sm:ml-4")}>
+                  {renderFindingsList(blockFindings)}
+                </div>
+              ) : null}
             </div>
           );
         })}
@@ -593,19 +688,26 @@ export function AnnotatedStoryPreview({
         : "bg-warning";
 
   return (
-    <div ref={containerRef} className="overflow-hidden rounded-lg border bg-card">
+    <div
+      ref={containerRef}
+      className="overflow-hidden rounded-lg border bg-card"
+    >
       {report && allFindings.length > 0 ? (
         <div className="flex flex-col gap-2.5 border-b border-border/80 bg-muted/35 px-4 py-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {feasibilityLabel ? (
                 <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-                  <span className={cn("size-2 rounded-full", feasibilityDot)} aria-hidden="true" />
+                  <span
+                    className={cn("size-2 rounded-full", feasibilityDot)}
+                    aria-hidden="true"
+                  />
                   {feasibilityLabel}
                 </span>
               ) : null}
               <span className="text-muted-foreground">
-                {allFindings.length} AI {allFindings.length === 1 ? "finding" : "findings"} inline
+                {allFindings.length} AI{" "}
+                {allFindings.length === 1 ? "finding" : "findings"} inline
               </span>
             </div>
 
@@ -623,7 +725,9 @@ export function AnnotatedStoryPreview({
                   <ChevronLeftIcon className="size-3.5" />
                 </Button>
                 <span className="px-1.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-                  {visibleFindings.length ? `${activeIndex === -1 ? 1 : activeIndex + 1} / ${visibleFindings.length}` : "0 / 0"}
+                  {visibleFindings.length
+                    ? `${activeIndex === -1 ? 1 : activeIndex + 1} / ${visibleFindings.length}`
+                    : "0 / 0"}
                 </span>
                 <Button
                   type="button"
@@ -652,7 +756,11 @@ export function AnnotatedStoryPreview({
                   }
                 }}
               >
-                {marksVisible ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+                {marksVisible ? (
+                  <EyeOffIcon className="size-3.5" />
+                ) : (
+                  <EyeIcon className="size-3.5" />
+                )}
                 {marksVisible ? "Hide marks" : "Show marks"}
               </Button>
             </div>
@@ -661,11 +769,31 @@ export function AnnotatedStoryPreview({
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
-                { key: "all", label: `All (${allFindings.length})`, show: true },
-                { key: "conflicts", label: `Conflicts (${counts.conflicts})`, show: counts.conflicts > 0 },
-                { key: "gaps", label: `Gaps (${counts.gaps})`, show: counts.gaps > 0 },
-                { key: "risks", label: `Risks (${counts.risks})`, show: counts.risks > 0 },
-                { key: "recommendations", label: `Suggestions (${counts.recommendations})`, show: counts.recommendations > 0 },
+                {
+                  key: "all",
+                  label: `All (${allFindings.length})`,
+                  show: true,
+                },
+                {
+                  key: "conflicts",
+                  label: `Conflicts (${counts.conflicts})`,
+                  show: counts.conflicts > 0,
+                },
+                {
+                  key: "gaps",
+                  label: `Gaps (${counts.gaps})`,
+                  show: counts.gaps > 0,
+                },
+                {
+                  key: "risks",
+                  label: `Risks (${counts.risks})`,
+                  show: counts.risks > 0,
+                },
+                {
+                  key: "recommendations",
+                  label: `Suggestions (${counts.recommendations})`,
+                  show: counts.recommendations > 0,
+                },
               ] as const
             )
               .filter((pill) => pill.show)
@@ -691,27 +819,43 @@ export function AnnotatedStoryPreview({
 
           {isStale ? (
             <p className="text-[11.5px] text-warning">
-              Draft changed after this review ran. Re-run AI review before applying findings.
+              Draft changed after this review ran. Re-run AI review before
+              applying findings.
             </p>
           ) : sourcesChanged ? (
             <p className="text-[11.5px] text-warning">
-              Indexed sources changed. Re-run AI review before applying findings.
+              Indexed sources changed. Re-run AI review before applying
+              findings.
             </p>
           ) : null}
         </div>
       ) : null}
 
       <article className="flex flex-col gap-5 p-5 sm:p-6">
-        <h3 className="text-lg font-semibold tracking-tight text-foreground">{title || "Untitled story"}</h3>
+        <h3 className="text-lg font-semibold tracking-tight text-foreground">
+          {title || "Untitled story"}
+        </h3>
 
         <div className="flex flex-col gap-2">
-          <h4 className="text-xs font-semibold text-muted-foreground">Description</h4>
-          {renderSection("description", descriptionBlocks, "No description yet.")}
+          <h4 className="text-xs font-semibold text-muted-foreground">
+            Description
+          </h4>
+          {renderSection(
+            "description",
+            descriptionBlocks,
+            "No description yet.",
+          )}
         </div>
 
         <div className="flex flex-col gap-2 border-t border-border/70 pt-4">
-          <h4 className="text-xs font-semibold text-muted-foreground">Acceptance criteria</h4>
-          {renderSection("acceptance_criteria", criteriaBlocks, "No acceptance criteria yet.")}
+          <h4 className="text-xs font-semibold text-muted-foreground">
+            Acceptance criteria
+          </h4>
+          {renderSection(
+            "acceptance_criteria",
+            criteriaBlocks,
+            "No acceptance criteria yet.",
+          )}
         </div>
       </article>
     </div>

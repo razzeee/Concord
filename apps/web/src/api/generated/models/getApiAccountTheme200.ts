@@ -4,8 +4,10 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiAccountTheme200ThemeConfig } from './getApiAccountTheme200ThemeConfig';
 import type { GetApiAccountTheme200ThemePreference } from './getApiAccountTheme200ThemePreference';
 
 export type GetApiAccountTheme200 = {
   themePreference: GetApiAccountTheme200ThemePreference;
+  themeConfig: GetApiAccountTheme200ThemeConfig;
 };

@@ -9,6 +9,11 @@ import type { GetApiWorkspacesWorkspaceIdWorkbenchThreads200ItemCreatedBy } from
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
+  /**
+     * @maximum 9007199254740991
+     * @exclusiveMinimum 0
+     */
+  number: number;
   title: string;
   branch: string;
   baseBranch: string;
@@ -27,11 +32,26 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreads200Item = {
   activeModel: string | null;
   /** @nullable */
   modelOverride: string | null;
+  scheduleId?: string | null;
+  /** @nullable */
+  scheduleName?: string | null;
+  scheduleRunId?: string | null;
   createdBy?: GetApiWorkspacesWorkspaceIdWorkbenchThreads200ItemCreatedBy;
   /** @nullable */
   pullRequestNumber: number | null;
   /** @nullable */
   pullRequestUrl: string | null;
+  busy: boolean;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  pendingQuestionCount: number;
+  /**
+     * @minimum 0
+     * @maximum 9007199254740991
+     */
+  pendingApprovalCount: number;
   createdAt: string;
   updatedAt: string;
 };

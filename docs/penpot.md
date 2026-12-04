@@ -50,7 +50,7 @@ The runner uses JSON RPC at `/api/main/methods/<method>`, with `Accept: applicat
 2. `create-access-token` creates a real PAT. Subsequent calls authenticate with `Authorization: Token <PAT>`.
 3. `create-file` uses the profile's default project. `update-file` creates a board with `add-obj`, a flow with `set-flow`, and a component definition with `add-component`. The main component instance is the new board. Penpot validates and persists these changes; the test does not insert serialized design documents into SQL.
 4. `create-file-snapshot` creates the labelled, user-saved version used by historical provider reads and retained Concord evidence.
-5. Concord's owner API saves the encrypted PAT, selects the file and rotates a random callback secret. Penpot's `create-webhook` performs a real HEAD request to this URL. `update-webhook` explicitly sets `isActive: true` before testing delivery.
+5. Concord's admin API saves the encrypted PAT, selects the file and rotates a random callback secret. Penpot's `create-webhook` performs a real HEAD request to this URL. `update-webhook` explicitly sets `isActive: true` before testing delivery.
 
 Explicit activation matters: the 2.17.2 `create-webhook` handler passes a nullable `is-active` value to its insert, and webhook lookup requires `is_active=true`. Creating a URL without activating it passed HEAD validation but did not produce a POST in the initial qualification attempt.
 
@@ -72,13 +72,13 @@ The inspected tag resolved to source commit `1d2c37e52c733f74017d90b0fd1ae2d074a
 
 - Runs the existing `packages/penpot/src/penpot.integration.test.ts` with real `PENPOT_TEST_URL`, `PENPOT_TEST_TOKEN`, and `PENPOT_TEST_FILE_ID`. This checks the actual profile, current revision, saved-version list, and stable repeated historical reads. The environment guard cannot silently skip the test because all three variables are supplied.
 - Checks all four imported object kinds, their exact external IDs, and source links against the provisioned design.
-- Runs `createApp` with the real provider, PostgreSQL, production request logging, and a real listener. Owner operations use its inject interface. Penpot HEAD and POST requests traverse the Docker network into that listener.
+- Runs `createApp` with the real provider, PostgreSQL, production request logging, and a real listener. Admin operations use its inject interface. Penpot HEAD and POST requests traverse the Docker network into that listener.
 - Requires native Java HEAD validation and a native `penpot/` POST user agent. Wrong callback secrets return 401 for both methods. Successful native deliveries return 204 and leave Penpot's webhook error count at zero. Penpot accepts only 200 and 204, not 202.
 - Verifies that native POST bytes are durably stored with their SHA-256 checksum, mark the source stale, and create outbox work. Reposting the identical bytes twice returns 204 without another delivery or job. Processing the same delivery twice queues exactly one synchronization job.
 - Calls the exported production synchronization handler with the persisted outbox payload and job ID. The real provider imports current and saved revisions. No fake provider or substituted document is used.
 - Uses `createPenpotDocumentStorage` against the local artifact directory. Reads back imported objects and checks document byte counts and SHA-256 checksums. Attempts to overwrite an existing key with different content, then confirms the original bytes remain unchanged.
 - Disables the native hook and changes Penpot again, then marks the source poll-due in the isolated database and calls the production reconciliation handler. This checks recovery when the notification is missed without waiting for the normal polling interval.
-- Directs import writes beneath an existing regular file to force a filesystem error. The first two attempts reject with `penpot_storage_unavailable`; the third reaches `failed`. All three retain the prior current snapshot and original evidence checksums. Owner-requested retry through the API then imports the new revision into the working artifact directory and returns to `current`.
+- Directs import writes beneath an existing regular file to force a filesystem error. The first two attempts reject with `penpot_storage_unavailable`; the third reaches `failed`. All three retain the prior current snapshot and original evidence checksums. Admin-requested retry through the API then imports the new revision into the working artifact directory and returns to `current`.
 - Checks production logs for the absence of the PAT and callback bearer secret, and audit rows for the absence of the callback secret.
 
 The callback URL is a bearer credential, not a signed payload. Native Penpot supplies neither a signature nor a stable delivery-ID header. Concord authenticates the URL and deduplicates exact payload bytes; polling and revision-aware imports reconcile notifications with different payloads.
@@ -110,11 +110,11 @@ The final disposable file was `b9a78466-d5eb-8106-8008-984d08c8e95c`. The preced
 
 Pulled image digests during qualification:
 
-| Image | Digest |
-| --- | --- |
-| `penpotapp/backend:2.17.2` | `sha256:770b55f6e51bfcee49152b30858ca6a47143256de8d43953a50b952b5c60bb55` |
-| `penpotapp/frontend:2.17.2` | `sha256:94fa2864d8fc0cd62245af95c03cca89306a7fd23c206a98a3e9dc9a376ea27e` |
-| `penpotapp/exporter:2.17.2` | `sha256:72a8061e88069b9baf0767bc11fbf3310d2527bb5964ca084cf8c844d84306c8` |
+| Image                                      | Digest                                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------- |
+| `penpotapp/backend:2.17.2`                 | `sha256:770b55f6e51bfcee49152b30858ca6a47143256de8d43953a50b952b5c60bb55` |
+| `penpotapp/frontend:2.17.2`                | `sha256:94fa2864d8fc0cd62245af95c03cca89306a7fd23c206a98a3e9dc9a376ea27e` |
+| `penpotapp/exporter:2.17.2`                | `sha256:72a8061e88069b9baf0767bc11fbf3310d2527bb5964ca084cf8c844d84306c8` |
 | `minio/minio:RELEASE.2025-04-22T22-12-26Z` | `sha256:a1ea29fa28355559ef137d71fc570e508a214ec84ff8083e39bc5428980b015e` |
 
 The final run removed all acceptance services, five project volumes and the project network. A subsequent `docker ps` still listed the original `concord-penpot-test-db` and unrelated `backend-*` containers. Images remain cached for the next run.

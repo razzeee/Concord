@@ -1,4 +1,7 @@
-import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
+import {
+  BACKGROUND_CONTEXT,
+  type Context,
+} from "@earendil-works/chord/context";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import {
@@ -7,83 +10,114 @@ import {
   createRegistry,
   defineExtension,
   defineSignal,
+  type EntryId,
   type SignalResult,
   type TaskId,
   type ToolTaskInput,
   defineTool,
   Harness,
   hook,
+  ROOT_CONVERSATION_ID,
   section,
   ToolTask,
   type Conversation,
   type ConversationView,
   type Extension,
 } from "@earendil-works/pi-durable";
+import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
+import {
+  createFitImagesExtension,
+  fitImage,
+} from "@earendil-works/pi-durable/images/fit";
 import { createNodePhotonImages } from "@earendil-works/pi-durable/images/node";
 import { openNodeJsonlStorage } from "@earendil-works/pi-durable/storage/jsonl/node";
-import { CodingTools, createCodingTools, createReadTool, createWriteTool, createEditTool, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+import {
+  CodingTools,
+  createCodingTools,
+  createReadTool,
+  createWriteTool,
+  createEditTool,
+  DEFAULT_IMAGE_LIMITS,
+  imageLimits,
+  type ImageProcessor,
+} from "@earendil-works/pi-durable/tools";
 import { arr, obj, str } from "@earendil-works/pi-schema";
-import { commandSchema, matchesQuestions, pendingQuestionSchema, questionParametersSchema, questionResponseSchema, type Command, type PendingQuestion, type QuestionResponse } from "@concord/contracts";
-import { createConfiguredModelsWithStore, registerConfiguredModel, type ConfiguredModel } from "./pi-durable.js";
+import {
+  actorSchema,
+  commandSchema,
+  matchesQuestions,
+  pendingQuestionSchema,
+  questionParametersSchema,
+  questionResponseSchema,
+  WORKBENCH_MAX_IMAGE_BYTES,
+  workbenchImageMimeTypeSchema,
+  workbenchNonNegativeIntParamSchema,
+  type Actor,
+  type Command,
+  type PendingQuestion,
+  type QuestionResponse,
+  type WorkbenchImageInput,
+  type WorkbenchImageMimeType,
+  type WorkbenchSkillSummary,
+  type WorkbenchTranscriptImage,
+} from "@concord/contracts";
+import {
+  createConfiguredModelsWithStore,
+  registerConfiguredModel,
+  type ConfiguredModel,
+} from "./pi-durable.js";
+import {
+  discoverWorktreeContext,
+  expandInvokedSkills,
+  findSkillByReference,
+  formatAvailableSkillsCatalog,
+  formatSkillContentBlock,
+  mergeAvailableSkills,
+  summarizeInteractiveSkill,
+  type InteractiveSkill,
+  type WorkspaceSkillInput,
+} from "./skills.js";
 
-export interface RepoDiscoveredSkill {
-  name: string;
-  path: string;
-  content: string;
-}
-
-/** Discovers repo-local AGENTS.md / CLAUDE.md and SKILL.md files from a git worktree. */
-export async function discoverRepoSkills(env: ExecutionEnv, context: Context): Promise<RepoDiscoveredSkill[]> {
-  const found: RepoDiscoveredSkill[] = [];
-  const addFile = async (path: string, fallbackName: string) => {
-    const reader = await env.openBinaryReader(path, { noFollow: true }, context);
-    if (!reader.ok) return;
-    try {
-      const info = await reader.value.info(context);
-      if (!info.ok || !info.value.size || info.value.size > 64_000) return;
-      const bytes = await reader.value.read(0, info.value.size, context);
-      if (!bytes.ok) return;
-      const content = new TextDecoder().decode(bytes.value).trim();
-      if (!content) return;
-      const nameMatch = /^name:\s*(.+)$/m.exec(content);
-      const name = nameMatch ? nameMatch[1]!.trim().replace(/^["']|["']$/g, "") : fallbackName;
-      found.push({ name, path, content: content.slice(0, 8_000) });
-    } finally {
-      await reader.value.close(BACKGROUND_CONTEXT);
-    }
-  };
-
-  await addFile("AGENTS.md", "AGENTS.md");
-  await addFile("CLAUDE.md", "CLAUDE.md");
-
-  const worktree = await env.canonicalPath(".", context);
-  if (!worktree.ok) return found;
-  for (const root of [".agents/skills", ".claude/skills", "skills"]) {
-    const canonical = await env.canonicalPath(root, context);
-    const expected = await env.joinPath([worktree.value, root], context);
-    if (!canonical.ok || !expected.ok || canonical.value !== expected.value) continue;
-    const entries = await env.listDir(root, context);
-    if (!entries.ok) continue;
-    for (const entry of entries.value) {
-      if (entry.kind === "directory") {
-        await addFile(`${root}/${entry.name}/SKILL.md`, entry.name);
-      } else if (entry.kind === "file" && entry.name === "SKILL.md") {
-        await addFile(`${root}/SKILL.md`, root);
-      }
-    }
-  }
-  return found;
+async function resolveAvailableSkills(
+  loadWorkspaceSkills: (() => Promise<WorkspaceSkillInput[]>) | undefined,
+  env: ExecutionEnv | undefined,
+  context: Context,
+): Promise<InteractiveSkill[]> {
+  const [workspace, worktree] = await Promise.all([
+    loadWorkspaceSkills
+      ? loadWorkspaceSkills().catch(() => [] as WorkspaceSkillInput[])
+      : Promise.resolve([] as WorkspaceSkillInput[]),
+    env
+      ? discoverWorktreeContext(env, context)
+      : Promise.resolve({ projectInstructions: [], skills: [] }),
+  ]);
+  return mergeAvailableSkills(workspace, worktree.skills);
 }
 
 const DANGEROUS_BASH_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
-  { pattern: /\brm\s+-[a-z]*r[a-z]*f\s+\/(?:\s|$)/i, reason: "Refusing recursive delete of root filesystem." },
-  { pattern: /\bgit\s+push\b[^\n]*(--force|-f\b)/i, reason: "Force-pushing from bash is blocked; use Concord's Push to PR button." },
-  { pattern: /\bgit\s+reset\s+--hard\b/i, reason: "Hard reset is blocked to protect worktree history." },
-  { pattern: /\bcurl\b[^\n]*\|\s*(sh|bash|zsh)\b/i, reason: "Piping remote scripts into a shell is blocked." },
-  { pattern: /\bsudo\s+/i, reason: "Privilege escalation via sudo is blocked." },
+  {
+    pattern: /\brm\s+-[a-z]*r[a-z]*f\s+\/(?:\s|$)/i,
+    reason: "Refusing recursive delete of root filesystem.",
+  },
+  {
+    pattern: /\bgit\s+push\b[^\n]*(--force|-f\b)/i,
+    reason:
+      "Force-pushing from bash is blocked; use Concord's Push to PR button.",
+  },
+  {
+    pattern: /\bgit\s+reset\s+--hard\b/i,
+    reason: "Hard reset is blocked to protect worktree history.",
+  },
+  {
+    pattern: /\bcurl\b[^\n]*\|\s*(sh|bash|zsh)\b/i,
+    reason: "Piping remote scripts into a shell is blocked.",
+  },
+  {
+    pattern: /\bsudo\s+/i,
+    reason: "Privilege escalation via sudo is blocked.",
+  },
 ];
 
 export function createConcordGuardExtension() {
@@ -93,12 +127,16 @@ export function createConcordGuardExtension() {
       hook(ToolTask, {
         beforeTool: (call) => {
           if (call.name !== "bash") return undefined;
-          const cmd = typeof (call.arguments as Record<string, unknown> | undefined)?.command === "string"
-            ? String((call.arguments as Record<string, unknown>).command)
-            : "";
+          const cmd =
+            typeof (call.arguments as Record<string, unknown> | undefined)
+              ?.command === "string"
+              ? String((call.arguments as Record<string, unknown>).command)
+              : "";
           for (const rule of DANGEROUS_BASH_PATTERNS) {
             if (rule.pattern.test(cmd)) {
-              return { block: `Blocked by Concord safety policy: ${rule.reason}` };
+              return {
+                block: `Blocked by Concord safety policy: ${rule.reason}`,
+              };
             }
           }
           return undefined;
@@ -114,16 +152,21 @@ export function createConcordSubagentExtension(): Extension {
     tools: [
       defineTool({
         name: "subagent",
-        description: "Delegate a focused sub-task (such as reviewing a diff, auditing files, or researching part of the repo) to a child conversation and return its final answer.",
+        description:
+          "Delegate a focused sub-task (such as reviewing a diff, auditing files, or researching part of the repo) to a child conversation and return its final answer.",
         parameters: obj({
           task: str(),
         }),
         replay: "safe",
         execute: async (args, api, context) => {
           const childId = await api.commit(async (tx) => {
-            const existing = (await tx.scanConversations({ ownerTaskId: api.taskId }, 1)).items[0];
+            const existing = (
+              await tx.scanConversations({ ownerTaskId: api.taskId }, 1)
+            ).items[0];
             if (existing !== undefined) return existing.id;
-            const created = await tx.createConversation({ ownership: { kind: "task", taskId: api.taskId } });
+            const created = await tx.createConversation({
+              ownership: { kind: "task", taskId: api.taskId },
+            });
             await configure(tx, created.id, {
               extensions: { remove: [Subagent, questionExtension] },
               maxTurns: 15,
@@ -133,20 +176,42 @@ export function createConcordSubagentExtension(): Extension {
           await api.details({ conversationId: childId }, context);
           const childConv = await api.conversation(childId, context);
           if (!childConv) {
-            return { output: [{ type: "text", text: "Subagent conversation could not be opened." }], isError: true };
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: "Subagent conversation could not be opened.",
+                },
+              ],
+              isError: true,
+            };
           }
           const sub = await childConv.submit(
-            { type: "input", content: args.task, requestId: `subagent:${api.taskId}` },
+            {
+              type: "input",
+              content: args.task,
+              requestId: `subagent:${api.taskId}`,
+            },
             context,
           );
           const settled = await sub.wait(context);
           if (settled.status === "done" && settled.type === "input") {
-            const answer = await api.commit((tx) => tx.entry(AssistantEntry, settled.answer), context);
-            const text = extractModelText(answer?.model) || "(subagent completed with no text)";
+            const answer = await api.commit(
+              (tx) => tx.entry(AssistantEntry, settled.answer),
+              context,
+            );
+            const text =
+              extractModelText(answer?.model) ||
+              "(subagent completed with no text)";
             return { output: [{ type: "text", text }] };
           }
           return {
-            output: [{ type: "text", text: `Subagent did not finish cleanly (${settled.status}).` }],
+            output: [
+              {
+                type: "text",
+                text: `Subagent did not finish cleanly (${settled.status}).`,
+              },
+            ],
             isError: true,
           };
         },
@@ -159,29 +224,79 @@ export function createConcordSubagentExtension(): Extension {
 export function createConcordSkillsExtension(input: {
   reviewedCommands?: boolean;
   systemContext?: string;
-  workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
+  loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
 }) {
   return defineExtension({
     name: "concord-context",
     sections: [
-      section("concord-preamble", () => [
-        "You are a Concord interactive coding agent working in a git worktree.",
-        input.reviewedCommands
-          ? "Use read, write and edit for files. Use request_command with an exact executable, argument list and relative working directory for commands. Its receipt identifies the frozen inputs and policy decision."
-          : "Use your coding tools (`read`, `write`, `edit`, `bash`), `codemode` for multi-step scripts, and `subagent` for delegated reviews/research.",
-        "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
-        ...(input.systemContext ? ["", input.systemContext] : []),
-      ].join("\n"), { tag: false }),
+      section(
+        "concord-preamble",
+        () =>
+          [
+            "You are a Concord interactive coding agent working in a git worktree.",
+            input.reviewedCommands
+              ? "Use read, write and edit for files. Use request_command with an exact executable, argument list and relative working directory for commands. Its receipt identifies the frozen inputs and policy decision."
+              : "Use your coding tools (`read`, `write`, `edit`, `bash`), `codemode` for multi-step scripts, and `subagent` for delegated reviews/research.",
+            "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
+            ...(input.systemContext ? ["", input.systemContext] : []),
+          ].join("\n"),
+        { tag: false },
+      ),
+      section("concord-project-instructions", async ({ env }, context) => {
+        if (!env) return "";
+        const { projectInstructions } = await discoverWorktreeContext(
+          env,
+          context,
+        );
+        if (projectInstructions.length === 0) return "";
+        const blocks = projectInstructions.map(
+          (doc) => `### Project Instructions (${doc.path})\n${doc.content}`,
+        );
+        return blocks.join("\n\n");
+      }),
       section("concord-skills", async ({ env }, context) => {
-        const blocks: string[] = [];
-        for (const sk of input.workspaceSkills ?? []) {
-          blocks.push(`### Workspace Skill: ${sk.name}${sk.description ? ` — ${sk.description}` : ""}\n${sk.instructions}`);
-        }
-        const repoSkills = env ? await discoverRepoSkills(env, context) : [];
-        for (const sk of repoSkills) {
-          blocks.push(`### Repository Skill (${sk.path}): ${sk.name}\n${sk.content}`);
-        }
-        return blocks.length > 0 ? `Active Skills & Project Instructions:\n\n${blocks.join("\n\n")}` : "";
+        const skills = await resolveAvailableSkills(
+          input.loadWorkspaceSkills,
+          env,
+          context,
+        );
+        return formatAvailableSkillsCatalog(skills);
+      }),
+    ],
+    tools: [
+      defineTool({
+        name: "skill",
+        description:
+          "Load the full instructions for an available skill by its id or name.",
+        parameters: obj({
+          name: str(),
+        }),
+        replay: "safe",
+        execute: async (args, api, context) => {
+          const skills = await resolveAvailableSkills(
+            input.loadWorkspaceSkills,
+            api.env,
+            context,
+          );
+          const match = findSkillByReference(skills, args.name);
+          if (!match) {
+            const available = skills.map((s) => s.id).join(", ");
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: available
+                    ? `Skill "${args.name}" not found. Available skills: ${available}`
+                    : `Skill "${args.name}" not found. No skills are currently available in this workspace or repository.`,
+                },
+              ],
+              isError: true,
+            };
+          }
+          return {
+            output: [{ type: "text", text: formatSkillContentBlock(match) }],
+          };
+        },
       }),
     ],
   });
@@ -189,14 +304,76 @@ export function createConcordSkillsExtension(input: {
 
 let cachedImageProcessor: Promise<ImageProcessor | null> | undefined;
 function getImageProcessor(): Promise<ImageProcessor | null> {
-  cachedImageProcessor ??= createNodePhotonImages({ worker: false }).catch(() => null);
+  cachedImageProcessor ??= createNodePhotonImages({ worker: false }).catch(
+    () => null,
+  );
   return cachedImageProcessor;
+}
+
+function detectImageMimeFromMagicBytes(
+  bytes: Uint8Array,
+): WorkbenchImageMimeType | null {
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.length >= 3 &&
+    bytes[0] === 0xff &&
+    bytes[1] === 0xd8 &&
+    bytes[2] === 0xff
+  ) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 6 &&
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return "image/gif";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+export class WorkbenchImageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WorkbenchImageError";
+  }
 }
 
 export interface NormalizedTranscriptItem {
   id: string;
   kind: "user" | "assistant" | "tool_call" | "tool_result" | "system";
   text: string;
+  author?: Actor;
+  images?: WorkbenchTranscriptImage[];
   toolName?: string;
   toolCallId?: string;
   isError?: boolean;
@@ -207,7 +384,12 @@ export interface InteractiveThreadView {
   pendingQuestions: PendingQuestion[];
   busy: boolean;
   streamingText: string;
-  activeTools: Array<{ id: string; name: string; status: string; output?: string }>;
+  activeTools: Array<{
+    id: string;
+    name: string;
+    status: string;
+    output?: string;
+  }>;
   queuedInputs: number;
   runFailure?: { reason: string; detail?: string } | null;
   items: NormalizedTranscriptItem[];
@@ -222,51 +404,135 @@ function extractModelText(blocks: unknown): string {
       parts.push(b);
     } else if (b && typeof b === "object") {
       const objBlock = b as Record<string, unknown>;
-      if (objBlock.type === "text" && typeof objBlock.text === "string") parts.push(objBlock.text);
-      else if (objBlock.type === "thinking" && typeof objBlock.thinking === "string") parts.push(`[thinking] ${objBlock.thinking}`);
+      if (objBlock.type === "text" && typeof objBlock.text === "string")
+        parts.push(objBlock.text);
+      else if (
+        objBlock.type === "thinking" &&
+        typeof objBlock.thinking === "string"
+      )
+        parts.push(`[thinking] ${objBlock.thinking}`);
     }
   }
   return parts.join("\n").trim();
 }
 
-export function normalizeConversationView(view: ConversationView): InteractiveThreadView {
+function extractModelImageBlocks(
+  blocks: unknown,
+): Array<{ data: string; mimeType: string }> {
+  if (!Array.isArray(blocks)) return [];
+  const found: Array<{ data: string; mimeType: string }> = [];
+  for (const b of blocks) {
+    if (!b || typeof b !== "object") continue;
+    const objBlock = b as Record<string, unknown>;
+    if (
+      objBlock.type === "image" &&
+      typeof objBlock.data === "string" &&
+      objBlock.data.length > 0 &&
+      typeof objBlock.mimeType === "string" &&
+      objBlock.mimeType.length > 0
+    ) {
+      found.push({ data: objBlock.data, mimeType: objBlock.mimeType });
+    }
+  }
+  return found;
+}
+
+function extractEntryImages(
+  entry: Record<string, unknown>,
+): Array<{ data: string; mimeType: string }> {
+  const modelMessages = Array.isArray(entry.model)
+    ? (entry.model as Array<Record<string, unknown>>)
+    : [];
+  const collected: Array<{ data: string; mimeType: string }> = [];
+  for (const msg of modelMessages) {
+    collected.push(...extractModelImageBlocks(msg.content ?? msg));
+  }
+  if (collected.length === 0) {
+    collected.push(
+      ...extractModelImageBlocks(
+        (entry.data as Record<string, unknown> | undefined)?.content,
+      ),
+    );
+  }
+  return collected;
+}
+
+export function normalizeConversationView(
+  view: ConversationView,
+): InteractiveThreadView {
   const items: NormalizedTranscriptItem[] = [];
-  const rawEntries = (view as unknown as { entries?: Array<Record<string, unknown>> }).entries ?? [];
+  const rawEntries =
+    (view as unknown as { entries?: Array<Record<string, unknown>> }).entries ??
+    [];
   for (const entry of rawEntries) {
     const id = String(entry.id ?? items.length);
     const kind = String(entry.kind ?? "");
-    const timestamp = typeof entry.createdAt === "number"
-      ? new Date(entry.createdAt).toISOString()
-      : typeof entry.createdAt === "string"
-        ? entry.createdAt
-        : undefined;
+    const timestamp =
+      typeof entry.createdAt === "number"
+        ? new Date(entry.createdAt).toISOString()
+        : typeof entry.createdAt === "string"
+          ? entry.createdAt
+          : undefined;
     const modelMessages = Array.isArray(entry.model)
       ? (entry.model as Array<Record<string, unknown>>)
       : [];
 
-    if (kind === "pi.user") {
+    if (kind === "pi.user" || kind === "concord.user") {
       const textParts: string[] = [];
       for (const msg of modelMessages) {
         const content = msg.content ?? msg;
         const t = extractModelText(content);
         if (t) textParts.push(t);
       }
+      const entryData = entry.data as Record<string, unknown> | undefined;
       if (textParts.length === 0) {
-        const fallback = extractModelText((entry.data as Record<string, unknown> | undefined)?.content ?? "");
+        const fallback = extractModelText(entryData?.content ?? "");
         if (fallback) textParts.push(fallback);
       }
+      const parsedAuthor = actorSchema.safeParse(entryData?.author);
+      const author = parsedAuthor.success ? parsedAuthor.data : undefined;
       const text = textParts.join("\n\n").trim();
-      if (text) items.push({ id, kind: "user", text, timestamp });
+      const images: WorkbenchTranscriptImage[] = extractEntryImages(entry).map(
+        (img, index) => ({ index, mimeType: img.mimeType }),
+      );
+      if (text || images.length > 0) {
+        items.push({
+          id,
+          kind: "user",
+          text,
+          ...(author ? { author } : {}),
+          ...(images.length > 0 ? { images } : {}),
+          timestamp,
+        });
+      }
     } else if (kind === "pi.compaction") {
-      const summary = modelMessages.map((m) => extractModelText(m.content ?? m)).filter(Boolean).join("\n")
-        || String((entry.data as Record<string, unknown> | undefined)?.summary ?? "Conversation context compacted.");
-      items.push({ id, kind: "system", text: `Compacted earlier context:\n${summary}`, timestamp });
+      const summary =
+        modelMessages
+          .map((m) => extractModelText(m.content ?? m))
+          .filter(Boolean)
+          .join("\n") ||
+        String(
+          (entry.data as Record<string, unknown> | undefined)?.summary ??
+            "Conversation context compacted.",
+        );
+      items.push({
+        id,
+        kind: "system",
+        text: `Compacted earlier context:\n${summary}`,
+        timestamp,
+      });
     } else if (kind === "pi.assistant") {
       const textParts: string[] = [];
       for (const msg of modelMessages) {
-        const blocks = Array.isArray(msg.content) ? (msg.content as Array<Record<string, unknown>>) : [msg];
+        const blocks = Array.isArray(msg.content)
+          ? (msg.content as Array<Record<string, unknown>>)
+          : [msg];
         for (const b of blocks) {
-          if (b.type === "text" && typeof b.text === "string" && b.text.trim()) {
+          if (
+            b.type === "text" &&
+            typeof b.text === "string" &&
+            b.text.trim()
+          ) {
             textParts.push(b.text.trim());
           } else if (b.type === "toolCall" || b.type === "tool_use") {
             const toolName = String(b.name ?? "tool");
@@ -277,27 +543,38 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
               kind: "tool_call",
               toolName,
               toolCallId,
-              text: typeof args === "string" ? args : JSON.stringify(args, null, 2),
+              text:
+                typeof args === "string" ? args : JSON.stringify(args, null, 2),
               timestamp,
             });
           }
         }
       }
       if (textParts.length > 0) {
-        items.push({ id, kind: "assistant", text: textParts.join("\n\n"), timestamp });
+        items.push({
+          id,
+          kind: "assistant",
+          text: textParts.join("\n\n"),
+          timestamp,
+        });
       }
     } else if (kind === "pi.tool-result") {
       const data = (entry.data ?? {}) as Record<string, unknown>;
       const firstMsg = modelMessages[0];
-      const toolName = (typeof firstMsg?.toolName === "string" && firstMsg.toolName)
-        || (typeof data.toolName === "string" && data.toolName)
-        || (typeof data.name === "string" && data.name)
-        || "tool";
-      const toolCallId = (typeof firstMsg?.toolCallId === "string" && firstMsg.toolCallId)
-        || (typeof data.toolCallId === "string" ? data.toolCallId : undefined);
+      const toolName =
+        (typeof firstMsg?.toolName === "string" && firstMsg.toolName) ||
+        (typeof data.toolName === "string" && data.toolName) ||
+        (typeof data.name === "string" && data.name) ||
+        "tool";
+      const toolCallId =
+        (typeof firstMsg?.toolCallId === "string" && firstMsg.toolCallId) ||
+        (typeof data.toolCallId === "string" ? data.toolCallId : undefined);
       const isError = Boolean(firstMsg?.isError ?? data.isError);
-      const text = modelMessages.map((m) => extractModelText(m.content ?? m)).filter(Boolean).join("\n")
-        || (typeof data.output === "string" ? data.output : "");
+      const text =
+        modelMessages
+          .map((m) => extractModelText(m.content ?? m))
+          .filter(Boolean)
+          .join("\n") || (typeof data.output === "string" ? data.output : "");
       items.push({
         id,
         kind: "tool_result",
@@ -310,42 +587,60 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
     }
   }
 
-  const docs = (view as unknown as { docs?: Record<string, Record<string, unknown>> }).docs ?? {};
+  const docs =
+    (view as unknown as { docs?: Record<string, Record<string, unknown>> })
+      .docs ?? {};
   const live = (docs["pi.live"] ?? {}) as Record<string, unknown>;
   const inbox = (docs["pi.inbox"] ?? {}) as Record<string, unknown>;
   const run = live.run as Record<string, unknown> | undefined;
   const generation = live.generation as Record<string, unknown> | undefined;
   const partial = generation?.partial as Record<string, unknown> | undefined;
-  const streamingText = partial ? extractModelText(partial.content ?? partial) : "";
+  const streamingText = partial
+    ? extractModelText(partial.content ?? partial)
+    : "";
 
-  const activeTools: Array<{ id: string; name: string; status: string; output?: string }> = [];
-  const pendingQuestions: PendingQuestion[] = [];
-  const rawTools = (live.tools ?? {}) as Record<string, Record<string, unknown>>;
+  const activeTools: Array<{
+    id: string;
+    name: string;
+    status: string;
+    output?: string;
+  }> = [];
+  const pendingQuestions = extractPendingQuestions(live);
+  const rawTools = (live.tools ?? {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
   if (rawTools && typeof rawTools === "object") {
     for (const [tid, t] of Object.entries(rawTools)) {
       if (!t || typeof t !== "object") continue;
-      if (t.name === "question" && t.status === "sleeping") {
-        const pending = pendingQuestionSchema.safeParse(t.details);
-        if (pending.success) pendingQuestions.push(pending.data);
-      }
       activeTools.push({
         id: tid,
         name: String(t.name ?? t.toolName ?? "tool"),
         status: String(t.status ?? "running"),
-        output: typeof t.output === "string" ? t.output.slice(-2000) : undefined,
+        output:
+          typeof t.output === "string" ? t.output.slice(-2000) : undefined,
       });
     }
   }
 
-  const queuedList = Array.isArray(inbox.items) ? inbox.items : Array.isArray(inbox.queued) ? inbox.queued : [];
-  const runFailure = live.runFailure && typeof live.runFailure === "object"
-    ? {
-        reason: String((live.runFailure as Record<string, unknown>).reason ?? "failed"),
-        detail: typeof (live.runFailure as Record<string, unknown>).detail === "string"
-          ? String((live.runFailure as Record<string, unknown>).detail)
-          : undefined,
-      }
-    : null;
+  const queuedList = Array.isArray(inbox.items)
+    ? inbox.items
+    : Array.isArray(inbox.queued)
+      ? inbox.queued
+      : [];
+  const runFailure =
+    live.runFailure && typeof live.runFailure === "object"
+      ? {
+          reason: String(
+            (live.runFailure as Record<string, unknown>).reason ?? "failed",
+          ),
+          detail:
+            typeof (live.runFailure as Record<string, unknown>).detail ===
+            "string"
+              ? String((live.runFailure as Record<string, unknown>).detail)
+              : undefined,
+        }
+      : null;
 
   return {
     busy: Boolean(run),
@@ -358,88 +653,238 @@ export function normalizeConversationView(view: ConversationView): InteractiveTh
   };
 }
 
+function extractPendingQuestions(
+  live: Record<string, unknown> | undefined,
+): PendingQuestion[] {
+  const pendingQuestions: PendingQuestion[] = [];
+  const rawTools = (live?.tools ?? {}) as Record<
+    string,
+    Record<string, unknown>
+  >;
+  if (rawTools && typeof rawTools === "object") {
+    for (const t of Object.values(rawTools)) {
+      if (!t || typeof t !== "object") continue;
+      if (t.name === "question" && t.status === "sleeping") {
+        const pending = pendingQuestionSchema.safeParse(t.details);
+        if (pending.success) pendingQuestions.push(pending.data);
+      }
+    }
+  }
+  return pendingQuestions;
+}
+
+export async function readInteractivePendingQuestions(
+  storageDir: string,
+): Promise<PendingQuestion[]> {
+  try {
+    const storage = await openNodeJsonlStorage(storageDir, BACKGROUND_CONTEXT, {
+      readOnly: true,
+    });
+    try {
+      const record = await storage.findDocument(
+        {
+          kind: "pi.live",
+          scope: { kind: "conversation", conversationId: ROOT_CONVERSATION_ID },
+        },
+        "current",
+        BACKGROUND_CONTEXT,
+      );
+      if (!record) return [];
+      const doc = await storage.document(
+        record.id,
+        "current",
+        BACKGROUND_CONTEXT,
+      );
+      if (!doc?.value || typeof doc.value !== "object") return [];
+      return extractPendingQuestions(doc.value as Record<string, unknown>);
+    } finally {
+      await storage.close(BACKGROUND_CONTEXT);
+    }
+  } catch {
+    return [];
+  }
+}
+
 export interface InteractiveSessionHandle {
   respond(taskId: string, response: QuestionResponse): Promise<SignalResult>;
   conversation: Conversation;
-  submit(content: string, mode?: "steer" | "follow-up", actorId?: string): Promise<{ submissionId: string }>;
+  submit(
+    content: string,
+    mode?: "steer" | "follow-up",
+    actor?: string | Actor,
+    submittedImages?: readonly WorkbenchImageInput[],
+    nextModel?: ConfiguredModel,
+  ): Promise<{ submissionId: string }>;
+  getEntryImage(
+    entryId: string,
+    imageIndex: number,
+  ): Promise<{ data: Buffer; mimeType: string } | null>;
   setModel(next: ConfiguredModel): Promise<void>;
   getModel(): { provider: string; model: string };
   abort(): Promise<void>;
   compact(instructions?: string): Promise<{ taskId: string }>;
   snapshot(): Promise<InteractiveThreadView>;
-  subscribe(onUpdate: (view: InteractiveThreadView) => void): Promise<() => Promise<void>>;
+  subscribe(
+    onUpdate: (view: InteractiveThreadView) => void,
+  ): Promise<() => Promise<void>>;
   close(): Promise<void>;
 }
 
-const questionSignal = defineSignal({ name: "concord.question-response", version: 1, schema: questionResponseSchema.toJSONSchema() });
+const questionSignal = defineSignal({
+  name: "concord.question-response",
+  version: 1,
+  schema: questionResponseSchema.toJSONSchema(),
+});
 const questionExtension = defineExtension({
   name: "concord-question",
-  tools: [defineTool({
-    name: "question",
-    callers: ["model"],
-    description: "Pause and ask the user to choose options or provide a custom answer before continuing.",
-    parameters: questionParametersSchema.toJSONSchema(),
-    replay: "safe",
-    async execute(args, api, context) {
-      const { questions } = questionParametersSchema.parse(args);
-      const response = await api.readSignal(questionSignal, "response", context);
-      if (response?.kind === "value") return { output: [{ type: "text", text: JSON.stringify(response.value) }] };
-      await api.details({ questions, taskId: String(api.taskId), createdAt: new Date(api.now()).toISOString() }, context);
-      return { kind: "sleep", signals: [questionSignal.key("response")] };
-    },
-  })],
+  tools: [
+    defineTool({
+      name: "question",
+      callers: ["model"],
+      description:
+        "Pause and ask the user to choose options or provide a custom answer before continuing.",
+      parameters: questionParametersSchema.toJSONSchema(),
+      replay: "safe",
+      async execute(args, api, context) {
+        const { questions } = questionParametersSchema.parse(args);
+        const response = await api.readSignal(
+          questionSignal,
+          "response",
+          context,
+        );
+        if (response?.kind === "value")
+          return {
+            output: [{ type: "text", text: JSON.stringify(response.value) }],
+          };
+        await api.details(
+          {
+            questions,
+            taskId: String(api.taskId),
+            createdAt: new Date(api.now()).toISOString(),
+          },
+          context,
+        );
+        return { kind: "sleep", signals: [questionSignal.key("response")] };
+      },
+    }),
+  ],
 });
 
 export function createWorktreeExecutionEnv(cwd: string): ExecutionEnv {
   return new NodeExecutionEnv({ cwd });
 }
 
-export async function openInteractivePiSession(config: ConfiguredModel & {
-  storageDir: string;
-  closeEnvironment?: () => void;
-  systemContext?: string;
-  workspaceSkills?: Array<{ name: string; description?: string; instructions: string }>;
-} & ({ env: ExecutionEnv; worktreeDir?: never; requestCommand?: (command: Command, taskId: string, actorId?: string) => Promise<{ id: string; status: string }> } | { worktreeDir: string; env?: never; requestCommand?: never })): Promise<InteractiveSessionHandle> {
+export async function listWorktreeSkills(
+  worktreeDir: string,
+  workspaceSkills: readonly WorkspaceSkillInput[],
+): Promise<WorkbenchSkillSummary[]> {
+  const worktree = await discoverWorktreeContext(
+    new NodeExecutionEnv({ cwd: worktreeDir }),
+    BACKGROUND_CONTEXT,
+  );
+  return mergeAvailableSkills(workspaceSkills, worktree.skills).map(
+    summarizeInteractiveSkill,
+  );
+}
+
+export async function openInteractivePiSession(
+  config: ConfiguredModel & {
+    storageDir: string;
+    closeEnvironment?: () => void;
+    systemContext?: string;
+    loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
+  } & (
+      | {
+          env: ExecutionEnv;
+          worktreeDir?: never;
+          requestCommand?: (
+            command: Command,
+            taskId: string,
+            actorId?: string,
+          ) => Promise<{ id: string; status: string }>;
+        }
+      | { worktreeDir: string; env?: never; requestCommand?: never }
+    ),
+): Promise<InteractiveSessionHandle> {
   const { models, credentials } = await createConfiguredModelsWithStore(config);
   let activeModel = { provider: config.provider, model: config.model };
 
-  const images = await getImageProcessor();
+  const imageProcessor = await getImageProcessor();
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
   const registry = createRegistry();
   const requestCommand = config.requestCommand;
   if (requestCommand) {
-    registry.install(defineExtension({
-      name: "coding-tools",
-      tools: [createReadTool(images ? { images } : {}), createWriteTool(), createEditTool(), defineTool({
-        name: "request_command",
-        description: "Request an isolated command on the current worktree. Return the command receipt; approval and execution proceed separately.",
-        parameters: obj({ executable: str(), arguments: arr(str()), workingDirectory: str() }),
-        replay: "unsafe",
-        execute: async (args, api) => {
-          const placed = await storage.scanSubmissions({ conversationId: conversation.id, status: "placed" }, 128, undefined, BACKGROUND_CONTEXT);
-          const actors = new Set(placed.items.map(input => input.requestId?.split(":")[0]));
-          const actorId = !placed.next && actors.size === 1 ? [...actors][0] : undefined;
-          const receipt = await requestCommand(commandSchema.parse(args), String(api.taskId), actorId);
-          return { output: [{ type: "text", text: JSON.stringify(receipt) }] };
-        },
-      })],
-    }));
+    registry.install(
+      defineExtension({
+        name: "coding-tools",
+        tools: [
+          createReadTool(imageProcessor ? { images: imageProcessor } : {}),
+          createWriteTool(),
+          createEditTool(),
+          defineTool({
+            name: "request_command",
+            description:
+              "Request an isolated command on the current worktree. Return the command receipt; approval and execution proceed separately.",
+            parameters: obj({
+              executable: str(),
+              arguments: arr(str()),
+              workingDirectory: str(),
+            }),
+            replay: "unsafe",
+            execute: async (args, api) => {
+              const placed = await storage.scanSubmissions(
+                { conversationId: conversation.id, status: "placed" },
+                128,
+                undefined,
+                BACKGROUND_CONTEXT,
+              );
+              const actors = new Set(
+                placed.items.map((input) => input.requestId?.split(":")[0]),
+              );
+              const actorId =
+                !placed.next && actors.size === 1 ? [...actors][0] : undefined;
+              const receipt = await requestCommand(
+                commandSchema.parse(args),
+                String(api.taskId),
+                actorId,
+              );
+              return {
+                output: [{ type: "text", text: JSON.stringify(receipt) }],
+              };
+            },
+          }),
+        ],
+      }),
+    );
   } else {
-    registry.install(images ? createCodingTools({ images }) : CodingTools);
+    registry.install(
+      imageProcessor
+        ? createCodingTools({ images: imageProcessor })
+        : CodingTools,
+    );
   }
-  if (images) registry.install(createFitImagesExtension(images));
+  if (imageProcessor)
+    registry.install(createFitImagesExtension(imageProcessor));
   registry.install(createCodemodeExtension({ sandbox }));
   registry.install(createConcordGuardExtension());
   registry.install(questionExtension);
   registry.install(createConcordSubagentExtension());
-  registry.install(createConcordSkillsExtension({
-    reviewedCommands: Boolean(requestCommand),
-    systemContext: config.systemContext,
-    workspaceSkills: config.workspaceSkills,
-  }));
+  registry.install(
+    createConcordSkillsExtension({
+      reviewedCommands: Boolean(requestCommand),
+      systemContext: config.systemContext,
+      loadWorkspaceSkills: config.loadWorkspaceSkills,
+    }),
+  );
 
-  const env = config.worktreeDir === undefined ? config.env : new NodeExecutionEnv({ cwd: config.worktreeDir });
-  const storage = await openNodeJsonlStorage(config.storageDir, BACKGROUND_CONTEXT);
+  const env =
+    config.worktreeDir === undefined
+      ? config.env
+      : new NodeExecutionEnv({ cwd: config.worktreeDir });
+  const storage = await openNodeJsonlStorage(
+    config.storageDir,
+    BACKGROUND_CONTEXT,
+  );
   const harness = await Harness.open(
     storage,
     {
@@ -480,31 +925,191 @@ export async function openInteractivePiSession(config: ConfiguredModel & {
   return {
     conversation,
     async respond(taskId, response) {
-      if (!/^[1-9]\d*$/.test(taskId) || !Number.isSafeInteger(Number(taskId))) return "not_found";
+      if (!/^[1-9]\d*$/.test(taskId) || !Number.isSafeInteger(Number(taskId)))
+        return "not_found";
       const id = Number(taskId) as TaskId;
-      const pending = (await snapshot()).pendingQuestions.find(p => p.taskId === taskId);
+      const pending = (await snapshot()).pendingQuestions.find(
+        (p) => p.taskId === taskId,
+      );
       if (!pending) {
         const task = await storage.task(id, BACKGROUND_CONTEXT);
-        if (task?.kind !== ToolTask.definition.name || task.conversationId !== conversation.id) return "not_found";
+        if (
+          task?.kind !== ToolTask.definition.name ||
+          task.conversationId !== conversation.id
+        )
+          return "not_found";
         const input = task.input as ToolTaskInput;
         if (input.kind !== "model") return "not_found";
-        const entry = await storage.entry(conversation.id, input.assistant, BACKGROUND_CONTEXT);
-        const message = entry?.entry.model?.[0];
-        const isQuestion = message?.role === "assistant" && message.content.some(
-          block => block.type === "toolCall" && block.id === input.callId && block.name === "question",
+        const entry = await storage.entry(
+          conversation.id,
+          input.assistant,
+          BACKGROUND_CONTEXT,
         );
+        const message = entry?.entry.model?.[0];
+        const isQuestion =
+          message?.role === "assistant" &&
+          message.content.some(
+            (block) =>
+              block.type === "toolCall" &&
+              block.id === input.callId &&
+              block.name === "question",
+          );
         return isQuestion ? "closed" : "not_found";
       }
       if (!matchesQuestions(pending.questions, response)) return "invalid";
-      return harness.signal(id, questionSignal, "response", response, BACKGROUND_CONTEXT);
+      return harness.signal(
+        id,
+        questionSignal,
+        "response",
+        response,
+        BACKGROUND_CONTEXT,
+      );
     },
-    async submit(content: string, mode: "steer" | "follow-up" = "follow-up", actorId?: string) {
+    async submit(
+      content: string,
+      mode: "steer" | "follow-up" = "follow-up",
+      actor?: string | Actor,
+      submittedImages?: readonly WorkbenchImageInput[],
+      nextModel?: ConfiguredModel,
+    ) {
+      if (nextModel) {
+        await registerConfiguredModel(models, credentials, nextModel);
+      }
+      const targetModelRef = nextModel
+        ? { provider: nextModel.provider, model: nextModel.model }
+        : activeModel;
+
+      const trimmedContent = content.trim();
+      const expanded = trimmedContent
+        ? expandInvokedSkills(
+            trimmedContent,
+            await resolveAvailableSkills(
+              config.loadWorkspaceSkills,
+              env,
+              BACKGROUND_CONTEXT,
+            ),
+          ).expanded
+        : "";
+      const actorId = typeof actor === "string" ? actor : actor?.id;
+      const author =
+        typeof actor === "object" && actor !== null
+          ? { id: actor.id, name: actor.name, email: actor.email }
+          : undefined;
+
+      let submissionContent: string | (TextContent | ImageContent)[] = expanded;
+      if (submittedImages && submittedImages.length > 0) {
+        const targetModel = models.getModel(
+          targetModelRef.provider,
+          targetModelRef.model,
+        );
+        if (targetModel && !targetModel.input.includes("image")) {
+          throw new WorkbenchImageError(
+            "The active model does not support image inputs",
+          );
+        }
+        const limits = targetModel
+          ? imageLimits(targetModel)
+          : DEFAULT_IMAGE_LIMITS;
+        const blocks: (TextContent | ImageContent)[] = [];
+        if (expanded) {
+          blocks.push({ type: "text", text: expanded });
+        }
+        for (const image of submittedImages) {
+          const bytes = Buffer.from(image.data, "base64");
+          if (bytes.byteLength === 0) {
+            throw new WorkbenchImageError("Attached image is empty");
+          }
+          if (bytes.byteLength > WORKBENCH_MAX_IMAGE_BYTES) {
+            throw new WorkbenchImageError(
+              `Attached image exceeds the ${Math.round(WORKBENCH_MAX_IMAGE_BYTES / (1024 * 1024))} MB size limit`,
+            );
+          }
+          if (imageProcessor) {
+            const fitted = await fitImage(
+              bytes,
+              image.mimeType,
+              limits,
+              imageProcessor,
+            );
+            if (fitted.kind === "omitted") {
+              throw new WorkbenchImageError(
+                fitted.note || "Attached image could not be decoded",
+              );
+            }
+            blocks.push(fitted.image);
+          } else {
+            const detectedMime = detectImageMimeFromMagicBytes(bytes);
+            if (!detectedMime) {
+              throw new WorkbenchImageError(
+                "Attached image could not be decoded",
+              );
+            }
+            if (image.data.length > limits.maxBytes) {
+              throw new WorkbenchImageError(
+                "Attached image exceeds the model image size limit",
+              );
+            }
+            blocks.push({
+              type: "image",
+              data: image.data,
+              mimeType: detectedMime,
+            });
+          }
+        }
+        submissionContent = blocks;
+      }
+
+      if (nextModel) {
+        await conversation.configure(
+          { model: { provider: nextModel.provider, modelId: nextModel.model } },
+          BACKGROUND_CONTEXT,
+        );
+        activeModel = { provider: nextModel.provider, model: nextModel.model };
+      }
+
       const sub = await conversation.submit(
-        { type: "input", content, ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
-          ...(actorId ? { requestId: `${actorId}:${crypto.randomUUID()}` } : {}) },
+        {
+          type: "input",
+          content: submissionContent,
+          ...(mode === "steer" ? { whenBusy: "steer" as const } : {}),
+          ...(actorId
+            ? { requestId: `${actorId}:${crypto.randomUUID()}` }
+            : {}),
+          ...(author
+            ? { entry: { kind: "concord.user", data: { author } } }
+            : {}),
+        },
         BACKGROUND_CONTEXT,
       );
       return { submissionId: String(sub.id) };
+    },
+    async getEntryImage(entryId: string, imageIndex: number) {
+      if (!Number.isInteger(imageIndex) || imageIndex < 0) return null;
+      const parsedEntryId =
+        workbenchNonNegativeIntParamSchema.safeParse(entryId);
+      if (!parsedEntryId.success) return null;
+      const found = await storage.entry(
+        conversation.id,
+        parsedEntryId.data as unknown as EntryId,
+        BACKGROUND_CONTEXT,
+      );
+      if (
+        !found ||
+        (found.entry.kind !== "pi.user" && found.entry.kind !== "concord.user")
+      ) {
+        return null;
+      }
+      const entryImages = extractEntryImages(
+        found.entry as unknown as Record<string, unknown>,
+      );
+      const target = entryImages[imageIndex];
+      if (!target) return null;
+      const safeMime = workbenchImageMimeTypeSchema.safeParse(target.mimeType);
+      if (!safeMime.success) return null;
+      return {
+        data: Buffer.from(target.data, "base64"),
+        mimeType: safeMime.data,
+      };
     },
     async setModel(next) {
       await registerConfiguredModel(models, credentials, next);
@@ -521,7 +1126,10 @@ export async function openInteractivePiSession(config: ConfiguredModel & {
       await conversation.abort(BACKGROUND_CONTEXT);
     },
     async compact(instructions?: string) {
-      const taskId = await conversation.compact(instructions, BACKGROUND_CONTEXT);
+      const taskId = await conversation.compact(
+        instructions,
+        BACKGROUND_CONTEXT,
+      );
       return { taskId: String(taskId) };
     },
     snapshot,
@@ -538,7 +1146,11 @@ export async function openInteractivePiSession(config: ConfiguredModel & {
       };
     },
     async close() {
-      try { await harness.close(BACKGROUND_CONTEXT); } finally { config.closeEnvironment?.(); }
+      try {
+        await harness.close(BACKGROUND_CONTEXT);
+      } finally {
+        config.closeEnvironment?.();
+      }
     },
   };
 }

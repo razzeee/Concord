@@ -1,36 +1,59 @@
 import * as concord from "@/api/generated/concord";
 import { toast } from "@/components/ui/toast";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChangedFilesTree, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
-import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
+import {
+  ChangedFilesTree,
+  WorkspaceModelPicker,
+  type SelectedModel,
+} from "@/components/ai-elements";
+import {
+  RichCombobox,
+  type RichComboboxOption,
+} from "@/components/rich-combobox";
 import { RelativeTime } from "@/components/relative-time";
 import { DeliveryRevision } from "./delivery-revisions";
+import {
+  browserForgeUrl,
+  forgePullRequestsUrl,
+  gitForgeDisplayName,
+  openInForgeLabel,
+} from "@/lib/git-forge";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
-import { SaveImpactDraft, type ImpactDraftContext } from "./save-impact-draft.js";
-import { penpotReviewTarget, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type WorkspacePromptKey } from "@concord/contracts";
-import { ReviewFindingsBar, type ReviewFindingFilter } from "@/components/review-findings-bar";
-const InteractiveWorkbenchPanel = lazy(() => import("@/interactive-workbench-view").then(m => ({ default: m.InteractiveWorkbenchPanel })));
-const UnifiedDiffViewer = lazy(() => import("@/components/unified-diff-viewer"));
+import {
+  SaveImpactDraft,
+  type ImpactDraftContext,
+} from "./save-impact-draft.js";
+import {
+  penpotReviewTarget,
+  renderPromptTemplate,
+  WORKSPACE_PROMPT_DEFAULTS,
+} from "@concord/contracts";
+import {
+  ReviewFindingsBar,
+  type ReviewFindingFilter,
+} from "@/components/review-findings-bar";
+import type { WorkbenchRouteSearch } from "@/interactive-workbench-view";
+const InteractiveWorkbenchPanel = lazy(() =>
+  import("@/interactive-workbench-view").then((m) => ({
+    default: m.InteractiveWorkbenchPanel,
+  })),
+);
+const UnifiedDiffViewer = lazy(
+  () => import("@/components/unified-diff-viewer"),
+);
 import {
   compareSeverity,
+  formatFindingFixPrompt,
   normalizeDiffPath,
   summarizeFindingsByFile,
   type DiffReviewFinding,
   type ReviewFindingDecision,
 } from "@/lib/diff-annotations";
 import type {
-  AgentSkill,
-  AgentSkillUseCase,
-  Capability,
-  CreateAgentProfile,
-  CreateAgentSkill,
-  CreatedMcpToken,
-  DiscoveredAgentModels,
   DeliveryPullRequests,
   RequirementImpact,
-  McpToken,
   RevEngineFinding,
   RevEngineReview,
   Workspace,
@@ -47,237 +70,663 @@ import {
   SparklesIcon,
   TerminalSquareIcon,
 } from "lucide-react";
-import { cardHeaderBorder, cardSectionTitle, surfaceCard } from "@/lib/page-primitives";
+import {
+  cardHeaderBorder,
+  cardSectionTitle,
+  surfaceCard,
+} from "@/lib/page-primitives";
 import { Alert, AlertDescription, AlertTitle } from "./components/ui/alert.js";
 import { Badge } from "./components/ui/badge.js";
 import { Button, buttonVariants } from "./components/ui/button.js";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "./components/ui/card.js";
-import { Checkbox } from "./components/ui/checkbox.js";
-import { Field, FieldGroup, FieldLabel } from "./components/ui/field.js";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "./components/ui/card.js";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "./components/ui/empty.js";
+import { Field, FieldLabel } from "./components/ui/field.js";
 import { Input } from "./components/ui/input.js";
-import { NativeSelect, NativeSelectOption } from "./components/ui/native-select.js";
-import { Separator } from "./components/ui/separator.js";
-import { Textarea } from "./components/ui/textarea.js";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "./components/ui/native-select.js";
+import { encodeRepoPath, useWorkspaceSlug } from "@/lib/workspace-route";
 
-
-function impactEvidenceLinks(workspaceId: string, report: RequirementImpact) {
-  const root = `${window.location.origin}/workspaces/${workspaceId}`;
+function impactEvidenceLinks(workspaceSlug: string, report: RequirementImpact) {
+  const root = `${window.location.origin}/${workspaceSlug}`;
   return {
-    context: (path: string, revision: string) => `${root}/context-evidence?${new URLSearchParams({ connectionId: report.contextConnectionId, revision, path })}`,
-    code: (ref: RequirementImpact["features"][number]["references"][number]) => report.codeSource
-      ? `${root}/code/file?${new URLSearchParams({ connectionId: report.codeSource.connectionId, sourceGeneration: String(report.codeSource.sourceGeneration), path: ref.path, revision: ref.revision })}#L${ref.line}` : undefined,
+    context: (path: string, revision: string) =>
+      `${root}/context-evidence?${new URLSearchParams({ connectionId: report.contextConnectionId, revision, path })}`,
+    code: (ref: RequirementImpact["features"][number]["references"][number]) =>
+      report.codeSource
+        ? `${root}/code/${encodeRepoPath(ref.path)}?${new URLSearchParams({ connectionId: report.codeSource.connectionId, sourceGeneration: String(report.codeSource.sourceGeneration), rev: ref.revision })}#L${ref.line}`
+        : undefined,
   };
 }
 
-function Citation({ href, children }: { href: string; children: React.ReactNode }) {
-  return <a className="break-all underline" href={href} target="_blank" rel="noreferrer">{children}</a>;
+function Citation({
+  href,
+  children,
+}: {
+  href: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <a
+      className="break-all underline"
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+    >
+      {children}
+    </a>
+  );
 }
 
-function requirementImpactMarkdown(report: RequirementImpact, links: ReturnType<typeof impactEvidenceLinks>) {
-  const excerpt = (text: string) => text.split("\n").map(line => `    ${line}`).join("\n");
+function requirementImpactMarkdown(
+  report: RequirementImpact,
+  links: ReturnType<typeof impactEvidenceLinks>,
+) {
+  const excerpt = (text: string) =>
+    text
+      .split("\n")
+      .map((line) => `    ${line}`)
+      .join("\n");
   const sections = [`## Changed meaning\n\n${report.change.explanation}`];
-  for (const [label, version, passage] of [["Before", report.before, report.change.beforeExcerpt], ["After", report.after, report.change.afterExcerpt]] as const) {
-    sections.push(`${label} evidence: ${version.path} @ ${version.revision}\n\n${passage ? excerpt(passage) : "No changed passage."}`);
-    sections.push(`[Open ${label.toLowerCase()} evidence](${links.context(version.path, version.revision)})`);
-    if (version.text.trim() !== passage) sections.push(`## Full ${label.toLowerCase()} revision\n\n${version.path} @ ${version.revision}\n\n${excerpt(version.text)}`);
+  for (const [label, version, passage] of [
+    ["Before", report.before, report.change.beforeExcerpt],
+    ["After", report.after, report.change.afterExcerpt],
+  ] as const) {
+    sections.push(
+      `${label} evidence: ${version.path} @ ${version.revision}\n\n${passage ? excerpt(passage) : "No changed passage."}`,
+    );
+    sections.push(
+      `[Open ${label.toLowerCase()} evidence](${links.context(version.path, version.revision)})`,
+    );
+    if (version.text.trim() !== passage)
+      sections.push(
+        `## Full ${label.toLowerCase()} revision\n\n${version.path} @ ${version.revision}\n\n${excerpt(version.text)}`,
+      );
   }
   for (const artifact of [...report.features, ...report.relatedArtifacts]) {
-    sections.push(`### ${artifact.text}\n\n${artifact.path} @ ${artifact.revision}\n\n${artifact.edge.source} ${artifact.edge.relationship} ${artifact.edge.target}`);
-    sections.push(`[Open cited artifact](${links.context(artifact.path, artifact.revision)}) · [Open recorded relationship](${links.context(artifact.edge.source, artifact.revision)})`);
+    sections.push(
+      `### ${artifact.text}\n\n${artifact.path} @ ${artifact.revision}\n\n${artifact.edge.source} ${artifact.edge.relationship} ${artifact.edge.target}`,
+    );
+    sections.push(
+      `[Open cited artifact](${links.context(artifact.path, artifact.revision)}) · [Open recorded relationship](${links.context(artifact.edge.source, artifact.revision)})`,
+    );
     if ("references" in artifact) {
       for (const ref of artifact.references) {
-        sections.push(`${ref.testFile ? "Test" : "Code"}: ${ref.path}:${ref.line}${ref.symbol ? ` · ${ref.symbol}` : ""} @ ${ref.revision}\n\n${excerpt(ref.text)}`);
-        if (links.code(ref)) sections.push(`[Open cited line](${links.code(ref)})`);
+        sections.push(
+          `${ref.testFile ? "Test" : "Code"}: ${ref.path}:${ref.line}${ref.symbol ? ` · ${ref.symbol}` : ""} @ ${ref.revision}\n\n${excerpt(ref.text)}`,
+        );
+        if (links.code(ref))
+          sections.push(`[Open cited line](${links.code(ref)})`);
       }
     }
   }
   for (const item of report.deletedArtifacts) {
-    sections.push(`### Deleted: ${item.stableId} · ${item.path}\n\nPresent at ${item.before}; absent at ${item.after}.\n\nBefore: ${item.edge.source} ${item.edge.relationship} ${item.edge.target}`);
-    sections.push(`[Inspect before](${links.context(item.path, item.before)}) · [Inspect after](${links.context(item.path, item.after)}) · [Open recorded relationship](${links.context(item.edge.source, item.before)})`);
+    sections.push(
+      `### Deleted: ${item.stableId} · ${item.path}\n\nPresent at ${item.before}; absent at ${item.after}.\n\nBefore: ${item.edge.source} ${item.edge.relationship} ${item.edge.target}`,
+    );
+    sections.push(
+      `[Inspect before](${links.context(item.path, item.before)}) · [Inspect after](${links.context(item.path, item.after)}) · [Open recorded relationship](${links.context(item.edge.source, item.before)})`,
+    );
   }
-  sections.push(`## Coverage and uncertainty\n\nApplication revision: ${report.codeRevision ?? "unavailable"}\n\n${report.notes.join("\n\n")}`);
+  sections.push(
+    `## Coverage and uncertainty\n\nApplication revision: ${report.codeRevision ?? "unavailable"}\n\n${report.notes.join("\n\n")}`,
+  );
   return sections.join("\n\n");
 }
 
-export function RequirementImpactCard({ workspaceId, stableId, owners, workspace }: { workspaceId: string; stableId: string; owners: string[]; workspace: Workspace }) {
-  const revisions = concord.useGetApiWorkspacesWorkspaceIdRequirementsStableIdRevisions(workspaceId, stableId);
+export function RequirementImpactCard({
+  workspaceId,
+  stableId,
+  owners,
+  workspace,
+}: {
+  workspaceId: string;
+  stableId: string;
+  owners: string[];
+  workspace: Workspace;
+}) {
+  const revisions =
+    concord.useGetApiWorkspacesWorkspaceIdRequirementsStableIdRevisions(
+      workspaceId,
+      stableId,
+    );
   const [before, setBefore] = useState("");
   const [after, setAfter] = useState("");
-  const report = concord.usePostApiWorkspacesWorkspaceIdRequirementsStableIdImpact();
-  const links = report.data && impactEvidenceLinks(workspaceId, report.data);
-  return <Card className={surfaceCard}><CardHeader className={cardHeaderBorder}><CardTitle className={cardSectionTitle}>Requirement impact</CardTitle>
-    <CardDescription>Compare two recorded versions and trace relationships through features, decisions, plans, and acceptance evidence.</CardDescription></CardHeader>
-    <CardContent className="space-y-4 pt-5">
-      {revisions.isError ? <p role="alert" className="text-sm text-destructive">{revisions.error.message}</p> : revisions.isLoading ? <p className="text-sm text-muted-foreground">Loading revisions…</p>
-        : (revisions.data?.length ?? 0) < 2 ? <p className="text-sm text-muted-foreground">Two indexed requirement revisions are needed for comparison.</p> : <div className="flex flex-wrap items-end gap-3">
-          {(["Before", "After"] as const).map(label => {
-            const fieldId = `requirement-impact-${label.toLowerCase()}-revision`;
-            return (
-              <Field key={label} className="min-w-44 flex-1">
-                <FieldLabel htmlFor={fieldId}>{label} revision</FieldLabel>
-                <NativeSelect id={fieldId} className="w-full" value={label === "Before" ? before : after} onChange={event => {
-                  report.reset();
-                  (label === "Before" ? setBefore : setAfter)(event.target.value);
-                }}><NativeSelectOption value="">Select revision</NativeSelectOption>
-                  {revisions.data?.map(revision => <NativeSelectOption key={revision} value={revision}>{revision}</NativeSelectOption>)}</NativeSelect>
-              </Field>
-            );
-          })}
-          <Button type="button" size="sm" variant="secondary" disabled={!before || !after || before === after || report.isPending} onClick={() => report.mutate({ workspaceId, stableId, data: { before, after } })}>Compare requirement revisions</Button>
-        </div>}
-      {report.isError ? <p role="alert">{report.error.message}</p> : report.data && links && <section aria-label="Requirement impact report" className="space-y-4">
-        <section aria-label="Changed meaning" className="space-y-2">
-          <h3 className="font-semibold">Changed meaning</h3>
-          <p>{report.data.change.explanation}</p>
-          {(["Before", "After"] as const).map(label => {
-            const version = label === "Before" ? report.data.before : report.data.after;
-            const quote = label === "Before" ? report.data.change.beforeExcerpt : report.data.change.afterExcerpt;
-            return <div role="group" aria-label={`${label} evidence`} key={label}>
-              <p>{label} evidence: <Citation href={links.context(version.path, version.revision)}>{version.path} @ {version.revision}</Citation></p>
-              {quote ? <blockquote className="whitespace-pre-wrap">{quote}</blockquote> : <p>No changed passage.</p>}
-            </div>;
-          })}
-        </section>
-        <details><summary>Full requirement revisions</summary>
-        {(["before", "after"] as const).map(key => <div key={key}><h4 className="capitalize">{key}</h4>
-          <code className="break-all">{report.data[key].path} @ {report.data[key].revision}</code>
-          <pre className="whitespace-pre-wrap">{report.data[key].text}</pre></div>)}</details>
-        <h3 className="font-semibold">Affected features and application references</h3>
-        {report.data.features.map(feature => <div key={`${feature.path}:${feature.relationship}`} className="space-y-1">
-          <p>{feature.text} · <Citation href={links.context(feature.path, feature.revision)}>{feature.path} @ {feature.revision}</Citation></p>
-          <Citation href={links.context(feature.edge.source, feature.revision)}>{feature.edge.source} {feature.edge.relationship} {feature.edge.target}</Citation>
-          {feature.references.map((ref, index) => <details key={index}><summary className="cursor-pointer break-all">{ref.testFile ? "Test" : "Code"}: {ref.path}:{ref.line}{ref.symbol && ` · ${ref.symbol}`} @ {ref.revision}</summary>
-            <pre className="whitespace-pre-wrap">{ref.text}</pre>{links.code(ref) && <Citation href={links.code(ref)!}>Open {ref.path}:{ref.line}</Citation>}</details>)}
-        </div>)}
-        {report.data.relatedArtifacts.length > 0 && <h3 className="font-semibold">Decisions, plans and acceptance evidence</h3>}
-        {report.data.relatedArtifacts.map(item => <div key={item.path} className="space-y-1">
-          <p>{item.text} · <Citation href={links.context(item.path, item.revision)}>{item.path} @ {item.revision}</Citation></p>
-          <Citation href={links.context(item.edge.source, item.revision)}>{item.edge.source} {item.edge.relationship} {item.edge.target}</Citation>
-        </div>)}
-        {report.data.deletedArtifacts.length > 0 && <h3 className="font-semibold">Deleted artifacts</h3>}
-        {report.data.deletedArtifacts.map(item => <div key={item.path} className="space-y-1 break-all">
-          <p>Deleted: {item.stableId} · {item.path}</p>
-          <p><Citation href={links.context(item.path, item.before)}>Present at {item.before}</Citation>; <Citation href={links.context(item.path, item.after)}>absent at {item.after}</Citation>.</p>
-          <p>Before: <Citation href={links.context(item.edge.source, item.before)}>{item.edge.source} {item.edge.relationship} {item.edge.target}</Citation></p>
-        </div>)}
-        <h3 className="font-semibold">Coverage and uncertainty</h3>
-        {report.data.notes.map(note => <p key={note}>{note}</p>)}
-        {workspace.actions.includes("delivery.use") && <SaveImpactDraft context={{ workspaceId, owners, capabilities: workspace.capabilities }}
-          target={stableId} title={`Requirement impact: ${stableId}`} markdown={() => requirementImpactMarkdown(report.data, links)} />}
-      </section>}
-    </CardContent></Card>;
+  const report =
+    concord.usePostApiWorkspacesWorkspaceIdRequirementsStableIdImpact();
+  const links = report.data && impactEvidenceLinks(workspace.slug, report.data);
+  return (
+    <Card className={surfaceCard}>
+      <CardHeader className={cardHeaderBorder}>
+        <CardTitle className={cardSectionTitle}>Requirement impact</CardTitle>
+        <CardDescription>
+          Compare two recorded versions and trace relationships through
+          features, decisions, plans, and acceptance evidence.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4 pt-5">
+        {revisions.isError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {revisions.error.message}
+          </p>
+        ) : revisions.isLoading ? (
+          <p className="text-sm text-muted-foreground">Loading revisions…</p>
+        ) : (revisions.data?.length ?? 0) < 2 ? (
+          <p className="text-sm text-muted-foreground">
+            Two indexed requirement revisions are needed for comparison.
+          </p>
+        ) : (
+          <div className="flex flex-wrap items-end gap-3">
+            {(["Before", "After"] as const).map((label) => {
+              const fieldId = `requirement-impact-${label.toLowerCase()}-revision`;
+              return (
+                <Field key={label} className="min-w-44 flex-1">
+                  <FieldLabel htmlFor={fieldId}>{label} revision</FieldLabel>
+                  <NativeSelect
+                    id={fieldId}
+                    className="w-full"
+                    value={label === "Before" ? before : after}
+                    onChange={(event) => {
+                      report.reset();
+                      (label === "Before" ? setBefore : setAfter)(
+                        event.target.value,
+                      );
+                    }}
+                  >
+                    <NativeSelectOption value="">
+                      Select revision
+                    </NativeSelectOption>
+                    {revisions.data?.map((revision) => (
+                      <NativeSelectOption key={revision} value={revision}>
+                        {revision}
+                      </NativeSelectOption>
+                    ))}
+                  </NativeSelect>
+                </Field>
+              );
+            })}
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={
+                !before || !after || before === after || report.isPending
+              }
+              onClick={() =>
+                report.mutate({
+                  workspaceId,
+                  stableId,
+                  data: { before, after },
+                })
+              }
+            >
+              Compare requirement revisions
+            </Button>
+          </div>
+        )}
+        {report.isError ? (
+          <p role="alert">{report.error.message}</p>
+        ) : (
+          report.data &&
+          links && (
+            <section
+              aria-label="Requirement impact report"
+              className="space-y-4"
+            >
+              <section aria-label="Changed meaning" className="space-y-2">
+                <h3 className="font-semibold">Changed meaning</h3>
+                <p>{report.data.change.explanation}</p>
+                {(["Before", "After"] as const).map((label) => {
+                  const version =
+                    label === "Before" ? report.data.before : report.data.after;
+                  const quote =
+                    label === "Before"
+                      ? report.data.change.beforeExcerpt
+                      : report.data.change.afterExcerpt;
+                  return (
+                    <div
+                      role="group"
+                      aria-label={`${label} evidence`}
+                      key={label}
+                    >
+                      <p>
+                        {label} evidence:{" "}
+                        <Citation
+                          href={links.context(version.path, version.revision)}
+                        >
+                          {version.path} @ {version.revision}
+                        </Citation>
+                      </p>
+                      {quote ? (
+                        <blockquote className="whitespace-pre-wrap">
+                          {quote}
+                        </blockquote>
+                      ) : (
+                        <p>No changed passage.</p>
+                      )}
+                    </div>
+                  );
+                })}
+              </section>
+              <details>
+                <summary>Full requirement revisions</summary>
+                {(["before", "after"] as const).map((key) => (
+                  <div key={key}>
+                    <h4 className="capitalize">{key}</h4>
+                    <code className="break-all">
+                      {report.data[key].path} @ {report.data[key].revision}
+                    </code>
+                    <pre className="whitespace-pre-wrap">
+                      {report.data[key].text}
+                    </pre>
+                  </div>
+                ))}
+              </details>
+              <h3 className="font-semibold">
+                Affected features and application references
+              </h3>
+              {report.data.features.map((feature) => (
+                <div
+                  key={`${feature.path}:${feature.relationship}`}
+                  className="space-y-1"
+                >
+                  <p>
+                    {feature.text} ·{" "}
+                    <Citation
+                      href={links.context(feature.path, feature.revision)}
+                    >
+                      {feature.path} @ {feature.revision}
+                    </Citation>
+                  </p>
+                  <Citation
+                    href={links.context(feature.edge.source, feature.revision)}
+                  >
+                    {feature.edge.source} {feature.edge.relationship}{" "}
+                    {feature.edge.target}
+                  </Citation>
+                  {feature.references.map((ref, index) => (
+                    <details key={index}>
+                      <summary className="cursor-pointer break-all">
+                        {ref.testFile ? "Test" : "Code"}: {ref.path}:{ref.line}
+                        {ref.symbol && ` · ${ref.symbol}`} @ {ref.revision}
+                      </summary>
+                      <pre className="whitespace-pre-wrap">{ref.text}</pre>
+                      {links.code(ref) && (
+                        <Citation href={links.code(ref)!}>
+                          Open {ref.path}:{ref.line}
+                        </Citation>
+                      )}
+                    </details>
+                  ))}
+                </div>
+              ))}
+              {report.data.relatedArtifacts.length > 0 && (
+                <h3 className="font-semibold">
+                  Decisions, plans and acceptance evidence
+                </h3>
+              )}
+              {report.data.relatedArtifacts.map((item) => (
+                <div key={item.path} className="space-y-1">
+                  <p>
+                    {item.text} ·{" "}
+                    <Citation href={links.context(item.path, item.revision)}>
+                      {item.path} @ {item.revision}
+                    </Citation>
+                  </p>
+                  <Citation
+                    href={links.context(item.edge.source, item.revision)}
+                  >
+                    {item.edge.source} {item.edge.relationship}{" "}
+                    {item.edge.target}
+                  </Citation>
+                </div>
+              ))}
+              {report.data.deletedArtifacts.length > 0 && (
+                <h3 className="font-semibold">Deleted artifacts</h3>
+              )}
+              {report.data.deletedArtifacts.map((item) => (
+                <div key={item.path} className="space-y-1 break-all">
+                  <p>
+                    Deleted: {item.stableId} · {item.path}
+                  </p>
+                  <p>
+                    <Citation href={links.context(item.path, item.before)}>
+                      Present at {item.before}
+                    </Citation>
+                    ;{" "}
+                    <Citation href={links.context(item.path, item.after)}>
+                      absent at {item.after}
+                    </Citation>
+                    .
+                  </p>
+                  <p>
+                    Before:{" "}
+                    <Citation
+                      href={links.context(item.edge.source, item.before)}
+                    >
+                      {item.edge.source} {item.edge.relationship}{" "}
+                      {item.edge.target}
+                    </Citation>
+                  </p>
+                </div>
+              ))}
+              <h3 className="font-semibold">Coverage and uncertainty</h3>
+              {report.data.notes.map((note) => (
+                <p key={note}>{note}</p>
+              ))}
+              {workspace.actions.includes("delivery.use") && (
+                <SaveImpactDraft
+                  context={{
+                    workspaceId,
+                    owners,
+                    capabilities: workspace.capabilities,
+                  }}
+                  target={stableId}
+                  title={`Requirement impact: ${stableId}`}
+                  markdown={() => requirementImpactMarkdown(report.data, links)}
+                />
+              )}
+            </section>
+          )
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 
 type WorkspacePullRequest = DeliveryPullRequests["pullRequests"][number];
-
-function browserForgejoUrl(url: string): string {
-  return url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`);
-}
 
 const eyebrow = "text-xs font-medium text-muted-foreground";
 const pagePad = "min-w-0 px-5 py-6 sm:px-8 sm:py-7 pb-20";
 
 function severityVariant(severity: RevEngineFinding["severity"]) {
-  if (severity === "critical" || severity === "high") return "destructive" as const;
+  if (severity === "critical" || severity === "high")
+    return "destructive" as const;
   if (severity === "medium") return "default" as const;
   return "outline" as const;
 }
 
-
 // ==================== 1. LIVE MULTI-SESSION AGENT WORKBENCH (ISSUE 28 + 29) ====================
 
-export function AgentWorkbenchView({ workspace, workspaceId }: { workspace: Workspace | undefined; workspaceId: string }) {
-  const initialThreadId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("thread") : null;
-  const initialSessionId = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("session") : null;
-
+export function AgentWorkbenchView({
+  workspace,
+  workspaceId,
+  search,
+  onSelect,
+  onClearDraft,
+}: {
+  workspace: Workspace | undefined;
+  workspaceId: string;
+  search: WorkbenchRouteSearch;
+  onSelect: (
+    selection: {
+      kind: "thread" | "analysis";
+      id: string;
+      number?: number;
+    } | null,
+    opts?: { replace?: boolean },
+  ) => void;
+  onClearDraft: () => void;
+}) {
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:rounded-lg">
       <h1 className="sr-only">Workbench</h1>
       <InteractiveWorkbenchPanel
         workspaceId={workspaceId}
-        initialThreadId={initialThreadId}
-        initialSessionId={initialSessionId}
+        search={search}
+        onSelect={onSelect}
+        onClearDraft={onClearDraft}
         canEdit={Boolean(workspace?.actions.includes("engineering.use"))}
+        canManageSchedules={Boolean(
+          workspace?.actions.includes("schedules.manage"),
+        )}
       />
     </section>
   );
 }
 
-
 export { WorkspaceAgentsView } from "@/pages/agents-page";
 
 // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
 
-export function AgentsViewAnalyticsView({ workspaceId }: { workspaceId: string }) {
-  const agentsViewUrl = `http://${typeof window !== "undefined" ? window.location.hostname || "localhost" : "localhost"}:8090`;
-  const [syncState, setSyncState] = useState<string | null>(null);
+export function AgentsViewAnalyticsView({
+  workspaceId,
+}: {
+  workspaceId: string;
+}) {
+  const agentsViewUrl = "/agentsview/";
+  const {
+    mutate: syncSessions,
+    isPending: isSyncing,
+    isError: syncFailed,
+    data: syncData,
+  } = concord.usePostApiWorkspacesWorkspaceIdAgentsviewSync();
+
+  const availabilityQuery = useQuery({
+    queryKey: ["agentsview", "availability", agentsViewUrl],
+    queryFn: async ({ signal }) => {
+      const controller = new AbortController();
+      const onAbort = () => controller.abort();
+      signal.addEventListener("abort", onAbort, { once: true });
+      const timeout = window.setTimeout(() => controller.abort(), 5_000);
+      try {
+        const res = await fetch(agentsViewUrl, { signal: controller.signal });
+        return res.ok;
+      } catch {
+        return false;
+      } finally {
+        window.clearTimeout(timeout);
+        signal.removeEventListener("abort", onAbort);
+      }
+    },
+    retry: false,
+    refetchOnWindowFocus: false,
+    staleTime: 0,
+  });
 
   useEffect(() => {
-    void concord.postApiWorkspacesWorkspaceIdAgentsviewSync(workspaceId)
-      .then((res) => setSyncState(`Synced ${res.synced} workspace sessions into AgentsView`))
-      .catch(() => {});
-  }, [workspaceId]);
+    syncSessions({ workspaceId });
+  }, [workspaceId, syncSessions]);
+
+  const availability =
+    availabilityQuery.isPending ||
+    (availabilityQuery.isFetching && !availabilityQuery.data)
+      ? "checking"
+      : availabilityQuery.data
+        ? "available"
+        : "unavailable";
+
+  const syncStatusText = isSyncing
+    ? "Syncing workspace sessions..."
+    : syncFailed
+      ? "Could not sync workspace sessions."
+      : syncData
+        ? `Synced ${syncData.synced} workspace sessions into AgentsView`
+        : "Syncing workspace sessions...";
 
   return (
     <section className={`${pagePad} flex flex-col gap-3`}>
       <h1 className="sr-only">AgentsView</h1>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          {syncState ?? "Syncing workspace sessions..."}
-        </p>
-        <a href={agentsViewUrl} target="_blank" rel="noreferrer" className={buttonVariants({ size: "sm", variant: "outline" })}>
-          Open in new tab
-        </a>
+        <p className="text-xs text-muted-foreground">{syncStatusText}</p>
+        {availability === "available" ? (
+          <a
+            href={agentsViewUrl}
+            target="_blank"
+            rel="noreferrer"
+            className={buttonVariants({ size: "sm", variant: "outline" })}
+          >
+            <ExternalLinkIcon data-icon="inline-start" />
+            Open in new tab
+          </a>
+        ) : null}
       </div>
 
-      <div className="overflow-hidden rounded-lg border bg-background">
-        <iframe
-          title="AgentsView"
-          src={agentsViewUrl}
-          className="h-[calc(100dvh-9.5rem)] min-h-[640px] w-full border-0 bg-background"
-        />
-      </div>
+      {availability === "available" ? (
+        <div className="overflow-hidden rounded-lg border bg-background">
+          <iframe
+            title="AgentsView"
+            src={agentsViewUrl}
+            className="h-[calc(100dvh-9.5rem)] min-h-[640px] w-full border-0 bg-background"
+          />
+        </div>
+      ) : availability === "checking" ? (
+        <div
+          role="status"
+          className="flex min-h-[320px] items-center justify-center rounded-lg border bg-card/40 text-sm text-muted-foreground"
+        >
+          Checking AgentsView availability...
+        </div>
+      ) : (
+        <Empty className="border py-14">
+          <EmptyHeader>
+            <EmptyTitle>AgentsView is unavailable</EmptyTitle>
+            <EmptyDescription>
+              The AgentsView analytics service is not running or could not be
+              reached through{" "}
+              <code className="font-mono text-xs">{agentsViewUrl}</code>. Start
+              the AgentsView service and retry.
+            </EmptyDescription>
+          </EmptyHeader>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              syncSessions({ workspaceId });
+              void availabilityQuery.refetch();
+            }}
+          >
+            <RefreshCwIcon data-icon="inline-start" />
+            Retry
+          </Button>
+        </Empty>
+      )}
     </section>
   );
 }
 
 // ==================== 4. STORY DRAFT AI REVIEW WITH REPO CONTEXT ====================
 
-export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFinding, addDesignLink, dirty, kind = "story", inlineIntegrated = false }: { kind?: "story" | "feature"; workspaceId: string; draftId: string; draftUpdatedAt: string; addFinding?: (area: string, text: string) => void; addDesignLink?: (path: string) => void; dirty: boolean; inlineIntegrated?: boolean }) {
+export function DraftAiReviewCard({
+  workspaceId,
+  draftId,
+  draftUpdatedAt,
+  addFinding,
+  addDesignLink,
+  dirty,
+  kind = "story",
+  inlineIntegrated = false,
+}: {
+  kind?: "story" | "feature";
+  workspaceId: string;
+  draftId: string;
+  draftUpdatedAt: string;
+  addFinding?: (area: string, text: string) => void;
+  addDesignLink?: (path: string) => void;
+  dirty: boolean;
+  inlineIntegrated?: boolean;
+}) {
   const queryClient = useQueryClient();
-  const reviewKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewQueryKey(workspaceId, draftId);
-  const retained = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(workspaceId, draftId, { query: {
-    refetchInterval: query => ["queued", "running"].includes(query.state.data?.session?.status ?? "") ? 1000 : false,
-  } });
-  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const reviewKey =
+    concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewQueryKey(
+      workspaceId,
+      draftId,
+    );
+  const retained = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
+    workspaceId,
+    draftId,
+    {
+      query: {
+        refetchInterval: (query) =>
+          ["queued", "running"].includes(
+            query.state.data?.session?.status ?? "",
+          )
+            ? 1000
+            : false,
+      },
+    },
+  );
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
+    null,
+  );
   const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
-  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled && a.allowedCapabilities.includes("product"));
-  const [reviewKind, setReviewKind] = useState<"validation" | "impact">("validation");
-  const selection = { ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-    ...(kind === "feature" ? { reviewKind } : {}) };
-  const preflight = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewPreflight(workspaceId, draftId, selection, { query: {
-    queryKey: [...reviewKey, "preflight", draftUpdatedAt, selection],
-    enabled: kind === "feature" && enabledAgents.length > 0 && !dirty,
-    retry: false,
-  } });
-  const refreshReview = () => queryClient.invalidateQueries({ queryKey: reviewKey });
-  const reviewMutation = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReview({ mutation: {
-    onSuccess: refreshReview,
-    onError: () => { if (kind === "feature") void preflight.refetch(); },
-  } });
+  const enabledAgents = (agentsQuery.data ?? []).filter(
+    (a) => a.enabled && a.allowedCapabilities.includes("product"),
+  );
+  const [reviewKind, setReviewKind] = useState<"validation" | "impact">(
+    "validation",
+  );
+  const selection = {
+    ...(selectedModel
+      ? {
+          agentProfileId: selectedModel.agentProfileId,
+          model: selectedModel.model,
+        }
+      : {}),
+    ...(kind === "feature" ? { reviewKind } : {}),
+  };
+  const preflight =
+    concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewPreflight(
+      workspaceId,
+      draftId,
+      selection,
+      {
+        query: {
+          queryKey: [...reviewKey, "preflight", draftUpdatedAt, selection],
+          enabled: kind === "feature" && enabledAgents.length > 0 && !dirty,
+          retry: false,
+        },
+      },
+    );
+  const refreshReview = () =>
+    queryClient.invalidateQueries({ queryKey: reviewKey });
+  const reviewMutation =
+    concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAiReview({
+      mutation: {
+        onSuccess: refreshReview,
+        onError: () => {
+          if (kind === "feature") void preflight.refetch();
+        },
+      },
+    });
   const result = retained.data?.report;
   const session = retained.data?.session;
   const active = session?.status === "queued" || session?.status === "running";
-  const cancel = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({ mutation: { onSuccess: refreshReview } });
-  const retry = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({ mutation: { onSuccess: refreshReview } });
+  const cancel =
+    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
+      mutation: { onSuccess: refreshReview },
+    });
+  const retry =
+    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({
+      mutation: { onSuccess: refreshReview },
+    });
   const sessionAction = cancel.submittedAt > retry.submittedAt ? cancel : retry;
   const isStale = Boolean(result && result.draftUpdatedAt !== draftUpdatedAt);
 
   return (
     <Card className="mt-6">
       <CardHeader className="pb-3">
-        <CardTitle className="text-base font-semibold tracking-tight">AI {kind === "feature" ? "feature proposal" : "story"} review</CardTitle>
-        <CardDescription>Review your saved draft against the workspace's codebase and existing product context for feasibility and recommendations.</CardDescription>
+        <CardTitle className="text-base font-semibold tracking-tight">
+          AI {kind === "feature" ? "feature proposal" : "story"} review
+        </CardTitle>
+        <CardDescription>
+          Review your saved draft against the workspace's codebase and existing
+          product context for feasibility and recommendations.
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {enabledAgents.length > 0 ? (
@@ -288,196 +737,651 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFin
               value={selectedModel}
               onChange={setSelectedModel}
               disabled={reviewMutation.isPending}
-              allowedAgentIds={enabledAgents.map(agent => agent.id)}
+              allowedAgentIds={enabledAgents.map((agent) => agent.id)}
             />
             {kind === "feature" && (
-              <Field orientation="horizontal" className="w-auto items-center gap-2">
-                <FieldLabel htmlFor="feature-review-type" className="whitespace-nowrap">Review type</FieldLabel>
+              <Field
+                orientation="horizontal"
+                className="w-auto items-center gap-2"
+              >
+                <FieldLabel
+                  htmlFor="feature-review-type"
+                  className="whitespace-nowrap"
+                >
+                  Review type
+                </FieldLabel>
                 <NativeSelect
                   id="feature-review-type"
                   value={reviewKind}
-                  onChange={event => setReviewKind(event.target.value === "impact" ? "impact" : "validation")}
+                  onChange={(event) =>
+                    setReviewKind(
+                      event.target.value === "impact" ? "impact" : "validation",
+                    )
+                  }
                 >
-                  <NativeSelectOption value="validation">Feature validation</NativeSelectOption>
-                  <NativeSelectOption value="impact">Change impact</NativeSelectOption>
+                  <NativeSelectOption value="validation">
+                    Feature validation
+                  </NativeSelectOption>
+                  <NativeSelectOption value="impact">
+                    Change impact
+                  </NativeSelectOption>
                 </NativeSelect>
               </Field>
             )}
-            {kind === "feature" && !dirty ? <section className="basis-full text-sm" aria-label="Feature review sources">
-              <h3 className="font-medium">Sources for this review</h3>
-              {preflight.isError ? <p role="alert">{preflight.error.message} <Button type="button" variant="outline" size="sm" onClick={() => void preflight.refetch()}>Refresh sources</Button></p>
-                : !preflight.data ? <p role="status">Checking available evidence…</p>
-                : <dl className="grid gap-1 break-words">
-                  <dt>Saved feature</dt><dd className="break-all">Base {preflight.data.baseRevision} · SHA-256 {preflight.data.contentHash}</dd>
-                  <dt>Model</dt><dd>{preflight.data.provider}/{preflight.data.model}</dd>
-                  {(["context", "code"] as const).map(kind => <div key={kind}>
-                    <dt>{kind === "code" ? "Application code" : "Product context"}</dt>
-                    <dd className="break-all">{preflight.data[kind].revision && `${preflight.data[kind].revision} (${preflight.data[kind].excerpts} ${preflight.data[kind].excerpts === 1 ? "excerpt" : "excerpts"})`} {preflight.data[kind].note}</dd>
-                  </div>)}
-                  <dt>Penpot designs</dt>
-                  {preflight.data.designs.map(pin => <dd className="break-all" key={pin.snapshotId}>{pin.name}: revision {pin.revision}, snapshot {pin.snapshotId}</dd>)}
-                  {preflight.data.designNotes.map((note, index) => <dd key={index}>{note}</dd>)}
-                </dl>}
-            </section> : null}
-            <Button type="button" variant="outline" size="sm" disabled={reviewMutation.isPending || active || dirty || (kind === "feature" && (!preflight.data || preflight.isFetching || preflight.isError))} onClick={() => reviewMutation.mutate({ workspaceId, draftId, data: { ...selection, preflightDigest: kind === "feature" ? preflight.data?.digest : undefined } })}>
-              {reviewMutation.isPending ? "Reviewing draft..." : "Review with AI"}
+            {kind === "feature" && !dirty ? (
+              <section
+                className="basis-full text-sm"
+                aria-label="Feature review sources"
+              >
+                <h3 className="font-medium">Sources for this review</h3>
+                {preflight.isError ? (
+                  <p role="alert">
+                    {preflight.error.message}{" "}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void preflight.refetch()}
+                    >
+                      Refresh sources
+                    </Button>
+                  </p>
+                ) : !preflight.data ? (
+                  <p role="status">Checking available evidence…</p>
+                ) : (
+                  <dl className="grid gap-1 break-words">
+                    <dt>Saved feature</dt>
+                    <dd className="break-all">
+                      Base {preflight.data.baseRevision} · SHA-256{" "}
+                      {preflight.data.contentHash}
+                    </dd>
+                    <dt>Model</dt>
+                    <dd>
+                      {preflight.data.provider}/{preflight.data.model}
+                    </dd>
+                    {(["context", "code"] as const).map((kind) => (
+                      <div key={kind}>
+                        <dt>
+                          {kind === "code"
+                            ? "Application code"
+                            : "Product context"}
+                        </dt>
+                        <dd className="break-all">
+                          {preflight.data[kind].revision &&
+                            `${preflight.data[kind].revision} (${preflight.data[kind].excerpts} ${preflight.data[kind].excerpts === 1 ? "excerpt" : "excerpts"})`}{" "}
+                          {preflight.data[kind].note}
+                        </dd>
+                      </div>
+                    ))}
+                    <dt>Penpot designs</dt>
+                    {preflight.data.designs.map((pin) => (
+                      <dd className="break-all" key={pin.snapshotId}>
+                        {pin.name}: revision {pin.revision}, snapshot{" "}
+                        {pin.snapshotId}
+                      </dd>
+                    ))}
+                    {preflight.data.designNotes.map((note, index) => (
+                      <dd key={index}>{note}</dd>
+                    ))}
+                  </dl>
+                )}
+              </section>
+            ) : null}
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={
+                reviewMutation.isPending ||
+                active ||
+                dirty ||
+                (kind === "feature" &&
+                  (!preflight.data ||
+                    preflight.isFetching ||
+                    preflight.isError))
+              }
+              onClick={() =>
+                reviewMutation.mutate({
+                  workspaceId,
+                  draftId,
+                  data: {
+                    ...selection,
+                    preflightDigest:
+                      kind === "feature" ? preflight.data?.digest : undefined,
+                  },
+                })
+              }
+            >
+              {reviewMutation.isPending
+                ? "Reviewing draft..."
+                : "Review with AI"}
             </Button>
-            {dirty ? <p className="text-xs text-muted-foreground">Save your changes before requesting a review.</p> : null}
+            {dirty ? (
+              <p className="text-xs text-muted-foreground">
+                Save your changes before requesting a review.
+              </p>
+            ) : null}
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">
-            No enabled agent has Product access. Configure a workspace bot or personal agent in{" "}
-            <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="text-primary underline">Agents &amp; MCP</Link>.
+            No enabled agent has Product access. Configure a workspace bot or
+            personal agent in{" "}
+            <Link
+              to="/$workspaceSlug/agents"
+              params={{ workspaceSlug }}
+              className="text-primary underline"
+            >
+              Agents &amp; skills
+            </Link>
+            .
           </p>
         )}
 
-        {session && session.status !== "completed" ? <div className="flex items-center gap-2">
-          <span role="status">Review {session.status}{session.error ? `: ${session.error}` : ""}</span>
-          {active ? <Button variant="outline" size="sm" disabled={sessionAction.isPending} onClick={() => cancel.mutate({ workspaceId, sessionId: session.id, data: {} })}>Cancel review</Button> : null}
-          {session.retryable ? <Button variant="outline" size="sm" disabled={sessionAction.isPending} onClick={() => retry.mutate({ workspaceId, sessionId: session.id, data: {} })}>Retry review</Button> : null}
-        </div> : null}
-        {sessionAction.isError ? <Alert variant="destructive"><AlertTitle>Could not update review</AlertTitle><AlertDescription>{sessionAction.error.message}</AlertDescription></Alert> : null}
-        {retained.isError ? <Alert variant="destructive"><AlertTitle>Could not load the saved review</AlertTitle><AlertDescription>{retained.error.message}</AlertDescription></Alert> : null}
+        {session && session.status !== "completed" ? (
+          <div className="flex items-center gap-2">
+            <span role="status">
+              Review {session.status}
+              {session.error ? `: ${session.error}` : ""}
+            </span>
+            {active ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={sessionAction.isPending}
+                onClick={() =>
+                  cancel.mutate({
+                    workspaceId,
+                    sessionId: session.id,
+                    data: {},
+                  })
+                }
+              >
+                Cancel review
+              </Button>
+            ) : null}
+            {session.retryable ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={sessionAction.isPending}
+                onClick={() =>
+                  retry.mutate({ workspaceId, sessionId: session.id, data: {} })
+                }
+              >
+                Retry review
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+        {sessionAction.isError ? (
+          <Alert variant="destructive">
+            <AlertTitle>Could not update review</AlertTitle>
+            <AlertDescription>{sessionAction.error.message}</AlertDescription>
+          </Alert>
+        ) : null}
+        {retained.isError ? (
+          <Alert variant="destructive">
+            <AlertTitle>Could not load the saved review</AlertTitle>
+            <AlertDescription>{retained.error.message}</AlertDescription>
+          </Alert>
+        ) : null}
         {reviewMutation.isError ? (
-          <Alert variant="destructive"><AlertTitle>Review failed</AlertTitle><AlertDescription>{reviewMutation.error.message}</AlertDescription></Alert>
+          <Alert variant="destructive">
+            <AlertTitle>Review failed</AlertTitle>
+            <AlertDescription>{reviewMutation.error.message}</AlertDescription>
+          </Alert>
         ) : null}
 
         {result ? (
           <div className="space-y-4 border-t pt-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              {result.reviewKind && <strong>{result.reviewKind === "impact" ? "Change impact report" : "Feature validation report"}</strong>}
-              <Badge variant={result.feasibility === "high_risk" ? "destructive" : result.feasibility === "ready" ? "default" : "outline"}>
+              {result.reviewKind && (
+                <strong>
+                  {result.reviewKind === "impact"
+                    ? "Change impact report"
+                    : "Feature validation report"}
+                </strong>
+              )}
+              <Badge
+                variant={
+                  result.feasibility === "high_risk"
+                    ? "destructive"
+                    : result.feasibility === "ready"
+                      ? "default"
+                      : "outline"
+                }
+              >
                 {result.feasibility.replaceAll("_", " ")}
               </Badge>
               <span className="font-mono text-xs text-muted-foreground">
                 {result.provider}/{result.model}
-                {result.codeRevision ? ` · code ${result.codeRevision.slice(0, 8)}` : " · no code supplied"}
+                {result.codeRevision
+                  ? ` · code ${result.codeRevision.slice(0, 8)}`
+                  : " · no code supplied"}
               </span>
             </div>
             {isStale ? (
-              <p className="text-xs text-muted-foreground">This draft was saved again after this review ran. Re-run to review the latest version.</p>
+              <p className="text-xs text-muted-foreground">
+                This draft was saved again after this review ran. Re-run to
+                review the latest version.
+              </p>
             ) : null}
-            {retained.data?.sourcesChanged ? <p className="text-xs text-muted-foreground">The indexed sources have changed or are no longer current. Run a new review before applying these findings.</p> : null}
+            {retained.data?.sourcesChanged ? (
+              <p className="text-xs text-muted-foreground">
+                The indexed sources have changed or are no longer current. Run a
+                new review before applying these findings.
+              </p>
+            ) : null}
             <details className="text-xs text-muted-foreground">
               <summary>Review inputs</summary>
               <dl className="mt-2 grid gap-1 break-all">
-                <dt>Session</dt><dd>{result.sessionId}</dd>
-                {result.evidence ? <>
-                  <dt>Adapter</dt><dd>{result.evidence.adapter}</dd>
-                  {result.evidence.parentFeature && <div role="group" aria-label="Reviewed parent feature">
-                    <dt>Parent feature</dt><dd>{result.evidence.parentFeature.target}</dd>
-                    {result.evidence.parentFeature.path ? <dd>
-                      <code>{result.evidence.parentFeature.path} @ {result.contextRevision}</code>
-                      <pre className="whitespace-pre-wrap">{result.evidence.parentFeature.excerpt}</pre>
-                    </dd> : <dd>Parent feature unavailable in the authorized context revision.</dd>}
-                  </div>}
-                  <dt>Supplied evidence</dt><dd>{result.evidence.codeFilesSupplied} code excerpts, {result.evidence.contextArtifactsSupplied} context artifacts, {result.evidence.designSnapshotIds.length} design snapshots</dd>
-                  {result.evidence.contextExcerpts?.map(excerpt => <dd key={excerpt.path}><details><summary>{excerpt.path}</summary><pre className="whitespace-pre-wrap">{excerpt.content}</pre></details></dd>)}
-                  {result.evidence.designSnapshotIds.map(id => <dd key={id}>{id}</dd>)}
-                </> : null}
-                <dt>Completed</dt><dd>{new Date(result.completedAt).toLocaleString()}</dd>
-                <dt>Saved draft SHA-256</dt><dd>{result.draftContentHash}</dd>
-                <dt>Draft base revision</dt><dd>{result.baseRevision}</dd>
-                <dt>Context revision</dt><dd>{result.contextRevision ?? "No context indexed"}</dd>
-                <dt>Code revision</dt><dd>{result.codeRevision ?? "No code supplied"}</dd>
+                <dt>Session</dt>
+                <dd>{result.sessionId}</dd>
+                {result.evidence ? (
+                  <>
+                    <dt>Adapter</dt>
+                    <dd>{result.evidence.adapter}</dd>
+                    {result.evidence.parentFeature && (
+                      <div role="group" aria-label="Reviewed parent feature">
+                        <dt>Parent feature</dt>
+                        <dd>{result.evidence.parentFeature.target}</dd>
+                        {result.evidence.parentFeature.path ? (
+                          <dd>
+                            <code>
+                              {result.evidence.parentFeature.path} @{" "}
+                              {result.contextRevision}
+                            </code>
+                            <pre className="whitespace-pre-wrap">
+                              {result.evidence.parentFeature.excerpt}
+                            </pre>
+                          </dd>
+                        ) : (
+                          <dd>
+                            Parent feature unavailable in the authorized context
+                            revision.
+                          </dd>
+                        )}
+                      </div>
+                    )}
+                    <dt>Supplied evidence</dt>
+                    <dd>
+                      {result.evidence.codeFilesSupplied} code excerpts,{" "}
+                      {result.evidence.contextArtifactsSupplied} context
+                      artifacts, {result.evidence.designSnapshotIds.length}{" "}
+                      design snapshots
+                    </dd>
+                    {result.evidence.contextExcerpts?.map((excerpt) => (
+                      <dd key={excerpt.path}>
+                        <details>
+                          <summary>{excerpt.path}</summary>
+                          <pre className="whitespace-pre-wrap">
+                            {excerpt.content}
+                          </pre>
+                        </details>
+                      </dd>
+                    ))}
+                    {result.evidence.designSnapshotIds.map((id) => (
+                      <dd key={id}>{id}</dd>
+                    ))}
+                  </>
+                ) : null}
+                <dt>Completed</dt>
+                <dd>{new Date(result.completedAt).toLocaleString()}</dd>
+                <dt>Saved draft SHA-256</dt>
+                <dd>{result.draftContentHash}</dd>
+                <dt>Draft base revision</dt>
+                <dd>{result.baseRevision}</dd>
+                <dt>Context revision</dt>
+                <dd>{result.contextRevision ?? "No context indexed"}</dd>
+                <dt>Code revision</dt>
+                <dd>{result.codeRevision ?? "No code supplied"}</dd>
               </dl>
             </details>
             <p className="leading-relaxed">{result.summary}</p>
-            {inlineIntegrated && ((result.storyFindings?.length ?? 0) + (result.storyDesignConflicts?.length ?? 0) + (result.storyRisks?.length ?? 0) + result.recommendations.length > 0) ? (
+            {inlineIntegrated &&
+            (result.storyFindings?.length ?? 0) +
+              (result.storyDesignConflicts?.length ?? 0) +
+              (result.storyRisks?.length ?? 0) +
+              result.recommendations.length >
+              0 ? (
               <p className="rounded-md border border-border/75 bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
-                Inline findings and recommendations are anchored directly in the annotated story preview above.
+                Inline findings and recommendations are anchored directly in the
+                annotated story preview above.
               </p>
             ) : null}
-            {!inlineIntegrated && result.storyRisks && <section aria-label="Story risks">
-              <h3 className={eyebrow}>Risks</h3>
-              {result.storyRisks.length ? result.storyRisks.map((risk, index) => <div key={index}>
-                <p>{risk.detail}</p><blockquote>{risk.draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
-              </div>) : <p>No risks identified from the supplied evidence.</p>}
-            </section>}
-            {inlineIntegrated && result.storyRisks && result.storyRisks.length === 0 ? (
+            {!inlineIntegrated && result.storyRisks && (
               <section aria-label="Story risks">
                 <h3 className={eyebrow}>Risks</h3>
-                <p className="text-xs text-muted-foreground">No risks identified from the supplied evidence.</p>
+                {result.storyRisks.length ? (
+                  result.storyRisks.map((risk, index) => (
+                    <div key={index}>
+                      <p>{risk.detail}</p>
+                      <blockquote>{risk.draftQuote}</blockquote>
+                      <small className="break-all">
+                        Saved story · {result.draftContentHash}
+                      </small>
+                    </div>
+                  ))
+                ) : (
+                  <p>No risks identified from the supplied evidence.</p>
+                )}
+              </section>
+            )}
+            {inlineIntegrated &&
+            result.storyRisks &&
+            result.storyRisks.length === 0 ? (
+              <section aria-label="Story risks">
+                <h3 className={eyebrow}>Risks</h3>
+                <p className="text-xs text-muted-foreground">
+                  No risks identified from the supplied evidence.
+                </p>
               </section>
             ) : null}
-            {result.storyUnknowns && <section aria-label="Unresolved story questions" className="flex flex-col gap-2">
-              <h3 className={eyebrow}>What remains unknown</h3>
-              {result.storyUnknowns.length ? result.storyUnknowns.map((item, index) => <div key={index} className="rounded-md border border-border/80 bg-muted/25 px-3 py-2 text-xs">
-                <p className="leading-relaxed text-foreground">{item.question}</p>
-                <small className="mt-1 block text-[11px] text-muted-foreground">{item.coverageNote}</small>
-              </div>) : <p className="text-xs text-muted-foreground">No unresolved questions attributed to a coverage gap.</p>}
-            </section>}
-            {result.storyCodeImpact && result.codeRevision && <section aria-label="Affected story symbols" className="flex flex-col gap-2">
-              <h3 className={eyebrow}>Affected symbols</h3>
-              {result.storyCodeImpact.symbols.length ? <ul className="flex flex-col gap-1.5">{result.storyCodeImpact.symbols.map((symbol, index) =>
-                <li key={index} className="rounded-md border border-border/70 bg-muted/25 px-3 py-2 text-xs"><a className="break-all font-mono text-primary underline underline-offset-4" href={`/workspaces/${workspaceId}/code/file?${new URLSearchParams({
-                  connectionId: result.storyCodeImpact!.connectionId, sourceGeneration: String(result.storyCodeImpact!.sourceGeneration),
-                  revision: result.codeRevision!, path: symbol.path,
-                })}#L${symbol.line}`}>{symbol.name} · {symbol.path}:{symbol.line}</a><p className="mt-1 text-muted-foreground">{symbol.reason}</p></li>)}</ul> : <p className="text-xs text-muted-foreground">No affected indexed symbols identified.</p>}
-            </section>}
-            {!inlineIntegrated && result.storyDesignConflicts?.map(({ detail, draftQuote, object }, index) => <section key={index} aria-label="Design conflict">
-              <h3 className={eyebrow}>Design conflict · AI finding</h3><p>{detail}</p>
-              <blockquote>{draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
-              <p>Human-confirmed mapping · artifact {object.artifactRevision ?? "revision unknown"}</p>
-              <a className="break-all underline" href={`/workspaces/${workspaceId}/design-evidence?${new URLSearchParams({
-                source: object.sourceId, snapshot: object.snapshotId, object: object.objectId,
-              })}`}>{object.name} · snapshot {object.snapshotId} · object {object.objectId}</a>
-            </section>)}
-            {!inlineIntegrated && result.storyFindings?.map((finding, index) => <section key={index} aria-label={finding.kind === "acceptance_gap" ? "Acceptance criteria gap" : "Requirement conflict"}>
-              <h3 className={eyebrow}>{finding.kind === "acceptance_gap" ? "Acceptance criteria gap" : "Requirement conflict"} · AI finding</h3>
-              <p>{finding.detail}</p>
-              <blockquote>{finding.draftQuote}</blockquote><small className="break-all">Saved story · {result.draftContentHash}</small>
-              {finding.requirement && <><blockquote>{finding.requirement.quote}</blockquote><small className="break-all">{finding.requirement.path} @ {result.contextRevision}</small></>}
-              {finding.kind === "acceptance_gap" && <Button type="button" variant="outline" size="sm"
-                disabled={!addFinding || isStale || retained.data?.sourcesChanged}
-                onClick={() => addFinding?.("acceptance_criteria", finding.detail)}>Add to acceptance criteria</Button>}
-            </section>)}
-            {kind === "story" && Boolean(result.evidence?.coverageNotes?.length) && <section aria-label="Story evidence coverage">
-              <h3 className={eyebrow}>Evidence coverage</h3>
-              {result.evidence?.coverageNotes?.map(note => <p key={note}>{note}</p>)}
-            </section>}
-            {result.assessment && <section aria-label="Feature assessment" className="flex flex-col gap-3">
-              <h3 className={eyebrow}>Affected symbols</h3>
-              {result.assessment.affectedSymbols.length ? <ul>{result.assessment.affectedSymbols.map((symbol, index) =>
-                <li key={index}><code>{symbol.path}:{symbol.line} · {symbol.name}</code></li>)}</ul> : <p>No affected indexed symbols identified.</p>}
-              {([["Requirement or design gaps", result.assessment.gaps], ["Risks", result.assessment.risks], ["Uncertainty", [result.assessment.uncertainty]]] as const).map(([title, findings]) =>
-                <div key={title}><h3 className={eyebrow}>{title}</h3>
-                  {findings.length ? <ul>{findings.map((finding, index) => <li key={index}>{finding.detail}
-                    <p className="break-all text-xs text-muted-foreground">Sources: {finding.sources.join(", ")}</p></li>)}</ul> : <p>None identified in the supplied evidence.</p>}
-                </div>)}
-              <h3 className={eyebrow}>Evidence coverage</h3>
-              {result.evidence && <p>{result.evidence.codeFilesSupplied} code excerpts, {result.evidence.contextArtifactsSupplied} context artifacts, {result.evidence.designSnapshotIds.length} design snapshots</p>}
-              {result.evidence?.coverageNotes?.map((note, index) => <p key={index}>{note}</p>)}
-              {result.evidence?.citedExcerpts.map(file => <details key={file.path}><summary>{file.path}</summary>
-                <pre className="whitespace-pre-wrap break-all">{file.content}</pre></details>)}
-            </section>}
-            {addDesignLink && result.suggestedDesignLinks?.length ? <section className="flex flex-col gap-2">
-              <h3 className={eyebrow}>Suggested design links</h3>
-              {result.suggestedDesignLinks.map(link => <div key={link.target} className="rounded-sm border p-3 text-xs">
-                <code>{link.target}</code><p className="my-2">{link.reason}</p>
-                <Button type="button" size="sm" variant="outline" disabled={isStale || retained.data?.sourcesChanged}
-                  onClick={() => addDesignLink(`/${link.target}`)}>Add design link to draft</Button>
-              </div>)}
-            </section> : null}
+            {result.storyUnknowns && (
+              <section
+                aria-label="Unresolved story questions"
+                className="flex flex-col gap-2"
+              >
+                <h3 className={eyebrow}>What remains unknown</h3>
+                {result.storyUnknowns.length ? (
+                  result.storyUnknowns.map((item, index) => (
+                    <div
+                      key={index}
+                      className="rounded-md border border-border/80 bg-muted/25 px-3 py-2 text-xs"
+                    >
+                      <p className="leading-relaxed text-foreground">
+                        {item.question}
+                      </p>
+                      <small className="mt-1 block text-[11px] text-muted-foreground">
+                        {item.coverageNote}
+                      </small>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No unresolved questions attributed to a coverage gap.
+                  </p>
+                )}
+              </section>
+            )}
+            {result.storyCodeImpact && result.codeRevision && (
+              <section
+                aria-label="Affected story symbols"
+                className="flex flex-col gap-2"
+              >
+                <h3 className={eyebrow}>Affected symbols</h3>
+                {result.storyCodeImpact.symbols.length ? (
+                  <ul className="flex flex-col gap-1.5">
+                    {result.storyCodeImpact.symbols.map((symbol, index) => (
+                      <li
+                        key={index}
+                        className="rounded-md border border-border/70 bg-muted/25 px-3 py-2 text-xs"
+                      >
+                        <a
+                          className="break-all font-mono text-primary underline underline-offset-4"
+                          href={`/${workspaceSlug}/code/${encodeRepoPath(symbol.path)}?${new URLSearchParams(
+                            {
+                              connectionId:
+                                result.storyCodeImpact!.connectionId,
+                              sourceGeneration: String(
+                                result.storyCodeImpact!.sourceGeneration,
+                              ),
+                              rev: result.codeRevision!,
+                            },
+                          )}#L${symbol.line}`}
+                        >
+                          {symbol.name} · {symbol.path}:{symbol.line}
+                        </a>
+                        <p className="mt-1 text-muted-foreground">
+                          {symbol.reason}
+                        </p>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No affected indexed symbols identified.
+                  </p>
+                )}
+              </section>
+            )}
+            {!inlineIntegrated &&
+              result.storyDesignConflicts?.map(
+                ({ detail, draftQuote, object }, index) => (
+                  <section key={index} aria-label="Design conflict">
+                    <h3 className={eyebrow}>Design conflict · AI finding</h3>
+                    <p>{detail}</p>
+                    <blockquote>{draftQuote}</blockquote>
+                    <small className="break-all">
+                      Saved story · {result.draftContentHash}
+                    </small>
+                    <p>
+                      Human-confirmed mapping · artifact{" "}
+                      {object.artifactRevision ?? "revision unknown"}
+                    </p>
+                    <a
+                      className="break-all underline"
+                      href={`/${workspaceSlug}/design-evidence?${new URLSearchParams(
+                        {
+                          source: object.sourceId,
+                          snapshot: object.snapshotId,
+                          object: object.objectId,
+                        },
+                      )}`}
+                    >
+                      {object.name} · snapshot {object.snapshotId} · object{" "}
+                      {object.objectId}
+                    </a>
+                  </section>
+                ),
+              )}
+            {!inlineIntegrated &&
+              result.storyFindings?.map((finding, index) => (
+                <section
+                  key={index}
+                  aria-label={
+                    finding.kind === "acceptance_gap"
+                      ? "Acceptance criteria gap"
+                      : "Requirement conflict"
+                  }
+                >
+                  <h3 className={eyebrow}>
+                    {finding.kind === "acceptance_gap"
+                      ? "Acceptance criteria gap"
+                      : "Requirement conflict"}{" "}
+                    · AI finding
+                  </h3>
+                  <p>{finding.detail}</p>
+                  <blockquote>{finding.draftQuote}</blockquote>
+                  <small className="break-all">
+                    Saved story · {result.draftContentHash}
+                  </small>
+                  {finding.requirement && (
+                    <>
+                      <blockquote>{finding.requirement.quote}</blockquote>
+                      <small className="break-all">
+                        {finding.requirement.path} @ {result.contextRevision}
+                      </small>
+                    </>
+                  )}
+                  {finding.kind === "acceptance_gap" && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={
+                        !addFinding || isStale || retained.data?.sourcesChanged
+                      }
+                      onClick={() =>
+                        addFinding?.("acceptance_criteria", finding.detail)
+                      }
+                    >
+                      Add to acceptance criteria
+                    </Button>
+                  )}
+                </section>
+              ))}
+            {kind === "story" &&
+              Boolean(result.evidence?.coverageNotes?.length) && (
+                <section aria-label="Story evidence coverage">
+                  <h3 className={eyebrow}>Evidence coverage</h3>
+                  {result.evidence?.coverageNotes?.map((note) => (
+                    <p key={note}>{note}</p>
+                  ))}
+                </section>
+              )}
+            {result.assessment && (
+              <section
+                aria-label="Feature assessment"
+                className="flex flex-col gap-3"
+              >
+                <h3 className={eyebrow}>Affected symbols</h3>
+                {result.assessment.affectedSymbols.length ? (
+                  <ul>
+                    {result.assessment.affectedSymbols.map((symbol, index) => (
+                      <li key={index}>
+                        <code>
+                          {symbol.path}:{symbol.line} · {symbol.name}
+                        </code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>No affected indexed symbols identified.</p>
+                )}
+                {(
+                  [
+                    ["Requirement or design gaps", result.assessment.gaps],
+                    ["Risks", result.assessment.risks],
+                    ["Uncertainty", [result.assessment.uncertainty]],
+                  ] as const
+                ).map(([title, findings]) => (
+                  <div key={title}>
+                    <h3 className={eyebrow}>{title}</h3>
+                    {findings.length ? (
+                      <ul>
+                        {findings.map((finding, index) => (
+                          <li key={index}>
+                            {finding.detail}
+                            <p className="break-all text-xs text-muted-foreground">
+                              Sources: {finding.sources.join(", ")}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : (
+                      <p>None identified in the supplied evidence.</p>
+                    )}
+                  </div>
+                ))}
+                <h3 className={eyebrow}>Evidence coverage</h3>
+                {result.evidence && (
+                  <p>
+                    {result.evidence.codeFilesSupplied} code excerpts,{" "}
+                    {result.evidence.contextArtifactsSupplied} context
+                    artifacts, {result.evidence.designSnapshotIds.length} design
+                    snapshots
+                  </p>
+                )}
+                {result.evidence?.coverageNotes?.map((note, index) => (
+                  <p key={index}>{note}</p>
+                ))}
+                {result.evidence?.citedExcerpts.map((file) => (
+                  <details key={file.path}>
+                    <summary>{file.path}</summary>
+                    <pre className="whitespace-pre-wrap break-all">
+                      {file.content}
+                    </pre>
+                  </details>
+                ))}
+              </section>
+            )}
+            {addDesignLink && result.suggestedDesignLinks?.length ? (
+              <section className="flex flex-col gap-2">
+                <h3 className={eyebrow}>Suggested design links</h3>
+                {result.suggestedDesignLinks.map((link) => (
+                  <div
+                    key={link.target}
+                    className="rounded-sm border p-3 text-xs"
+                  >
+                    <code>{link.target}</code>
+                    <p className="my-2">{link.reason}</p>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={isStale || retained.data?.sourcesChanged}
+                      onClick={() => addDesignLink(`/${link.target}`)}
+                    >
+                      Add design link to draft
+                    </Button>
+                  </div>
+                ))}
+              </section>
+            ) : null}
 
-            {addDesignLink && result.suggestedPenpotObjects?.map(object => <section key={`${object.snapshotId}:${object.objectId}`} className="space-y-2 rounded-sm border p-3 text-sm">
-              <h3 className="font-medium">Suggested Penpot {object.kind}: {object.name}</h3>
-              <p>{object.reason}</p><p className="break-all">Object {object.objectId} · revision {object.revision} · snapshot {object.snapshotId}</p>
-              <Button type="button" size="sm" variant="outline" disabled={isStale || retained.data?.sourcesChanged}
-                onClick={() => addDesignLink(penpotReviewTarget(result.sessionId, object))}>Add Penpot object to draft</Button>
-            </section>)}
+            {addDesignLink &&
+              result.suggestedPenpotObjects?.map((object) => (
+                <section
+                  key={`${object.snapshotId}:${object.objectId}`}
+                  className="space-y-2 rounded-sm border p-3 text-sm"
+                >
+                  <h3 className="font-medium">
+                    Suggested Penpot {object.kind}: {object.name}
+                  </h3>
+                  <p>{object.reason}</p>
+                  <p className="break-all">
+                    Object {object.objectId} · revision {object.revision} ·
+                    snapshot {object.snapshotId}
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={isStale || retained.data?.sourcesChanged}
+                    onClick={() =>
+                      addDesignLink(
+                        penpotReviewTarget(result.sessionId, object),
+                      )
+                    }
+                  >
+                    Add Penpot object to draft
+                  </Button>
+                </section>
+              ))}
             {!inlineIntegrated && result.recommendations.length > 0 ? (
               <div className="space-y-2">
-                <p className={eyebrow}>Recommendations ({result.recommendations.length})</p>
+                <p className={eyebrow}>
+                  Recommendations ({result.recommendations.length})
+                </p>
                 {result.recommendations.map((rec, i) => (
                   <div key={i} className="rounded-sm border p-3 text-xs">
                     <div className="flex items-center gap-2">
-                      <Badge variant="outline">{rec.area.replaceAll("_", " ")}</Badge>
+                      <Badge variant="outline">
+                        {rec.area.replaceAll("_", " ")}
+                      </Badge>
                       <span className="font-medium text-sm">{rec.title}</span>
                     </div>
                     <p className="mt-1.5 text-muted-foreground">{rec.detail}</p>
-                    <Button type="button" variant="outline" size="sm" className="mt-2" disabled={!addFinding || isStale || retained.data?.sourcesChanged}
-                      onClick={() => addFinding?.(rec.area, `${rec.title}: ${rec.detail}`)}>Add to {kind === "feature" ? "proposal" : rec.area === "acceptance_criteria" ? "acceptance criteria" : "description"}</Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      disabled={
+                        !addFinding || isStale || retained.data?.sourcesChanged
+                      }
+                      onClick={() =>
+                        addFinding?.(rec.area, `${rec.title}: ${rec.detail}`)
+                      }
+                    >
+                      Add to{" "}
+                      {kind === "feature"
+                        ? "proposal"
+                        : rec.area === "acceptance_criteria"
+                          ? "acceptance criteria"
+                          : "description"}
+                    </Button>
                   </div>
                 ))}
               </div>
@@ -488,11 +1392,22 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFin
                 <p className={eyebrow}>Affected repo files</p>
                 <ul className="space-y-1 text-xs">
                   {result.affectedFiles.map((f, i) => (
-                    <li key={i} className="rounded-sm bg-muted/50 px-2.5 py-1.5">
-                      <code className="font-mono text-primary">{f.path}</code>: <span className="text-muted-foreground">{f.reason}</span>
-                      {result.evidence?.citedExcerpts.filter(excerpt => excerpt.path === f.path).map(excerpt => <details key={excerpt.path} className="mt-2">
-                        <summary>Inspect reviewed excerpt</summary><pre className="mt-1 whitespace-pre-wrap break-all">{excerpt.content}</pre>
-                      </details>)}
+                    <li
+                      key={i}
+                      className="rounded-sm bg-muted/50 px-2.5 py-1.5"
+                    >
+                      <code className="font-mono text-primary">{f.path}</code>:{" "}
+                      <span className="text-muted-foreground">{f.reason}</span>
+                      {result.evidence?.citedExcerpts
+                        .filter((excerpt) => excerpt.path === f.path)
+                        .map((excerpt) => (
+                          <details key={excerpt.path} className="mt-2">
+                            <summary>Inspect reviewed excerpt</summary>
+                            <pre className="mt-1 whitespace-pre-wrap break-all">
+                              {excerpt.content}
+                            </pre>
+                          </details>
+                        ))}
                     </li>
                   ))}
                 </ul>
@@ -503,12 +1418,16 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFin
               <div className="space-y-1">
                 <p className={eyebrow}>Open questions</p>
                 <ul className="list-disc space-y-1 pl-5 text-xs text-muted-foreground">
-                  {result.questions.map((q, i) => <li key={i}>{q}</li>)}
+                  {result.questions.map((q, i) => (
+                    <li key={i}>{q}</li>
+                  ))}
                 </ul>
               </div>
             ) : null}
 
-            <p className="text-[.7rem] text-muted-foreground">Advisory review only. Your draft is not modified automatically.</p>
+            <p className="text-[.7rem] text-muted-foreground">
+              Advisory review only. Your draft is not modified automatically.
+            </p>
           </div>
         ) : null}
       </CardContent>
@@ -516,56 +1435,110 @@ export function DraftAiReviewCard({ workspaceId, draftId, draftUpdatedAt, addFin
   );
 }
 
-// ==================== 5. IN-APP STORY IMPLEMENTATION (BRANCH + FORGEJO PR) ====================
-
-export function ImplementStoryCard({ workspaceId, artifactId, path, title }: { workspaceId: string; artifactId: string; path: string; title: string }) {
+export function ImplementStoryCard({
+  workspaceId,
+  artifactId,
+  path,
+  title,
+}: {
+  workspaceId: string;
+  artifactId: string;
+  path: string;
+  title: string;
+}) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
+    null,
+  );
   const [extraInstruction, setExtraInstruction] = useState("");
   const agentsQuery = concord.useGetApiWorkspacesWorkspaceIdAgents(workspaceId);
-  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId);
-  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId, { query: {
-    staleTime: 60_000,
-  } });
-  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
-  const startInteractiveMutation = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({ mutation: {
-    onSuccess: (res) => {
-      void navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
+  const prsQuery =
+    concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId);
+  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(
+    workspaceId,
+    {
+      query: {
+        staleTime: 60_000,
+      },
     },
-  } });
+  );
+  const enabledAgents = (agentsQuery.data ?? []).filter((a) => a.enabled);
+  const startInteractiveMutation =
+    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
+      mutation: {
+        onSuccess: (res) => {
+          void navigate({
+            to: "/$workspaceSlug/workbench/$threadNumber",
+            params: { workspaceSlug, threadNumber: String(res.number) },
+          });
+        },
+      },
+    });
   function submitStartInteractiveMutation() {
     const workbenchTemplate =
-        promptsQuery.data?.find((p) => p.key === "implement_workbench")?.content
-        ?? WORKSPACE_PROMPT_DEFAULTS.implement_workbench.defaultContent;
+      promptsQuery.data?.find((p) => p.key === "implement_workbench")
+        ?.content ??
+      WORKSPACE_PROMPT_DEFAULTS.implement_workbench.defaultContent;
     const basePrompt = renderPromptTemplate(workbenchTemplate, { title, path });
-    startInteractiveMutation.mutate({ workspaceId, data: {
-          title: `Implement: ${title}`,
-          storyArtifactId: artifactId,
-          storyPath: path,
-          prompt: [
-            basePrompt,
-            ...(extraInstruction.trim() ? [`Additional guidance: ${extraInstruction.trim()}`] : []),
-          ].join("\n\n"),
-          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-        } });
+    startInteractiveMutation.mutate({
+      workspaceId,
+      data: {
+        title: `Implement: ${title}`,
+        storyArtifactId: artifactId,
+        storyPath: path,
+        prompt: [
+          basePrompt,
+          ...(extraInstruction.trim()
+            ? [`Additional guidance: ${extraInstruction.trim()}`]
+            : []),
+        ].join("\n\n"),
+        ...(selectedModel
+          ? {
+              agentProfileId: selectedModel.agentProfileId,
+              model: selectedModel.model,
+            }
+          : {}),
+      },
+    });
   }
-  const implementMutation = concord.usePostApiWorkspacesWorkspaceIdStoriesImplement({ mutation: {
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(workspaceId) });
-    },
-  } });
+  const implementMutation =
+    concord.usePostApiWorkspacesWorkspaceIdStoriesImplement({
+      mutation: {
+        onSuccess: async () => {
+          await client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(
+                workspaceId,
+              ),
+          });
+        },
+      },
+    });
   function submitImplementMutation() {
-    implementMutation.mutate({ workspaceId, data: {
+    implementMutation.mutate({
+      workspaceId,
+      data: {
         artifactId,
         path,
-        ...(extraInstruction.trim() ? { instruction: extraInstruction.trim() } : {}),
-        ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-      } });
+        ...(extraInstruction.trim()
+          ? { instruction: extraInstruction.trim() }
+          : {}),
+        ...(selectedModel
+          ? {
+              agentProfileId: selectedModel.agentProfileId,
+              model: selectedModel.model,
+            }
+          : {}),
+      },
+    });
   }
   const result = implementMutation.data;
   const relatedPrs = (prsQuery.data?.pullRequests ?? []).filter(
-    (pr) => pr.body.includes(path) || pr.headRef.includes(artifactId.slice(0, 16).toLowerCase()),
+    (pr) =>
+      pr.body.includes(path) ||
+      pr.headRef.includes(artifactId.slice(0, 16).toLowerCase()),
   );
 
   return (
@@ -573,12 +1546,15 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title }: { w
       <CardHeader className={cardHeaderBorder}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">
-            <CardTitle className={`flex items-center gap-2 ${cardSectionTitle}`}>
+            <CardTitle
+              className={`flex items-center gap-2 ${cardSectionTitle}`}
+            >
               <TerminalSquareIcon className="size-4 text-muted-foreground" />
               Implementation &amp; pull requests
             </CardTitle>
             <CardDescription className="text-xs">
-              Start an interactive coding thread in a worktree or open a one-shot pull request.
+              Start an interactive coding thread in a worktree or open a
+              one-shot pull request.
             </CardDescription>
           </div>
           {enabledAgents.length > 0 ? (
@@ -587,7 +1563,10 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title }: { w
 
               value={selectedModel}
               onChange={setSelectedModel}
-              disabled={startInteractiveMutation.isPending || implementMutation.isPending}
+              disabled={
+                startInteractiveMutation.isPending ||
+                implementMutation.isPending
+              }
             />
           ) : null}
         </div>
@@ -603,44 +1582,80 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title }: { w
                 className="h-9 min-w-0 flex-1 bg-background/60 text-sm"
               />
               <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <Button type="button" size="default" variant="secondary" disabled={startInteractiveMutation.isPending} onClick={submitStartInteractiveMutation}>
+                <Button
+                  type="button"
+                  size="default"
+                  variant="secondary"
+                  disabled={startInteractiveMutation.isPending}
+                  onClick={submitStartInteractiveMutation}
+                >
                   <TerminalSquareIcon data-icon="inline-start" />
-                  {startInteractiveMutation.isPending ? "Creating worktree..." : "Start coding in worktree"}
+                  {startInteractiveMutation.isPending
+                    ? "Creating worktree..."
+                    : "Start coding in worktree"}
                 </Button>
-                <Button type="button" size="default" variant="outline" disabled={implementMutation.isPending} onClick={submitImplementMutation}>
+                <Button
+                  type="button"
+                  size="default"
+                  variant="outline"
+                  disabled={implementMutation.isPending}
+                  onClick={submitImplementMutation}
+                >
                   <GitPullRequestIcon data-icon="inline-start" />
-                  {implementMutation.isPending ? "Opening PR..." : "One-shot PR"}
+                  {implementMutation.isPending
+                    ? "Opening PR..."
+                    : "One-shot PR"}
                 </Button>
               </div>
             </div>
             {startInteractiveMutation.isError ? (
-              <p className="text-xs text-destructive">{startInteractiveMutation.error.message}</p>
+              <p className="text-xs text-destructive">
+                {startInteractiveMutation.error.message}
+              </p>
             ) : null}
           </div>
         ) : (
           <p className="text-xs text-muted-foreground">
             Configure an enabled workspace bot or personal agent in{" "}
-            <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} className="text-primary underline">Agents &amp; MCP</Link>{" "}
+            <Link
+              to="/$workspaceSlug/agents"
+              params={{ workspaceSlug }}
+              className="text-primary underline"
+            >
+              Agents &amp; skills
+            </Link>{" "}
             to generate implementation pull requests.
           </p>
         )}
 
         {implementMutation.isError ? (
-          <Alert variant="destructive"><AlertTitle>Implementation failed</AlertTitle><AlertDescription>{implementMutation.error.message}</AlertDescription></Alert>
+          <Alert variant="destructive">
+            <AlertTitle>Implementation failed</AlertTitle>
+            <AlertDescription>
+              {implementMutation.error.message}
+            </AlertDescription>
+          </Alert>
         ) : null}
 
         {result ? (
           <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-4 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge>PR #{result.pullRequestNumber} opened</Badge>
-              <span className="font-mono text-xs text-muted-foreground">{result.branch} → {result.baseBranch}</span>
+              <span className="font-mono text-xs text-muted-foreground">
+                {result.branch} → {result.baseBranch}
+              </span>
             </div>
             <p className="text-foreground/90">{result.summary}</p>
             <div>
-              <p className={`${eyebrow} mb-1.5`}>Changed files ({result.changedFiles.length})</p>
+              <p className={`${eyebrow} mb-1.5`}>
+                Changed files ({result.changedFiles.length})
+              </p>
               <ul className="space-y-1 text-xs">
                 {result.changedFiles.map((f) => (
-                  <li key={f.path} className="flex items-center gap-2 font-mono">
+                  <li
+                    key={f.path}
+                    className="flex items-center gap-2 font-mono"
+                  >
                     <Badge variant="outline">{f.action}</Badge>
                     <span className="truncate">{f.path}</span>
                   </li>
@@ -648,12 +1663,15 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title }: { w
               </ul>
             </div>
             <a
-              href={browserForgejoUrl(result.pullRequestUrl)}
+              href={browserForgeUrl(result.pullRequestUrl)}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
             >
-              Open PR #{result.pullRequestNumber} in Forgejo
+              {openInForgeLabel(
+                prsQuery.data?.provider,
+                `PR #${result.pullRequestNumber}`,
+              )}
               <ExternalLinkIcon className="size-3" />
             </a>
           </div>
@@ -661,32 +1679,46 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title }: { w
 
         {relatedPrs.length > 0 ? (
           <div className="space-y-2">
-            <p className="text-xs font-medium text-muted-foreground">Linked pull requests</p>
+            <p className="text-xs font-medium text-muted-foreground">
+              Linked pull requests
+            </p>
             <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
               {relatedPrs.map((pr) => {
-                const stateColor = pr.state === "open"
-                  ? "bg-primary"
-                  : pr.state === "merged"
-                    ? "bg-success"
-                    : "bg-muted-foreground/60";
+                const stateColor =
+                  pr.state === "open"
+                    ? "bg-primary"
+                    : pr.state === "merged"
+                      ? "bg-success"
+                      : "bg-muted-foreground/60";
                 return (
-                  <div key={pr.number} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition-colors hover:bg-muted/30">
+                  <div
+                    key={pr.number}
+                    className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs transition-colors hover:bg-muted/30"
+                  >
                     <div className="min-w-0 space-y-0.5">
                       <a
-                        href={browserForgejoUrl(pr.url)}
+                        href={browserForgeUrl(pr.url)}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex max-w-full items-center gap-1.5 font-medium text-foreground hover:text-primary hover:underline"
                       >
-                        <span className={`size-1.5 shrink-0 rounded-full ${stateColor}`} aria-hidden="true" />
-                        <span className="truncate">PR #{pr.number}: {pr.title}</span>
+                        <span
+                          className={`size-1.5 shrink-0 rounded-full ${stateColor}`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">
+                          PR #{pr.number}: {pr.title}
+                        </span>
                         <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
                       </a>
                       <p className="truncate pl-3 font-mono text-[0.68rem] text-muted-foreground">
                         {pr.headRef} into {pr.baseRef}
                       </p>
                     </div>
-                    <Badge variant={pr.state === "open" ? "default" : "secondary"} className="capitalize">
+                    <Badge
+                      variant={pr.state === "open" ? "default" : "secondary"}
+                      className="capitalize"
+                    >
                       {pr.state}
                     </Badge>
                   </div>
@@ -701,7 +1733,6 @@ export function ImplementStoryCard({ workspaceId, artifactId, path, title }: { w
 }
 
 // ==================== 6. STORY <-> PENPOT DESIGN LINKS ====================
-
 
 type AvailablePenpotObject = {
   penpotSourceId: string;
@@ -726,57 +1757,136 @@ function browserPenpotUrl(rawUrl: string): string {
   }
 }
 
-function MappingHistory({ workspaceId, sourceId, objectId, pinned, current, feature }: {
-  workspaceId: string; sourceId: string; objectId: string; pinned: string | null; current: string | null;
+function MappingHistory({
+  workspaceId,
+  sourceId,
+  objectId,
+  pinned,
+  current,
+  feature,
+}: {
+  workspaceId: string;
+  sourceId: string;
+  objectId: string;
+  pinned: string | null;
+  current: string | null;
   feature?: MappedFeature;
 }) {
   const [open, setOpen] = useState(false);
-  const history = concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(workspaceId, sourceId, { query: {
-    enabled: open,
-  } });
-  return <>
-    <Button size="xs" variant="ghost" className="mt-1.5 -ml-2 text-muted-foreground hover:text-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
-      <HistoryIcon data-icon="inline-start" />
-      Snapshot history
-    </Button>
-    {open && <div className="mt-2.5 space-y-2 rounded-md border border-border/60 bg-muted/30 p-3 text-xs">
-      {history.isPending ? <p className="text-muted-foreground">Loading snapshots...</p> : history.isError ? <p role="alert" className="text-destructive">{history.error.message}</p> : history.data.snapshots.map(snapshot => {
-        const object = snapshot.objects.find(item => item.id === objectId);
-        return <p key={snapshot.id} className="break-all font-mono text-[0.7rem] text-muted-foreground">
-          {snapshot.id === pinned ? "Pinned · " : ""}{snapshot.id === current ? "Current · " : ""}
-          <span className="text-foreground">{object?.name ?? "Object absent"}</span> · revision {snapshot.sourceRevision} · {new Date(snapshot.createdAt).toLocaleString()}
-        </p>;
-      })}
-      {feature && history.isSuccess && <DesignImpact feature={feature} sourceId={sourceId} objectId={objectId} history={history.data} />}
-    </div>}
-  </>;
+  const history =
+    concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
+      workspaceId,
+      sourceId,
+      {
+        query: {
+          enabled: open,
+        },
+      },
+    );
+  return (
+    <>
+      <Button
+        size="xs"
+        variant="ghost"
+        className="mt-1.5 -ml-2 text-muted-foreground hover:text-foreground"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <HistoryIcon data-icon="inline-start" />
+        Snapshot history
+      </Button>
+      {open && (
+        <div className="mt-2.5 space-y-2 rounded-md border border-border/60 bg-muted/30 p-3 text-xs">
+          {history.isPending ? (
+            <p className="text-muted-foreground">Loading snapshots...</p>
+          ) : history.isError ? (
+            <p role="alert" className="text-destructive">
+              {history.error.message}
+            </p>
+          ) : (
+            history.data.snapshots.map((snapshot) => {
+              const object = snapshot.objects.find(
+                (item) => item.id === objectId,
+              );
+              return (
+                <p
+                  key={snapshot.id}
+                  className="break-all font-mono text-[0.7rem] text-muted-foreground"
+                >
+                  {snapshot.id === pinned ? "Pinned · " : ""}
+                  {snapshot.id === current ? "Current · " : ""}
+                  <span className="text-foreground">
+                    {object?.name ?? "Object absent"}
+                  </span>{" "}
+                  · revision {snapshot.sourceRevision} ·{" "}
+                  {new Date(snapshot.createdAt).toLocaleString()}
+                </p>
+              );
+            })
+          )}
+          {feature && history.isSuccess && (
+            <DesignImpact
+              feature={feature}
+              sourceId={sourceId}
+              objectId={objectId}
+              history={history.data}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
-function DesignMappingStatusBadge({ unavailable, stale }: { unavailable: boolean; stale: boolean }) {
-  if (unavailable) return <Badge variant="destructive">Design unavailable</Badge>;
-  if (stale) return <Badge variant="outline" className="border-warning/40 bg-warning/10 text-warning">Revision changed</Badge>;
+function DesignMappingStatusBadge({
+  unavailable,
+  stale,
+}: {
+  unavailable: boolean;
+  stale: boolean;
+}) {
+  if (unavailable)
+    return <Badge variant="destructive">Design unavailable</Badge>;
+  if (stale)
+    return (
+      <Badge
+        variant="outline"
+        className="border-warning/40 bg-warning/10 text-warning"
+      >
+        Revision changed
+      </Badge>
+    );
   return null;
 }
 
 export function StoryDesignLinksCard({
   workspaceId,
   storyArtifactId,
+  artifactPath,
   artifactRevision,
   connectionId,
   featurePath,
   draftContext,
+  hasDesignCapability = true,
+  canManageSources = false,
   canEdit,
 }: {
   workspaceId: string;
   storyArtifactId: string;
+  artifactPath?: string;
   artifactRevision: string;
   connectionId: string;
   featurePath?: string;
   draftContext?: ImpactDraftContext;
+  hasDesignCapability?: boolean;
+  canManageSources?: boolean;
   canEdit: boolean;
 }) {
   const client = useQueryClient();
+  const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [selectedKey, setSelectedKey] = useState("");
+  const [unlinkingTarget, setUnlinkingTarget] = useState<string | null>(null);
   const [mockupOpen, setMockupOpen] = useState(false);
   const [mockupPrompt, setMockupPrompt] = useState("");
   const [replaceBoardId, setReplaceBoardId] = useState("");
@@ -785,54 +1895,179 @@ export function StoryDesignLinksCard({
     boardName: string;
     sourceUrl: string;
     shapeCount: number;
-    generator: { mode: "explicit" | "ai" | "wireframe"; provider?: string; model?: string };
+    generator: {
+      mode: "explicit" | "ai" | "wireframe";
+      provider?: string;
+      model?: string;
+    };
   } | null>(null);
-  const queryKey = concord.getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksQueryKey(workspaceId, storyArtifactId);
-  const linksQuery = concord.useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks(workspaceId, storyArtifactId);
+  const queryKey =
+    concord.getGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksQueryKey(
+      workspaceId,
+      storyArtifactId,
+    );
+  const linksQuery =
+    concord.useGetApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks(
+      workspaceId,
+      storyArtifactId,
+    );
 
-  const generateMockupMutation = concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup({ mutation: {
-    onSuccess: async (result) => {
-      setLastMockup(result);
-      setMockupPrompt("");
-      setReplaceBoardId(result.boardId);
-      await client.invalidateQueries({ queryKey });
-    },
-  } });
+  const generateMockupMutation =
+    concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdPenpotMockup({
+      mutation: {
+        onSuccess: async (result) => {
+          setLastMockup(result);
+          setMockupPrompt("");
+          setReplaceBoardId(result.boardId);
+          await client.invalidateQueries({ queryKey });
+        },
+      },
+    });
   function submitGenerateMockupMutation() {
-    generateMockupMutation.mutate({ workspaceId, storyArtifactId, data: {
-          instruction: mockupPrompt.trim() || undefined,
-          replaceBoardId: replaceBoardId || undefined,
-        } });
+    generateMockupMutation.mutate({
+      workspaceId,
+      storyArtifactId,
+      data: {
+        instruction: mockupPrompt.trim() || undefined,
+        replaceBoardId: replaceBoardId || undefined,
+      },
+    });
   }
 
-  const linkMutation = concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks({ mutation: {
-    onSuccess: async () => {
-      setSelectedKey("");
-      await client.invalidateQueries({ queryKey });
-    },
-  } });
-  function submitLinkMutation({ penpotSourceId, penpotObjectId, currentSnapshotId }: Pick<AvailablePenpotObject, "penpotSourceId" | "penpotObjectId" | "currentSnapshotId">) {
-    linkMutation.mutate({ workspaceId, storyArtifactId, data: { penpotSourceId, penpotObjectId, snapshotId: currentSnapshotId, artifactRevision } });
+  const linkMutation =
+    concord.usePostApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinks({
+      mutation: {
+        onSuccess: async () => {
+          setSelectedKey("");
+          await client.invalidateQueries({ queryKey });
+        },
+      },
+    });
+  function submitLinkMutation({
+    penpotSourceId,
+    penpotObjectId,
+    currentSnapshotId,
+  }: Pick<
+    AvailablePenpotObject,
+    "penpotSourceId" | "penpotObjectId" | "currentSnapshotId"
+  >) {
+    linkMutation.mutate({
+      workspaceId,
+      storyArtifactId,
+      data: {
+        penpotSourceId,
+        penpotObjectId,
+        snapshotId: currentSnapshotId,
+        artifactRevision,
+      },
+    });
   }
 
-  const unlinkMutation = concord.useDeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId({ mutation: {
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey });
-    },
-  } });
+  const unlinkMutation =
+    concord.useDeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId(
+      {
+        mutation: {
+          onSuccess: async () => {
+            await client.invalidateQueries({ queryKey });
+          },
+        },
+      },
+    );
+
+  const createUnlinkDraft = concord.usePostApiWorkspacesWorkspaceIdDrafts();
+  const patchUnlinkDraft =
+    concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId();
+
+  async function unlinkReviewedMapping(target: string, name: string) {
+    if (!artifactPath || unlinkingTarget) return;
+    setUnlinkingTarget(target);
+    try {
+      const created = await createUnlinkDraft.mutateAsync({
+        workspaceId,
+        data: {
+          path: artifactPath,
+          baseRevision: artifactRevision,
+        },
+      });
+      const nextRelationships = created.artifact.relationships.filter(
+        (rel) => !(rel.type === "represented-by" && rel.target === target),
+      );
+      await patchUnlinkDraft.mutateAsync({
+        workspaceId,
+        draftId: created.id,
+        data: {
+          ...created.artifact,
+          relationships: nextRelationships,
+        },
+      });
+      await Promise.all([
+        client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+        }),
+        client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+              workspaceId,
+            ),
+        }),
+      ]);
+      toast.add({
+        title: `Draft opened with "${name}" unlinked`,
+        description:
+          "Save and publish the draft to remove the mapping from Git.",
+      });
+      await navigate({
+        to: "/$workspaceSlug/drafts/$draftNumber",
+        params: { workspaceSlug, draftNumber: String(created.number) },
+      });
+    } catch (err) {
+      toast.add({
+        title: "Could not start unlink draft",
+        description:
+          err instanceof Error
+            ? err.message
+            : "Reload the document and try again.",
+      });
+    } finally {
+      setUnlinkingTarget(null);
+    }
+  }
 
   const links = linksQuery.data?.links ?? [];
   const reviewed = linksQuery.data?.reviewedMappings ?? [];
   const available = linksQuery.data?.availableObjects ?? [];
-  const linkedIds = new Set(links.map((l) => `${l.penpotSourceId}:${l.penpotObjectId}`));
+  const linkedIds = new Set(
+    links.map((l) => `${l.penpotSourceId}:${l.penpotObjectId}`),
+  );
   for (const pin of reviewed) linkedIds.add(`${pin.sourceId}:${pin.objectId}`);
-  const unlinked = available.filter((obj) => !linkedIds.has(`${obj.penpotSourceId}:${obj.penpotObjectId}`));
-  const selectedObject = unlinked.find(obj => `${obj.penpotSourceId}:${obj.penpotObjectId}:${obj.currentSnapshotId}` === selectedKey);
+  const unlinked = available.filter(
+    (obj) => !linkedIds.has(`${obj.penpotSourceId}:${obj.penpotObjectId}`),
+  );
+  const selectedObject = unlinked.find(
+    (obj) =>
+      `${obj.penpotSourceId}:${obj.penpotObjectId}:${obj.currentSnapshotId}` ===
+      selectedKey,
+  );
 
-  const linkedBoards = links.filter((l) => l.objectKind === "board" && !l.unavailable);
+  const linkedBoards = links.filter(
+    (l) => l.objectKind === "board" && !l.unavailable,
+  );
 
-  if (linksQuery.isError) return <Alert variant="destructive"><AlertTitle>Could not load design mappings</AlertTitle><AlertDescription>{linksQuery.error.message}</AlertDescription></Alert>;
-  if (!canEdit && available.length === 0 && links.length === 0 && !reviewed.length) return null;
+  if (linksQuery.isError)
+    return (
+      <Alert variant="destructive">
+        <AlertTitle>Could not load design mappings</AlertTitle>
+        <AlertDescription>{linksQuery.error.message}</AlertDescription>
+      </Alert>
+    );
+  if (
+    !canEdit &&
+    available.length === 0 &&
+    links.length === 0 &&
+    !reviewed.length
+  )
+    return null;
 
   const totalMapped = links.length + reviewed.length;
 
@@ -841,7 +2076,9 @@ export function StoryDesignLinksCard({
       <CardHeader className={cardHeaderBorder}>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0 space-y-0.5">
-            <CardTitle className={`flex items-center gap-2 ${cardSectionTitle}`}>
+            <CardTitle
+              className={`flex items-center gap-2 ${cardSectionTitle}`}
+            >
               <LayersIcon className="size-4 text-muted-foreground" />
               Linked Penpot designs
               {totalMapped > 0 ? (
@@ -868,22 +2105,91 @@ export function StoryDesignLinksCard({
       <CardContent className="space-y-4 pt-4">
         {reviewed.length > 0 ? (
           <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
-            {reviewed.map(pin => (
-              <div role="group" aria-label={`Mapping: ${pin.name}`} className="space-y-1.5 p-3.5 text-sm" key={pin.target}>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant="outline" className="capitalize">{pin.kind}</Badge>
-                  <strong className="font-medium text-foreground">{pin.name}</strong>
-                  <span className="text-xs text-muted-foreground">proposed by agent, published through draft</span>
-                  <DesignMappingStatusBadge unavailable={pin.unavailable} stale={pin.stale} />
+            {reviewed.map((pin) => (
+              <div
+                role="group"
+                aria-label={`Mapping: ${pin.name}`}
+                className="flex flex-wrap items-start justify-between gap-3 p-3.5 text-sm"
+                key={pin.target}
+              >
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="outline" className="capitalize">
+                      {pin.kind}
+                    </Badge>
+                    <strong className="font-medium text-foreground">
+                      {pin.name}
+                    </strong>
+                    <span className="text-xs text-muted-foreground">
+                      proposed by agent, published through draft
+                    </span>
+                    <DesignMappingStatusBadge
+                      unavailable={pin.unavailable}
+                      stale={pin.stale}
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-0.5 break-all font-mono text-[0.7rem] text-muted-foreground">
+                    <span>Object {pin.objectId}</span>
+                    <span>revision {pin.revision}</span>
+                    <span>snapshot {pin.snapshotId}</span>
+                    <span>Artifact revision {pin.artifactRevision}</span>
+                  </div>
+                  <MappingHistory
+                    workspaceId={workspaceId}
+                    sourceId={pin.sourceId}
+                    objectId={pin.objectId}
+                    pinned={pin.snapshotId}
+                    current={pin.currentSnapshotId}
+                    feature={
+                      featurePath
+                        ? {
+                            id: storyArtifactId,
+                            path: featurePath,
+                            revision: pin.artifactRevision,
+                            workspaceId,
+                            connectionId,
+                            draftContext,
+                          }
+                        : undefined
+                    }
+                  />
                 </div>
-                <div className="flex flex-wrap gap-x-4 gap-y-0.5 break-all font-mono text-[0.7rem] text-muted-foreground">
-                  <span>Object {pin.objectId}</span>
-                  <span>revision {pin.revision}</span>
-                  <span>snapshot {pin.snapshotId}</span>
-                  <span>Artifact revision {pin.artifactRevision}</span>
-                </div>
-                <MappingHistory workspaceId={workspaceId} sourceId={pin.sourceId} objectId={pin.objectId} pinned={pin.snapshotId} current={pin.currentSnapshotId}
-                  feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: pin.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
+                {canEdit ? (
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    {pin.stale && !pin.unavailable && pin.currentSnapshotId ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={linkMutation.isPending}
+                        onClick={() =>
+                          submitLinkMutation({
+                            penpotSourceId: pin.sourceId,
+                            penpotObjectId: pin.objectId,
+                            currentSnapshotId: pin.currentSnapshotId!,
+                          })
+                        }
+                      >
+                        <RefreshCwIcon data-icon="inline-start" />
+                        Re-pin latest
+                      </Button>
+                    ) : null}
+                    {artifactPath ? (
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="text-muted-foreground hover:text-foreground"
+                        disabled={unlinkingTarget !== null}
+                        onClick={() =>
+                          void unlinkReviewedMapping(pin.target, pin.name)
+                        }
+                      >
+                        {unlinkingTarget === pin.target
+                          ? "Opening draft..."
+                          : "Unlink"}
+                      </Button>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
@@ -892,10 +2198,17 @@ export function StoryDesignLinksCard({
         {links.length > 0 ? (
           <div className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border/70 bg-background/40">
             {links.map((link) => (
-              <div key={link.id} role="group" aria-label={`Mapping: ${link.objectName}`} className="flex flex-wrap items-start justify-between gap-3 p-3.5 text-sm">
+              <div
+                key={link.id}
+                role="group"
+                aria-label={`Mapping: ${link.objectName}`}
+                className="flex flex-wrap items-start justify-between gap-3 p-3.5 text-sm"
+              >
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="outline" className="capitalize">{link.objectKind}</Badge>
+                    <Badge variant="outline" className="capitalize">
+                      {link.objectKind}
+                    </Badge>
                     <a
                       href={browserPenpotUrl(link.sourceUrl)}
                       target="_blank"
@@ -905,13 +2218,37 @@ export function StoryDesignLinksCard({
                       <span className="truncate">{link.objectName}</span>
                       <ExternalLinkIcon className="size-3 shrink-0 text-muted-foreground" />
                     </a>
-                    <DesignMappingStatusBadge unavailable={link.unavailable} stale={link.stale} />
+                    <DesignMappingStatusBadge
+                      unavailable={link.unavailable}
+                      stale={link.stale}
+                    />
                   </div>
                   <p className="mt-1 font-mono text-[0.7rem] text-muted-foreground">
-                    Confirmed mapping · artifact {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} · design {link.pinnedSnapshotId?.slice(0, 8) ?? "snapshot unavailable"}
+                    Confirmed mapping · artifact{" "}
+                    {link.artifactRevision?.slice(0, 8) ?? "revision unknown"} ·
+                    design{" "}
+                    {link.pinnedSnapshotId?.slice(0, 8) ??
+                      "snapshot unavailable"}
                   </p>
-                  <MappingHistory workspaceId={workspaceId} sourceId={link.penpotSourceId} objectId={link.penpotObjectId} pinned={link.pinnedSnapshotId} current={link.currentSnapshotId}
-                    feature={featurePath ? { id: storyArtifactId, path: featurePath, revision: link.artifactRevision, workspaceId, connectionId, draftContext } : undefined} />
+                  <MappingHistory
+                    workspaceId={workspaceId}
+                    sourceId={link.penpotSourceId}
+                    objectId={link.penpotObjectId}
+                    pinned={link.pinnedSnapshotId}
+                    current={link.currentSnapshotId}
+                    feature={
+                      featurePath
+                        ? {
+                            id: storyArtifactId,
+                            path: featurePath,
+                            revision: link.artifactRevision,
+                            workspaceId,
+                            connectionId,
+                            draftContext,
+                          }
+                        : undefined
+                    }
+                  />
                 </div>
                 {canEdit ? (
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -921,7 +2258,11 @@ export function StoryDesignLinksCard({
                         variant="outline"
                         disabled={linkMutation.isPending}
                         onClick={() => {
-                          const object = available.find(obj => obj.penpotSourceId === link.penpotSourceId && obj.penpotObjectId === link.penpotObjectId);
+                          const object = available.find(
+                            (obj) =>
+                              obj.penpotSourceId === link.penpotSourceId &&
+                              obj.penpotObjectId === link.penpotObjectId,
+                          );
                           if (object) submitLinkMutation(object);
                         }}
                       >
@@ -934,7 +2275,13 @@ export function StoryDesignLinksCard({
                       variant="ghost"
                       className="text-muted-foreground hover:text-foreground"
                       disabled={unlinkMutation.isPending}
-                      onClick={() => unlinkMutation.mutate({ workspaceId, storyArtifactId, linkId: link.id })}
+                      onClick={() =>
+                        unlinkMutation.mutate({
+                          workspaceId,
+                          storyArtifactId,
+                          linkId: link.id,
+                        })
+                      }
                     >
                       Unlink
                     </Button>
@@ -943,26 +2290,61 @@ export function StoryDesignLinksCard({
               </div>
             ))}
           </div>
-        ) : !reviewed.length && (
-          <p className="text-xs text-muted-foreground">No Penpot boards or components linked to this artifact yet.</p>
+        ) : (
+          !reviewed.length && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>
+                No Penpot boards or components linked to this artifact yet.
+              </span>
+              <span className="flex flex-wrap items-center gap-3">
+                {hasDesignCapability ? (
+                  <Link
+                    to="/$workspaceSlug/design"
+                    params={{ workspaceSlug }}
+                    className="font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    Open Design
+                  </Link>
+                ) : null}
+                {canManageSources ? (
+                  <Link
+                    to="/$workspaceSlug/repositories"
+                    params={{ workspaceSlug }}
+                    className="font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    Configure in Sources
+                  </Link>
+                ) : null}
+              </span>
+            </div>
+          )
         )}
 
         {canEdit && mockupOpen ? (
           <div className="space-y-3 rounded-lg border border-border/70 bg-muted/30 p-4">
             <div className="space-y-0.5">
-              <p className="text-xs font-semibold text-foreground">Generate or iterate mockup in Penpot</p>
+              <p className="text-xs font-semibold text-foreground">
+                Generate or iterate mockup in Penpot
+              </p>
               <p className="text-xs text-muted-foreground">
-                Creates an editable board from this specification, syncs its snapshot, and pins it above.
+                Creates an editable board from this specification, syncs its
+                snapshot, and pins it above.
               </p>
             </div>
             <Field className="min-w-0">
-              <FieldLabel htmlFor="story-penpot-mockup-prompt">Prompt (optional)</FieldLabel>
+              <FieldLabel htmlFor="story-penpot-mockup-prompt">
+                Prompt (optional)
+              </FieldLabel>
               <Input
                 id="story-penpot-mockup-prompt"
                 value={mockupPrompt}
                 onChange={(e) => setMockupPrompt(e.target.value)}
                 className="bg-background/70"
-                placeholder={linkedBoards.length > 0 ? "e.g. Add a move counter, timer, and scramble button at the top" : "e.g. Clean desktop layout with interactive canvas and controls sidebar"}
+                placeholder={
+                  linkedBoards.length > 0
+                    ? "e.g. Add a move counter, timer, and scramble button at the top"
+                    : "e.g. Clean desktop layout with interactive canvas and controls sidebar"
+                }
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !generateMockupMutation.isPending) {
                     e.preventDefault();
@@ -974,7 +2356,9 @@ export function StoryDesignLinksCard({
             <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end sm:justify-between">
               {linkedBoards.length > 0 ? (
                 <Field className="min-w-0 flex-1 sm:max-w-xs">
-                  <FieldLabel htmlFor="story-penpot-mockup-target">Target board</FieldLabel>
+                  <FieldLabel htmlFor="story-penpot-mockup-target">
+                    Target board
+                  </FieldLabel>
                   <RichCombobox
                     id="story-penpot-mockup-target"
                     value={replaceBoardId}
@@ -986,7 +2370,9 @@ export function StoryDesignLinksCard({
                         label: board.objectName,
                         badge: "Replace",
                         subtitle: board.penpotObjectId,
-                        keywords: [board.objectName, board.penpotObjectId].filter(Boolean).join(" "),
+                        keywords: [board.objectName, board.penpotObjectId]
+                          .filter(Boolean)
+                          .join(" "),
                       })),
                     ]}
                     popupLabel="Choose a target board"
@@ -998,7 +2384,9 @@ export function StoryDesignLinksCard({
                     className="w-full"
                   />
                 </Field>
-              ) : <div />}
+              ) : (
+                <div />
+              )}
               <Button
                 size="default"
                 variant="secondary"
@@ -1017,7 +2405,9 @@ export function StoryDesignLinksCard({
             {generateMockupMutation.isError ? (
               <Alert variant="destructive">
                 <AlertTitle>Could not generate Penpot mockup</AlertTitle>
-                <AlertDescription>{generateMockupMutation.error.message}</AlertDescription>
+                <AlertDescription>
+                  {generateMockupMutation.error.message}
+                </AlertDescription>
               </Alert>
             ) : null}
           </div>
@@ -1026,8 +2416,14 @@ export function StoryDesignLinksCard({
         {lastMockup ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-2 text-xs">
             <span>
-              Created <strong>{lastMockup.boardName}</strong> ({lastMockup.shapeCount} editable elements
-              {lastMockup.generator.mode === "ai" && lastMockup.generator.model ? ` · ${lastMockup.generator.model}` : lastMockup.generator.mode === "wireframe" ? " · starter wireframe" : ""}).
+              Created <strong>{lastMockup.boardName}</strong> (
+              {lastMockup.shapeCount} editable elements
+              {lastMockup.generator.mode === "ai" && lastMockup.generator.model
+                ? ` · ${lastMockup.generator.model}`
+                : lastMockup.generator.mode === "wireframe"
+                  ? " · starter wireframe"
+                  : ""}
+              ).
             </span>
             <a
               href={browserPenpotUrl(lastMockup.sourceUrl)}
@@ -1043,7 +2439,9 @@ export function StoryDesignLinksCard({
 
         {canEdit && unlinked.length > 0 ? (
           <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5 sm:flex-row sm:items-center">
-            <label htmlFor="story-penpot-select" className="sr-only">Attach Penpot board or component</label>
+            <label htmlFor="story-penpot-select" className="sr-only">
+              Attach Penpot board or component
+            </label>
             <div className="min-w-0 flex-1">
               <RichCombobox
                 id="story-penpot-select"
@@ -1054,7 +2452,9 @@ export function StoryDesignLinksCard({
                   label: obj.objectName,
                   badge: obj.objectKind,
                   subtitle: obj.sourceName,
-                  keywords: [obj.objectKind, obj.sourceName, obj.penpotObjectId].filter(Boolean).join(" "),
+                  keywords: [obj.objectKind, obj.sourceName, obj.penpotObjectId]
+                    .filter(Boolean)
+                    .join(" "),
                 }))}
                 popupLabel="Choose a Penpot board or component"
                 searchLabel="Search Penpot objects"
@@ -1071,14 +2471,23 @@ export function StoryDesignLinksCard({
               variant="outline"
               className="shrink-0"
               disabled={!selectedObject || linkMutation.isPending}
-              onClick={() => { if (selectedObject) submitLinkMutation(selectedObject); }}
+              onClick={() => {
+                if (selectedObject) submitLinkMutation(selectedObject);
+              }}
             >
               <Link2Icon data-icon="inline-start" />
               {linkMutation.isPending ? "Linking..." : "Link design"}
             </Button>
           </div>
         ) : null}
-        {linkMutation.isError || unlinkMutation.isError ? <Alert variant="destructive"><AlertTitle>Mapping not changed</AlertTitle><AlertDescription>{linkMutation.error?.message ?? unlinkMutation.error?.message}</AlertDescription></Alert> : null}
+        {linkMutation.isError || unlinkMutation.isError ? (
+          <Alert variant="destructive">
+            <AlertTitle>Mapping not changed</AlertTitle>
+            <AlertDescription>
+              {linkMutation.error?.message ?? unlinkMutation.error?.message}
+            </AlertDescription>
+          </Alert>
+        ) : null}
       </CardContent>
     </Card>
   );
@@ -1093,6 +2502,7 @@ function DeliveryPrDiffPanel({
   canEdit,
   decisionPending,
   onDecideFinding,
+  onAskAgent,
 }: {
   workspaceId: string;
   prNumber: number;
@@ -1100,15 +2510,21 @@ function DeliveryPrDiffPanel({
   canEdit: boolean;
   decisionPending: boolean;
   onDecideFinding: (findingId: string, decision: ReviewFindingDecision) => void;
+  onAskAgent?: (finding: DiffReviewFinding) => void;
 }) {
   const [split, setSplit] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
-  const [findingFilter, setFindingFilter] = useState<ReviewFindingFilter>("open");
+  const [findingFilter, setFindingFilter] =
+    useState<ReviewFindingFilter>("open");
   const [showInlineFindings, setShowInlineFindings] = useState(true);
   const [showReviewSummary, setShowReviewSummary] = useState(false);
   const [activeFindingId, setActiveFindingId] = useState<string | null>(null);
 
-  const diffQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff(workspaceId, String(prNumber));
+  const diffQuery =
+    concord.useGetApiWorkspacesWorkspaceIdPullRequestsNumberDiff(
+      workspaceId,
+      String(prNumber),
+    );
 
   const allFindings = useMemo<DiffReviewFinding[]>(() => {
     if (!review) return [];
@@ -1127,13 +2543,17 @@ function DeliveryPrDiffPanel({
   const resolvedFindingsCount = allFindings.length - openFindingsCount;
 
   const effectiveFilter =
-    findingFilter === "open" && openFindingsCount === 0 && resolvedFindingsCount > 0
+    findingFilter === "open" &&
+    openFindingsCount === 0 &&
+    resolvedFindingsCount > 0
       ? "all"
       : findingFilter;
 
   const filteredFindings = useMemo(() => {
-    if (effectiveFilter === "open") return allFindings.filter((f) => f.decision === "open");
-    if (effectiveFilter === "resolved") return allFindings.filter((f) => f.decision !== "open");
+    if (effectiveFilter === "open")
+      return allFindings.filter((f) => f.decision === "open");
+    if (effectiveFilter === "resolved")
+      return allFindings.filter((f) => f.decision !== "open");
     return allFindings;
   }, [allFindings, effectiveFilter]);
 
@@ -1154,12 +2574,17 @@ function DeliveryPrDiffPanel({
         ? delta > 0
           ? 0
           : filteredFindings.length - 1
-        : (activeFindingIndex + delta + filteredFindings.length) % filteredFindings.length;
+        : (activeFindingIndex + delta + filteredFindings.length) %
+          filteredFindings.length;
     const next = filteredFindings[nextIdx]!;
     setActiveFindingId(next.id);
-    if (selectedFile && normalizeDiffPath(selectedFile) !== normalizeDiffPath(next.filePath)) {
+    if (
+      selectedFile &&
+      normalizeDiffPath(selectedFile) !== normalizeDiffPath(next.filePath)
+    ) {
       const matchingFile = diffQuery.data?.changedFiles.find(
-        (file) => normalizeDiffPath(file.path) === normalizeDiffPath(next.filePath),
+        (file) =>
+          normalizeDiffPath(file.path) === normalizeDiffPath(next.filePath),
       );
       setSelectedFile(matchingFile?.path ?? null);
     }
@@ -1169,7 +2594,10 @@ function DeliveryPrDiffPanel({
     <div className="overflow-hidden rounded-lg border bg-background">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/35 px-3.5 py-2 text-xs">
         <span className="font-medium text-foreground">
-          PR #{prNumber} diff{diffQuery.data ? ` (${diffQuery.data.changedFiles.length} ${diffQuery.data.changedFiles.length === 1 ? "file" : "files"})` : ""}
+          PR #{prNumber} diff
+          {diffQuery.data
+            ? ` (${diffQuery.data.changedFiles.length} ${diffQuery.data.changedFiles.length === 1 ? "file" : "files"})`
+            : ""}
         </span>
         <div className="flex items-center gap-1.5">
           <Button
@@ -1184,11 +2612,23 @@ function DeliveryPrDiffPanel({
             {split ? "Split" : "Unified"}
           </Button>
           {selectedFile ? (
-            <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setSelectedFile(null)}>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-6 px-2 text-xs"
+              onClick={() => setSelectedFile(null)}
+            >
               All files
             </Button>
           ) : null}
-          <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => void diffQuery.refetch()}>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            className="h-6 px-2 text-xs"
+            onClick={() => void diffQuery.refetch()}
+          >
             <RefreshCwIcon data-icon="inline-start" />
             Refresh
           </Button>
@@ -1222,8 +2662,11 @@ function DeliveryPrDiffPanel({
       ) : null}
 
       {diffQuery.isPending ? (
-        <p role="status" className="px-4 py-8 text-center text-xs text-muted-foreground">
-          Loading pull request diff from Forgejo...
+        <p
+          role="status"
+          className="px-4 py-8 text-center text-xs text-muted-foreground"
+        >
+          Loading pull request diff...
         </p>
       ) : diffQuery.isError ? (
         <div className="p-4">
@@ -1243,12 +2686,23 @@ function DeliveryPrDiffPanel({
                 findingCounts={fileFindingCounts}
               />
             ) : (
-              <p className="px-2 py-4 text-xs text-muted-foreground">No file changes in this pull request.</p>
+              <p className="px-2 py-4 text-xs text-muted-foreground">
+                No file changes in this pull request.
+              </p>
             )}
           </div>
           <div className="max-h-[70vh] min-w-0 overflow-y-auto p-4">
             {diffQuery.data.diff ? (
-              <Suspense fallback={<p role="status" className="py-8 text-center text-xs text-muted-foreground">Loading diff viewer...</p>}>
+              <Suspense
+                fallback={
+                  <p
+                    role="status"
+                    className="py-8 text-center text-xs text-muted-foreground"
+                  >
+                    Loading diff viewer...
+                  </p>
+                }
+              >
                 <UnifiedDiffViewer
                   split={split}
                   diff={diffQuery.data.diff}
@@ -1260,10 +2714,13 @@ function DeliveryPrDiffPanel({
                   deciding={decisionPending}
                   onDecideFinding={onDecideFinding}
                   onSelectFinding={setActiveFindingId}
+                  onAskAgent={onAskAgent}
                 />
               </Suspense>
             ) : (
-              <p className="py-12 text-center text-xs text-muted-foreground">No diff recorded yet.</p>
+              <p className="py-12 text-center text-xs text-muted-foreground">
+                No diff recorded yet.
+              </p>
             )}
           </div>
         </div>
@@ -1272,70 +2729,191 @@ function DeliveryPrDiffPanel({
   );
 }
 
-export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
+export function DeliveryHubView({
+  workspaceId,
+  canEdit,
+  canUseEngineering = false,
+  initialPrNumber,
+}: {
+  workspaceId: string;
+  canEdit: boolean;
+  canUseEngineering?: boolean;
+  initialPrNumber?: number;
+}) {
   const client = useQueryClient();
+  const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
-  const [expandedDiffPrs, setExpandedDiffPrs] = useState<Record<number, boolean>>({});
-  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
+  const [expandedDiffPrs, setExpandedDiffPrs] = useState<
+    Record<number, boolean>
+  >({});
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
+    null,
+  );
+  const scrolledPrRef = useRef<number | null>(null);
+  const isDiffExpanded = (
+    prNumber: number,
+    state: Record<number, boolean> = expandedDiffPrs,
+  ) => state[prNumber] ?? initialPrNumber === prNumber;
 
-  const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { type: "story" }, { query: {
-    retry: false,
-  } });
-  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId, { delivery: "true" }, { query: {
-    refetchInterval: 15_000,
-  } });
-  const reviewsQuery = concord.useGetApiWorkspacesWorkspaceIdRevEngineReviews(workspaceId);
-  const reviewPrMutation = concord.usePostApiWorkspacesWorkspaceIdRevEngineRun({ mutation: {
-    onSuccess: async (_data, variables) => {
-      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(workspaceId) });
-      const prNum = variables.data?.pullRequestNumber;
-      if (prNum) setExpandedDiffPrs((curr) => ({ ...curr, [prNum]: true }));
+  const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+    workspaceId,
+    { type: "story" },
+    {
+      query: {
+        retry: false,
+      },
     },
-    onSettled: () => setReviewingPr(null),
-  } });
+  );
+  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+    workspaceId,
+    { delivery: "true" },
+    {
+      query: {
+        refetchInterval: 15_000,
+      },
+    },
+  );
+  const reviewsQuery =
+    concord.useGetApiWorkspacesWorkspaceIdRevEngineReviews(workspaceId);
+  const reviewPrMutation = concord.usePostApiWorkspacesWorkspaceIdRevEngineRun({
+    mutation: {
+      onSuccess: async (_data, variables) => {
+        await client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(
+              workspaceId,
+            ),
+        });
+        const prNum = variables.data?.pullRequestNumber;
+        if (prNum) setExpandedDiffPrs((curr) => ({ ...curr, [prNum]: true }));
+      },
+      onSettled: () => setReviewingPr(null),
+    },
+  });
   function submitReviewPrMutation(pullRequestNumber: number) {
     setReviewingPr(pullRequestNumber);
-    reviewPrMutation.mutate({ workspaceId, data: {
-          mode: "human",
-          pullRequestNumber,
-          ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-        } });
+    reviewPrMutation.mutate({
+      workspaceId,
+      data: {
+        mode: "human",
+        pullRequestNumber,
+        ...(selectedModel
+          ? {
+              agentProfileId: selectedModel.agentProfileId,
+              model: selectedModel.model,
+            }
+          : {}),
+      },
+    });
   }
-  const decideFindingMutation = concord.usePostApiWorkspacesWorkspaceIdRevEngineFindingsFindingIdDecision({ mutation: {
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(workspaceId) });
-    },
-  } });
-  function submitDecideFindingMutation({ findingId, decision }: { findingId: string; decision: "fixed" | "dismissed" | "open" }) {
-    decideFindingMutation.mutate({ workspaceId, findingId, data: { decision } });
+  const decideFindingMutation =
+    concord.usePostApiWorkspacesWorkspaceIdRevEngineFindingsFindingIdDecision({
+      mutation: {
+        onError: (error) =>
+          toast.add({
+            type: "error",
+            title: "Could not update finding",
+            description: error.message,
+          }),
+        onSuccess: async () => {
+          await client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdRevEngineReviewsQueryKey(
+                workspaceId,
+              ),
+          });
+        },
+      },
+    });
+  function submitDecideFindingMutation({
+    findingId,
+    decision,
+  }: {
+    findingId: string;
+    decision: "fixed" | "dismissed" | "open";
+  }) {
+    decideFindingMutation.mutate({
+      workspaceId,
+      findingId,
+      data: { decision },
+    });
   }
-  const mergePrMutation = concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({ mutation: {
-    onError: error => toast.add({ type: "error", title: "Merge failed", description: error.message }),
-    onSuccess: async (res) => {
-      toast.add({ title: res.contextUpdated && res.updatedStoryPath
-          ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
-          : `Merged PR #${res.pullRequestNumber} in Forgejo.` });
-      await Promise.all([
-        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(workspaceId) }),
-        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(workspaceId) }),
-      ]);
-    },
-    onSettled: () => setMergingPr(null),
-  } });
-  function submitMergePrMutation(pullRequestNumber: number) {
+  const deliveryForgeName = gitForgeDisplayName(prsQuery.data?.provider);
+  const mergePrMutation =
+    concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({
+      mutation: {
+        onError: (error) =>
+          toast.add({
+            type: "error",
+            title: "Merge failed",
+            description: error.message,
+          }),
+        onSuccess: async (res) => {
+          toast.add({
+            title:
+              res.contextUpdated && res.updatedStoryPath
+                ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
+                : deliveryForgeName
+                  ? `Merged PR #${res.pullRequestNumber} in ${deliveryForgeName}.`
+                  : `Merged PR #${res.pullRequestNumber}.`,
+          });
+          await Promise.all([
+            client.invalidateQueries({
+              queryKey:
+                concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryKey(
+                  workspaceId,
+                ),
+            }),
+            client.invalidateQueries({
+              queryKey:
+                concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+                  workspaceId,
+                ),
+            }),
+          ]);
+        },
+        onSettled: () => setMergingPr(null),
+      },
+    });
+  function submitMergePrMutation(
+    pullRequestNumber: number,
+    storyPath?: string,
+  ) {
     setMergingPr(pullRequestNumber);
-    mergePrMutation.mutate({ workspaceId, number: String(pullRequestNumber), data: { strategy: "merge", deleteBranch: true } });
+    mergePrMutation.mutate({
+      workspaceId,
+      number: String(pullRequestNumber),
+      data: {
+        strategy: "merge",
+        deleteBranch: true,
+        ...(storyPath ? { storyPath } : {}),
+      },
+    });
   }
-  const prs = prsQuery.isError ? [] : prsQuery.data?.pullRequests ?? [];
+  const prs = prsQuery.isError ? [] : (prsQuery.data?.pullRequests ?? []);
   const reviews = reviewsQuery.data ?? [];
   const stories = storiesQuery.data?.artifacts ?? [];
+
+  useEffect(() => {
+    if (!initialPrNumber || scrolledPrRef.current === initialPrNumber) return;
+    if (!prs.some((pr) => pr.number === initialPrNumber)) return;
+    const el = document.getElementById(`delivery-pr-${initialPrNumber}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      scrolledPrRef.current = initialPrNumber;
+    }
+  }, [initialPrNumber, prs]);
 
   const reviewsByPr = new Map<number, RevEngineReview[]>();
   const unattachedReviews: RevEngineReview[] = [];
   const knownPrNumbers = new Set(prs.map((p) => p.number));
   for (const review of reviews) {
-    if (review.pullRequestNumber && knownPrNumbers.has(review.pullRequestNumber)) {
+    if (
+      review.pullRequestNumber &&
+      knownPrNumbers.has(review.pullRequestNumber)
+    ) {
       const list = reviewsByPr.get(review.pullRequestNumber) ?? [];
       list.push(review);
       reviewsByPr.set(review.pullRequestNumber, list);
@@ -1349,37 +2927,93 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
       story,
       prs: prs.filter(
         (pr) =>
-          pr.body.includes(story.path)
-          || (story.id ? pr.headRef.toLowerCase().includes(story.id.slice(0, 16).toLowerCase()) : false),
+          pr.body.includes(story.path) ||
+          (story.id
+            ? pr.headRef
+                .toLowerCase()
+                .includes(story.id.slice(0, 16).toLowerCase())
+            : false),
       ),
     }))
     .filter((g) => g.prs.length > 0);
-  const groupedPrNumbers = new Set(prGroups.flatMap((g) => g.prs.map((p) => p.number)));
+  const groupedPrNumbers = new Set(
+    prGroups.flatMap((g) => g.prs.map((p) => p.number)),
+  );
   const ungroupedPrs = prs.filter((pr) => !groupedPrNumbers.has(pr.number));
 
-  const renderReviewBlock = (review: RevEngineReview, prNumber?: number) => {
-    const openCount = review.findings.filter((f) => f.decision === "open").length;
-    const fixedCount = review.findings.filter((f) => f.decision === "fixed").length;
-    const diffExpanded = prNumber ? Boolean(expandedDiffPrs[prNumber]) : false;
+  const askAgentToFixFinding = (
+    pr: WorkspacePullRequest,
+    finding: Pick<
+      DiffReviewFinding,
+      "severity" | "title" | "filePath" | "startLine" | "endLine" | "body"
+    >,
+  ) => {
+    const prompt = formatFindingFixPrompt(finding);
+    if (pr.workbenchThreadId) {
+      void navigate({
+        to: "/$workspaceSlug/workbench",
+        params: { workspaceSlug },
+        search: {
+          thread: pr.workbenchThreadId,
+          draft: prompt,
+        },
+      });
+    } else {
+      void navigate({
+        to: "/$workspaceSlug/workbench",
+        params: { workspaceSlug },
+        search: {
+          newThread: "1",
+          title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 120),
+          draft: `In PR #${pr.number} (${pr.headRef}):\n${prompt}`,
+        },
+      });
+    }
+  };
+
+  const renderReviewBlock = (
+    review: RevEngineReview,
+    pr?: WorkspacePullRequest,
+  ) => {
+    const prNumber = pr?.number;
+    const openCount = review.findings.filter(
+      (f) => f.decision === "open",
+    ).length;
+    const fixedCount = review.findings.filter(
+      (f) => f.decision === "fixed",
+    ).length;
+    const diffExpanded = prNumber ? isDiffExpanded(prNumber) : false;
     return (
-      <div key={review.id} className="flex flex-col gap-2.5 rounded-md border bg-muted/30 p-3 text-sm">
+      <div
+        key={review.id}
+        className="flex flex-col gap-2.5 rounded-md border bg-muted/30 p-3 text-sm"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={openCount > 0 ? "destructive" : "secondary"}>
               {openCount > 0 ? `${openCount} open` : "No open findings"}
             </Badge>
-            {fixedCount > 0 ? <Badge variant="outline">{fixedCount} fixed</Badge> : null}
-            <span className="font-mono text-xs text-muted-foreground">{review.model}</span>
+            {fixedCount > 0 ? (
+              <Badge variant="outline">{fixedCount} fixed</Badge>
+            ) : null}
+            <span className="font-mono text-xs text-muted-foreground">
+              {review.model}
+            </span>
           </div>
           <div className="flex items-center gap-2">
-            <RelativeTime iso={review.createdAt} className="text-xs text-muted-foreground" />
+            <RelativeTime
+              iso={review.createdAt}
+              className="text-xs text-muted-foreground"
+            />
             {prNumber && !diffExpanded && review.findings.length > 0 ? (
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
                 className="h-6 px-2 text-xs"
-                onClick={() => setExpandedDiffPrs((curr) => ({ ...curr, [prNumber]: true }))}
+                onClick={() =>
+                  setExpandedDiffPrs((curr) => ({ ...curr, [prNumber]: true }))
+                }
               >
                 <FileDiffIcon data-icon="inline-start" />
                 Review in diff
@@ -1388,22 +3022,51 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
           </div>
         </div>
         <p className="font-medium leading-snug">{review.mergeAdvice}</p>
-        <p className="text-xs leading-relaxed text-muted-foreground">{review.summary}</p>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          {review.summary}
+        </p>
         {review.findings.length > 0 && !diffExpanded ? (
           <details className="pt-1">
             <summary className="cursor-pointer text-xs font-medium text-primary hover:underline">
-              Show {review.findings.length} review {review.findings.length === 1 ? "finding" : "findings"} as list
+              Show {review.findings.length} review{" "}
+              {review.findings.length === 1 ? "finding" : "findings"} as list
             </summary>
             <div className="mt-2.5 flex flex-col gap-2">
               {review.findings.map((finding) => (
-                <div key={finding.id} className="flex flex-col gap-1.5 rounded-md border bg-card p-2.5 text-xs">
+                <div
+                  key={finding.id}
+                  className="flex flex-col gap-1.5 rounded-md border bg-card p-2.5 text-xs"
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <Badge variant={severityVariant(finding.severity)} className="capitalize">{finding.severity}</Badge>
-                      <span className="font-medium text-foreground">{finding.title}</span>
+                      <Badge
+                        variant={severityVariant(finding.severity)}
+                        className="capitalize"
+                      >
+                        {finding.severity}
+                      </Badge>
+                      <span className="font-medium text-foreground">
+                        {finding.title}
+                      </span>
                     </div>
                     <div className="flex items-center gap-1.5">
-                      <Badge variant="outline" className="capitalize">{finding.decision}</Badge>
+                      <Badge variant="outline" className="capitalize">
+                        {finding.decision}
+                      </Badge>
+                      {canUseEngineering &&
+                      pr &&
+                      finding.decision === "open" ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-6 gap-1 px-2 text-xs"
+                          onClick={() => askAgentToFixFinding(pr, finding)}
+                        >
+                          <SparklesIcon className="size-3 text-primary" />
+                          Ask agent to fix
+                        </Button>
+                      ) : null}
                       {canEdit ? (
                         finding.decision === "open" ? (
                           <>
@@ -1412,7 +3075,12 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
                               variant="ghost"
                               className="h-6 px-2 text-xs"
                               disabled={decideFindingMutation.isPending}
-                              onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "fixed" })}
+                              onClick={() =>
+                                submitDecideFindingMutation({
+                                  findingId: finding.id,
+                                  decision: "fixed",
+                                })
+                              }
                             >
                               Mark fixed
                             </Button>
@@ -1421,7 +3089,12 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
                               variant="ghost"
                               className="h-6 px-2 text-xs"
                               disabled={decideFindingMutation.isPending}
-                              onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "dismissed" })}
+                              onClick={() =>
+                                submitDecideFindingMutation({
+                                  findingId: finding.id,
+                                  decision: "dismissed",
+                                })
+                              }
                             >
                               Dismiss
                             </Button>
@@ -1432,7 +3105,12 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
                             variant="ghost"
                             className="h-6 gap-1 px-2 text-xs"
                             disabled={decideFindingMutation.isPending}
-                            onClick={() => submitDecideFindingMutation({ findingId: finding.id, decision: "open" })}
+                            onClick={() =>
+                              submitDecideFindingMutation({
+                                findingId: finding.id,
+                                decision: "open",
+                              })
+                            }
                           >
                             <RotateCcwIcon className="size-3" />
                             Reopen
@@ -1442,9 +3120,14 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
                     </div>
                   </div>
                   <code className="font-mono text-[.7rem] text-muted-foreground">
-                    {finding.filePath}:{finding.startLine}{finding.endLine !== finding.startLine ? `-${finding.endLine}` : ""}
+                    {finding.filePath}:{finding.startLine}
+                    {finding.endLine !== finding.startLine
+                      ? `-${finding.endLine}`
+                      : ""}
                   </code>
-                  <p className="leading-relaxed text-muted-foreground">{finding.body}</p>
+                  <p className="leading-relaxed text-muted-foreground">
+                    {finding.body}
+                  </p>
                 </div>
               ))}
             </div>
@@ -1454,27 +3137,59 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
     );
   };
 
-  const renderPrRow = (pr: WorkspacePullRequest) => {
+  const renderPrRow = (pr: WorkspacePullRequest, storyPath?: string) => {
     const attached = reviewsByPr.get(pr.number) ?? [];
     const latestReview = attached[0] ?? null;
-    const openCount = latestReview ? latestReview.findings.filter((f) => f.decision === "open").length : 0;
-    const diffExpanded = Boolean(expandedDiffPrs[pr.number]);
+    const openCount = latestReview
+      ? latestReview.findings.filter((f) => f.decision === "open").length
+      : 0;
+    const diffExpanded = isDiffExpanded(pr.number);
+    const isFocusedPr = initialPrNumber === pr.number;
     return (
-      <div key={pr.number} className="flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm">
+      <div
+        key={pr.number}
+        id={`delivery-pr-${pr.number}`}
+        className={`scroll-mt-6 flex flex-col gap-3 rounded-lg border bg-card p-4 text-sm ${isFocusedPr ? "border-primary/60 ring-1 ring-primary/20" : ""}`}
+      >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2">
-              <a href={browserForgejoUrl(pr.url)} target="_blank" rel="noreferrer" className="font-semibold text-foreground hover:text-primary hover:underline">
+              <span className="font-semibold text-foreground">
                 #{pr.number} {pr.title}
-              </a>
-              <Badge variant={pr.state === "open" ? "default" : "outline"} className="capitalize">{pr.state}</Badge>
+              </span>
+              <Badge
+                variant={pr.state === "open" ? "default" : "outline"}
+                className="capitalize"
+              >
+                {pr.state}
+              </Badge>
               {openCount > 0 ? (
                 <Badge variant="destructive" className="tabular-nums">
                   {openCount} open {openCount === 1 ? "finding" : "findings"}
                 </Badge>
               ) : null}
+              {pr.workbenchThreadId ? (
+                <Link
+                  to="/$workspaceSlug/workbench/$threadNumber"
+                  params={{ workspaceSlug, threadNumber: pr.workbenchThreadId }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  <TerminalSquareIcon className="size-3" />
+                  Workbench thread
+                </Link>
+              ) : null}
+              <a
+                href={browserForgeUrl(pr.url)}
+                target="_blank"
+                rel="noreferrer"
+                className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+              >
+                {openInForgeLabel(prsQuery.data?.provider)}
+              </a>
             </div>
-            <p className="mt-1 font-mono text-xs text-muted-foreground">{pr.headRef} into {pr.baseRef}</p>
+            <p className="mt-1 font-mono text-xs text-muted-foreground">
+              {pr.headRef} into {pr.baseRef}
+            </p>
             <DeliveryRevision pr={pr} delivery={prsQuery.data?.delivery} />
           </div>
           <div className="flex flex-wrap items-center gap-2">
@@ -1483,10 +3198,19 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
               size="sm"
               variant={diffExpanded ? "secondary" : "outline"}
               aria-expanded={diffExpanded}
-              onClick={() => setExpandedDiffPrs((curr) => ({ ...curr, [pr.number]: !curr[pr.number] }))}
+              onClick={() =>
+                setExpandedDiffPrs((curr) => ({
+                  ...curr,
+                  [pr.number]: !isDiffExpanded(pr.number, curr),
+                }))
+              }
             >
               <FileDiffIcon data-icon="inline-start" />
-              {diffExpanded ? "Hide diff" : latestReview ? "Inspect diff & findings" : "Inspect diff"}
+              {diffExpanded
+                ? "Hide diff"
+                : latestReview
+                  ? "Inspect diff & findings"
+                  : "Inspect diff"}
             </Button>
             {pr.state === "open" && canEdit ? (
               <>
@@ -1496,14 +3220,22 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
                   disabled={reviewPrMutation.isPending}
                   onClick={() => submitReviewPrMutation(pr.number)}
                 >
-                  {reviewingPr === pr.number ? "Reviewing..." : latestReview ? "Re-run review" : "Review PR"}
+                  {reviewingPr === pr.number
+                    ? "Reviewing..."
+                    : latestReview
+                      ? "Re-run review"
+                      : "Review PR"}
                 </Button>
                 <Button
                   size="sm"
                   disabled={mergePrMutation.isPending}
-                  onClick={() => submitMergePrMutation(pr.number)}
+                  onClick={() => submitMergePrMutation(pr.number, storyPath)}
                 >
-                  {mergingPr === pr.number ? "Merging..." : "Merge PR and update story"}
+                  {mergingPr === pr.number
+                    ? "Merging..."
+                    : storyPath
+                      ? "Merge PR and update story"
+                      : "Merge PR"}
                 </Button>
               </>
             ) : null}
@@ -1516,20 +3248,30 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
             review={latestReview}
             canEdit={canEdit}
             decisionPending={decideFindingMutation.isPending}
-            onDecideFinding={(findingId, decision) => submitDecideFindingMutation({ findingId, decision })}
+            onDecideFinding={(findingId, decision) =>
+              submitDecideFindingMutation({ findingId, decision })
+            }
+            onAskAgent={
+              canUseEngineering
+                ? (finding) => askAgentToFixFinding(pr, finding)
+                : undefined
+            }
           />
         ) : latestReview ? (
-          renderReviewBlock(latestReview, pr.number)
+          renderReviewBlock(latestReview, pr)
         ) : (
-          <p className="text-xs text-muted-foreground">No AI code review on this pull request yet.</p>
+          <p className="text-xs text-muted-foreground">
+            No AI code review on this pull request yet.
+          </p>
         )}
         {attached.length > 1 ? (
           <details className="text-xs">
             <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
-              {attached.length - 1} earlier {attached.length - 1 === 1 ? "review" : "reviews"}
+              {attached.length - 1} earlier{" "}
+              {attached.length - 1 === 1 ? "review" : "reviews"}
             </summary>
             <div className="mt-2 flex flex-col gap-2">
-              {attached.slice(1).map((r) => renderReviewBlock(r))}
+              {attached.slice(1).map((r) => renderReviewBlock(r, pr))}
             </div>
           </details>
         ) : null}
@@ -1542,11 +3284,13 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
       <Card>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
           <div className="flex min-w-0 flex-col gap-1">
-            <CardTitle className="text-base font-semibold tracking-tight">Pull requests &amp; reviews ({prs.length})</CardTitle>
+            <CardTitle className="text-base font-semibold tracking-tight">
+              Pull requests &amp; reviews ({prs.length})
+            </CardTitle>
             <CardDescription className="wrap-break-word">
               {prsQuery.data?.repositoryFullName
                 ? `Repository: ${prsQuery.data.repositoryFullName}`
-                : "Connect a Forgejo application repository in Sources to track pull requests."}
+                : "Connect an application repository from a git host in Sources to track pull requests."}
             </CardDescription>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -1556,48 +3300,93 @@ export function DeliveryHubView({ workspaceId, canEdit }: { workspaceId: string;
               onChange={setSelectedModel}
               disabled={reviewPrMutation.isPending}
             />
-            <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={buttonVariants({ variant: "outline" })}>
+            <Link
+              to="/$workspaceSlug/workbench"
+              params={{ workspaceSlug }}
+              className={buttonVariants({ variant: "outline" })}
+            >
               Open workbench
             </Link>
             {prsQuery.data?.repositoryUrl ? (
-              <a href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "ghost" })}>
-                Open in Forgejo
+              <a
+                href={forgePullRequestsUrl(
+                  prsQuery.data.repositoryUrl,
+                  prsQuery.data.provider,
+                )}
+                target="_blank"
+                rel="noreferrer"
+                className={buttonVariants({ variant: "ghost" })}
+              >
+                {openInForgeLabel(
+                  prsQuery.data.provider,
+                  undefined,
+                  "Open pull requests",
+                )}
               </a>
             ) : null}
           </div>
         </CardHeader>
         <CardContent className="flex flex-col gap-6 pt-5">
           {reviewPrMutation.isError ? (
-            <Alert variant="destructive"><AlertTitle>Code review failed</AlertTitle><AlertDescription>{reviewPrMutation.error.message}</AlertDescription></Alert>
+            <Alert variant="destructive">
+              <AlertTitle>Code review failed</AlertTitle>
+              <AlertDescription>
+                {reviewPrMutation.error.message}
+              </AlertDescription>
+            </Alert>
           ) : null}
           {prGroups.map(({ story, prs: storyPrs }) => (
             <div key={story.path} className="flex flex-col gap-3">
               <div className="flex items-center justify-between gap-2 border-b pb-2">
-                <span className="text-sm font-semibold text-foreground">{story.title ?? story.path}</span>
-                {story.status ? <Badge variant="secondary" className="capitalize">{story.status}</Badge> : null}
+                <span className="text-sm font-semibold text-foreground">
+                  {story.title ?? story.path}
+                </span>
+                {story.status ? (
+                  <Badge variant="secondary" className="capitalize">
+                    {story.status}
+                  </Badge>
+                ) : null}
               </div>
               <div className="flex flex-col gap-3">
-                {storyPrs.map(renderPrRow)}
+                {storyPrs.map((pr) => renderPrRow(pr, story.path))}
               </div>
             </div>
           ))}
           {ungroupedPrs.length > 0 ? (
             <div className="flex flex-col gap-3">
-              {prGroups.length > 0 ? <span className="text-xs font-medium text-muted-foreground">Other pull requests</span> : null}
-              {ungroupedPrs.map(renderPrRow)}
+              {prGroups.length > 0 ? (
+                <span className="text-xs font-medium text-muted-foreground">
+                  Other pull requests
+                </span>
+              ) : null}
+              {ungroupedPrs.map((pr) => renderPrRow(pr))}
             </div>
           ) : null}
-          {prsQuery.isError || prsQuery.data?.delivery?.unavailable ? <p role="alert">Could not load pull requests from Forgejo.</p>
-            : prsQuery.isPending ? <p role="status">Loading pull requests...</p>
-            : prs.length === 0 ? <p className="text-sm text-muted-foreground">No pull requests yet. Open a story and start coding in a worktree.</p> : null}
+          {prsQuery.isError || prsQuery.data?.delivery?.unavailable ? (
+            <p role="alert">
+              {deliveryForgeName
+                ? `Could not load pull requests from ${deliveryForgeName}.`
+                : "Could not load pull requests from the git host."}
+            </p>
+          ) : prsQuery.isPending ? (
+            <p role="status">Loading pull requests...</p>
+          ) : prs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No pull requests yet. Open a story and start coding in a worktree.
+            </p>
+          ) : null}
         </CardContent>
       </Card>
 
       {unattachedReviews.length > 0 ? (
         <Card>
           <CardHeader className="border-b pb-4">
-            <CardTitle className="text-base font-semibold tracking-tight">Other code reviews ({unattachedReviews.length})</CardTitle>
-            <CardDescription>Reviews recorded outside an open pull request.</CardDescription>
+            <CardTitle className="text-base font-semibold tracking-tight">
+              Other code reviews ({unattachedReviews.length})
+            </CardTitle>
+            <CardDescription>
+              Reviews recorded outside an open pull request.
+            </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-col gap-3 pt-4">
             {unattachedReviews.map((review) => renderReviewBlock(review))}

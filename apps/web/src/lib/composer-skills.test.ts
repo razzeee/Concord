@@ -1,0 +1,118 @@
+import { describe, expect, test } from "vitest";
+import {
+  buildComposerMenuItems,
+  detectComposerTrigger,
+  parseInvokedSkillBlocks,
+  rankComposerSkills,
+  replaceComposerTrigger,
+  type ComposerSkill,
+} from "./composer-skills";
+
+const SKILLS: ComposerSkill[] = [
+  {
+    id: "code-review",
+    name: "Code Review",
+    description: "Review changes against standards",
+    source: "repo",
+    path: ".agents/skills/code-review/SKILL.md",
+  },
+  {
+    id: "tdd",
+    name: "tdd",
+    description: "Test-driven development loop",
+    source: "workspace",
+    path: null,
+  },
+  {
+    id: "diagnosing-bugs",
+    name: "Diagnosing Bugs",
+    description: "Systematic bug diagnosis",
+    source: "repo",
+    path: ".agents/skills/diagnosing-bugs/SKILL.md",
+  },
+];
+
+describe("detectComposerTrigger", () => {
+  test("detects $ skill trigger at start or mid-sentence", () => {
+    expect(detectComposerTrigger("$rev", 4)).toEqual({
+      kind: "skill",
+      query: "rev",
+      rangeStart: 0,
+      rangeEnd: 4,
+    });
+    expect(detectComposerTrigger("Please run $code-review now", 16)).toEqual({
+      kind: "skill",
+      query: "code",
+      rangeStart: 11,
+      rangeEnd: 23,
+    });
+  });
+
+  test("detects / trigger at start of any word and ignores file paths with a second slash", () => {
+    expect(detectComposerTrigger("/tdd", 4)).toEqual({
+      kind: "slash",
+      query: "tdd",
+      rangeStart: 0,
+      rangeEnd: 4,
+    });
+    expect(detectComposerTrigger("Use /tdd for this", 8)).toEqual({
+      kind: "slash",
+      query: "tdd",
+      rangeStart: 4,
+      rangeEnd: 8,
+    });
+    expect(detectComposerTrigger("Check /etc/hosts", 9)).toBeNull();
+    expect(detectComposerTrigger("/tmp/build.sh", 4)).toBeNull();
+    expect(detectComposerTrigger("$tdd", 0)).toBeNull();
+    expect(detectComposerTrigger("Use /tdd", 4)).toBeNull();
+  });
+});
+
+describe("buildComposerMenuItems & rankComposerSkills", () => {
+  test("ranks exact, prefix, word-boundary, and description matches", () => {
+    expect(rankComposerSkills(SKILLS, "review").map((s) => s.id)).toEqual([
+      "code-review",
+    ]);
+    expect(rankComposerSkills(SKILLS, "tdd").map((s) => s.id)).toEqual(["tdd"]);
+    expect(rankComposerSkills(SKILLS, "bug").map((s) => s.id)).toEqual([
+      "diagnosing-bugs",
+    ]);
+  });
+
+  test("prefixes labels with $ or / matching the trigger", () => {
+    const dollarItems = buildComposerMenuItems(
+      { kind: "skill", query: "tdd", rangeStart: 0, rangeEnd: 4 },
+      SKILLS,
+    );
+    expect(dollarItems.map((i) => i.label)).toEqual(["$tdd"]);
+
+    const slashItems = buildComposerMenuItems(
+      { kind: "slash", query: "tdd", rangeStart: 4, rangeEnd: 8 },
+      SKILLS,
+    );
+    expect(slashItems.map((i) => i.label)).toEqual(["/tdd"]);
+  });
+});
+
+describe("replaceComposerTrigger", () => {
+  test("replaces full token and avoids double trailing space", () => {
+    const trigger = detectComposerTrigger("Use /code-rev now", 9)!;
+    expect(
+      replaceComposerTrigger("Use /code-rev now", trigger, "$code-review "),
+    ).toEqual({
+      text: "Use $code-review now",
+      cursor: 17,
+    });
+  });
+});
+
+describe("parseInvokedSkillBlocks", () => {
+  test("extracts loaded skill blocks and handles neutralized closing tags inside bodies", () => {
+    const raw =
+      'Please run $code-review\n\n<skill_content name="code-review" source="repo" path=".agents/skills/code-review/SKILL.md">\nDoc mentions &lt;/skill_content&gt; safely.\n</skill_content>';
+    expect(parseInvokedSkillBlocks(raw)).toEqual({
+      displayText: "Please run $code-review",
+      loadedSkills: [{ name: "code-review", source: "repo" }],
+    });
+  });
+});

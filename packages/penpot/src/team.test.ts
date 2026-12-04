@@ -3,7 +3,11 @@ import { inviteUserToPenpotTeam } from "./index.js";
 
 const teamId = "8e8cab60-f197-4a7f-acdb-d34afa723182";
 const email = "designer@example.com";
-test.each([["owner", "admin"], ["viewer", "viewer"], ["designer", "editor"]])("adds a %s counterpart once", async (role, expectedRole) => {
+test.each([
+  ["admin", "admin"],
+  ["viewer", "viewer"],
+  ["designer", "editor"],
+] as const)("adds a %s counterpart once", async (role, expectedRole) => {
   let joined = false;
   const calls: string[] = [];
   const rpc = vi.fn<typeof fetch>(async (url, options) => {
@@ -13,7 +17,8 @@ test.each([["owner", "admin"], ["viewer", "viewer"], ["designer", "editor"]])("a
     const token = new Headers(options?.headers).get("authorization");
     if (method === "get-profile") return Response.json({ email });
     if (method === "get-team") return Response.json({ id: teamId });
-    if (method === "get-teams") return Response.json(joined ? [{ id: teamId }] : []);
+    if (method === "get-teams")
+      return Response.json(joined ? [{ id: teamId }] : []);
     if (method === "create-team-invitations") {
       expect(token).toBe("Token owner");
       expect(body).toEqual({ teamId, role: expectedRole, emails: [email] });
@@ -28,25 +33,59 @@ test.each([["owner", "admin"], ["viewer", "viewer"], ["designer", "editor"]])("a
     } else throw new Error(method);
     return Response.json({});
   });
-  const input = { baseUrl: "https://penpot.test", ownerToken: "owner", memberToken: "member", email, role,
-    sources: [{ sourceUrl: role === "owner" ? null : `https://penpot.test/#/workspace?team-id=${teamId}`, fileId: crypto.randomUUID() }] };
+  const input = {
+    baseUrl: "https://penpot.test",
+    ownerToken: "owner",
+    memberToken: "member",
+    email,
+    role,
+    sources: [
+      {
+        sourceUrl:
+          role === "admin"
+            ? null
+            : `https://penpot.test/#/workspace?team-id=${teamId}`,
+        fileId: crypto.randomUUID(),
+      },
+    ],
+  };
   await expect(inviteUserToPenpotTeam(input, rpc)).resolves.toBe(true);
   await expect(inviteUserToPenpotTeam(input, rpc)).resolves.toBe(true);
-  expect(calls.filter(method => method === "create-team-invitations")).toHaveLength(1);
-  expect(calls.includes("get-team")).toBe(role === "owner");
+  expect(
+    calls.filter((method) => method === "create-team-invitations"),
+  ).toHaveLength(1);
+  expect(calls.includes("get-team")).toBe(role === "admin");
   expect(calls.includes("verify-token")).toBe(role === "viewer");
 });
 
-test.each([0, 2])("defers team access with no design sources and %i visible teams", async (teamCount) => {
-  const rpc = vi.fn<typeof fetch>(async (url) => {
-    const method = String(url).split("/").pop();
-    if (method === "get-profile") return Response.json({ email });
-    if (method === "get-teams") return Response.json(Array.from({ length: teamCount }, () => ({ id: crypto.randomUUID() })));
-    throw new Error(`Unexpected RPC: ${method}`);
-  });
+test.each([0, 2])(
+  "defers team access with no design sources and %i visible teams",
+  async (teamCount) => {
+    const rpc = vi.fn<typeof fetch>(async (url) => {
+      const method = String(url).split("/").pop();
+      if (method === "get-profile") return Response.json({ email });
+      if (method === "get-teams")
+        return Response.json(
+          Array.from({ length: teamCount }, () => ({
+            id: crypto.randomUUID(),
+          })),
+        );
+      throw new Error(`Unexpected RPC: ${method}`);
+    });
 
-  await expect(inviteUserToPenpotTeam({
-    baseUrl: "https://penpot.test", ownerToken: "owner", memberToken: "member", email, role: "designer", sources: [],
-  }, rpc)).resolves.toBe(false);
-  expect(rpc).toHaveBeenCalledTimes(2);
-});
+    await expect(
+      inviteUserToPenpotTeam(
+        {
+          baseUrl: "https://penpot.test",
+          ownerToken: "owner",
+          memberToken: "member",
+          email,
+          role: "designer",
+          sources: [],
+        },
+        rpc,
+      ),
+    ).resolves.toBe(false);
+    expect(rpc).toHaveBeenCalledTimes(2);
+  },
+);

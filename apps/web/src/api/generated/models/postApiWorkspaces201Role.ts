@@ -9,10 +9,9 @@ export type PostApiWorkspaces201Role = typeof PostApiWorkspaces201Role[keyof typ
 
 
 export const PostApiWorkspaces201Role = {
-  owner: 'owner',
-  product_contributor: 'product_contributor',
+  admin: 'admin',
+  product_owner: 'product_owner',
   designer: 'designer',
   engineer: 'engineer',
-  reviewer: 'reviewer',
   viewer: 'viewer',
 } as const;

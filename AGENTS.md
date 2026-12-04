@@ -25,10 +25,14 @@ Favor simple systems and software that feels obvious. Do not preserve complexity
 
 Channel "measure twice, cut once" and YAGNI. Fight scope creep, and honor the developer's intent in a minimal, realistic way. Treat this document as strong defaults—the developer's explicit preferences override anything here.
 
+### 4. Multiplayer by default
+
+Multiple users work in the same Concord workspace at the same time, especially in Workbench chat threads. Users follow and participate in the same thread together. Shared views update when other users act. Concurrent edits detect conflicts instead of overwriting earlier changes. Every message and action records which user made it.
+
 ## Terminology and domain docs
 
 - **you** = the agent reading this file. **we / maintainers** = the people building Concord. **user** = a person using Concord. **agent** = an AI agent running inside Concord.
-- Domain terms and bounded contexts start at [GLOSSARY-MAP.md](GLOSSARY-MAP.md). The [canonical context glossary](packages/context/GLOSSARY.md) defines terms such as *Feature*, *Story*, and *Requirement*.
+- Domain terms and bounded contexts start at [GLOSSARY-MAP.md](GLOSSARY-MAP.md). The [canonical context glossary](packages/context/GLOSSARY.md) defines terms such as _Feature_, _Story_, and _Requirement_.
 - Read [docs/agents/domain.md](docs/agents/domain.md) before exploring a domain area. Use glossary terms verbatim and flag any ADR conflict explicitly instead of silently overriding it.
 
 ## Ways to hurt yourself
@@ -61,11 +65,11 @@ See [README.md](README.md) for local setup, ports, and Compose profiles. Agent-s
 ## Verifying
 
 - Iterate quickly with targeted package commands: `pnpm --filter @concord/<pkg> check`, `pnpm --filter @concord/<pkg> test`, or `pnpm exec vitest run <file>`.
-- Before finishing or pushing, run `pnpm check`, `pnpm test`, and `pnpm build` (plus `pnpm api:generate` if API schemas changed).
+- Before finishing or pushing, run `pnpm check`, `pnpm test`, `pnpm build`, `pnpm format:check`, and `pnpm lint` (plus `pnpm api:generate` if API schemas changed).
 - Run deeper suites when your change touches their surface:
   - DB-backed API and worker integration: `TEST_DATABASE_URL=postgres://concord:concord@localhost:5432/concord pnpm test:integration`
   - Playwright desktop + narrow-screen E2E: `pnpm test:e2e`
-  - Disposable live Penpot 2.17.2 qualification (after `pnpm build`): `pnpm test:penpot`
+  - Disposable live Penpot 2.19.5 qualification (after `pnpm build`): `pnpm test:penpot`
   - Rootless command runner isolation / full acceptance (requires a configured runner host): `pnpm test:isolation`, `pnpm test:acceptance`
 - For user-visible UI changes, inspect the rendered flow in a real browser when a dev server or Compose stack is available—check layout, visual hierarchy, and ergonomics on both desktop and narrow viewports.
 
@@ -116,15 +120,15 @@ Most code changes do not need a documentation update. Agents can read the code.
 
 Read the matching doc before changing code in that area:
 
-| Area | Read first |
-| --- | --- |
-| Domain vocabulary & context boundaries | [GLOSSARY-MAP.md](GLOSSARY-MAP.md), [docs/agents/domain.md](docs/agents/domain.md) |
-| Local issue tracker & triage | [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md), [docs/agents/triage-labels.md](docs/agents/triage-labels.md) |
-| Penpot integration & live acceptance | [docs/penpot.md](docs/penpot.md) |
-| Rootless command runner host setup | [docs/runner-host.md](docs/runner-host.md) |
-| Automatic workspace provisioning qualification | [docs/automatic-setup-qualification.md](docs/automatic-setup-qualification.md) |
-| Backup & recovery | [docs/reference-recovery.md](docs/reference-recovery.md) |
-| Product workflows & V1 boundaries | [docs/product-owner-guide.md](docs/product-owner-guide.md), [docs/v1-release-notes.md](docs/v1-release-notes.md) |
+| Area                                           | Read first                                                                                                                 |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| Domain vocabulary & context boundaries         | [GLOSSARY-MAP.md](GLOSSARY-MAP.md), [docs/agents/domain.md](docs/agents/domain.md)                                         |
+| Local issue tracker & triage                   | [docs/agents/issue-tracker.md](docs/agents/issue-tracker.md), [docs/agents/triage-labels.md](docs/agents/triage-labels.md) |
+| Penpot integration & live acceptance           | [docs/penpot.md](docs/penpot.md)                                                                                           |
+| Rootless command runner host setup             | [docs/runner-host.md](docs/runner-host.md)                                                                                 |
+| Automatic workspace provisioning qualification | [docs/automatic-setup-qualification.md](docs/automatic-setup-qualification.md)                                             |
+| Backup & recovery                              | [docs/reference-recovery.md](docs/reference-recovery.md)                                                                   |
+| Product workflows & V1 boundaries              | [docs/product-owner-guide.md](docs/product-owner-guide.md), [docs/v1-release-notes.md](docs/v1-release-notes.md)           |
 
 ## Taste
 

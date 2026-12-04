@@ -1,5 +1,5 @@
 {
-  "id": "9fdcbc98-e8e6-4e0d-a4cd-fdd68154955f",
+  "id": "14675e0c-cae5-43ec-ba8d-edb315e9cfe7",
   "prevId": "449fb8ed-5088-4ce1-9817-91a55945b0c3",
   "version": "7",
   "dialect": "postgresql",
@@ -4829,12 +4829,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "guest": {
-          "name": "guest",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "storage_path": {
           "name": "storage_path",
           "type": "text",
@@ -5988,37 +5982,6 @@
         "pi_durable_operation_request_hash_valid": {
           "name": "pi_durable_operation_request_hash_valid",
           "value": "\"pi_durable_operations\".\"request_hash\" ~ '^[a-f0-9]{64}$'"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.pi_runner_installations": {
-      "name": "pi_runner_installations",
-      "schema": "",
-      "columns": {
-        "singleton": {
-          "name": "singleton",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "default": 1
-        },
-        "activation_id": {
-          "name": "activation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "pi_runner_singleton": {
-          "name": "pi_runner_singleton",
-          "value": "\"pi_runner_installations\".\"singleton\" = 1"
         }
       },
       "isRLSEnabled": false
@@ -8537,11 +8500,10 @@
       "name": "workspace_role",
       "schema": "public",
       "values": [
-        "owner",
-        "product_contributor",
+        "admin",
+        "product_owner",
         "designer",
         "engineer",
-        "reviewer",
         "viewer"
       ]
     }

@@ -2,54 +2,89 @@ import * as concord from "@/api/generated/concord";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { BookOpenIcon, GitPullRequestIcon, PenToolIcon, TerminalSquareIcon } from "lucide-react";
+import {
+  BookOpenIcon,
+  GitPullRequestIcon,
+  PenToolIcon,
+  TerminalSquareIcon,
+} from "lucide-react";
+import type { ThemeApplyInput } from "@/theme";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { displayTitle, ErrorAlert, useDocumentTitle, Wordmark } from "@/lib/page-primitives";
+import {
+  displayTitle,
+  ErrorAlert,
+  useDocumentTitle,
+  Wordmark,
+} from "@/lib/page-primitives";
 
 function WorkflowShowcase() {
-  const steps: Array<{ icon: React.ReactNode; stage: string; title: string; detail: string; status: string }> = [
+  const steps: Array<{
+    icon: React.ReactNode;
+    stage: string;
+    title: string;
+    detail: string;
+    status: string;
+  }> = [
     {
       icon: <BookOpenIcon className="size-4 text-primary" />,
       stage: "Story",
       title: "Retry a declined card payment",
-      detail: "Clear goals, acceptance criteria, and AI review before engineering starts.",
+      detail:
+        "Clear goals, acceptance criteria, and AI review before engineering starts.",
       status: "Approved",
     },
     {
       icon: <PenToolIcon className="size-4 text-primary" />,
       stage: "Design",
       title: "Checkout recovery flow",
-      detail: "Live Penpot screens linked directly to the story so nothing gets lost in handoff.",
+      detail:
+        "Live Penpot screens linked directly to the story so nothing gets lost in handoff.",
       status: "Synced",
     },
     {
       icon: <TerminalSquareIcon className="size-4 text-primary" />,
       stage: "Workbench",
       title: "AI coding session + human review",
-      detail: "Agents build in isolated branches with full context from your stories and designs.",
+      detail:
+        "Agents build in isolated branches with full context from your stories and designs.",
       status: "PR #42",
     },
     {
       icon: <GitPullRequestIcon className="size-4 text-primary" />,
       stage: "Delivery",
       title: "Reviewed and shipped together",
-      detail: "Code, design, and product status stay in sync from first draft to production.",
+      detail:
+        "Code, design, and product status stay in sync from first draft to production.",
       status: "Merged",
     },
   ];
   return (
     <Card className="w-full max-w-xl border-border/80 bg-card/80 backdrop-blur">
       <CardHeader className="border-b pb-3.5">
-        <CardDescription className="text-xs font-medium uppercase tracking-wider text-muted-foreground">How teams ship in Concord</CardDescription>
-        <CardTitle className="text-base font-semibold">One connected workspace from idea to release</CardTitle>
+        <CardDescription className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
+          How teams ship in Concord
+        </CardDescription>
+        <CardTitle className="text-base font-semibold">
+          One connected workspace from idea to release
+        </CardTitle>
       </CardHeader>
       <CardContent className="divide-y divide-border/70 p-0">
         {steps.map((step) => (
-          <div key={step.stage} className="flex items-start gap-3.5 px-5 py-3.5">
+          <div
+            key={step.stage}
+            className="flex items-start gap-3.5 px-5 py-3.5"
+          >
             <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border bg-background">
               {step.icon}
             </div>
@@ -59,9 +94,13 @@ function WorkflowShowcase() {
                   <span className="text-muted-foreground">{step.stage} · </span>
                   {step.title}
                 </p>
-                <Badge variant="secondary" className="text-[.7rem]">{step.status}</Badge>
+                <Badge variant="secondary" className="text-[.7rem]">
+                  {step.status}
+                </Badge>
               </div>
-              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{step.detail}</p>
+              <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+                {step.detail}
+              </p>
             </div>
           </div>
         ))}
@@ -70,53 +109,128 @@ function WorkflowShowcase() {
   );
 }
 
-export function LoginPage({ onApplyTheme }: { onApplyTheme: (preference: "system" | "light" | "dark") => void }) {
+export function LoginPage({
+  onApplyTheme,
+}: {
+  onApplyTheme: (next: ThemeApplyInput) => void;
+}) {
   useDocumentTitle("Sign in");
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const { data: options } = concord.useGetApiAuthOptions();
-  const [message, setMessage] = useState(() => new URLSearchParams(window.location.search).get("oidc") === "failed"
-    ? "Single sign-on failed. Try again, use your password, or ask your administrator to check your account link." : "");
-  const login = concord.usePostApiAuthLogin({ mutation: {
-    onSuccess: async (session) => {
-      onApplyTheme(session.user.themePreference);
-      queryClient.setQueryData(concord.getGetApiSessionQueryKey(), session);
-      await navigate({ to: "/" });
+  const [message, setMessage] = useState(() =>
+    new URLSearchParams(window.location.search).get("oidc") === "failed"
+      ? "Single sign-on failed. Try again, use your password, or ask your administrator to check your account link."
+      : "",
+  );
+  const login = concord.usePostApiAuthLogin({
+    mutation: {
+      onSuccess: async (session) => {
+        onApplyTheme({
+          themePreference: session.user.themePreference,
+          themeConfig: session.user.themeConfig,
+        });
+        queryClient.setQueryData(concord.getGetApiSessionQueryKey(), session);
+        await navigate({ to: "/" });
+      },
+      onError: (error) => setMessage(error.message),
     },
-    onError: (error) => setMessage(error.message),
-  } });
-  return <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.25fr_minmax(380px,.75fr)]">
-    <section className="flex flex-col justify-between gap-10 border-border bg-sidebar px-6 py-8 sm:px-10 lg:min-h-dvh lg:border-r lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-12">
-      <Wordmark large />
-      <div className="my-auto flex max-w-xl flex-col gap-8 py-6">
-        <div className="flex flex-col gap-4">
-          <h1 className={`${displayTitle} max-w-[16ch]`}>Product, design, and code in sync.</h1>
-          <p className="max-w-[50ch] text-base leading-7 text-muted-foreground sm:text-lg">
-            Write stories, link live designs, and ship with AI coding agents—all in one workspace so everyone knows what&apos;s being built and why.
-          </p>
+  });
+  return (
+    <main className="grid min-h-dvh grid-cols-1 overflow-x-hidden lg:grid-cols-[1.25fr_minmax(380px,.75fr)]">
+      <section className="flex flex-col justify-between gap-10 border-border bg-sidebar px-6 py-8 sm:px-10 lg:min-h-dvh lg:border-r lg:px-[clamp(2.5rem,6vw,6rem)] lg:py-12">
+        <Wordmark large />
+        <div className="my-auto flex max-w-xl flex-col gap-8 py-6">
+          <div className="flex flex-col gap-4">
+            <h1 className={`${displayTitle} max-w-[16ch]`}>
+              Product, design, and code in sync.
+            </h1>
+            <p className="max-w-[50ch] text-base leading-7 text-muted-foreground sm:text-lg">
+              Write stories, link live designs, and ship with AI coding
+              agents—all in one workspace so everyone knows what&apos;s being
+              built and why.
+            </p>
+          </div>
+          <WorkflowShowcase />
         </div>
-        <WorkflowShowcase />
+        <p className="text-xs text-muted-foreground">
+          Self-hosted collaborative workspace for product teams.
+        </p>
+      </section>
+      <div className="flex items-center justify-center bg-background p-6 sm:p-10 lg:p-12">
+        <Card className="w-full max-w-md bg-card">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              login.mutate({
+                data: {
+                  email: String(data.get("email")),
+                  password: String(data.get("password")),
+                },
+              });
+            }}
+          >
+            <CardHeader className="pb-6">
+              <CardTitle>
+                <h2 className="font-heading text-[2rem] font-medium tracking-[-.02em]">
+                  Sign in
+                </h2>
+              </CardTitle>
+              <CardDescription>
+                Use your Concord account to open your workspaces.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <FieldGroup>
+                <Field>
+                  <FieldLabel htmlFor="login-email">Email</FieldLabel>
+                  <Input
+                    id="login-email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    required
+                  />
+                </Field>
+                <Field>
+                  <FieldLabel htmlFor="login-password">Password</FieldLabel>
+                  <Input
+                    id="login-password"
+                    name="password"
+                    type="password"
+                    autoComplete="current-password"
+                    required
+                  />
+                </Field>
+                {message ? <ErrorAlert message={message} /> : null}
+              </FieldGroup>
+            </CardContent>
+            <CardFooter className="mt-6 flex-col gap-3 border-t-0 bg-transparent">
+              <Button
+                type="submit"
+                size="lg"
+                className="w-full"
+                disabled={login.isPending}
+              >
+                {login.isPending ? "Signing in..." : "Sign in"}
+              </Button>
+              {options?.oidcEnabled && (
+                <a
+                  className={buttonVariants({
+                    variant: "outline",
+                    size: "lg",
+                    className: "w-full",
+                  })}
+                  href="/api/auth/oidc/start"
+                >
+                  Sign in with single sign-on
+                </a>
+              )}
+            </CardFooter>
+          </form>
+        </Card>
       </div>
-      <p className="text-xs text-muted-foreground">Self-hosted collaborative workspace for product teams.</p>
-    </section>
-    <div className="flex items-center justify-center bg-background p-6 sm:p-10 lg:p-12"><Card className="w-full max-w-md bg-card">
-      <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); login.mutate({ data: { email: String(data.get("email")), password: String(data.get("password")) } }); }}>
-        <CardHeader className="pb-6">
-          <CardTitle><h2 className="font-heading text-[2rem] font-medium tracking-[-.02em]">Sign in</h2></CardTitle>
-          <CardDescription>Use your Concord account to open your workspaces.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <FieldGroup>
-            <Field><FieldLabel htmlFor="login-email">Email</FieldLabel><Input id="login-email" name="email" type="email" autoComplete="email" required /></Field>
-            <Field><FieldLabel htmlFor="login-password">Password</FieldLabel><Input id="login-password" name="password" type="password" autoComplete="current-password" minLength={12} required /></Field>
-            {message ? <ErrorAlert message={message} /> : null}
-          </FieldGroup>
-        </CardContent>
-        <CardFooter className="mt-6 flex-col gap-3 border-t-0 bg-transparent">
-          <Button type="submit" size="lg" className="w-full" disabled={login.isPending}>{login.isPending ? "Signing in..." : "Sign in"}</Button>
-          {options?.oidcEnabled && <a className={buttonVariants({ variant: "outline", size: "lg", className: "w-full" })} href="/api/auth/oidc/start">Sign in with single sign-on</a>}
-        </CardFooter>
-      </form>
-    </Card></div>
-  </main>;
+    </main>
+  );
 }

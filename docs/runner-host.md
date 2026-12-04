@@ -128,14 +128,16 @@ This one-slot example is illustrative. Replace its marker ID and journal UUID wi
   "workspaceRoot": "/srv/concord-workspaces",
   "filesystemUuid": "22222222-2222-4222-8222-222222222222",
   "sourceRoot": "/srv/concord-runner/command-sources",
-  "slots": [{
-    "id": "slot-01",
-    "path": "/srv/concord-workspaces/slot-01",
-    "projectId": 10001,
-    "uid": 100999,
-    "gid": 100999,
-    "bytes": 1073741824
-  }]
+  "slots": [
+    {
+      "id": "slot-01",
+      "path": "/srv/concord-workspaces/slot-01",
+      "projectId": 10001,
+      "uid": 100999,
+      "gid": 100999,
+      "bytes": 1073741824
+    }
+  ]
 }
 ```
 

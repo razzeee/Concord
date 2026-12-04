@@ -19,23 +19,54 @@ describe("analysis session contracts", () => {
   it("binds story reviews to an artifact and forbids the model from supplying a confirmed design mapping", () => {
     const origin = { kind: "artifact", artifactId: "refund-approval" };
     expect(analysisSessionOriginSchema.parse(origin)).toEqual(origin);
-    const conflict = { detail: "The story skips confirmation.", draftQuote: "Never ask for confirmation.", designIndex: 0 };
-    const findings = { feasibility: "needs_clarification", summary: conflict.detail, affectedFiles: [], recommendations: [], questions: [],
-      storyAssessment: { acceptanceGaps: [], requirementConflicts: [], designConflicts: [conflict] } };
+    const conflict = {
+      detail: "The story skips confirmation.",
+      draftQuote: "Never ask for confirmation.",
+      designIndex: 0,
+    };
+    const findings = {
+      feasibility: "needs_clarification",
+      summary: conflict.detail,
+      affectedFiles: [],
+      recommendations: [],
+      questions: [],
+      storyAssessment: {
+        acceptanceGaps: [],
+        requirementConflicts: [],
+        designConflicts: [conflict],
+      },
+    };
     expect(draftAiReviewFindingsSchema.parse(findings)).toEqual(findings);
-    for (const invalid of [{ ...conflict, provenance: "human_confirmed" }, { ...conflict, designIndex: -1 }]) {
-      expect(draftAiReviewFindingsSchema.safeParse({ ...findings, storyAssessment: {
-        ...findings.storyAssessment, designConflicts: [invalid],
-      } }).success).toBe(false);
+    for (const invalid of [
+      { ...conflict, provenance: "human_confirmed" },
+      { ...conflict, designIndex: -1 },
+    ]) {
+      expect(
+        draftAiReviewFindingsSchema.safeParse({
+          ...findings,
+          storyAssessment: {
+            ...findings.storyAssessment,
+            designConflicts: [invalid],
+          },
+        }).success,
+      ).toBe(false);
     }
   });
   it("defines strict pinned evidence queries and context/code detail responses", () => {
     const snapshotId = "11111111-1111-4111-8111-111111111111";
     const connectionId = "22222222-2222-4222-8222-222222222222";
     const revision = "a".repeat(40);
-    const query = { source: "context", reference: "context/product/features/checkout.md" };
+    const query = {
+      source: "context",
+      reference: "context/product/features/checkout.md",
+    };
     expect(analysisSessionEvidenceQuerySchema.parse(query)).toEqual(query);
-    expect(analysisSessionEvidenceQuerySchema.safeParse({ ...query, runId: snapshotId }).success).toBe(false);
+    expect(
+      analysisSessionEvidenceQuerySchema.safeParse({
+        ...query,
+        runId: snapshotId,
+      }).success,
+    ).toBe(false);
 
     const contextDetail = {
       source: "context",
@@ -54,7 +85,9 @@ describe("analysis session contracts", () => {
         authoritative: true,
       },
     };
-    expect(analysisSessionEvidenceDetailSchema.parse(contextDetail)).toEqual(contextDetail);
+    expect(analysisSessionEvidenceDetailSchema.parse(contextDetail)).toEqual(
+      contextDetail,
+    );
 
     const codeDetail = {
       source: "code",
@@ -72,9 +105,21 @@ describe("analysis session contracts", () => {
         location: { startLine: 2, startColumn: 1, endLine: 4, endColumn: 2 },
       },
     };
-    expect(analysisSessionEvidenceDetailSchema.parse(codeDetail)).toEqual(codeDetail);
-    expect(analysisSessionEvidenceDetailSchema.safeParse({ ...codeDetail, metadata: { ...codeDetail.metadata, artifactId: "checkout" } }).success).toBe(false);
-    expect(analysisSessionEvidenceDetailSchema.safeParse({ ...contextDetail, metadata: { ...contextDetail.metadata, checksum: "b".repeat(64) } }).success).toBe(false);
+    expect(analysisSessionEvidenceDetailSchema.parse(codeDetail)).toEqual(
+      codeDetail,
+    );
+    expect(
+      analysisSessionEvidenceDetailSchema.safeParse({
+        ...codeDetail,
+        metadata: { ...codeDetail.metadata, artifactId: "checkout" },
+      }).success,
+    ).toBe(false);
+    expect(
+      analysisSessionEvidenceDetailSchema.safeParse({
+        ...contextDetail,
+        metadata: { ...contextDetail.metadata, checksum: "b".repeat(64) },
+      }).success,
+    ).toBe(false);
   });
 
   it("defines strict revision-pinned lifecycle, finding, replay, cancellation, and retry messages", () => {
@@ -95,7 +140,14 @@ describe("analysis session contracts", () => {
       provider: "concord",
     };
 
-    expect(analysisSessionLifecycleSchema.options).toEqual(["queued", "running", "completed", "failed", "cancelled", "waiting_for_approval"]);
+    expect(analysisSessionLifecycleSchema.options).toEqual([
+      "queued",
+      "running",
+      "completed",
+      "failed",
+      "cancelled",
+      "waiting_for_approval",
+    ]);
 
     const request = {
       origin: { kind: "artifact", artifactId: "checkout" },
@@ -103,8 +155,18 @@ describe("analysis session contracts", () => {
       capabilities: ["core", "product"],
     };
     expect(createAnalysisSessionRequestSchema.parse(request)).toEqual(request);
-    expect(createAnalysisSessionRequestSchema.parse({ ...request, capabilities: ["core"] }).capabilities).toEqual(["core"]);
-    expect(createAnalysisSessionRequestSchema.safeParse({ ...request, requestedByUserId: userId }).success).toBe(false);
+    expect(
+      createAnalysisSessionRequestSchema.parse({
+        ...request,
+        capabilities: ["core"],
+      }).capabilities,
+    ).toEqual(["core"]);
+    expect(
+      createAnalysisSessionRequestSchema.safeParse({
+        ...request,
+        requestedByUserId: userId,
+      }).success,
+    ).toBe(false);
 
     const contextSource = {
       kind: "context",
@@ -122,15 +184,30 @@ describe("analysis session contracts", () => {
       revision: null,
       reason: "primary application source is not configured",
     };
-    expect(analysisSessionPinnedSourceSchema.parse(contextSource)).toEqual(contextSource);
-    expect(analysisSessionPinnedSourceSchema.parse(codeSource)).toEqual(codeSource);
-    expect(analysisSessionPinnedSourceSchema.safeParse({ ...contextSource, token: "secret" }).success).toBe(false);
+    expect(analysisSessionPinnedSourceSchema.parse(contextSource)).toEqual(
+      contextSource,
+    );
+    expect(analysisSessionPinnedSourceSchema.parse(codeSource)).toEqual(
+      codeSource,
+    );
+    expect(
+      analysisSessionPinnedSourceSchema.safeParse({
+        ...contextSource,
+        token: "secret",
+      }).success,
+    ).toBe(false);
 
     const finding = {
       id: findingId,
       title: "Checkout lacks acceptance evidence",
       summary: "No acceptance artifact was found at the pinned revisions.",
-      evidenceReferences: [{ source: "context", revision, reference: "context/product/features/checkout.md" }],
+      evidenceReferences: [
+        {
+          source: "context",
+          revision,
+          reference: "context/product/features/checkout.md",
+        },
+      ],
       evidenceCoverage: {
         level: "partial",
         availableSources: ["context"],
@@ -138,22 +215,56 @@ describe("analysis session contracts", () => {
         evidenceCount: 1,
       },
       uncertainty: "medium",
-      relationships: [{ type: "verified-by", source: "checkout", target: "missing-evidence", provenance: "agent_discovered" }],
+      relationships: [
+        {
+          type: "verified-by",
+          source: "checkout",
+          target: "missing-evidence",
+          provenance: "agent_discovered",
+        },
+      ],
       executionProvenance,
     };
     expect(analysisSessionFindingSchema.parse(finding)).toEqual(finding);
-    expect(analysisSessionFindingSchema.safeParse({ ...finding, evidenceCoverage: { ...finding.evidenceCoverage, availableSources: ["context", "code"], unavailableSources: [] } }).success).toBe(true);
-    expect(analysisSessionFindingSchema.safeParse({ ...finding, evidenceCoverage: { ...finding.evidenceCoverage, level: "complete" } }).success).toBe(false);
-    const { executionProvenance: _findingProvenance, ...findingWithoutProvenance } = finding;
-    expect(analysisSessionFindingSchema.safeParse(findingWithoutProvenance).success).toBe(false);
-    expect(analysisSessionFindingSchema.safeParse({
-      ...finding,
-      executionProvenance: { ...executionProvenance, deployment: "local" },
-    }).success).toBe(false);
-    expect(analysisSessionFindingSchema.safeParse({ ...finding, command: "pnpm test" }).success).toBe(false);
+    expect(
+      analysisSessionFindingSchema.safeParse({
+        ...finding,
+        evidenceCoverage: {
+          ...finding.evidenceCoverage,
+          availableSources: ["context", "code"],
+          unavailableSources: [],
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      analysisSessionFindingSchema.safeParse({
+        ...finding,
+        evidenceCoverage: { ...finding.evidenceCoverage, level: "complete" },
+      }).success,
+    ).toBe(false);
+    const {
+      executionProvenance: _findingProvenance,
+      ...findingWithoutProvenance
+    } = finding;
+    expect(
+      analysisSessionFindingSchema.safeParse(findingWithoutProvenance).success,
+    ).toBe(false);
+    expect(
+      analysisSessionFindingSchema.safeParse({
+        ...finding,
+        executionProvenance: { ...executionProvenance, deployment: "local" },
+      }).success,
+    ).toBe(false);
+    expect(
+      analysisSessionFindingSchema.safeParse({
+        ...finding,
+        command: "pnpm test",
+      }).success,
+    ).toBe(false);
 
     const session = {
       id: sessionId,
+      number: 1,
       workspaceId,
       requestedByUserId: userId,
       origin: request.origin,
@@ -171,10 +282,22 @@ describe("analysis session contracts", () => {
       startedAt: timestamp,
       completedAt: null,
     };
-    expect(analysisSessionResponseSchema.parse({ session })).toEqual({ session });
-    const { executionProvenance: _sessionProvenance, ...sessionWithoutProvenance } = session;
-    expect(analysisSessionResponseSchema.safeParse({ session: sessionWithoutProvenance }).success).toBe(false);
-    expect(analysisSessionResponseSchema.safeParse({ session, approval: null }).success).toBe(false);
+    expect(analysisSessionResponseSchema.parse({ session })).toEqual({
+      session,
+    });
+    const {
+      executionProvenance: _sessionProvenance,
+      ...sessionWithoutProvenance
+    } = session;
+    expect(
+      analysisSessionResponseSchema.safeParse({
+        session: sessionWithoutProvenance,
+      }).success,
+    ).toBe(false);
+    expect(
+      analysisSessionResponseSchema.safeParse({ session, approval: null })
+        .success,
+    ).toBe(false);
 
     const findingEvent = {
       id: 9,
@@ -186,18 +309,52 @@ describe("analysis session contracts", () => {
       finding,
       createdAt: timestamp,
     };
-    expect(analysisSessionEventSchema.parse(findingEvent)).toEqual(findingEvent);
-    expect(analysisSessionEventSchema.safeParse({ ...findingEvent, sequence: 0 }).success).toBe(false);
+    expect(analysisSessionEventSchema.parse(findingEvent)).toEqual(
+      findingEvent,
+    );
+    expect(
+      analysisSessionEventSchema.safeParse({ ...findingEvent, sequence: 0 })
+        .success,
+    ).toBe(false);
     const { finding: _, ...eventEnvelope } = findingEvent;
-    expect(analysisSessionEventSchema.parse({ ...eventEnvelope, type: "lifecycle", status: "cancelled", message: "Cancelled" })).toMatchObject({ status: "cancelled" });
+    expect(
+      analysisSessionEventSchema.parse({
+        ...eventEnvelope,
+        type: "lifecycle",
+        status: "cancelled",
+        message: "Cancelled",
+      }),
+    ).toMatchObject({ status: "cancelled" });
 
-    const job = { workspaceId, analysisSessionId: sessionId, attemptId, attemptNumber: 1, operationId, requestedByUserId: userId, action: "product.use" };
+    const job = {
+      workspaceId,
+      analysisSessionId: sessionId,
+      attemptId,
+      attemptNumber: 1,
+      operationId,
+      requestedByUserId: userId,
+      action: "product.use",
+    };
     expect(analysisSessionJobSchema.parse(job)).toEqual(job);
-    expect(analysisSessionJobSchema.safeParse({ ...job, instruction: request.instruction }).success).toBe(false);
-    expect(cancelAnalysisSessionRequestSchema.parse({ reason: "No longer needed" })).toEqual({ reason: "No longer needed" });
-    expect(cancelAnalysisSessionRequestSchema.safeParse({ reason: "No longer needed", force: true }).success).toBe(false);
+    expect(
+      analysisSessionJobSchema.safeParse({
+        ...job,
+        instruction: request.instruction,
+      }).success,
+    ).toBe(false);
+    expect(
+      cancelAnalysisSessionRequestSchema.parse({ reason: "No longer needed" }),
+    ).toEqual({ reason: "No longer needed" });
+    expect(
+      cancelAnalysisSessionRequestSchema.safeParse({
+        reason: "No longer needed",
+        force: true,
+      }).success,
+    ).toBe(false);
     expect(retryAnalysisSessionRequestSchema.parse({})).toEqual({});
-    expect(retryAnalysisSessionRequestSchema.safeParse({ command: "retry" }).success).toBe(false);
+    expect(
+      retryAnalysisSessionRequestSchema.safeParse({ command: "retry" }).success,
+    ).toBe(false);
   });
 
   it("derives evidence coverage level from evidence count and source availability", () => {
@@ -222,15 +379,31 @@ describe("analysis session contracts", () => {
       },
     };
 
-    expect(analysisSessionFindingSchema.safeParse(baseFinding).success).toBe(true);
-    expect(analysisSessionFindingSchema.safeParse({
-      ...baseFinding,
-      evidenceCoverage: { ...baseCoverage, level: "complete" },
-    }).success).toBe(false);
-    expect(analysisSessionFindingSchema.safeParse({
-      ...baseFinding,
-      evidenceReferences: [{ source: "context", revision: "a".repeat(40), reference: "context/product.md" }],
-      evidenceCoverage: { ...baseCoverage, level: "complete", evidenceCount: 1 },
-    }).success).toBe(true);
+    expect(analysisSessionFindingSchema.safeParse(baseFinding).success).toBe(
+      true,
+    );
+    expect(
+      analysisSessionFindingSchema.safeParse({
+        ...baseFinding,
+        evidenceCoverage: { ...baseCoverage, level: "complete" },
+      }).success,
+    ).toBe(false);
+    expect(
+      analysisSessionFindingSchema.safeParse({
+        ...baseFinding,
+        evidenceReferences: [
+          {
+            source: "context",
+            revision: "a".repeat(40),
+            reference: "context/product.md",
+          },
+        ],
+        evidenceCoverage: {
+          ...baseCoverage,
+          level: "complete",
+          evidenceCount: 1,
+        },
+      }).success,
+    ).toBe(true);
   });
 });

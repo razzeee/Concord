@@ -6,6 +6,7 @@
  */
 import type { PutApiWorkspacesWorkspaceIdForgejo200Account } from './putApiWorkspacesWorkspaceIdForgejo200Account';
 import type { PutApiWorkspacesWorkspaceIdForgejo200ErrorCode } from './putApiWorkspacesWorkspaceIdForgejo200ErrorCode';
+import type { PutApiWorkspacesWorkspaceIdForgejo200Provider } from './putApiWorkspacesWorkspaceIdForgejo200Provider';
 import type { PutApiWorkspacesWorkspaceIdForgejo200Status } from './putApiWorkspacesWorkspaceIdForgejo200Status';
 
 export type PutApiWorkspacesWorkspaceIdForgejo200 = {
@@ -13,6 +14,7 @@ export type PutApiWorkspacesWorkspaceIdForgejo200 = {
   id: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   workspaceId: string;
+  provider?: PutApiWorkspacesWorkspaceIdForgejo200Provider;
   baseUrl: unknown;
   account: PutApiWorkspacesWorkspaceIdForgejo200Account;
   status: PutApiWorkspacesWorkspaceIdForgejo200Status;

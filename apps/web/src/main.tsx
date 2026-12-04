@@ -1,72 +1,237 @@
 import * as concord from "@/api/generated/concord";
 import { reactErrorOptions } from "@/lib/reporting";
-import { StrictMode, Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  StrictMode,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { DeliveryRevision } from "./delivery-revisions";
+import { SchedulesView } from "./schedules-view";
+import {
+  browserForgeUrl,
+  gitForgeDisplayName,
+  openInForgeLabel,
+} from "@/lib/git-forge";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createRootRoute, createRoute, createRouter, Link, Outlet, redirect, RouterProvider, useRouterState } from "@tanstack/react-router";
-import { applicationRepositoryPathSchema, applicationSymbolKindSchema, artifactSearchFiltersSchema, artifactTypeSchema, codeSearchScopeSchema, idSchema, renderPromptTemplate, WORKSPACE_PROMPT_DEFAULTS, type IndexedContextArtifact } from "@concord/contracts";
-import type { AddWorkspaceMember, AgentProfile, AnalysisSession, AnalysisSessionEvidenceDetail, ApplicationFileDetail, ArtifactDetail, ArtifactNeighborhood, ArtifactRelationshipType, ArtifactStatus, ArtifactType, Capability, CodeSearchCollection, ContextDraft, ContextDraftPreview, CreateAnalysisSessionRequest, DraftArtifactInput, Event, ForgejoAccount, ForgejoConnection, ForgejoRepositorySummary, RepositoryConnection, RepositoryKind, SaveForgejoConnection, SaveRepositoryConnection, Session, Workspace, WorkspaceAction, WorkspaceMember, WorkspaceRole } from "@concord/contracts";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import {
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Link,
+  Outlet,
+  redirect,
+  RouterProvider,
+  useNavigate,
+  useRouterState,
+} from "@tanstack/react-router";
+import {
+  DEFAULT_THEME_CONFIG,
+  applicationRepositoryPathSchema,
+  artifactSearchFiltersSchema,
+  artifactTypeSchema,
+  type CustomTheme,
+  type UpdateThemePreference,
+  idSchema,
+  renderPromptTemplate,
+  WORKSPACE_PROMPT_DEFAULTS,
+  type IndexedContextArtifact,
+} from "@concord/contracts";
+import type {
+  AnalysisSession,
+  ArtifactCollection,
+  ArtifactDetail,
+  ArtifactNeighborhood,
+  ArtifactRelationshipType,
+  ArtifactStatus,
+  ArtifactType,
+  Capability,
+  ContextDraft,
+  ContextDraftPreview,
+  DraftArtifactInput,
+  Event,
+  Workspace,
+  WorkspaceAction,
+} from "@concord/contracts";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  applyConflictChoice,
+  ConflictComparisonCard,
+  type ConflictChoice,
+  type ConflictEntry,
+} from "@/components/conflict-resolution";
 import { RelativeTime } from "@/components/relative-time";
 import { Toaster, toast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import { CommandPalette } from "@/components/command-palette";
-import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
 import remarkGfm from "remark-gfm";
-import { AiSourcesTrace, WorkspaceModelPicker, type SelectedModel } from "@/components/ai-elements";
-import { RichCombobox, type RichComboboxOption } from "@/components/rich-combobox";
+import {
+  WorkspaceModelPicker,
+  type SelectedModel,
+} from "@/components/ai-elements";
+import {
+  RichCombobox,
+  type RichComboboxOption,
+} from "@/components/rich-combobox";
 import type { StorySectionKey } from "@/lib/story-annotations";
-const AnnotatedStoryPreview = lazy(() => import("@/components/annotated-story-preview").then(m => ({ default: m.AnnotatedStoryPreview })));
-const ArtifactMarkdown = lazy(() => import("@/artifact-markdown").then(m => ({ default: m.ArtifactMarkdown })));
+const AnnotatedStoryPreview = lazy(() =>
+  import("@/components/annotated-story-preview").then((m) => ({
+    default: m.AnnotatedStoryPreview,
+  })),
+);
+const ArtifactMarkdown = lazy(() =>
+  import("@/artifact-markdown").then((m) => ({ default: m.ArtifactMarkdown })),
+);
 import { StoryForm } from "@/story-form";
-import { draftGuidance } from "@/story-guidance";
-const Streamdown = lazy(() => import("streamdown").then((m) => ({ default: m.Streamdown })));
+import {
+  draftDisplayTitle,
+  draftGuidance,
+  draftTypeLabel,
+} from "@/story-guidance";
+const Streamdown = lazy(() =>
+  import("streamdown").then((m) => ({ default: m.Streamdown })),
+);
 import { projectStoryMarkdown } from "@concord/context/story";
-import { artifactNavigationSearch, type ProductNavigationContext } from "@/lib/artifact-navigation";
+import {
+  artifactNavigationSearch,
+  type ProductNavigationContext,
+} from "@/lib/artifact-navigation";
 import { createUuid } from "@/lib/uuid";
-const PenpotArea = lazy(() => import("@/penpot").then(m => ({ default: m.PenpotArea })));
-const PenpotSettingsCard = lazy(() => import("@/penpot").then(m => ({ default: m.PenpotSettingsCard })));
-const AgentWorkbenchView = lazy(() => import("@/platform-views").then(m => ({ default: m.AgentWorkbenchView })));
-const AgentsViewAnalyticsView = lazy(() => import("@/platform-views").then(m => ({ default: m.AgentsViewAnalyticsView })));
-const DeliveryHubView = lazy(() => import("@/platform-views").then(m => ({ default: m.DeliveryHubView })));
-const DraftAiReviewCard = lazy(() => import("@/platform-views").then(m => ({ default: m.DraftAiReviewCard })));
-const RequirementImpactCard = lazy(() => import("@/platform-views").then(m => ({ default: m.RequirementImpactCard })));
-const ImplementStoryCard = lazy(() => import("@/platform-views").then(m => ({ default: m.ImplementStoryCard })));
-const StoryDesignLinksCard = lazy(() => import("@/platform-views").then(m => ({ default: m.StoryDesignLinksCard })));
-const WorkspaceAgentsView = lazy(() => import("@/pages/agents-page").then(m => ({ default: m.WorkspaceAgentsView })));
-import { FormattedMessage, splitInstruction } from "@/formatted-message";
-import { CommandReceiptCard } from "@/command-receipts";
-import { featureToRichOption, OwnerChips, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
-import type { SessionDiagnostics } from "@concord/contracts";
-import type { CommandAccessPolicy } from "@concord/contracts";
+import {
+  isUuid,
+  mapLegacyWorkspaceRedirect,
+  useWorkspaceRoute,
+  useWorkspaceSlug,
+  WorkspaceRouteContext,
+} from "@/lib/workspace-route";
+const PenpotArea = lazy(() =>
+  import("@/penpot").then((m) => ({ default: m.PenpotArea })),
+);
+const AgentWorkbenchView = lazy(() =>
+  import("@/platform-views").then((m) => ({ default: m.AgentWorkbenchView })),
+);
+const AgentsViewAnalyticsView = lazy(() =>
+  import("@/platform-views").then((m) => ({
+    default: m.AgentsViewAnalyticsView,
+  })),
+);
+const DeliveryHubView = lazy(() =>
+  import("@/platform-views").then((m) => ({ default: m.DeliveryHubView })),
+);
+const ImportPageView = lazy(() =>
+  import("@/pages/import-page").then((m) => ({ default: m.ImportPageView })),
+);
+const DraftAiReviewCard = lazy(() =>
+  import("@/platform-views").then((m) => ({ default: m.DraftAiReviewCard })),
+);
+const RequirementImpactCard = lazy(() =>
+  import("@/platform-views").then((m) => ({
+    default: m.RequirementImpactCard,
+  })),
+);
+const ImplementStoryCard = lazy(() =>
+  import("@/platform-views").then((m) => ({ default: m.ImplementStoryCard })),
+);
+const StoryDesignLinksCard = lazy(() =>
+  import("@/platform-views").then((m) => ({ default: m.StoryDesignLinksCard })),
+);
+const WorkspaceAgentsView = lazy(() =>
+  import("@/pages/agents-page").then((m) => ({
+    default: m.WorkspaceAgentsView,
+  })),
+);
+import { splitInstruction } from "@/formatted-message";
+import {
+  featureToRichOption,
+  OwnerChips,
+  OwnerPicker,
+  RelationshipPicker,
+} from "@/components/document-pickers";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Card,
+  CardAction,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
-import { CodeBlock, CodeBlockActions, CodeBlockContent, CodeBlockCopyButton, CodeBlockHeader, CodeBlockTitle } from "@/components/ui/code-block";
-import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel, FieldLegend, FieldSeparator, FieldSet } from "@/components/ui/field";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty";
+import {
+  Field,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { createThemeController } from "@/theme";
+import { createThemeController, type ThemePreviewOverride } from "@/theme";
+import { useAccountTheme } from "@/theme/use-account-theme";
 import {
   ActivityIcon,
+  ArchiveIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   BookOpenIcon,
   BotIcon,
+  CheckCircle2Icon,
+  CircleIcon,
   Code2Icon,
   FileTextIcon,
-  GitBranchIcon,
   GitPullRequestIcon,
   LayoutGridIcon,
   LogOutIcon,
@@ -75,12 +240,15 @@ import {
   PenToolIcon,
   PlayIcon,
   PlugIcon,
+  CalendarClockIcon,
   PlusIcon,
   SearchIcon,
+  SettingsIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   TerminalSquareIcon,
   Trash2Icon,
@@ -95,14 +263,11 @@ import {
   ErrorAlert,
   eyebrow,
   inspectorCard,
-  ledgerCount,
-  ledgerHead,
   markdownBody,
   PageHeading,
   pagePad,
   PageSkeleton,
   pageTitle,
-  pin,
   RequestErrorAlert,
   sectionTitle,
   sessionOptions,
@@ -117,63 +282,168 @@ import {
 } from "@/lib/page-primitives";
 import "./styles.css";
 
-const AccountSettingsDialog = lazy(() => import("@/account-settings").then(m => ({ default: m.AccountSettingsDialog })));
-const UnifiedDiffViewer = lazy(() => import("@/components/unified-diff-viewer"));
-const LoginPageView = lazy(() => import("@/pages/login-page").then(m => ({ default: m.LoginPage })));
-const MembersPageView = lazy(() => import("@/pages/members-page").then(m => ({ default: m.MembersPage })));
-const RepositoriesPageView = lazy(() => import("@/pages/sources-page").then(m => ({ default: m.RepositoriesPage })));
-const CodePageView = lazy(() => import("@/pages/code-pages").then(m => ({ default: m.CodePage })));
-const CodeFilePageView = lazy(() => import("@/pages/code-pages").then(m => ({ default: m.CodeFilePage })));
-const DocumentsPageView = lazy(() => import("@/pages/documents-pages").then(m => ({ default: m.DocumentsPage })));
-const NewDocumentDraftPageView = lazy(() => import("@/pages/documents-pages").then(m => ({ default: m.NewDocumentDraftPage })));
-const SessionsPageView = lazy(() => import("@/pages/analysis-pages").then(m => ({ default: m.SessionsPage })));
-const AnalysisSessionPageView = lazy(() => import("@/pages/analysis-pages").then(m => ({ default: m.AnalysisSessionPage })));
-const AnalysisEvidencePageView = lazy(() => import("@/pages/analysis-pages").then(m => ({ default: m.AnalysisEvidencePage })));
-const AnalysisFindingCard = lazy(() => import("@/pages/analysis-pages").then(m => ({ default: m.AnalysisFindingCard })));
-const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000, retry: 1 } } });
-const themeController = createThemeController(document.documentElement, window.matchMedia.bind(window), document.querySelector<HTMLMetaElement>("#theme-color") ?? undefined);
+const AccountSettingsDialog = lazy(() =>
+  import("@/account-settings").then((m) => ({
+    default: m.AccountSettingsDialog,
+  })),
+);
+const ThemeEditorPanel = lazy(() =>
+  import("@/components/theme-editor-panel").then((m) => ({
+    default: m.ThemeEditorPanel,
+  })),
+);
+const UnifiedDiffViewer = lazy(
+  () => import("@/components/unified-diff-viewer"),
+);
+const LoginPageView = lazy(() =>
+  import("@/pages/login-page").then((m) => ({ default: m.LoginPage })),
+);
+const AdminUsersPageView = lazy(() =>
+  import("@/pages/admin-users-page").then((m) => ({
+    default: m.AdminUsersPage,
+  })),
+);
+const AdminAuthPageView = lazy(() =>
+  import("@/pages/admin-auth-page").then((m) => ({
+    default: m.AdminAuthPage,
+  })),
+);
+const MembersPageView = lazy(() =>
+  import("@/pages/members-page").then((m) => ({ default: m.MembersPage })),
+);
+const RepositoriesPageView = lazy(() =>
+  import("@/pages/sources-page").then((m) => ({ default: m.RepositoriesPage })),
+);
+const WorkspaceSettingsPageView = lazy(() =>
+  import("@/pages/workspace-settings-page").then((m) => ({
+    default: m.WorkspaceSettingsPage,
+  })),
+);
+const CodePageView = lazy(() =>
+  import("@/pages/code-pages").then((m) => ({ default: m.CodePage })),
+);
+const CodeFilePageView = lazy(() =>
+  import("@/pages/code-pages").then((m) => ({ default: m.CodeFilePage })),
+);
+const DocumentsPageView = lazy(() =>
+  import("@/pages/documents-pages").then((m) => ({ default: m.DocumentsPage })),
+);
+const NewDocumentDraftPageView = lazy(() =>
+  import("@/pages/documents-pages").then((m) => ({
+    default: m.NewDocumentDraftPage,
+  })),
+);
+const SessionsPageView = lazy(() =>
+  import("@/pages/analysis-pages").then((m) => ({ default: m.SessionsPage })),
+);
+const AnalysisSessionPageView = lazy(() =>
+  import("@/pages/analysis-pages").then((m) => ({
+    default: m.AnalysisSessionPage,
+  })),
+);
+const AnalysisEvidencePageView = lazy(() =>
+  import("@/pages/analysis-pages").then((m) => ({
+    default: m.AnalysisEvidencePage,
+  })),
+);
+const AnalysisFindingCard = lazy(() =>
+  import("@/pages/analysis-pages").then((m) => ({
+    default: m.AnalysisFindingCard,
+  })),
+);
+const queryClient = new QueryClient({
+  defaultOptions: { queries: { staleTime: 10_000, retry: 1 } },
+});
+const themeController = createThemeController(
+  document.documentElement,
+  window.matchMedia.bind(window),
+  document.querySelector<HTMLMetaElement>("#theme-color") ?? undefined,
+);
 const bootstrappedTheme = document.documentElement.dataset.themePreference;
-themeController.apply(bootstrappedTheme === "light" || bootstrappedTheme === "dark" ? bootstrappedTheme : "system");
+themeController.apply(
+  bootstrappedTheme === "light" || bootstrappedTheme === "dark"
+    ? bootstrappedTheme
+    : "system",
+  { persistBootCache: false, preserveBootVars: true },
+);
 
 window.addEventListener("vite:preloadError", (event) => {
   const key = "concord.preload.reloaded";
   try {
     if (window.sessionStorage.getItem(key) === "1") return;
     window.sessionStorage.setItem(key, "1");
-  } catch { /* ignore storage errors */ }
+  } catch {
+    /* ignore storage errors */
+  }
   event.preventDefault();
   window.location.reload();
 });
 window.addEventListener("load", () => {
-  try { window.sessionStorage.removeItem("concord.preload.reloaded"); } catch { /* ignore */ }
+  try {
+    window.sessionStorage.removeItem("concord.preload.reloaded");
+  } catch {
+    /* ignore */
+  }
 });
 const artifactTypes = artifactTypeSchema.options;
-const artifactStatuses: ArtifactStatus[] = ["proposed", "active", "approved", "deprecated", "superseded", "archived"];
-const applicationSymbolKinds = applicationSymbolKindSchema.options;
+const artifactStatuses: ArtifactStatus[] = [
+  "proposed",
+  "active",
+  "approved",
+  "deprecated",
+  "superseded",
+  "archived",
+];
 
 function normalizedSearchValues(value: unknown) {
-  const values = Array.isArray(value) ? value : value === undefined ? [] : [value];
-  return [...new Set(values.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean))].sort();
+  const values = Array.isArray(value)
+    ? value
+    : value === undefined
+      ? []
+      : [value];
+  return [
+    ...new Set(
+      values
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ].sort();
 }
 
-function normalizedEnumValues<T extends string>(value: unknown, available: readonly T[]) {
-  return normalizedSearchValues(value).filter((item): item is T => available.includes(item as T));
+function normalizedEnumValues<T extends string>(
+  value: unknown,
+  available: readonly T[],
+) {
+  return normalizedSearchValues(value).filter((item): item is T =>
+    available.includes(item as T),
+  );
 }
 
 function positiveIntegerSearch(value: unknown) {
-  const parsed = typeof value === "number" ? value : typeof value === "string" && /^\d+$/.test(value) ? Number(value) : 0;
+  const parsed =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && /^\d+$/.test(value)
+        ? Number(value)
+        : 0;
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : 0;
 }
 const rootRoute = createRootRoute({ component: () => <Outlet /> });
-const loginRoute = createRoute({ getParentRoute: () => rootRoute, path: "/login", component: LoginPage });
+const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/login",
+  component: LoginPage,
+});
 const appRoute = createRoute({
   getParentRoute: () => rootRoute,
   id: "app",
   beforeLoad: async () => {
     try {
-      await queryClient.ensureQueryData(concord.getGetApiSessionQueryOptions(sessionOptions));
-    }
-    catch {
+      await queryClient.ensureQueryData(
+        concord.getGetApiSessionQueryOptions(sessionOptions),
+      );
+    } catch {
       themeController.apply("system");
       throw redirect({ to: "/login" });
     }
@@ -184,39 +454,145 @@ const appRoute = createRoute({
 const workspacesRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/",
-  loader: () => void queryClient.prefetchQuery(concord.getGetApiWorkspacesQueryOptions()),
+  loader: () =>
+    void queryClient.prefetchQuery(concord.getGetApiWorkspacesQueryOptions()),
   component: WorkspacesPage,
 });
-const workspaceLayoutRoute = createRoute({
+const adminUsersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/admin/users",
+  component: AdminUsersPage,
+});
+const adminAuthRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/admin/auth",
+  component: AdminAuthPage,
+});
+async function redirectLegacyWorkspace(
+  workspaceId: string,
+  splat: string,
+  location: { searchStr: string; hash: string },
+) {
+  const workspaces = await queryClient.ensureQueryData(
+    concord.getGetApiWorkspacesQueryOptions(),
+  );
+  const workspace = workspaces.find((item) => item.id === workspaceId);
+  if (!workspace) return;
+  throw redirect({
+    href: mapLegacyWorkspaceRedirect(
+      workspace.slug,
+      splat,
+      location.searchStr,
+      location.hash,
+    ),
+    replace: true,
+  });
+}
+
+function LegacyWorkspaceNotFound() {
+  return (
+    <div className={pagePad}>
+      <ErrorAlert message="Workspace was not found." />
+    </div>
+  );
+}
+
+const legacyWorkspaceRedirectRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/workspaces/$workspaceId",
-  loader: () => void queryClient.prefetchQuery(concord.getGetApiWorkspacesQueryOptions()),
+  beforeLoad: ({ params: { workspaceId }, location }) =>
+    redirectLegacyWorkspace(workspaceId, "", location),
+  component: LegacyWorkspaceNotFound,
+});
+
+const legacyWorkspaceSplatRedirectRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/workspaces/$workspaceId/$",
+  beforeLoad: ({ params: { workspaceId, _splat }, location }) =>
+    redirectLegacyWorkspace(workspaceId, _splat ?? "", location),
+  component: LegacyWorkspaceNotFound,
+});
+
+const workspaceLayoutRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/$workspaceSlug",
+  beforeLoad: async ({ params: { workspaceSlug } }) => {
+    const workspaces = await queryClient.ensureQueryData(
+      concord.getGetApiWorkspacesQueryOptions(),
+    );
+    const workspace = workspaces.find((item) => item.slug === workspaceSlug);
+    return { workspaceId: workspace?.id ?? null };
+  },
   component: WorkspaceLayout,
 });
 const workspaceRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/",
-  loader: ({ params: { workspaceId } }) => {
-    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, { type: "story" }));
-    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(workspaceId));
-    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(workspaceId));
-    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(workspaceId));
-    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdActivityQueryOptions(workspaceId));
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
+        type: "story",
+      }),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+        workspaceId,
+      ),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
+        workspaceId,
+      ),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(
+        workspaceId,
+      ),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(
+        workspaceId,
+      ),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdActivityQueryOptions(workspaceId),
+    );
   },
   component: WorkspacePage,
 });
 const membersRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/members",
-  loader: ({ params: { workspaceId } }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdMembersQueryOptions(workspaceId)),
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdMembersQueryOptions(workspaceId),
+    );
+  },
   component: MembersPage,
+});
+const settingsRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/settings",
+  component: WorkspaceSettingsPage,
 });
 const repositoriesRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/repositories",
-  loader: ({ params: { workspaceId } }) => {
-    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(workspaceId));
-    void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdForgejoQueryOptions(workspaceId));
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(
+        workspaceId,
+      ),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdForgejoQueryOptions(workspaceId),
+    );
   },
   component: RepositoriesPage,
 });
@@ -228,121 +604,476 @@ const artifactsRoute = createRoute({
     type: normalizedEnumValues(search.type, artifactTypes),
     status: normalizedEnumValues(search.status, artifactStatuses),
     owner: normalizedSearchValues(search.owner),
-    capability: normalizedEnumValues(search.capability, ["core", "product", "design", "delivery"] as const),
+    capability: normalizedEnumValues(search.capability, [
+      "core",
+      "product",
+      "design",
+      "delivery",
+    ] as const),
   }),
   loaderDeps: ({ search }) => ({ ...search, q: search.q || undefined }),
-  loader: ({ params: { workspaceId }, deps }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, deps)),
+  loader: ({ context: { workspaceId }, deps }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(
+        workspaceId,
+        deps,
+      ),
+    );
+  },
   component: ArtifactsPage,
 });
 const codeRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/code",
   validateSearch: (search: Record<string, unknown>) => ({
-    q: typeof search.q === "string" && search.q.length <= 200 ? search.q.trim() : "",
-    scope: codeSearchScopeSchema.safeParse(search.scope).data ?? "all",
-    symbolKind: normalizedEnumValues(search.symbolKind, applicationSymbolKinds),
+    q:
+      typeof search.q === "string" && search.q.length <= 200
+        ? search.q.trim()
+        : "",
   }),
-  loaderDeps: ({ search }) => ({ q: search.q || undefined }),
-  loader: ({ params: { workspaceId }, deps }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(workspaceId, { ...deps, scope: "files" })),
+  loaderDeps: ({ search }) => ({
+    q: search.q || undefined,
+  }),
+  loader: ({ context: { workspaceId }, deps }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdCodeQueryOptions(workspaceId, deps),
+    );
+  },
   component: CodePage,
 });
 const codeFileRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/code/file",
-  validateSearch: (search: Record<string, unknown>) => ({
-    connectionId: idSchema.safeParse(search.connectionId).data ?? "",
-    sourceGeneration: positiveIntegerSearch(search.sourceGeneration),
-    revision: typeof search.revision === "string" && /^[0-9a-f]{40,64}$/.test(search.revision) ? search.revision : "",
-    path: applicationRepositoryPathSchema.safeParse(search.path).data ?? "",
-  }),
+  path: "/code/$",
+  validateSearch: (search: Record<string, unknown>) => {
+    const rev =
+      typeof search.rev === "string" && /^[0-9a-f]{40,64}$/.test(search.rev)
+        ? search.rev
+        : typeof search.revision === "string" &&
+            /^[0-9a-f]{40,64}$/.test(search.revision)
+          ? search.revision
+          : undefined;
+    const connectionId = idSchema.safeParse(search.connectionId).data;
+    const sourceGeneration = positiveIntegerSearch(search.sourceGeneration);
+    return {
+      ...(rev ? { rev } : {}),
+      ...(connectionId ? { connectionId } : {}),
+      ...(sourceGeneration > 0 ? { sourceGeneration } : {}),
+    };
+  },
   component: CodeFilePage,
 });
 const artifactRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/artifact",
-  validateSearch: (search: Record<string, unknown>) => ({ ...productNavigation(search), path: typeof search.path === "string" ? search.path : "", ...(typeof search.revision === "string" ? { revision: search.revision } : {}) }),
+  path: "/artifacts/$",
+  validateSearch: (search: Record<string, unknown>) => {
+    const rev =
+      typeof search.rev === "string" && search.rev
+        ? search.rev
+        : typeof search.revision === "string" && search.revision
+          ? search.revision
+          : undefined;
+    return {
+      ...productNavigation(search),
+      ...(rev ? { rev } : {}),
+    };
+  },
   component: ArtifactPage,
 });
-const contextEvidenceRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/context-evidence",
-  validateSearch: (search: Record<string, unknown>) => ({ connectionId: String(search.connectionId ?? ""), path: String(search.path ?? ""), revision: String(search.revision ?? "") }),
-  component: ContextEvidencePage });
-const designEvidenceRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/design-evidence",
-  validateSearch: (search: Record<string, unknown>) => ({ source: String(search.source ?? ""), snapshot: String(search.snapshot ?? ""), object: String(search.object ?? "") }),
-  component: DesignEvidencePage });
-const newDraftRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/drafts/new", component: NewDraftPage });
-const draftRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/drafts/$draftId", validateSearch: productNavigation, component: DraftRoutePage });
+const contextEvidenceRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/context-evidence",
+  validateSearch: (search: Record<string, unknown>) => ({
+    connectionId: String(search.connectionId ?? ""),
+    path: String(search.path ?? ""),
+    revision: String(search.revision ?? ""),
+  }),
+  component: ContextEvidencePage,
+});
+const designEvidenceRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/design-evidence",
+  validateSearch: (search: Record<string, unknown>) => ({
+    source: String(search.source ?? ""),
+    snapshot: String(search.snapshot ?? ""),
+    object: String(search.object ?? ""),
+  }),
+  component: DesignEvidencePage,
+});
+const newDraftRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/drafts/new",
+  component: NewDraftPage,
+});
+const draftRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/drafts/$draftNumber",
+  validateSearch: productNavigation,
+  beforeLoad: async ({
+    params: { workspaceSlug, draftNumber },
+    search,
+    context: { workspaceId },
+  }) => {
+    if (!workspaceId || !isUuid(draftNumber)) return;
+    let draft: ContextDraft;
+    try {
+      draft = await queryClient.ensureQueryData(
+        concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryOptions(
+          workspaceId,
+          draftNumber,
+        ),
+      );
+    } catch {
+      return;
+    }
+    throw redirect({
+      to: "/$workspaceSlug/drafts/$draftNumber",
+      params: { workspaceSlug, draftNumber: String(draft.number) },
+      search,
+      replace: true,
+    });
+  },
+  component: DraftRoutePage,
+});
 const sessionsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/sessions",
-  loader: ({ params: { workspaceId } }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryOptions(workspaceId)),
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryOptions(
+        workspaceId,
+      ),
+    );
+  },
   component: SessionsPage,
 });
-const analysisSessionRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/sessions/$sessionId", component: AnalysisSessionPage });
+const analysisSessionRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/sessions/$sessionNumber",
+  beforeLoad: async ({
+    params: { workspaceSlug, sessionNumber },
+    context: { workspaceId },
+  }) => {
+    if (!workspaceId || !isUuid(sessionNumber)) return;
+    let number: number;
+    try {
+      const detail = await queryClient.ensureQueryData(
+        concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryOptions(
+          workspaceId,
+          sessionNumber,
+        ),
+      );
+      number = detail.session.number;
+    } catch {
+      return;
+    }
+    throw redirect({
+      to: "/$workspaceSlug/sessions/$sessionNumber",
+      params: { workspaceSlug, sessionNumber: String(number) },
+      replace: true,
+    });
+  },
+  component: AnalysisSessionPage,
+});
 const analysisEvidenceRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/sessions/$sessionId/evidence",
+  path: "/sessions/$sessionNumber/evidence",
   validateSearch: (search: Record<string, unknown>) => ({
-    source: search.source === "context" || search.source === "code" ? search.source : "context",
+    source:
+      search.source === "context" || search.source === "code"
+        ? search.source
+        : "context",
     reference: typeof search.reference === "string" ? search.reference : "",
   }),
+  beforeLoad: async ({
+    params: { workspaceSlug, sessionNumber },
+    search,
+    context: { workspaceId },
+  }) => {
+    if (!workspaceId || !isUuid(sessionNumber)) return;
+    let number: number;
+    try {
+      const detail = await queryClient.ensureQueryData(
+        concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryOptions(
+          workspaceId,
+          sessionNumber,
+        ),
+      );
+      number = detail.session.number;
+    } catch {
+      return;
+    }
+    throw redirect({
+      to: "/$workspaceSlug/sessions/$sessionNumber/evidence",
+      params: { workspaceSlug, sessionNumber: String(number) },
+      search,
+      replace: true,
+    });
+  },
   component: AnalysisEvidencePage,
 });
+function workbenchThreadIdFromSession(session: {
+  origin: { kind: string; taskId?: string };
+}): string | null {
+  if (
+    session.origin.kind === "task" &&
+    typeof session.origin.taskId === "string" &&
+    session.origin.taskId.startsWith("workbench:")
+  ) {
+    const threadId = session.origin.taskId.slice("workbench:".length).trim();
+    return threadId || null;
+  }
+  return null;
+}
+function parsePrSearchParam(raw: unknown): number | undefined {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw > 0) return raw;
+  if (typeof raw === "string" && /^[1-9]\d*$/.test(raw.trim())) {
+    const parsed = Number(raw.trim());
+    if (Number.isSafeInteger(parsed) && parsed > 0) return parsed;
+  }
+  return undefined;
+}
 function productSearch(search: Record<string, unknown>) {
   const q = typeof search.q === "string" ? search.q.trim().slice(0, 200) : "";
-  const owner = typeof search.owner === "string" ? search.owner.trim().slice(0, 200) : "";
-  const status = typeof search.status === "string" && artifactStatuses.includes(search.status as ArtifactStatus) ? search.status as ArtifactStatus : undefined;
-  const feature = artifactSearchFiltersSchema.shape.feature.safeParse(search.feature).data;
-  return { ...(q ? { q } : {}), ...(owner ? { owner } : {}), ...(status ? { status } : {}), ...(feature ? { feature } : {}) };
+  const owner =
+    typeof search.owner === "string" ? search.owner.trim().slice(0, 200) : "";
+  const status =
+    typeof search.status === "string" &&
+    artifactStatuses.includes(search.status as ArtifactStatus)
+      ? (search.status as ArtifactStatus)
+      : undefined;
+  const feature = artifactSearchFiltersSchema.shape.feature.safeParse(
+    search.feature,
+  ).data;
+  return {
+    ...(q ? { q } : {}),
+    ...(owner ? { owner } : {}),
+    ...(status ? { status } : {}),
+    ...(feature ? { feature } : {}),
+  };
+}
+function moduleSearch(search: Record<string, unknown>) {
+  const pr = parsePrSearchParam(search.pr);
+  return { ...productSearch(search), ...(pr ? { pr } : {}) };
 }
 function productNavigation(search: Record<string, unknown>) {
-  return { ...productSearch(search), ...(search.product === true ? { product: true as const } : {}) };
+  return {
+    ...productSearch(search),
+    ...(search.product === true ? { product: true as const } : {}),
+  };
 }
-const moduleRoute = createRoute({
+function prefetchModuleData(
+  workspaceId: string | null,
+  module: "product" | "design" | "delivery",
+  deps: ReturnType<typeof moduleSearch>,
+) {
+  if (!workspaceId) return;
+  const workspaces = queryClient.getQueryData(
+    concord.getGetApiWorkspacesQueryOptions().queryKey,
+  );
+  if (
+    !workspaces
+      ?.find((workspace) => workspace.id === workspaceId)
+      ?.capabilities.some((capability) => capability === module)
+  )
+    return;
+  if (module === "product") {
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, {
+        type: "story",
+        capability: "product",
+        ...productSearch(deps),
+      }),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+        workspaceId,
+      ),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
+        workspaceId,
+      ),
+    );
+  } else if (module === "design") {
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPenpotQueryOptions(workspaceId),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(
+        workspaceId,
+      ),
+    );
+  } else if (module === "delivery") {
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(
+        workspaceId,
+        { delivery: "true" },
+      ),
+    );
+  }
+}
+
+const productModuleRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
-  path: "/modules/$module",
-  validateSearch: productSearch,
+  path: "/product",
+  validateSearch: moduleSearch,
   loaderDeps: ({ search }) => search,
-  loader: ({ params: { workspaceId, module }, deps }) => {
-    const workspaces = queryClient.getQueryData(concord.getGetApiWorkspacesQueryOptions().queryKey);
-    if (!workspaces?.find(workspace => workspace.id === workspaceId)?.capabilities.some(capability => capability === module)) return;
-    if (module === "product") {
-      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryOptions(workspaceId, { type: "story", capability: "product", ...deps }));
-      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(workspaceId));
-      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(workspaceId));
-    } else if (module === "design") {
-      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPenpotQueryOptions(workspaceId));
-      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPenpotSourcesQueryOptions(workspaceId));
-    } else if (module === "delivery") {
-      void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdPullRequestsQueryOptions(workspaceId, { delivery: "true" }));
-    }
-  },
-  component: ModulePage,
+  loader: ({ context: { workspaceId }, deps }) =>
+    prefetchModuleData(workspaceId, "product", deps),
+  component: () => <ModulePage module="product" />,
+});
+const designModuleRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/design",
+  validateSearch: moduleSearch,
+  loaderDeps: ({ search }) => search,
+  loader: ({ context: { workspaceId }, deps }) =>
+    prefetchModuleData(workspaceId, "design", deps),
+  component: () => <ModulePage module="design" />,
+});
+const deliveryModuleRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/delivery",
+  validateSearch: moduleSearch,
+  loaderDeps: ({ search }) => search,
+  loader: ({ context: { workspaceId }, deps }) =>
+    prefetchModuleData(workspaceId, "delivery", deps),
+  component: () => <ModulePage module="delivery" />,
 });
 const workbenchRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/workbench",
-  loader: ({ params: { workspaceId } }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(workspaceId)),
+  validateSearch: (search: Record<string, unknown>) => ({
+    ...(typeof search.thread === "string" && search.thread
+      ? { thread: search.thread }
+      : {}),
+    ...(typeof search.session === "string" && search.session
+      ? { session: search.session }
+      : {}),
+    ...(typeof search.draft === "string" && search.draft
+      ? { draft: search.draft }
+      : {}),
+    ...(search.newThread === "1" ? { newThread: "1" as const } : {}),
+    ...(typeof search.title === "string" && search.title
+      ? { title: search.title }
+      : {}),
+  }),
+  beforeLoad: ({ params: { workspaceSlug }, search }) => {
+    if (!search.thread) return;
+    throw redirect({
+      to: "/$workspaceSlug/workbench/$threadNumber",
+      params: { workspaceSlug, threadNumber: search.thread },
+      replace: true,
+    });
+  },
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+        workspaceId,
+      ),
+    );
+  },
   component: WorkbenchPage,
+});
+const schedulesRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/schedules",
+  validateSearch: (search: Record<string, unknown>) => ({
+    ...(typeof search.scheduleId === "string" && search.scheduleId
+      ? { scheduleId: search.scheduleId }
+      : {}),
+    ...(search.new === true || search.new === "true" ? { new: true } : {}),
+  }),
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdSchedulesQueryOptions(workspaceId),
+    );
+  },
+  component: SchedulesPage,
+});
+const workbenchThreadRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/workbench/$threadNumber",
+  beforeLoad: async ({
+    params: { workspaceSlug, threadNumber },
+    context: { workspaceId },
+  }) => {
+    if (!workspaceId || !isUuid(threadNumber)) return;
+    let number: number;
+    try {
+      const detail = await queryClient.ensureQueryData(
+        concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryOptions(
+          workspaceId,
+          threadNumber,
+        ),
+      );
+      number = detail.thread.number;
+    } catch {
+      return;
+    }
+    throw redirect({
+      to: "/$workspaceSlug/workbench/$threadNumber",
+      params: { workspaceSlug, threadNumber: String(number) },
+      replace: true,
+    });
+  },
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryOptions(
+        workspaceId,
+      ),
+    );
+  },
+  component: WorkbenchThreadPage,
 });
 const agentsRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
   path: "/agents",
-  loader: ({ params: { workspaceId } }) => void queryClient.prefetchQuery(concord.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId)),
+  loader: ({ context: { workspaceId } }) => {
+    if (!workspaceId) return;
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId),
+    );
+  },
   component: WorkspaceAgentsPage,
 });
-const agentsViewRoute = createRoute({ getParentRoute: () => workspaceLayoutRoute, path: "/agentsview", component: AgentsViewPage });
+const agentsViewRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/agentsview",
+  component: AgentsViewPage,
+});
+const importRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/import",
+  component: ImportPage,
+});
 const routeTree = rootRoute.addChildren([
   loginRoute,
   appRoute.addChildren([
     workspacesRoute,
+    adminUsersRoute,
+    adminAuthRoute,
+    legacyWorkspaceRedirectRoute,
+    legacyWorkspaceSplatRedirectRoute,
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
+      productModuleRoute,
+      designModuleRoute,
+      deliveryModuleRoute,
       membersRoute,
+      settingsRoute,
       repositoriesRoute,
+      importRoute,
       artifactsRoute,
+      artifactRoute,
       codeRoute,
       codeFileRoute,
-      artifactRoute,
       contextEvidenceRoute,
       designEvidenceRoute,
       newDraftRoute,
@@ -350,15 +1081,24 @@ const routeTree = rootRoute.addChildren([
       sessionsRoute,
       analysisSessionRoute,
       analysisEvidenceRoute,
-      moduleRoute,
       workbenchRoute,
+      workbenchThreadRoute,
+      schedulesRoute,
       agentsRoute,
       agentsViewRoute,
     ]),
   ]),
 ]);
-const router = createRouter({ routeTree, defaultPreload: "intent", defaultPreloadStaleTime: 0 });
-declare module "@tanstack/react-router" { interface Register { router: typeof router } }
+const router = createRouter({
+  routeTree,
+  defaultPreload: "intent",
+  defaultPreloadStaleTime: 0,
+});
+declare module "@tanstack/react-router" {
+  interface Register {
+    router: typeof router;
+  }
+}
 
 function LoginPage() {
   return (
@@ -368,459 +1108,1577 @@ function LoginPage() {
   );
 }
 
+function AdminUsersPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <AdminUsersPageView />
+    </Suspense>
+  );
+}
+
+function AdminAuthPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <AdminAuthPageView />
+    </Suspense>
+  );
+}
+
 function AppLayout() {
   const { data } = concord.useGetApiSession(sessionOptions);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [pendingTheme, setPendingTheme] = useState<Session["user"]["themePreference"] | null>(null);
-  const initials = (data?.user.name ?? "U").split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
+  const [editorState, setEditorState] = useState<{
+    open: boolean;
+    theme: CustomTheme | null;
+  }>({ open: false, theme: null });
+  const [pendingTheme, setPendingTheme] =
+    useState<UpdateThemePreference | null>(null);
+  const accountTheme = useAccountTheme(data?.user, {
+    onOptimisticApply: setPendingTheme,
+    onError: (msg) =>
+      toast.add({ title: "Could not save theme", description: msg }),
+  });
+  const handleEditorPreview = useCallback(
+    (preview: ThemePreviewOverride | null) => {
+      themeController.setPreview(preview);
+    },
+    [],
+  );
+  const initials = (data?.user.name ?? "U")
+    .split(/\s+/)
+    .map((p) => p[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
   useLayoutEffect(() => {
     if (data?.user.themePreference) {
-      themeController.apply(pendingTheme ?? data.user.themePreference);
+      themeController.apply({
+        themePreference:
+          pendingTheme?.themePreference ?? data.user.themePreference,
+        themeConfig:
+          pendingTheme?.themeConfig ??
+          data.user.themeConfig ??
+          DEFAULT_THEME_CONFIG,
+      });
     }
-  }, [data?.user.themePreference, pendingTheme]);
-  return <div className="min-h-dvh overflow-x-hidden">
-    <header className="sticky top-0 z-20 flex h-13 items-center gap-4 bg-sidebar/95 px-4 backdrop-blur sm:px-6">
-      <Link to="/" className="mr-auto flex items-center rounded-sm no-underline"><Wordmark /></Link>
-      <div className="flex items-center gap-2 text-sm">
-        {data ? (
-          <>
-            <CommandPalette openSettings={() => setSettingsOpen(true)} />
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="sm" aria-label="Account menu" />}>
-                <Avatar className="size-7"><AvatarImage src={data.user.avatarUrl ?? undefined} alt="" /><AvatarFallback>{initials}</AvatarFallback></Avatar>
-                <span className="hidden sm:inline">{data.user.name}</span><ChevronDownIcon />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuGroup><DropdownMenuLabel>{data.user.name}<br />{data.user.email}</DropdownMenuLabel></DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup><DropdownMenuItem onClick={() => setSettingsOpen(true)}>Account settings</DropdownMenuItem></DropdownMenuGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuGroup><DropdownMenuItem variant="destructive" onClick={async () => { await concord.postApiAuthLogout(); queryClient.clear(); window.location.assign("/login"); }}><LogOutIcon />Sign out</DropdownMenuItem></DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </>
-        ) : null}
-      </div>
-    </header>
-    {data && settingsOpen ? (
-      <Suspense fallback={null}><AccountSettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        user={data.user}
+  }, [data?.user.themePreference, data?.user.themeConfig, pendingTheme]);
+  return (
+    <div className="min-h-dvh overflow-x-hidden">
+      <header className="sticky top-0 z-20 flex h-13 items-center gap-4 bg-sidebar/95 px-4 backdrop-blur sm:px-6">
+        <Link
+          to="/"
+          className="mr-auto flex items-center rounded-sm no-underline"
+        >
+          <Wordmark />
+        </Link>
+        <div className="flex items-center gap-2 text-sm">
+          {data ? (
+            <>
+              <CommandPalette
+                openSettings={() => setSettingsOpen(true)}
+                isAdministrator={data.user.isAdministrator}
+                user={data.user}
+              />
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="Account menu"
+                    />
+                  }
+                >
+                  <Avatar className="size-7">
+                    <AvatarImage
+                      src={data.user.avatarUrl ?? undefined}
+                      alt=""
+                    />
+                    <AvatarFallback>{initials}</AvatarFallback>
+                  </Avatar>
+                  <span className="hidden sm:inline">{data.user.name}</span>
+                  <ChevronDownIcon />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuGroup>
+                    <DropdownMenuLabel>
+                      {data.user.name}
+                      <br />
+                      {data.user.email}
+                    </DropdownMenuLabel>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
+                      Account settings
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                  {data.user.isAdministrator ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>Admin</DropdownMenuLabel>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            void router.navigate({ to: "/admin/users" })
+                          }
+                        >
+                          <UsersIcon />
+                          Users
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            void router.navigate({ to: "/admin/auth" })
+                          }
+                        >
+                          <ShieldCheckIcon />
+                          Authentication
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </>
+                  ) : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem
+                      variant="destructive"
+                      onClick={async () => {
+                        await concord.postApiAuthLogout();
+                        themeController.clearBootCache();
+                        themeController.apply(
+                          {
+                            themePreference: "system",
+                            themeConfig: DEFAULT_THEME_CONFIG,
+                          },
+                          { persistBootCache: false },
+                        );
+                        queryClient.clear();
+                        window.location.assign("/login");
+                      }}
+                    >
+                      <LogOutIcon />
+                      Sign out
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
+          ) : null}
+        </div>
+      </header>
+      {data && settingsOpen ? (
+        <Suspense fallback={null}>
+          <AccountSettingsDialog
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            user={data.user}
+            onPreviewTheme={setPendingTheme}
+            onOpenThemeEditor={(theme) => setEditorState({ open: true, theme })}
+          />
+        </Suspense>
+      ) : null}
+      {data && editorState.open ? (
+        <Suspense fallback={null}>
+          <ThemeEditorPanel
+            initialTheme={editorState.theme}
+            defaultAppearance={themeController.getResolvedAppearance()}
+            existingIds={accountTheme.themeConfig.customThemes.map((t) => t.id)}
+            isSaving={accountTheme.isPending}
+            onPreviewChange={handleEditorPreview}
+            onSave={async (theme) => {
+              const saved = await accountTheme.saveCustomTheme(theme, {
+                apply: true,
+              });
+              if (saved) {
+                setEditorState({ open: false, theme: null });
+              }
+            }}
+            onCancel={() => {
+              themeController.setPreview(null);
+              setEditorState({ open: false, theme: null });
+            }}
+          />
+        </Suspense>
+      ) : null}
+      <Suspense fallback={<Skeleton className="m-6 h-16" />}>
+        <Outlet />
+      </Suspense>
+    </div>
+  );
+}
 
-        onPreviewTheme={setPendingTheme}
-      /></Suspense>
-    ) : null}
-    <Suspense fallback={<Skeleton className="m-6 h-16" />}><Outlet /></Suspense>
-  </div>;
+function WorkspaceCard({ workspace }: { workspace: Workspace }) {
+  const archived = Boolean(workspace.archivedAt);
+  return (
+    <Link
+      to="/$workspaceSlug"
+      params={{ workspaceSlug: workspace.slug }}
+      className="group block no-underline"
+    >
+      <Card
+        className={`h-full transition-colors group-hover:border-primary/50 ${archived ? "border-border/70 bg-card/60 opacity-85 group-hover:opacity-100" : ""}`}
+      >
+        <CardHeader>
+          <CardTitle className="flex items-center justify-between gap-2 text-lg font-semibold group-hover:text-primary">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate">{workspace.name}</span>
+              {archived ? (
+                <Badge variant="outline" className="shrink-0">
+                  Archived
+                </Badge>
+              ) : null}
+            </span>
+            <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+          </CardTitle>
+          <CardDescription>
+            <span className="capitalize">
+              {workspace.role.replaceAll("_", " ")}
+            </span>
+            {archived
+              ? " · Read-only"
+              : `, ${workspace.contextPublicationMode === "forgejo_review" ? "pull request review required" : "direct publish"}`}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ul aria-label="Capabilities" className="flex flex-wrap gap-1.5">
+            {workspace.capabilities.map((capability) => (
+              <li key={capability}>
+                <Badge variant="secondary" className="capitalize">
+                  {capability}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
+    </Link>
+  );
+}
+
+function slugifyWorkspaceName(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
 }
 
 function WorkspacesPage() {
   useDocumentTitle("Workspaces");
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
+  const session = concord.useGetApiSession(sessionOptions);
   const workspaces = concord.useGetApiWorkspaces();
-  const create = concord.usePostApiWorkspaces({ mutation: {
-    onSuccess: async () => { await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesQueryKey() }); setOpen(false); },
-  } });
-  return <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
-    <section className="flex flex-col items-start justify-between gap-4 pb-8 sm:flex-row sm:items-end">
-      <div className="flex flex-col gap-1.5">
-        <h1 className={displayTitle}>Workspaces</h1>
-        <p className="text-sm text-muted-foreground">Open a workspace to manage stories, designs, code, and agent threads.</p>
-      </div>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger render={<Button size="sm" />}><PlusIcon data-icon="inline-start" />New workspace</DialogTrigger>
-        <WorkspaceDialog create={create} />
-      </Dialog>
-    </section>
-    {workspaces.isError ? <ErrorAlert message={workspaces.error.message} /> : null}
-    <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-      {workspaces.data?.map((workspace) => (
-        <Link key={workspace.id} to="/workspaces/$workspaceId" params={{ workspaceId: workspace.id }} className="group block no-underline">
-          <Card className="h-full transition-colors group-hover:border-primary/50">
-            <CardHeader>
-              <CardTitle className="flex items-center justify-between gap-2 text-lg font-semibold group-hover:text-primary">
-                <span className="truncate">{workspace.name}</span>
-                <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-              </CardTitle>
-              <CardDescription>
-                <span className="capitalize">{workspace.role.replaceAll("_", " ")}</span>, {workspace.contextPublicationMode === "forgejo_review" ? "Forgejo review required" : "direct publish"}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <ul aria-label="Capabilities" className="flex flex-wrap gap-1.5">
-                {workspace.capabilities.map((capability) => (
-                  <li key={capability}><Badge variant="secondary" className="capitalize">{capability}</Badge></li>
-                ))}
-              </ul>
-            </CardContent>
-          </Card>
-        </Link>
-      ))}
-      {workspaces.data?.length === 0 ? (
-        <Empty className="col-span-full border py-16">
-          <EmptyHeader>
-            <EmptyTitle>No workspaces yet</EmptyTitle>
-            <EmptyDescription>Create a workspace to connect repositories and write your first story.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+  const create = concord.usePostApiWorkspaces({
+    mutation: {
+      onSuccess: async () => {
+        await client.invalidateQueries({
+          queryKey: concord.getGetApiWorkspacesQueryKey(),
+        });
+        setOpen(false);
+      },
+    },
+  });
+  const activeWorkspaces = (workspaces.data ?? []).filter(
+    (workspace) => !workspace.archivedAt,
+  );
+  const archivedWorkspaces = (workspaces.data ?? []).filter((workspace) =>
+    Boolean(workspace.archivedAt),
+  );
+  return (
+    <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
+      <section className="flex flex-col items-start justify-between gap-4 pb-8 sm:flex-row sm:items-end">
+        <div className="flex flex-col gap-1.5">
+          <h1 className={displayTitle}>Workspaces</h1>
+          <p className="text-sm text-muted-foreground">
+            Open a workspace to manage stories, designs, code, and agent
+            threads.
+          </p>
+        </div>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger render={<Button size="sm" />}>
+            <PlusIcon data-icon="inline-start" />
+            New workspace
+          </DialogTrigger>
+          <WorkspaceDialog key={open ? "open" : "closed"} create={create} />
+        </Dialog>
+      </section>
+      {workspaces.isError ? (
+        <ErrorAlert message={workspaces.error.message} />
       ) : null}
-    </section>
-  </main>;
+      <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {activeWorkspaces.map((workspace) => (
+          <WorkspaceCard key={workspace.id} workspace={workspace} />
+        ))}
+        {workspaces.data &&
+        activeWorkspaces.length === 0 &&
+        archivedWorkspaces.length === 0 ? (
+          <Empty className="col-span-full border py-16">
+            <EmptyHeader>
+              <EmptyTitle>No workspaces yet</EmptyTitle>
+              <EmptyDescription>
+                Create a new workspace to connect repositories and start
+                building, or ask a workspace admin to add{" "}
+                {session.data?.user.email ? (
+                  <span className="font-mono text-foreground">
+                    {session.data.user.email}
+                  </span>
+                ) : (
+                  "your account"
+                )}{" "}
+                to an existing workspace.
+              </EmptyDescription>
+            </EmptyHeader>
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <PlusIcon data-icon="inline-start" />
+              New workspace
+            </Button>
+          </Empty>
+        ) : null}
+      </section>
+      {archivedWorkspaces.length > 0 ? (
+        <section className="mt-10">
+          <h2 className="mb-3 text-sm font-medium text-muted-foreground">
+            Archived workspaces
+          </h2>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {archivedWorkspaces.map((workspace) => (
+              <WorkspaceCard key={workspace.id} workspace={workspace} />
+            ))}
+          </div>
+        </section>
+      ) : null}
+    </main>
+  );
 }
 
-function WorkspaceDialog({ create }: { create: ReturnType<typeof concord.usePostApiWorkspaces<ApiError>> }) {
-  const [capabilities, setCapabilities] = useState<Array<"product" | "design" | "delivery">>([]);
-  const toggleCapability = (capability: "product" | "design" | "delivery", checked: boolean) => setCapabilities((current) => checked ? [...current, capability] : current.filter((item) => item !== capability));
-  return <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
-    <form onSubmit={(event) => { event.preventDefault(); const data = new FormData(event.currentTarget); create.mutate({ data: { name: String(data.get("name")), slug: String(data.get("slug")), capabilities: ["core", ...capabilities] } }); }}>
-      <DialogHeader className="mb-6"><DialogTitle className="font-heading text-[2.25rem] font-medium tracking-[-.02em]">New workspace</DialogTitle><DialogDescription>Name it and choose what your team will use it for.</DialogDescription></DialogHeader>
-      <FieldGroup>
-        <Field><FieldLabel htmlFor="workspace-name">Name</FieldLabel><Input id="workspace-name" name="name" required minLength={2} autoFocus /></Field>
-        <Field><FieldLabel htmlFor="workspace-slug">Slug</FieldLabel><Input id="workspace-slug" name="slug" required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" /></Field>
-        <FieldSet className="border p-4"><FieldLegend>Capabilities</FieldLegend><FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field orientation="horizontal" data-disabled><Checkbox id="capability-core" checked disabled /><FieldLabel htmlFor="capability-core">Core</FieldLabel></Field>
-          {(["product", "design", "delivery"] as const).map((capability) => <Field key={capability} orientation="horizontal"><Checkbox id={`capability-${capability}`} checked={capabilities.includes(capability)} onCheckedChange={(checked) => toggleCapability(capability, checked)} /><FieldLabel htmlFor={`capability-${capability}`} className="capitalize">{capability}</FieldLabel></Field>)}
-        </FieldGroup></FieldSet>
-        {create.isError ? <ErrorAlert message={create.error.message} /> : null}
-      </FieldGroup>
-      <DialogFooter className="mt-6 rounded-none bg-transparent"><DialogClose render={<Button type="button" variant="outline" />} onClick={() => setCapabilities([])}>Cancel</DialogClose><Button type="submit" disabled={create.isPending}>Create workspace</Button></DialogFooter>
-    </form>
-  </DialogContent>;
+function WorkspaceDialog({
+  create,
+}: {
+  create: ReturnType<typeof concord.usePostApiWorkspaces<ApiError>>;
+}) {
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
+  const [capabilities, setCapabilities] = useState<
+    Array<"product" | "design" | "delivery">
+  >([]);
+  const toggleCapability = (
+    capability: "product" | "design" | "delivery",
+    checked: boolean,
+  ) =>
+    setCapabilities((current) =>
+      checked
+        ? [...current, capability]
+        : current.filter((item) => item !== capability),
+    );
+  const resetForm = () => {
+    setName("");
+    setSlug("");
+    setSlugManuallyEdited(false);
+    setCapabilities([]);
+  };
+  return (
+    <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          create.mutate({
+            data: {
+              name: name.trim(),
+              slug: slug.trim(),
+              capabilities: ["core", ...capabilities],
+            },
+          });
+        }}
+      >
+        <DialogHeader className="mb-6">
+          <DialogTitle className="font-heading text-[2.25rem] font-medium tracking-[-.02em]">
+            New workspace
+          </DialogTitle>
+          <DialogDescription>
+            Name it and choose what your team will use it for.
+          </DialogDescription>
+        </DialogHeader>
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="workspace-name">Name</FieldLabel>
+            <Input
+              id="workspace-name"
+              name="name"
+              value={name}
+              onChange={(event) => {
+                const nextName = event.target.value;
+                setName(nextName);
+                if (!slugManuallyEdited) {
+                  setSlug(slugifyWorkspaceName(nextName));
+                }
+              }}
+              placeholder="Acme Product"
+              required
+              minLength={2}
+              autoFocus
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="workspace-slug">Slug</FieldLabel>
+            <Input
+              id="workspace-slug"
+              name="slug"
+              value={slug}
+              onChange={(event) => {
+                const nextSlug = event.target.value;
+                setSlug(nextSlug);
+                setSlugManuallyEdited(nextSlug.length > 0);
+              }}
+              placeholder="acme-product"
+              className="font-mono text-xs"
+              required
+              pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+            />
+            <p className="text-xs text-muted-foreground">
+              Lowercase letters, numbers, and hyphens only (for example,{" "}
+              <code className="font-mono">acme-product</code>).
+            </p>
+          </Field>
+          <FieldSet className="border p-4">
+            <FieldLegend>Capabilities</FieldLegend>
+            <FieldGroup className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field orientation="horizontal" data-disabled>
+                <Checkbox id="capability-core" checked disabled />
+                <FieldLabel htmlFor="capability-core">Core</FieldLabel>
+              </Field>
+              {(["product", "design", "delivery"] as const).map(
+                (capability) => (
+                  <Field key={capability} orientation="horizontal">
+                    <Checkbox
+                      id={`capability-${capability}`}
+                      checked={capabilities.includes(capability)}
+                      onCheckedChange={(checked) =>
+                        toggleCapability(capability, checked)
+                      }
+                    />
+                    <FieldLabel
+                      htmlFor={`capability-${capability}`}
+                      className="capitalize"
+                    >
+                      {capability}
+                    </FieldLabel>
+                  </Field>
+                ),
+              )}
+            </FieldGroup>
+          </FieldSet>
+          {create.isError ? (
+            <ErrorAlert message={create.error.message} />
+          ) : null}
+        </FieldGroup>
+        <DialogFooter className="mt-6 rounded-none bg-transparent">
+          <DialogClose
+            render={<Button type="button" variant="outline" />}
+            onClick={resetForm}
+          >
+            Cancel
+          </DialogClose>
+          <Button type="submit" disabled={create.isPending}>
+            Create workspace
+          </Button>
+        </DialogFooter>
+      </form>
+    </DialogContent>
+  );
 }
 
 function WorkspacePage() {
-  const { workspaceId } = workspaceRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <WorkspaceOverview key={workspaceId} workspaceId={workspaceId} />;
 }
 
 function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [setupEvent, setSetupEvent] = useState<Event | null>(null);
   const { data: session } = concord.useGetApiSession(sessionOptions);
-  const retryProvisioning = concord.usePostApiSystemWorkspacesWorkspaceIdProvisioningRetry();
+  const retryProvisioning =
+    concord.usePostApiSystemWorkspacesWorkspaceIdProvisioningRetry();
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
 
-  const storiesSummary = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { type: "story" }, { query: {
-    retry: false,
-  } });
-  const threadsSummary = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId, { query: {
-    retry: false,
-  } });
-  const prsSummary = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId, undefined, { query: {
-    retry: false,
-  } });
-  const penpotSummary = concord.useGetApiWorkspacesWorkspaceIdPenpotSources(workspaceId, { query: {
-    retry: false,
-  } });
+  const storiesSummary = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+    workspaceId,
+    { type: "story" },
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+  const threadsSummary = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
+    workspaceId,
+    undefined,
+    {
+      query: {
+        refetchInterval: 15_000,
+        retry: false,
+      },
+    },
+  );
+  const schedulesOverview = concord.useGetApiWorkspacesWorkspaceIdSchedules(
+    workspaceId,
+    {
+      query: {
+        refetchInterval: 30_000,
+        retry: false,
+      },
+    },
+  );
+  const prsSummary = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+    workspaceId,
+    undefined,
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+  const penpotSummary = concord.useGetApiWorkspacesWorkspaceIdPenpotSources(
+    workspaceId,
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+  const hasDesignCapability = Boolean(
+    workspace?.capabilities.includes("design"),
+  );
+  const repositoriesSummary =
+    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId, {
+      query: {
+        retry: false,
+      },
+    });
+  const agentsSummary = concord.useGetApiWorkspacesWorkspaceIdAgents(
+    workspaceId,
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+  const penpotConnection = concord.useGetApiWorkspacesWorkspaceIdPenpot(
+    workspaceId,
+    {
+      query: {
+        enabled: hasDesignCapability,
+        retry: false,
+      },
+    },
+  );
+  const canSetup = Boolean(workspace?.actions.includes("workspace.setup"));
+  const canManageAgents = Boolean(
+    workspace?.actions.some(
+      (a) =>
+        a === "engineering.use" ||
+        a === "product.use" ||
+        a === "workspace.setup",
+    ),
+  );
   const canProduct = Boolean(workspace?.actions.includes("product.use"));
+  const createStory = useCreateStoryDraft(workspaceId);
   const canDesign = Boolean(workspace?.actions.includes("design.use"));
   const canEngineer = Boolean(workspace?.actions.includes("engineering.use"));
   const canReview = Boolean(workspace?.actions.includes("reviews.manage"));
   const canDeliver = Boolean(workspace?.actions.includes("delivery.use"));
+  const canEditDrafts = canProduct || canDesign || canDeliver;
 
-  const storyDraftsSummary = concord.useGetApiWorkspacesWorkspaceIdStoriesDrafts(workspaceId, { query: {
-    enabled: canProduct,
-    retry: false,
-  } });
-  const sessionsSummary = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { query: {
-    enabled: canReview || canEngineer,
-    retry: false,
-  } });
-  const activityFeed = concord.useGetApiWorkspacesWorkspaceIdActivity(workspaceId, { query: {
-    refetchInterval: 15_000,
-    retry: false,
-  } });
+  const draftsSummary = concord.useGetApiWorkspacesWorkspaceIdDrafts(
+    workspaceId,
+    undefined,
+    {
+      query: {
+        enabled: canEditDrafts,
+        retry: false,
+      },
+    },
+  );
+  const sessionsSummary =
+    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, {
+      query: {
+        enabled: canReview || canEngineer,
+        refetchInterval: 15_000,
+        retry: false,
+      },
+    });
+  const activityFeed = concord.useGetApiWorkspacesWorkspaceIdActivity(
+    workspaceId,
+    {
+      query: {
+        refetchInterval: 15_000,
+        retry: false,
+      },
+    },
+  );
 
   useEffect(() => {
-    const source = new EventSource(concord.getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId), { withCredentials: true });
+    const source = new EventSource(
+      concord.getGetApiWorkspacesWorkspaceIdEventsUrl(workspaceId),
+      { withCredentials: true },
+    );
     const receive = (message: MessageEvent<string>) => {
       const event = JSON.parse(message.data) as Event;
-      setSetupEvent(current => !current || event.id > current.id ? event : current);
+      setSetupEvent((current) =>
+        !current || event.id > current.id ? event : current,
+      );
     };
-    source.addEventListener("workspace.provisioning_failed", receive as EventListener);
-    source.addEventListener("workspace.provisioning_retry_requested", receive as EventListener);
+    source.addEventListener(
+      "workspace.provisioning_failed",
+      receive as EventListener,
+    );
+    source.addEventListener(
+      "workspace.provisioning_retry_requested",
+      receive as EventListener,
+    );
     source.addEventListener("workspace.ready", receive as EventListener);
     source.addEventListener("workspace.setup_denied", receive as EventListener);
-    source.onerror = () => { void concord.getApiSession().catch(() => { queryClient.clear(); window.location.assign("/login"); }); };
+    source.onerror = () => {
+      void concord.getApiSession().catch(() => {
+        queryClient.clear();
+        window.location.assign("/login");
+      });
+    };
     return () => source.close();
   }, [workspaceId]);
 
-  const canRetry = session?.user.isAdministrator && (setupEvent?.type === "workspace.provisioning_failed"
-    || (setupEvent?.type === "workspace.setup_denied" && setupEvent.payload.retryable === true));
+  const canRetry =
+    session?.user.isAdministrator &&
+    (setupEvent?.type === "workspace.provisioning_failed" ||
+      (setupEvent?.type === "workspace.setup_denied" &&
+        setupEvent.payload.retryable === true));
 
   const storyCount = storiesSummary.data?.artifacts.length ?? 0;
   const designCount = penpotSummary.data?.sources.length ?? 0;
-  const staleDesigns = (penpotSummary.data?.sources ?? []).filter((s) => s.status === "stale" || s.status === "failed");
-  const activeDrafts = (storyDraftsSummary.data?.drafts ?? []).filter((d) => !["published", "abandoned"].includes(d.status));
-  const pendingApprovalSessions = (sessionsSummary.data?.sessions ?? []).filter((s) => s.status === "waiting_for_approval");
-  const activeThreads = (threadsSummary.data ?? []).filter((t) => t.status === "active");
-  const openPrs = (prsSummary.data?.pullRequests ?? []).filter((pr) => pr.state === "open");
+  const staleDesigns = (penpotSummary.data?.sources ?? []).filter(
+    (s) => s.status === "stale" || s.status === "failed",
+  );
+  const activeDrafts = (draftsSummary.data?.drafts ?? []).filter(
+    (d) => !["published", "abandoned"].includes(d.status),
+  );
+  const pendingApprovalSessions = (sessionsSummary.data?.sessions ?? []).filter(
+    (s) => s.status === "waiting_for_approval",
+  );
+  const activeThreads = (threadsSummary.data ?? []).filter(
+    (t) => t.status === "active",
+  );
+  const blockedThreads = activeThreads.filter(
+    (t) =>
+      (canEngineer && t.pendingQuestionCount > 0) ||
+      ((canReview || canEngineer) && t.pendingApprovalCount > 0),
+  );
+  const blockedThreadIds = new Set(blockedThreads.map((t) => t.id));
+  const unblockedActiveThreads = activeThreads.filter(
+    (t) => !blockedThreadIds.has(t.id),
+  );
+  const visiblePendingApprovalSessions = pendingApprovalSessions.filter((s) => {
+    const threadId = workbenchThreadIdFromSession(s);
+    return !threadId || !blockedThreadIds.has(threadId);
+  });
+  const openPrs = (prsSummary.data?.pullRequests ?? []).filter(
+    (pr) => pr.state === "open",
+  );
+  const hasDeliveryCapability = Boolean(
+    workspace?.capabilities.includes("delivery"),
+  );
 
   const hasAttentionItems =
-    (canReview && pendingApprovalSessions.length > 0)
-    || (canProduct && activeDrafts.length > 0)
-    || (canEngineer && activeThreads.length > 0)
-    || ((canDeliver || canReview) && openPrs.length > 0)
-    || (canDesign && staleDesigns.length > 0);
+    blockedThreads.length > 0 ||
+    (canReview && visiblePendingApprovalSessions.length > 0) ||
+    (canEditDrafts && activeDrafts.length > 0) ||
+    (canEngineer && unblockedActiveThreads.length > 0) ||
+    ((canDeliver || canReview) && openPrs.length > 0) ||
+    (canDesign && staleDesigns.length > 0);
 
-  return <WorkspaceShell workspace={workspace} active="activity"><section className={`${pagePad} max-w-6xl`}>
-    <h1 className="sr-only">{workspace?.name ?? "Workspace"}</h1>
-    <div className="flex flex-wrap items-center justify-end gap-2 pb-5">
-      {canProduct ? (
-        <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} hash="start-story" className={buttonVariants({ size: "sm" })}>
-          <PlusIcon data-icon="inline-start" />
-          New story
-        </Link>
-      ) : null}
-      {canEngineer ? (
-        <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className={buttonVariants({ size: "sm", variant: "outline" })}>
-          <TerminalSquareIcon data-icon="inline-start" />
-          Open workbench
-        </Link>
-      ) : null}
-      {canDeliver && !canEngineer ? (
-        <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={buttonVariants({ size: "sm", variant: "outline" })}>
-          <GitPullRequestIcon data-icon="inline-start" />
-          Open delivery
-        </Link>
-      ) : null}
-    </div>
+  const onboardingPending =
+    Boolean(workspace) &&
+    !workspace?.archivedAt &&
+    (repositoriesSummary.isPending ||
+      agentsSummary.isPending ||
+      (hasDesignCapability && penpotConnection.isPending));
+  const onboardingReady =
+    Boolean(workspace) &&
+    !workspace?.archivedAt &&
+    repositoriesSummary.isSuccess &&
+    agentsSummary.isSuccess &&
+    (!hasDesignCapability || penpotConnection.isSuccess);
+  const onboardingError =
+    Boolean(workspace) &&
+    !workspace?.archivedAt &&
+    (repositoriesSummary.isError ||
+      agentsSummary.isError ||
+      (hasDesignCapability && penpotConnection.isError));
+  const repoList = repositoriesSummary.data ?? [];
+  const canImportCode = Boolean(
+    workspace?.actions.includes("repositories.manage"),
+  );
+  const canImportStories = Boolean(
+    workspace?.capabilities.includes("product") &&
+    workspace?.actions.includes("product.use"),
+  );
+  const canImportAnything = canImportCode || canImportStories;
+  const importDismissKey = `concord.importCalloutDismissed.${workspaceId}`;
+  const [importCalloutDismissed, setImportCalloutDismissed] = useState(() => {
+    try {
+      return localStorage.getItem(importDismissKey) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const codePreflight =
+    concord.useGetApiWorkspacesWorkspaceIdImportsCodePreflight(workspaceId, {
+      query: {
+        enabled:
+          canImportCode && !workspace?.archivedAt && !importCalloutDismissed,
+        retry: false,
+      },
+    });
+  const showImportCallout =
+    canImportAnything &&
+    !workspace?.archivedAt &&
+    !importCalloutDismissed &&
+    ((canImportStories && !storiesSummary.isPending && storyCount === 0) ||
+      (canImportCode && codePreflight.data?.state === "seed_only"));
+  const repositoriesSynced =
+    repoList.length > 0 && repoList.every((repo) => repo.status === "current");
+  const hasEnabledAgent = (agentsSummary.data ?? []).some(
+    (agent) => agent.enabled,
+  );
+  const penpotConnected =
+    !hasDesignCapability || Boolean(penpotConnection.data?.connection);
+  const onboardingItems = [
+    {
+      id: "repositories",
+      label: "Connect and synchronize repositories",
+      description:
+        repoList.length === 0
+          ? "Link your context and application repositories so stories, code search, and worktrees have a source of truth."
+          : "Finish synchronizing your connected repositories to pin a current revision.",
+      done: repositoriesSynced,
+      actionLabel: "Open Sources",
+      to: "/$workspaceSlug/repositories" as const,
+      canAct: canSetup,
+      fallbackHint: "Ask a workspace admin to connect repositories in Sources.",
+    },
+    {
+      id: "agents",
+      label: "Configure an AI agent",
+      description:
+        "Enable at least one workspace bot or personal agent to run analysis sessions, reviews, and workbench threads.",
+      done: hasEnabledAgent,
+      actionLabel: "Configure agents",
+      to: "/$workspaceSlug/agents" as const,
+      canAct: canManageAgents,
+      fallbackHint: "Ask a workspace admin to enable an AI agent.",
+    },
+    ...(hasDesignCapability
+      ? [
+          {
+            id: "penpot",
+            label: "Connect Penpot",
+            description:
+              "Design capability is enabled. Connect your Penpot workspace to import boards and design tokens.",
+            done: penpotConnected,
+            actionLabel: "Connect Penpot",
+            to: "/$workspaceSlug/repositories" as const,
+            canAct: canSetup,
+            fallbackHint: "Ask a workspace admin to connect Penpot in Sources.",
+          },
+        ]
+      : []),
+  ];
+  const completedOnboardingCount = onboardingItems.filter(
+    (item) => item.done,
+  ).length;
+  const showOnboardingChecklist =
+    onboardingReady && completedOnboardingCount < onboardingItems.length;
 
-    {/* 4-stage delivery pipeline */}
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {workspace?.capabilities.includes("product") && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="group block no-underline">
-        <Card className="h-full transition-colors group-hover:border-primary/50">
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1.5"><BookOpenIcon className="size-3.5" />Stories</CardDescription>
-            <CardTitle className="text-3xl font-semibold tabular-nums">{storiesSummary.isPending ? <Skeleton className="h-9 w-12" /> : storyCount}</CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">Write requirements and link designs</CardContent>
-        </Card>
-      </Link>}
-
-      {workspace?.capabilities.includes("design") && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className="group block no-underline">
-        <Card className="h-full transition-colors group-hover:border-primary/50">
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1.5"><PenToolIcon className="size-3.5" />Design files</CardDescription>
-            <CardTitle className="text-3xl font-semibold tabular-nums">{penpotSummary.isPending ? <Skeleton className="h-9 w-12" /> : designCount}</CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">Synced Penpot boards and tokens</CardContent>
-        </Card>
-      </Link>}
-
-      <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} className="group block no-underline">
-        <Card className="h-full transition-colors group-hover:border-primary/50">
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1.5"><TerminalSquareIcon className="size-3.5" />Active threads</CardDescription>
-            <CardTitle className="text-3xl font-semibold tabular-nums">{threadsSummary.isPending ? <Skeleton className="h-9 w-12" /> : activeThreads.length}</CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">Coding sessions in Git worktrees</CardContent>
-        </Card>
-      </Link>
-
-      {workspace?.capabilities.includes("delivery") && <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className="group block no-underline">
-        <Card className="h-full transition-colors group-hover:border-primary/50">
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1.5"><GitPullRequestIcon className="size-3.5" />Open PRs</CardDescription>
-            <CardTitle className="text-3xl font-semibold tabular-nums">{prsSummary.isPending ? <Skeleton className="h-9 w-12" /> : openPrs.length}</CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">Review and merge code with stories</CardContent>
-        </Card>
-      </Link>}
-    </div>
-
-    <div className="mt-8 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <Card>
-        <CardHeader className="border-b pb-4">
-          <CardTitle className={sectionTitle}>Needs your attention</CardTitle>
-          <CardDescription>Actionable items scoped to your role in this workspace.</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 pt-4">
-          {canReview && pendingApprovalSessions.slice(0, 4).map((s) => (
-            <Link key={s.id} to="/workspaces/$workspaceId/sessions/$sessionId" params={{ workspaceId, sessionId: s.id }} className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary">
-              <div className="min-w-0">
-                <p className="truncate font-medium">{splitInstruction(s.instruction).headline}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">Command awaiting human approval</p>
-              </div>
-              <Badge>Review</Badge>
-            </Link>
-          ))}
-          {canProduct && activeDrafts.slice(0, 4).map((d) => (
-            <Link key={d.id} to="/workspaces/$workspaceId/drafts/$draftId" params={{ workspaceId, draftId: d.id }} search={{}} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50">
-              <div className="min-w-0">
-                <p className="truncate font-medium">{d.artifact.title || "Untitled story"}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">{draftGuidance(d)}</p>
-              </div>
-              <Badge variant={d.status === "conflicted" || d.status === "stale" ? "destructive" : "outline"} className="capitalize">{d.status}</Badge>
-            </Link>
-          ))}
-          {canEngineer && activeThreads.slice(0, 4).map((t) => (
-            <Link key={t.id} to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} search={{ thread: t.id } as Record<string, string>} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50">
-              <div className="min-w-0">
-                <p className="truncate font-medium">{t.title}</p>
-                <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{t.branch}</p>
-              </div>
-              <Badge variant="secondary">Thread</Badge>
-            </Link>
-          ))}
-          {(canDeliver || canReview) && openPrs.slice(0, 4).map((pr) => (
-            <div key={pr.number} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm">
-              <div className="min-w-0">
-                <a href={pr.url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`)} target="_blank" rel="noreferrer" className="truncate font-medium text-primary hover:underline">
-                  #{pr.number} {pr.title}
-                </a>
-                <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">{pr.headRef}</p>
-              </div>
-              <Badge>Open PR</Badge>
-            </div>
-          ))}
-          {canDesign && staleDesigns.slice(0, 3).map((src) => (
-            <Link key={src.id} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50">
-              <div className="min-w-0">
-                <p className="truncate font-medium">{src.name}</p>
-                <p className="mt-0.5 text-xs text-muted-foreground">Design source needs sync</p>
-              </div>
-              <Badge variant={src.status === "failed" ? "destructive" : "outline"} className="capitalize">{src.status}</Badge>
-            </Link>
-          ))}
-          {!hasAttentionItems && (
-            (canReview && sessionsSummary.isPending)
-            || (canProduct && storyDraftsSummary.isPending)
-            || (canEngineer && threadsSummary.isPending)
-            || ((canDeliver || canReview) && prsSummary.isPending)
-            || (canDesign && penpotSummary.isPending)
-          ) ? (
-            <div className="flex flex-col gap-3">
-              <Skeleton className="h-14 w-full rounded-md" />
-              <Skeleton className="h-14 w-full rounded-md" />
-            </div>
-          ) : !hasAttentionItems ? (
-            <p className="py-4 text-sm text-muted-foreground">You&apos;re all caught up. Nothing needs your attention right now.</p>
+  return (
+    <WorkspaceShell workspace={workspace} active="activity">
+      <section className={`${pagePad} max-w-6xl`}>
+        <h1 className="sr-only">{workspace?.name ?? "Workspace"}</h1>
+        <div className="flex flex-wrap items-center justify-end gap-2 pb-5">
+          {canProduct ? (
+            <Button
+              size="sm"
+              disabled={!createStory.canCreate || createStory.isPending}
+              onClick={createStory.create}
+            >
+              {createStory.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <PlusIcon data-icon="inline-start" />
+              )}
+              {createStory.isPending ? "Creating..." : "New story"}
+            </Button>
           ) : null}
-        </CardContent>
-      </Card>
+          {canEngineer ? (
+            <Link
+              to="/$workspaceSlug/workbench"
+              params={{ workspaceSlug }}
+              className={buttonVariants({ size: "sm", variant: "outline" })}
+            >
+              <TerminalSquareIcon data-icon="inline-start" />
+              Open workbench
+            </Link>
+          ) : null}
+          {canDeliver && !canEngineer ? (
+            <Link
+              to="/$workspaceSlug/delivery"
+              params={{ workspaceSlug }}
+              className={buttonVariants({ size: "sm", variant: "outline" })}
+            >
+              <GitPullRequestIcon data-icon="inline-start" />
+              Open delivery
+            </Link>
+          ) : null}
+        </div>
 
-      <Card>
-        <CardHeader className="border-b pb-4">
-          <CardTitle className={sectionTitle}>Team activity</CardTitle>
-          <CardDescription>Recent actions across stories, designs, coding threads, and pull requests.</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 pt-4">
-          {activityFeed.isPending ? (
-            <div className="flex flex-col gap-3">
-              <Skeleton className="h-11 w-full rounded-md" />
-              <Skeleton className="h-11 w-full rounded-md" />
-              <Skeleton className="h-11 w-full rounded-md" />
-            </div>
-          ) : (activityFeed.data ?? []).slice(0, 12).map((item) => {
-            const initials = item.actor.name.split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase() || "C";
-            const verbMap: Record<string, string> = {
-              "workspace.created": "created this workspace",
-              "workspace.ready": "finished repository setup",
-              "context_draft.created": "started a story draft",
-              "context_draft.published": "published a story",
-              "story.deleted": "deleted a story",
-              "story.ai_reviewed": "ran an AI review on a story draft",
-              "story.implementation_pr_opened": "opened an implementation PR",
-              "workbench.thread_started": "started coding in a worktree",
-              "analysis_session.created": "started an analysis session",
-              "pull_request.merged_in_tandem": "merged a PR and updated the story",
-              "rev_engine.review_executed": "ran an AI code review",
-              "rev_engine.review_recorded": "recorded a code review",
-              "rev_engine.finding_decided": "updated a review finding",
-              "rev_engine.findings_auto_closed": "auto-closed fixed review findings",
-              "command.approved": "approved a command",
-              "command.denied": "denied a command",
-              "agent_profile.created": "added an AI agent",
-              "agent_skill.created": "added an agent skill",
-              "member.added": "added a workspace member",
-            };
-            const verb = verbMap[item.action] ?? item.action.replaceAll(".", " ").replaceAll("_", " ");
-            const detail =
-              typeof item.metadata?.pullRequestNumber === "number"
-                ? `PR #${item.metadata.pullRequestNumber}`
-                : typeof item.metadata?.title === "string"
-                  ? item.metadata.title
-                  : typeof item.metadata?.path === "string"
-                    ? item.metadata.path.split("/").pop()
-                    : null;
-            return (
-              <div key={item.id} className="flex items-start gap-3 border-b pb-3 last:border-b-0 last:pb-0">
-                <Avatar className="mt-0.5 size-7 shrink-0">
-                  <AvatarFallback className={item.actor.id === "system" ? "bg-muted text-[.68rem] font-medium text-muted-foreground" : "bg-primary/10 text-[.68rem] font-semibold text-primary"}>
-                    {initials}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="min-w-0 flex-1 text-sm">
-                  <p className="leading-snug">
-                    <span className="font-medium text-foreground">{item.actor.name}</span>{" "}
-                    <span className="text-muted-foreground">{verb}</span>
-                    {detail ? <span className="font-medium text-foreground"> ({detail})</span> : null}
-                  </p>
-                  <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                    <RelativeTime iso={item.createdAt} />
-                    {item.outcome !== "succeeded" ? (
-                      <Badge variant="destructive" className="h-4 px-1.5 text-[.62rem] capitalize">{item.outcome}</Badge>
-                    ) : null}
+        {/* 4-stage delivery pipeline */}
+        {showImportCallout ? (
+          <Card data-testid="import-onboarding-callout">
+            <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
+              <div className="space-y-0.5">
+                <p className="text-sm font-medium text-foreground">
+                  Import existing code or stories
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Bring an existing HTTPS Git repository or Jira/GitHub/GitLab
+                  backlog into this workspace with a one-time import.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  to="/$workspaceSlug/import"
+                  params={{ workspaceSlug }}
+                  className={buttonVariants({ size: "sm" })}
+                >
+                  Open import
+                </Link>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setImportCalloutDismissed(true);
+                    try {
+                      localStorage.setItem(importDismissKey, "1");
+                    } catch {}
+                  }}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        ) : null}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {workspace?.capabilities.includes("product") && (
+            <Link
+              to="/$workspaceSlug/product"
+              params={{ workspaceSlug }}
+              search={{}}
+              className="group block no-underline"
+            >
+              <Card className="h-full transition-colors group-hover:border-primary/50">
+                <CardHeader className="pb-2">
+                  <CardDescription className="flex items-center gap-1.5">
+                    <BookOpenIcon className="size-3.5" />
+                    Stories
+                  </CardDescription>
+                  <CardTitle className="text-3xl font-semibold tabular-nums">
+                    {storiesSummary.isPending ? (
+                      <Skeleton className="h-9 w-12" />
+                    ) : (
+                      storyCount
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="text-xs text-muted-foreground">
+                  Write requirements and link designs
+                </CardContent>
+              </Card>
+            </Link>
+          )}
+
+          {workspace?.capabilities.includes("design") && (
+            <Link
+              to="/$workspaceSlug/design"
+              params={{ workspaceSlug }}
+              className="group block no-underline"
+            >
+              <Card className="h-full transition-colors group-hover:border-primary/50">
+                <CardHeader className="pb-2">
+                  <CardDescription className="flex items-center gap-1.5">
+                    <PenToolIcon className="size-3.5" />
+                    Design files
+                  </CardDescription>
+                  <CardTitle className="text-3xl font-semibold tabular-nums">
+                    {penpotSummary.isPending ? (
+                      <Skeleton className="h-9 w-12" />
+                    ) : (
+                      designCount
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="text-xs text-muted-foreground">
+                  Synced Penpot boards and tokens
+                </CardContent>
+              </Card>
+            </Link>
+          )}
+
+          <Link
+            to="/$workspaceSlug/workbench"
+            params={{ workspaceSlug }}
+            className="group block no-underline"
+          >
+            <Card className="h-full transition-colors group-hover:border-primary/50">
+              <CardHeader className="pb-2">
+                <CardDescription className="flex items-center gap-1.5">
+                  <TerminalSquareIcon className="size-3.5" />
+                  Active threads
+                </CardDescription>
+                <CardTitle className="text-3xl font-semibold tabular-nums">
+                  {threadsSummary.isPending ? (
+                    <Skeleton className="h-9 w-12" />
+                  ) : (
+                    activeThreads.length
+                  )}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="text-xs text-muted-foreground">
+                Coding sessions in Git worktrees
+              </CardContent>
+            </Card>
+          </Link>
+
+          {workspace?.capabilities.includes("delivery") && (
+            <Link
+              to="/$workspaceSlug/delivery"
+              params={{ workspaceSlug }}
+              className="group block no-underline"
+            >
+              <Card className="h-full transition-colors group-hover:border-primary/50">
+                <CardHeader className="pb-2">
+                  <CardDescription className="flex items-center gap-1.5">
+                    <GitPullRequestIcon className="size-3.5" />
+                    Open PRs
+                  </CardDescription>
+                  <CardTitle className="text-3xl font-semibold tabular-nums">
+                    {prsSummary.isPending ? (
+                      <Skeleton className="h-9 w-12" />
+                    ) : (
+                      openPrs.length
+                    )}
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="text-xs text-muted-foreground">
+                  Review and merge code with stories
+                </CardContent>
+              </Card>
+            </Link>
+          )}
+        </div>
+
+        {showOnboardingChecklist ? (
+          <Card className="mt-6 border-primary/30 bg-card">
+            <CardHeader className="flex flex-col gap-2 border-b pb-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle className={sectionTitle}>
+                  Finish setting up this workspace
+                </CardTitle>
+                <CardDescription>
+                  Complete these prerequisites so your team can write stories,
+                  sync designs, and run agents.
+                </CardDescription>
+              </div>
+              <Badge variant="outline" className="w-fit shrink-0 tabular-nums">
+                {completedOnboardingCount} of {onboardingItems.length} complete
+              </Badge>
+            </CardHeader>
+            <CardContent className="divide-y divide-border/70 pt-2">
+              {onboardingItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    {item.done ? (
+                      <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success" />
+                    ) : (
+                      <CircleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <div className="min-w-0">
+                      <p
+                        className={`text-sm font-medium ${item.done ? "text-muted-foreground line-through" : "text-foreground"}`}
+                      >
+                        {item.label}
+                      </p>
+                      {!item.done ? (
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {item.canAct ? item.description : item.fallbackHint}
+                        </p>
+                      ) : null}
+                    </div>
                   </div>
+                  {!item.done && item.canAct ? (
+                    <Link
+                      to={item.to}
+                      params={{ workspaceSlug }}
+                      className={`${buttonVariants({ size: "sm", variant: "outline" })} shrink-0`}
+                    >
+                      {item.actionLabel}
+                      <ArrowRightIcon data-icon="inline-end" />
+                    </Link>
+                  ) : null}
                 </div>
-              </div>
-            );
-          })}
-          {activityFeed.isPending ? <p className="text-sm text-muted-foreground">Loading activity...</p> : null}
-          {!activityFeed.isPending && (activityFeed.data?.length ?? 0) === 0 ? (
-            <p className="text-sm text-muted-foreground">No workspace actions recorded yet.</p>
-          ) : null}
-          {canRetry ? (
-            <div className="mt-2">
-              <Button size="sm" disabled={retryProvisioning.isPending} onClick={() => retryProvisioning.mutate({ workspaceId })}>
-                {retryProvisioning.isPending ? "Retrying setup..." : "Retry setup"}
-              </Button>
-              {retryProvisioning.isError ? <div className="mt-3"><RequestErrorAlert error={retryProvisioning.error} /></div> : null}
-            </div>
-          ) : null}
-        </CardContent>
-      </Card>
-    </div>
-  </section></WorkspaceShell>;
+              ))}
+            </CardContent>
+          </Card>
+        ) : null}
+
+        <div className="mt-8 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+          <Card>
+            <CardHeader className="border-b pb-4">
+              <CardTitle className={sectionTitle}>
+                Needs your attention
+              </CardTitle>
+              <CardDescription>
+                Actionable items scoped to your role in this workspace.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 pt-4">
+              {blockedThreads.map((t) => {
+                const waitingOnDecision =
+                  canEngineer && t.pendingQuestionCount > 0;
+                const waitingOnApproval =
+                  (canReview || canEngineer) && t.pendingApprovalCount > 0;
+                const detailText =
+                  waitingOnDecision && waitingOnApproval
+                    ? "Waiting on your decision and command approval"
+                    : waitingOnDecision
+                      ? "Waiting on your decision"
+                      : "Command awaiting human approval";
+                return (
+                  <Link
+                    key={t.id}
+                    to="/$workspaceSlug/workbench/$threadNumber"
+                    params={{ workspaceSlug, threadNumber: String(t.number) }}
+                    className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{t.title}</p>
+                      <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                        {detailText} &middot;{" "}
+                        <span className="font-mono">{t.branch}</span>
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                      {waitingOnDecision ? (
+                        <Badge>Decision needed</Badge>
+                      ) : null}
+                      {waitingOnApproval ? (
+                        <Badge
+                          variant={waitingOnDecision ? "secondary" : "default"}
+                        >
+                          Command approval
+                        </Badge>
+                      ) : null}
+                    </div>
+                  </Link>
+                );
+              })}
+              {canReview &&
+                visiblePendingApprovalSessions.slice(0, 4).map((s) => {
+                  const workbenchThreadId = workbenchThreadIdFromSession(s);
+                  return workbenchThreadId ? (
+                    <Link
+                      key={s.id}
+                      to="/$workspaceSlug/workbench/$threadNumber"
+                      params={{
+                        workspaceSlug,
+                        threadNumber: workbenchThreadId,
+                      }}
+                      className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">
+                          {splitInstruction(s.instruction).headline}
+                        </p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          Workbench command awaiting human approval
+                        </p>
+                      </div>
+                      <Badge>Command approval</Badge>
+                    </Link>
+                  ) : (
+                    <Link
+                      key={s.id}
+                      to="/$workspaceSlug/workbench"
+                      params={{ workspaceSlug }}
+                      search={{ session: s.id }}
+                      className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">
+                          {splitInstruction(s.instruction).headline}
+                        </p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          Command awaiting human approval
+                        </p>
+                      </div>
+                      <Badge>Review</Badge>
+                    </Link>
+                  );
+                })}
+              {canEditDrafts &&
+                activeDrafts.slice(0, 6).map((d) => (
+                  <Link
+                    key={d.id}
+                    to="/$workspaceSlug/drafts/$draftNumber"
+                    params={{ workspaceSlug, draftNumber: String(d.number) }}
+                    search={{}}
+                    className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="truncate font-medium">
+                          {draftDisplayTitle(d)}
+                        </p>
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 capitalize text-[0.65rem]"
+                        >
+                          {draftTypeLabel(d)}
+                        </Badge>
+                      </div>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {draftGuidance(d)}
+                      </p>
+                    </div>
+                    <Badge
+                      variant={
+                        d.status === "conflicted" || d.status === "stale"
+                          ? "destructive"
+                          : "outline"
+                      }
+                      className="shrink-0 capitalize"
+                    >
+                      {d.status}
+                    </Badge>
+                  </Link>
+                ))}
+              {canEngineer &&
+                unblockedActiveThreads.slice(0, 4).map((t) => (
+                  <Link
+                    key={t.id}
+                    to="/$workspaceSlug/workbench/$threadNumber"
+                    params={{ workspaceSlug, threadNumber: String(t.number) }}
+                    className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{t.title}</p>
+                      <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground">
+                        {t.branch}
+                      </p>
+                    </div>
+                    <Badge variant="secondary">Thread</Badge>
+                  </Link>
+                ))}
+              {(canDeliver || canReview) &&
+                openPrs.slice(0, 4).map((pr) => (
+                  <div
+                    key={pr.number}
+                    className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm transition-colors hover:border-primary/50"
+                  >
+                    <div className="min-w-0">
+                      {hasDeliveryCapability ? (
+                        <Link
+                          to="/$workspaceSlug/delivery"
+                          params={{ workspaceSlug }}
+                          search={{ pr: pr.number }}
+                          className="block truncate font-medium text-primary hover:underline"
+                        >
+                          #{pr.number} {pr.title}
+                        </Link>
+                      ) : (
+                        <a
+                          href={browserForgeUrl(pr.url)}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="block truncate font-medium text-primary hover:underline"
+                        >
+                          #{pr.number} {pr.title}
+                        </a>
+                      )}
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+                        <span className="truncate font-mono">{pr.headRef}</span>
+                        {hasDeliveryCapability ? (
+                          <a
+                            href={browserForgeUrl(pr.url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="shrink-0 hover:text-foreground hover:underline"
+                          >
+                            {openInForgeLabel(prsSummary.data?.provider)}
+                          </a>
+                        ) : null}
+                      </div>
+                    </div>
+                    <Badge className="shrink-0">Open PR</Badge>
+                  </div>
+                ))}
+              {canDesign &&
+                staleDesigns.slice(0, 3).map((src) => (
+                  <Link
+                    key={src.id}
+                    to="/$workspaceSlug/design"
+                    params={{ workspaceSlug }}
+                    className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm no-underline transition-colors hover:border-primary/50"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-medium">{src.name}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        Design source needs sync
+                      </p>
+                    </div>
+                    <Badge
+                      variant={
+                        src.status === "failed" ? "destructive" : "outline"
+                      }
+                      className="capitalize"
+                    >
+                      {src.status}
+                    </Badge>
+                  </Link>
+                ))}
+              {!hasAttentionItems &&
+              (onboardingPending ||
+                (canReview && sessionsSummary.isPending) ||
+                (canEditDrafts && draftsSummary.isPending) ||
+                (canEngineer && threadsSummary.isPending) ||
+                ((canDeliver || canReview) && prsSummary.isPending) ||
+                (canDesign && penpotSummary.isPending)) ? (
+                <div className="flex flex-col gap-3">
+                  <Skeleton className="h-14 w-full rounded-md" />
+                  <Skeleton className="h-14 w-full rounded-md" />
+                </div>
+              ) : !hasAttentionItems ? (
+                <p className="py-4 text-sm text-muted-foreground">
+                  {showOnboardingChecklist
+                    ? "Complete the workspace setup checklist above to get started."
+                    : onboardingError
+                      ? "Could not check workspace setup status. Refresh to try again."
+                      : "You\u2019re all caught up. Nothing needs your attention right now."}
+                </p>
+              ) : null}
+            </CardContent>
+          </Card>
+
+          {(schedulesOverview.data?.schedules.length ?? 0) > 0 && (
+            <Card>
+              <CardHeader className="flex flex-row items-center justify-between border-b pb-3">
+                <div>
+                  <CardTitle className={sectionTitle}>Schedules</CardTitle>
+                  <CardDescription>
+                    {(schedulesOverview.data?.attentionCount ?? 0) > 0
+                      ? `${schedulesOverview.data!.attentionCount} needing attention`
+                      : "Upcoming scheduled AI runs"}
+                  </CardDescription>
+                </div>
+                <Link
+                  to="/$workspaceSlug/schedules"
+                  params={{ workspaceSlug }}
+                  className="text-xs font-medium text-primary hover:underline"
+                >
+                  View all
+                </Link>
+              </CardHeader>
+              <CardContent className="divide-y pt-2">
+                {(schedulesOverview.data?.schedules ?? [])
+                  .slice()
+                  .sort((a, b) => {
+                    if (a.needsAttention !== b.needsAttention) {
+                      return a.needsAttention ? -1 : 1;
+                    }
+                    const aNext = a.nextRunAt
+                      ? new Date(a.nextRunAt).getTime()
+                      : Number.POSITIVE_INFINITY;
+                    const bNext = b.nextRunAt
+                      ? new Date(b.nextRunAt).getTime()
+                      : Number.POSITIVE_INFINITY;
+                    return aNext - bNext;
+                  })
+                  .slice(0, 4)
+                  .map((s) => (
+                    <Link
+                      key={s.id}
+                      to="/$workspaceSlug/schedules"
+                      params={{ workspaceSlug }}
+                      search={{ scheduleId: s.id }}
+                      className="flex items-center justify-between gap-3 py-2.5 text-sm no-underline hover:text-primary"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium">{s.name}</p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {s.cadenceSummary}
+                        </p>
+                      </div>
+                      {s.needsAttention ? (
+                        <Badge variant="destructive" className="shrink-0">
+                          Needs attention
+                        </Badge>
+                      ) : s.nextRunAt ? (
+                        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
+                          {new Date(s.nextRunAt).toLocaleString(undefined, {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </span>
+                      ) : (
+                        <Badge
+                          variant="outline"
+                          className="shrink-0 capitalize"
+                        >
+                          {s.status}
+                        </Badge>
+                      )}
+                    </Link>
+                  ))}
+              </CardContent>
+            </Card>
+          )}
+
+          <Card>
+            <CardHeader className="border-b pb-4">
+              <CardTitle className={sectionTitle}>Team activity</CardTitle>
+              <CardDescription>
+                Recent actions across stories, designs, coding threads, and pull
+                requests.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3 pt-4">
+              {activityFeed.isPending ? (
+                <div className="flex flex-col gap-3">
+                  <Skeleton className="h-11 w-full rounded-md" />
+                  <Skeleton className="h-11 w-full rounded-md" />
+                  <Skeleton className="h-11 w-full rounded-md" />
+                </div>
+              ) : (
+                (activityFeed.data ?? []).slice(0, 12).map((item) => {
+                  const initials =
+                    item.actor.name
+                      .split(/\s+/)
+                      .map((p) => p[0])
+                      .join("")
+                      .slice(0, 2)
+                      .toUpperCase() || "C";
+                  const verbMap: Record<string, string> = {
+                    "workspace.created": "created this workspace",
+                    "workspace.ready": "finished repository setup",
+                    "workspace.renamed": "renamed this workspace",
+                    "workspace.capabilities_changed":
+                      "updated workspace capabilities",
+                    "workspace.archived": "archived this workspace",
+                    "workspace.restored": "restored this workspace",
+                    "context_draft.created": "started a draft",
+                    "context_draft.published": "published a draft",
+                    "story.deleted": "deleted a story",
+                    "story.ai_reviewed": "ran an AI review on a story draft",
+                    "story.implementation_pr_opened":
+                      "opened an implementation PR",
+                    "workbench.thread_started": "started coding in a worktree",
+                    "analysis_session.created": "started an analysis session",
+                    "pull_request.merged_in_tandem":
+                      "merged a PR and updated the story",
+                    "rev_engine.review_executed": "ran an AI code review",
+                    "rev_engine.review_recorded": "recorded a code review",
+                    "rev_engine.finding_decided": "updated a review finding",
+                    "rev_engine.findings_auto_closed":
+                      "auto-closed fixed review findings",
+                    "command.approved": "approved a command",
+                    "command.denied": "denied a command",
+                    "agent_profile.created": "added an AI agent",
+                    "agent_skill.created": "added an agent skill",
+                    "member.added": "added a workspace member",
+                    "schedule.created": "created a schedule",
+                    "schedule.updated": "updated a schedule",
+                    "schedule.paused": "paused a schedule",
+                    "schedule.resumed": "resumed a schedule",
+                    "schedule.deleted": "deleted a schedule",
+                    "schedule.run_triggered": "triggered a schedule run",
+                    "schedule.run_cancelled": "cancelled a schedule run",
+                  };
+                  const verb =
+                    verbMap[item.action] ??
+                    item.action.replaceAll(".", " ").replaceAll("_", " ");
+                  const detail =
+                    typeof item.metadata?.pullRequestNumber === "number"
+                      ? `PR #${item.metadata.pullRequestNumber}`
+                      : typeof item.metadata?.title === "string"
+                        ? item.metadata.title
+                        : typeof item.metadata?.path === "string"
+                          ? item.metadata.path.split("/").pop()
+                          : null;
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-start gap-3 border-b pb-3 last:border-b-0 last:pb-0"
+                    >
+                      <Avatar className="mt-0.5 size-7 shrink-0">
+                        <AvatarFallback
+                          className={
+                            item.actor.id === "system"
+                              ? "bg-muted text-[.68rem] font-medium text-muted-foreground"
+                              : "bg-primary/10 text-[.68rem] font-semibold text-primary"
+                          }
+                        >
+                          {initials}
+                        </AvatarFallback>
+                      </Avatar>
+                      <div className="min-w-0 flex-1 text-sm">
+                        <p className="leading-snug">
+                          <span className="font-medium text-foreground">
+                            {item.actor.name}
+                          </span>{" "}
+                          <span className="text-muted-foreground">{verb}</span>
+                          {detail ? (
+                            <span className="font-medium text-foreground">
+                              {" "}
+                              ({detail})
+                            </span>
+                          ) : null}
+                        </p>
+                        <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
+                          <RelativeTime iso={item.createdAt} />
+                          {item.outcome !== "succeeded" ? (
+                            <Badge
+                              variant="destructive"
+                              className="h-4 px-1.5 text-[.62rem] capitalize"
+                            >
+                              {item.outcome}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+              {activityFeed.isPending ? (
+                <p className="text-sm text-muted-foreground">
+                  Loading activity...
+                </p>
+              ) : null}
+              {!activityFeed.isPending &&
+              (activityFeed.data?.length ?? 0) === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No workspace actions recorded yet.
+                </p>
+              ) : null}
+              {canRetry ? (
+                <div className="mt-2">
+                  <Button
+                    size="sm"
+                    disabled={retryProvisioning.isPending}
+                    onClick={() => retryProvisioning.mutate({ workspaceId })}
+                  >
+                    {retryProvisioning.isPending
+                      ? "Retrying setup..."
+                      : "Retry setup"}
+                  </Button>
+                  {retryProvisioning.isError ? (
+                    <div className="mt-3">
+                      <RequestErrorAlert error={retryProvisioning.error} />
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+        </div>
+      </section>
+    </WorkspaceShell>
+  );
 }
 
-function activeWorkspaceTab(pathname: string, search: Record<string, unknown>): string {
+function activeWorkspaceTab(
+  pathname: string,
+  search: Record<string, unknown>,
+): string {
   const segments = pathname.split("/").filter(Boolean);
-  // /workspaces/:workspaceId/...
-  const section = segments[2] ?? "";
+  const section = segments[1] ?? "";
   if (!section) return "activity";
-  if (section === "modules") return segments[3] ?? "product";
-  if (section === "artifacts" || section === "context-evidence") return "artifacts";
-  if (section === "artifact") return search.product === true ? "product" : "artifacts";
-  if (section === "drafts") return "product";
+  if (section === "product" || section === "design" || section === "delivery")
+    return section;
+  if (section === "artifacts")
+    return segments.length > 2 && search.product === true
+      ? "product"
+      : "artifacts";
+  if (section === "context-evidence") return "artifacts";
+  if (section === "drafts")
+    return segments[2] === "new" ? "artifacts" : "product";
   if (section === "design-evidence") return "design";
   if (section === "code") return "code";
-  if (section === "workbench") return "workbench";
-  if (section === "sessions") return "sessions";
+  if (section === "workbench" || section === "sessions") return "workbench";
+  if (section === "schedules") return "schedules";
   if (section === "agentsview") return "agentsview";
   if (section === "repositories") return "repositories";
   if (section === "agents") return "agents";
   if (section === "members") return "members";
+  if (section === "settings") return "settings";
   return "activity";
 }
 
 function WorkspaceLayout() {
-  const { workspaceId } = workspaceLayoutRoute.useParams();
-  const { data: workspace } = useWorkspace(workspaceId);
+  const { workspaceSlug } = workspaceLayoutRoute.useParams();
+  const workspacesQuery = concord.useGetApiWorkspaces();
+  const workspace = workspacesQuery.data?.find(
+    (item) => item.slug === workspaceSlug,
+  );
+  const schedulesSummary = concord.useGetApiWorkspacesWorkspaceIdSchedules(
+    workspace?.id ?? "",
+    {
+      query: {
+        enabled: Boolean(workspace?.id),
+        refetchInterval: 30_000,
+        retry: false,
+      },
+    },
+  );
+  const schedulesAttentionCount = schedulesSummary.data?.attentionCount ?? 0;
   const { pathname, search } = useRouterState({
-    select: (state) => ({ pathname: state.location.pathname, search: state.location.search as Record<string, unknown> }),
+    select: (state) => ({
+      pathname: state.location.pathname,
+      search: state.location.search as Record<string, unknown>,
+    }),
   });
   const active = activeWorkspaceTab(pathname, search);
   const [collapsed, setCollapsed] = useState<boolean>(() => {
-    try { return window.localStorage.getItem("concord.sidebar.collapsed") === "true"; } catch { return false; }
+    try {
+      return (
+        window.localStorage.getItem("concord.sidebar.collapsed") === "true"
+      );
+    } catch {
+      return false;
+    }
   });
   const toggleCollapsed = () => {
     setCollapsed((prev) => {
       const next = !prev;
-      try { window.localStorage.setItem("concord.sidebar.collapsed", String(next)); } catch { /* ignore */ }
+      try {
+        window.localStorage.setItem("concord.sidebar.collapsed", String(next));
+      } catch {
+        /* ignore */
+      }
       return next;
     });
   };
@@ -836,263 +2694,762 @@ function WorkspaceLayout() {
     ? "my-2 border-t border-sidebar-border"
     : "mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
   const isFullHeightView = active === "workbench";
-  return <main className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 bg-sidebar transition-[grid-template-columns] duration-150 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}>
-    <aside className={`min-w-0 border-b bg-sidebar py-4 sm:border-b-0 sm:py-5 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}>
-      <div className="sm:sticky sm:top-[4.5rem]">
-        <div className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-2.5"}`}>
-          {!collapsed ? (
-            <Link to="/" className="flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground">
-              <ArrowLeftIcon className="size-3.5" />
-              All workspaces
-            </Link>
-          ) : null}
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            className="size-7 text-muted-foreground hover:text-foreground"
-            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            onClick={toggleCollapsed}
-          >
-            {collapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
-          </Button>
-        </div>
-        {!collapsed ? (
-          <p className="mt-2.5 truncate px-2.5 text-base font-semibold tracking-tight text-foreground" title={workspace?.name}>
-            {workspace?.name ?? "\u00a0"}
-          </p>
-        ) : null}
-        <nav aria-label="Workspace" className="mt-4 flex min-w-0 flex-wrap gap-1 sm:flex-col sm:flex-nowrap sm:gap-0.5">
-          {collapsed ? (
-            <Link to="/" title="All workspaces" aria-label="All workspaces" className={navLink("__workspaces")}>
-              <ArrowLeftIcon className="size-4 shrink-0" />
-            </Link>
-          ) : null}
-          <Link to="/workspaces/$workspaceId" params={{ workspaceId }} title="Overview" className={navLink("activity")}>
-            <LayoutGridIcon className="size-4 shrink-0" />{!collapsed ? "Overview" : null}
+  if (!workspace && workspacesQuery.isPending) {
+    return <PageSkeleton />;
+  }
+  if (!workspace) {
+    return (
+      <main className={pagePad}>
+        <div className="mx-auto max-w-lg space-y-4">
+          <ErrorAlert message="Workspace was not found." />
+          <Link to="/" className={buttonVariants({ variant: "outline" })}>
+            Back to workspaces
           </Link>
-          {(() => {
-            const hasProduct = Boolean(workspace?.capabilities.includes("product"));
-            const hasDesign = Boolean(workspace?.capabilities.includes("design"));
-            const hasDelivery = Boolean(workspace?.capabilities.includes("delivery"));
-            const canManageSources = Boolean(workspace?.actions.includes("workspace.setup"));
-            const canManageAgents = Boolean(workspace?.actions.some((a) => a === "engineering.use" || a === "product.use" || a === "workspace.setup"));
-            const canManageMembers = Boolean(workspace?.actions.includes("members.manage"));
-            const hasWorkspaceSettings = canManageSources || canManageAgents || canManageMembers;
-            return (
-              <>
-                {collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Define</p>}
-                {hasProduct ? (
-                  <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={active === "product" ? productSearch(search) : {}} title="Stories" className={navLink("product")}>
-                    <BookOpenIcon className="size-4 shrink-0" />{!collapsed ? "Stories" : null}
-                  </Link>
-                ) : null}
-                {hasDesign ? (
-                  <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "design" }} title="Design" className={navLink("design")}>
-                    <PenToolIcon className="size-4 shrink-0" />{!collapsed ? "Design" : null}
-                  </Link>
-                ) : null}
-                <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} title="Documents" className={navLink("artifacts")}>
-                  <FileTextIcon className="size-4 shrink-0" />{!collapsed ? "Documents" : null}
+        </div>
+      </main>
+    );
+  }
+  return (
+    <WorkspaceRouteContext.Provider
+      value={{ workspaceId: workspace.id, workspaceSlug: workspace.slug }}
+    >
+      <main
+        className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 bg-sidebar transition-[grid-template-columns] duration-150 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
+      >
+        <aside
+          className={`min-w-0 border-b bg-sidebar py-4 sm:border-b-0 sm:py-5 ${isFullHeightView ? "lg:overflow-y-auto" : ""} ${collapsed ? "px-2" : "px-3"}`}
+        >
+          <div className="sm:sticky sm:top-[4.5rem]">
+            <div
+              className={`flex items-center ${collapsed ? "justify-center" : "justify-between px-2.5"}`}
+            >
+              {!collapsed ? (
+                <Link
+                  to="/"
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground no-underline hover:text-foreground"
+                >
+                  <ArrowLeftIcon className="size-3.5" />
+                  All workspaces
                 </Link>
-
-                {collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Build</p>}
-                <Link to="/workspaces/$workspaceId/code" params={{ workspaceId }} search={{ q: "", scope: "all", symbolKind: [] }} title="Code" className={navLink("code")}>
-                  <Code2Icon className="size-4 shrink-0" />{!collapsed ? "Code" : null}
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="size-7 text-muted-foreground hover:text-foreground"
+                aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+                onClick={toggleCollapsed}
+              >
+                {collapsed ? <PanelLeftOpenIcon /> : <PanelLeftCloseIcon />}
+              </Button>
+            </div>
+            {!collapsed ? (
+              <p
+                className="mt-2.5 truncate px-2.5 text-base font-semibold tracking-tight text-foreground"
+                title={workspace.name}
+              >
+                {workspace.name}
+              </p>
+            ) : null}
+            <nav
+              aria-label="Workspace"
+              className="mt-4 flex min-w-0 flex-wrap gap-1 sm:flex-col sm:flex-nowrap sm:gap-0.5"
+            >
+              {collapsed ? (
+                <Link
+                  to="/"
+                  title="All workspaces"
+                  aria-label="All workspaces"
+                  className={navLink("__workspaces")}
+                >
+                  <ArrowLeftIcon className="size-4 shrink-0" />
                 </Link>
-                <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} title="Workbench" className={navLink("workbench")}>
-                  <TerminalSquareIcon className="size-4 shrink-0" />{!collapsed ? "Workbench" : null}
-                </Link>
-                <Link to="/workspaces/$workspaceId/sessions" params={{ workspaceId }} title="Analysis sessions" className={navLink("sessions")}>
-                  <PlayIcon className="size-4 shrink-0" />{!collapsed ? "Analysis sessions" : null}
-                </Link>
-                {hasDelivery ? (
-                  <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} title="Delivery" className={navLink("delivery")}>
-                    <GitPullRequestIcon className="size-4 shrink-0" />{!collapsed ? "Delivery" : null}
-                  </Link>
-                ) : null}
-                <Link to="/workspaces/$workspaceId/agentsview" params={{ workspaceId }} title="AgentsView" className={navLink("agentsview")}>
-                  <ActivityIcon className="size-4 shrink-0" />{!collapsed ? "AgentsView" : null}
-                </Link>
-
-                {hasWorkspaceSettings ? (
+              ) : null}
+              <Link
+                to="/$workspaceSlug"
+                params={{ workspaceSlug }}
+                title="Overview"
+                className={navLink("activity")}
+              >
+                <LayoutGridIcon className="size-4 shrink-0" />
+                {!collapsed ? "Overview" : null}
+              </Link>
+              {(() => {
+                const hasProduct = Boolean(
+                  workspace.capabilities.includes("product"),
+                );
+                const hasDesign = Boolean(
+                  workspace.capabilities.includes("design"),
+                );
+                const hasDelivery = Boolean(
+                  workspace.capabilities.includes("delivery"),
+                );
+                const canManageSources = Boolean(
+                  workspace.actions.includes("workspace.setup"),
+                );
+                const canManageAgents = Boolean(
+                  workspace.actions.some(
+                    (a) =>
+                      a === "engineering.use" ||
+                      a === "product.use" ||
+                      a === "workspace.setup",
+                  ),
+                );
+                const canManageMembers = Boolean(
+                  workspace.actions.includes("members.manage"),
+                );
+                const hasWorkspaceSettings =
+                  canManageSources || canManageAgents || canManageMembers;
+                return (
                   <>
-                    {collapsed ? <div className={groupLabel} aria-hidden /> : <p className={groupLabel}>Workspace</p>}
-                    {canManageSources ? (
-                      <Link to="/workspaces/$workspaceId/repositories" params={{ workspaceId }} title="Sources" className={navLink("repositories")}>
-                        <PlugIcon className="size-4 shrink-0" />{!collapsed ? "Sources" : null}
+                    {collapsed ? (
+                      <div className={groupLabel} aria-hidden />
+                    ) : (
+                      <p className={groupLabel}>Define</p>
+                    )}
+                    {hasProduct ? (
+                      <Link
+                        to="/$workspaceSlug/product"
+                        params={{ workspaceSlug }}
+                        search={
+                          active === "product" ? productSearch(search) : {}
+                        }
+                        title="Stories"
+                        className={navLink("product")}
+                      >
+                        <BookOpenIcon className="size-4 shrink-0" />
+                        {!collapsed ? "Stories" : null}
                       </Link>
                     ) : null}
-                    {canManageAgents ? (
-                      <Link to="/workspaces/$workspaceId/agents" params={{ workspaceId }} title="Agents & skills" className={navLink("agents")}>
-                        <BotIcon className="size-4 shrink-0" />{!collapsed ? "Agents & skills" : null}
+                    {hasDesign ? (
+                      <Link
+                        to="/$workspaceSlug/design"
+                        params={{ workspaceSlug }}
+                        title="Design"
+                        className={navLink("design")}
+                      >
+                        <PenToolIcon className="size-4 shrink-0" />
+                        {!collapsed ? "Design" : null}
                       </Link>
                     ) : null}
-                    {canManageMembers ? (
-                      <Link to="/workspaces/$workspaceId/members" params={{ workspaceId }} title="Members" className={navLink("members")}>
-                        <UsersIcon className="size-4 shrink-0" />{!collapsed ? "Members" : null}
+                    <Link
+                      to="/$workspaceSlug/artifacts"
+                      params={{ workspaceSlug }}
+                      search={{
+                        q: "",
+                        type: [],
+                        status: [],
+                        owner: [],
+                        capability: [],
+                      }}
+                      title="Documents"
+                      className={navLink("artifacts")}
+                    >
+                      <FileTextIcon className="size-4 shrink-0" />
+                      {!collapsed ? "Documents" : null}
+                    </Link>
+
+                    {collapsed ? (
+                      <div className={groupLabel} aria-hidden />
+                    ) : (
+                      <p className={groupLabel}>Build</p>
+                    )}
+                    <Link
+                      to="/$workspaceSlug/code"
+                      params={{ workspaceSlug }}
+                      search={{ q: "" }}
+                      title="Code"
+                      className={navLink("code")}
+                    >
+                      <Code2Icon className="size-4 shrink-0" />
+                      {!collapsed ? "Code" : null}
+                    </Link>
+                    <Link
+                      to="/$workspaceSlug/workbench"
+                      params={{ workspaceSlug }}
+                      title="Workbench"
+                      className={navLink("workbench")}
+                    >
+                      <TerminalSquareIcon className="size-4 shrink-0" />
+                      {!collapsed ? "Workbench" : null}
+                    </Link>
+                    <Link
+                      to="/$workspaceSlug/schedules"
+                      params={{ workspaceSlug }}
+                      title="Schedules"
+                      className={navLink("schedules")}
+                    >
+                      <CalendarClockIcon className="size-4 shrink-0" />
+                      {!collapsed ? (
+                        <span className="flex flex-1 items-center justify-between gap-2">
+                          <span>Schedules</span>
+                          {schedulesAttentionCount > 0 ? (
+                            <span
+                              aria-label={`${schedulesAttentionCount} schedules need attention`}
+                              className="rounded-full bg-warning/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-warning"
+                            >
+                              {schedulesAttentionCount}
+                            </span>
+                          ) : null}
+                        </span>
+                      ) : null}
+                    </Link>
+                    {hasDelivery ? (
+                      <Link
+                        to="/$workspaceSlug/delivery"
+                        params={{ workspaceSlug }}
+                        title="Delivery"
+                        className={navLink("delivery")}
+                      >
+                        <GitPullRequestIcon className="size-4 shrink-0" />
+                        {!collapsed ? "Delivery" : null}
                       </Link>
+                    ) : null}
+                    <Link
+                      to="/$workspaceSlug/agentsview"
+                      params={{ workspaceSlug }}
+                      title="AgentsView"
+                      className={navLink("agentsview")}
+                    >
+                      <ActivityIcon className="size-4 shrink-0" />
+                      {!collapsed ? "AgentsView" : null}
+                    </Link>
+
+                    {hasWorkspaceSettings ? (
+                      <>
+                        {collapsed ? (
+                          <div className={groupLabel} aria-hidden />
+                        ) : (
+                          <p className={groupLabel}>Workspace</p>
+                        )}
+                        {canManageSources ? (
+                          <Link
+                            to="/$workspaceSlug/repositories"
+                            params={{ workspaceSlug }}
+                            title="Sources"
+                            className={navLink("repositories")}
+                          >
+                            <PlugIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Sources" : null}
+                          </Link>
+                        ) : null}
+                        {canManageAgents ? (
+                          <Link
+                            to="/$workspaceSlug/agents"
+                            params={{ workspaceSlug }}
+                            title="Agents & skills"
+                            className={navLink("agents")}
+                          >
+                            <BotIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Agents & skills" : null}
+                          </Link>
+                        ) : null}
+                        {canManageMembers ? (
+                          <Link
+                            to="/$workspaceSlug/members"
+                            params={{ workspaceSlug }}
+                            title="Members"
+                            className={navLink("members")}
+                          >
+                            <UsersIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Members" : null}
+                          </Link>
+                        ) : null}
+                        {canManageSources ? (
+                          <Link
+                            to="/$workspaceSlug/settings"
+                            params={{ workspaceSlug }}
+                            title="Settings"
+                            className={navLink("settings")}
+                          >
+                            <SettingsIcon className="size-4 shrink-0" />
+                            {!collapsed ? "Settings" : null}
+                          </Link>
+                        ) : null}
+                      </>
                     ) : null}
                   </>
+                );
+              })()}
+            </nav>
+          </div>
+        </aside>
+        <div className="flex min-h-0 min-w-0 flex-col sm:pr-1 sm:pb-1">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:rounded-lg sm:border sm:border-border/70">
+            {workspace.archivedAt ? (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-5 py-2.5 text-xs text-muted-foreground sm:px-8"
+              >
+                <span className="flex items-center gap-2 font-medium text-foreground">
+                  <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                  This workspace is archived and read-only.
+                </span>
+                {workspace.actions.includes("workspace.setup") &&
+                active !== "settings" ? (
+                  <Link
+                    to="/$workspaceSlug/settings"
+                    params={{ workspaceSlug }}
+                    className="font-medium text-primary underline underline-offset-4"
+                  >
+                    Restore in Settings
+                  </Link>
                 ) : null}
-              </>
-            );
-          })()}
-        </nav>
-      </div>
-    </aside>
-    <div className="flex min-h-0 min-w-0 flex-col sm:pr-1 sm:pb-1">
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:rounded-lg sm:border sm:border-border/70">
-        <Suspense fallback={<PageSkeleton />}><Outlet /></Suspense>
-      </div>
-    </div>
-  </main>;
+              </div>
+            ) : null}
+            <Suspense fallback={<PageSkeleton />}>
+              <Outlet />
+            </Suspense>
+          </div>
+        </div>
+      </main>
+    </WorkspaceRouteContext.Provider>
+  );
 }
 
-
-const analysisStatusVariant = (status: AnalysisSession["status"]) => status === "failed" ? "destructive" as const : status === "completed" ? "default" as const : "outline" as const;
-const analysisStatusLabel = (status: AnalysisSession["status"]) => status[0]!.toUpperCase() + status.slice(1).replaceAll("_", " ");
+const analysisStatusVariant = (status: AnalysisSession["status"]) =>
+  status === "failed"
+    ? ("destructive" as const)
+    : status === "completed"
+      ? ("default" as const)
+      : ("outline" as const);
+const analysisStatusLabel = (status: AnalysisSession["status"]) =>
+  status[0]!.toUpperCase() + status.slice(1).replaceAll("_", " ");
 
 function WorkbenchPage() {
-  const { workspaceId } = workbenchRoute.useParams();
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const search = workbenchRoute.useSearch();
+  const navigate = useNavigate();
   const { data: workspace } = useWorkspace(workspaceId);
-  return <WorkspaceShell workspace={workspace} active="workbench"><AgentWorkbenchView workspace={workspace} workspaceId={workspaceId} /></WorkspaceShell>;
+  const handleSelect = useCallback(
+    (
+      next: { kind: "thread" | "analysis"; id: string; number?: number } | null,
+      opts?: { replace?: boolean },
+    ) => {
+      if (next?.kind === "thread") {
+        void navigate({
+          to: "/$workspaceSlug/workbench/$threadNumber",
+          params: {
+            workspaceSlug,
+            threadNumber: String(next.number ?? next.id),
+          },
+          replace: opts?.replace,
+        });
+        return;
+      }
+      void navigate({
+        to: "/$workspaceSlug/workbench",
+        params: { workspaceSlug },
+        search: next?.kind === "analysis" ? { session: next.id } : {},
+        replace: opts?.replace,
+      });
+    },
+    [navigate, workspaceSlug],
+  );
+  const handleClearDraft = useCallback(() => {
+    void navigate({
+      to: "/$workspaceSlug/workbench",
+      params: { workspaceSlug },
+      search: search.session ? { session: search.session } : {},
+      replace: true,
+    });
+  }, [navigate, workspaceSlug, search.session]);
+  return (
+    <WorkspaceShell workspace={workspace} active="workbench">
+      <AgentWorkbenchView
+        workspace={workspace}
+        workspaceId={workspaceId}
+        search={search}
+        onSelect={handleSelect}
+        onClearDraft={handleClearDraft}
+      />
+    </WorkspaceShell>
+  );
+}
+
+function WorkbenchThreadPage() {
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const { threadNumber } = workbenchThreadRoute.useParams();
+  const navigate = useNavigate();
+  const { data: workspace } = useWorkspace(workspaceId);
+  const handleSelect = useCallback(
+    (
+      next: { kind: "thread" | "analysis"; id: string; number?: number } | null,
+      opts?: { replace?: boolean },
+    ) => {
+      if (next?.kind === "thread") {
+        void navigate({
+          to: "/$workspaceSlug/workbench/$threadNumber",
+          params: {
+            workspaceSlug,
+            threadNumber: String(next.number ?? next.id),
+          },
+          replace: opts?.replace,
+        });
+        return;
+      }
+      void navigate({
+        to: "/$workspaceSlug/workbench",
+        params: { workspaceSlug },
+        search: next?.kind === "analysis" ? { session: next.id } : {},
+        replace: opts?.replace,
+      });
+    },
+    [navigate, workspaceSlug],
+  );
+  const handleClearDraft = useCallback(() => {
+    void navigate({
+      to: "/$workspaceSlug/workbench/$threadNumber",
+      params: { workspaceSlug, threadNumber },
+      replace: true,
+    });
+  }, [navigate, workspaceSlug, threadNumber]);
+  return (
+    <WorkspaceShell workspace={workspace} active="workbench">
+      <AgentWorkbenchView
+        key={threadNumber}
+        workspace={workspace}
+        workspaceId={workspaceId}
+        search={{ thread: threadNumber }}
+        onSelect={handleSelect}
+        onClearDraft={handleClearDraft}
+      />
+    </WorkspaceShell>
+  );
+}
+
+function SchedulesPage() {
+  const { workspaceId } = useWorkspaceRoute();
+  const search = schedulesRoute.useSearch();
+  const { data: workspace } = useWorkspace(workspaceId);
+  const canManage = Boolean(workspace?.actions.includes("schedules.manage"));
+  return (
+    <WorkspaceShell workspace={workspace} active="schedules">
+      <SchedulesView
+        workspaceId={workspaceId}
+        canManage={canManage}
+        initialScheduleId={search.scheduleId}
+        openNewOnMount={Boolean(search.new)}
+      />
+    </WorkspaceShell>
+  );
 }
 
 function WorkspaceAgentsPage() {
-  const { workspaceId } = agentsRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
-  return <WorkspaceShell workspace={workspace} active="agents"><WorkspaceAgentsView workspace={workspace} workspaceId={workspaceId} /></WorkspaceShell>;
+  return (
+    <WorkspaceShell workspace={workspace} active="agents">
+      <WorkspaceAgentsView workspace={workspace} workspaceId={workspaceId} />
+    </WorkspaceShell>
+  );
 }
 
 function AgentsViewPage() {
-  const { workspaceId } = agentsViewRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const { data: workspace } = useWorkspace(workspaceId);
-  return <WorkspaceShell workspace={workspace} active="agentsview"><AgentsViewAnalyticsView workspaceId={workspaceId} /></WorkspaceShell>;
+  return (
+    <WorkspaceShell workspace={workspace} active="agentsview">
+      <AgentsViewAnalyticsView workspaceId={workspaceId} />
+    </WorkspaceShell>
+  );
 }
 
 function SessionsPage() {
-  const { workspaceId } = sessionsRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <SessionsPageView workspaceId={workspaceId} />;
 }
 
 function AnalysisSessionPage() {
-  const { workspaceId, sessionId } = analysisSessionRoute.useParams();
-  return <AnalysisSessionPageView workspaceId={workspaceId} sessionId={sessionId} />;
+  const { workspaceId } = useWorkspaceRoute();
+  const { sessionNumber } = analysisSessionRoute.useParams();
+  return (
+    <AnalysisSessionPageView
+      workspaceId={workspaceId}
+      sessionId={sessionNumber}
+    />
+  );
 }
 
 function AnalysisEvidencePage() {
-  const { workspaceId, sessionId } = analysisEvidenceRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
+  const { sessionNumber } = analysisEvidenceRoute.useParams();
   const search = analysisEvidenceRoute.useSearch();
-  return <AnalysisEvidencePageView workspaceId={workspaceId} sessionId={sessionId} search={{ source: search.source === "code" ? "code" : "context", reference: search.reference }} />;
+  return (
+    <AnalysisEvidencePageView
+      workspaceId={workspaceId}
+      sessionId={sessionNumber}
+      search={{
+        source: search.source === "code" ? "code" : "context",
+        reference: search.reference,
+      }}
+    />
+  );
 }
 
 function RepositoriesPage() {
-  const { workspaceId } = repositoriesRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <RepositoriesPageView workspaceId={workspaceId} />;
 }
 
+function ImportPage() {
+  const { workspaceId } = useWorkspaceRoute();
+  const workspaces = concord.useGetApiWorkspaces();
+  const workspace = workspaces.data?.find((w) => w.id === workspaceId);
+  if (!workspace) return null;
+  return (
+    <Suspense
+      fallback={
+        <div className="p-6 text-sm text-muted-foreground">Loading import…</div>
+      }
+    >
+      <ImportPageView key={workspace.id} workspace={workspace} />
+    </Suspense>
+  );
+}
+
+function WorkspaceSettingsPage() {
+  const { workspaceId } = useWorkspaceRoute();
+  return (
+    <WorkspaceSettingsPageView key={workspaceId} workspaceId={workspaceId} />
+  );
+}
+
 function CodePage() {
-  const { workspaceId } = codeRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const search = codeRoute.useSearch();
   return <CodePageView workspaceId={workspaceId} search={search} />;
 }
 
 function CodeFilePage() {
-  const { workspaceId } = codeFileRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
+  const { _splat } = codeFileRoute.useParams();
   const search = codeFileRoute.useSearch();
-  return <CodeFilePageView workspaceId={workspaceId} search={search} />;
+  const path =
+    applicationRepositoryPathSchema.safeParse(_splat ?? "").data ?? "";
+  return (
+    <CodeFilePageView workspaceId={workspaceId} path={path} search={search} />
+  );
 }
 
 function ArtifactsPage() {
-  const { workspaceId } = artifactsRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const search = artifactsRoute.useSearch();
   return <DocumentsPageView workspaceId={workspaceId} search={search} />;
 }
 
 function DesignEvidencePage() {
-  const { workspaceId } = designEvidenceRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const search = designEvidenceRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
-  const history = concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(workspaceId, search.source);
-  const snapshot = history.data?.snapshots.find(item => item.id === search.snapshot);
-  const object = snapshot?.objects.find(item => item.id === search.object);
-  return <WorkspaceShell workspace={workspace} active="design" title="Pinned design evidence">
-    <section className={`${pagePad} max-w-5xl space-y-4 break-all`} aria-label="Pinned design evidence">
-      <h1 className="font-semibold">Pinned design evidence</h1>
-      {history.isPending ? <p>Loading evidence...</p> : history.isError ? <RequestErrorAlert error={history.error} /> :
-        !snapshot ? <p>The cited snapshot is unavailable.</p> : <>
-          <p>Source {search.source} · revision {snapshot.sourceRevision} · snapshot {snapshot.id}</p>
-          <p>Object {search.object}</p>
-          {object ? <p>{object.kind} “{object.name}” · page {object.pageId ?? "not recorded"}</p> : <p>Object absent from this snapshot.</p>}
-        </>}
-    </section>
-  </WorkspaceShell>;
+  const history =
+    concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
+      workspaceId,
+      search.source,
+    );
+  const snapshot = history.data?.snapshots.find(
+    (item) => item.id === search.snapshot,
+  );
+  const object = snapshot?.objects.find((item) => item.id === search.object);
+  return (
+    <WorkspaceShell
+      workspace={workspace}
+      active="design"
+      title="Pinned design evidence"
+    >
+      <section
+        className={`${pagePad} max-w-5xl space-y-4 break-all`}
+        aria-label="Pinned design evidence"
+      >
+        <h1 className="font-semibold">Pinned design evidence</h1>
+        {history.isPending ? (
+          <p>Loading evidence...</p>
+        ) : history.isError ? (
+          <RequestErrorAlert error={history.error} />
+        ) : !snapshot ? (
+          <p>The cited snapshot is unavailable.</p>
+        ) : (
+          <>
+            <p>
+              Source {search.source} · revision {snapshot.sourceRevision} ·
+              snapshot {snapshot.id}
+            </p>
+            <p>Object {search.object}</p>
+            {object ? (
+              <p>
+                {object.kind} “{object.name}” · page{" "}
+                {object.pageId ?? "not recorded"}
+              </p>
+            ) : (
+              <p>Object absent from this snapshot.</p>
+            )}
+          </>
+        )}
+      </section>
+    </WorkspaceShell>
+  );
 }
 
 function ContextEvidencePage() {
-  const { workspaceId } = contextEvidenceRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   const search = contextEvidenceRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
-  const detail = concord.useGetApiWorkspacesWorkspaceIdContextEvidence(workspaceId, search);
-  return <WorkspaceShell workspace={workspace} active="artifacts" title="Pinned context evidence">
-    <section className={`${pagePad} max-w-5xl space-y-4`} aria-label="Pinned context evidence">
-      <h1 className="font-semibold">Pinned context evidence</h1><code className="break-all">{search.path} @ {search.revision}</code>
-      {detail.isPending ? <p>Loading evidence...</p> : detail.isError ? <RequestErrorAlert error={detail.error} /> :
-        detail.data.artifact ? <>
-          <h2>Recorded properties and relationships</h2><pre className="whitespace-pre-wrap break-words">{JSON.stringify(detail.data.artifact.properties, null, 2)}</pre>
-          <h2>Recorded Markdown</h2><pre className="whitespace-pre-wrap break-words">{detail.data.artifact.markdown}</pre>
-        </> : <p>No visible artifact at this path in the cited revision.</p>}
-    </section>
-  </WorkspaceShell>;
+  const detail = concord.useGetApiWorkspacesWorkspaceIdContextEvidence(
+    workspaceId,
+    search,
+  );
+  return (
+    <WorkspaceShell
+      workspace={workspace}
+      active="artifacts"
+      title="Pinned context evidence"
+    >
+      <section
+        className={`${pagePad} max-w-5xl space-y-4`}
+        aria-label="Pinned context evidence"
+      >
+        <h1 className="font-semibold">Pinned context evidence</h1>
+        <code className="break-all">
+          {search.path} @ {search.revision}
+        </code>
+        {detail.isPending ? (
+          <p>Loading evidence...</p>
+        ) : detail.isError ? (
+          <RequestErrorAlert error={detail.error} />
+        ) : detail.data.artifact ? (
+          <>
+            <h2>Recorded properties and relationships</h2>
+            <pre className="whitespace-pre-wrap break-words">
+              {JSON.stringify(detail.data.artifact.properties, null, 2)}
+            </pre>
+            <h2>Recorded Markdown</h2>
+            <pre className="whitespace-pre-wrap break-words">
+              {detail.data.artifact.markdown}
+            </pre>
+          </>
+        ) : (
+          <p>No visible artifact at this path in the cited revision.</p>
+        )}
+      </section>
+    </WorkspaceShell>
+  );
 }
 
 function ArtifactPage() {
-  const { workspaceId } = artifactRoute.useParams();
-  const { path, revision, product } = artifactRoute.useSearch();
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const { _splat } = artifactRoute.useParams();
+  const path = _splat ?? "";
+  const { rev: revision, product } = artifactRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
-  const detail = concord.useGetApiWorkspacesWorkspaceIdArtifact(workspaceId, { path, revision }, { query: {
-    enabled: Boolean(path),
-  } });
-  const artifact = detail.data?.artifact;
-  const inProduct = Boolean(workspace?.actions.includes("product.use") && (product || path.startsWith("context/product/stories/")));
-  const navigation = { ...productNavigation(router.state.location.search), ...(inProduct ? { product: true as const } : {}) };
-  const [depth, setDepth] = useState(1);
-  const neighborhood = concord.useGetApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhood(workspaceId, artifact?.artifactId ?? "", { depth: String(depth) }, { query: {
-    enabled: Boolean(artifact?.artifactId),
-  } });
-
-  const isStoryOrFeature = Boolean(artifact?.id && (artifact.type === "story" || artifact.type === "feature"));
-  const [activeValidationId, setActiveValidationId] = useState<string | null>(null);
-  const storySessionsQuery = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, { query: {
-    enabled: isStoryOrFeature && Boolean(workspace?.actions.some((a) => a === "product.use" || a === "engineering.use" || a === "reviews.manage")),
-    retry: false,
-  } });
-  const storyThreadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId, { query: {
-    enabled: isStoryOrFeature,
-    retry: false,
-  } });
-  const showDelivery = workspace?.capabilities.includes("delivery");
-  const storyPrsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId, showDelivery ? { delivery: "true" } : undefined, { query: {
-    enabled: isStoryOrFeature,
-    refetchInterval: showDelivery ? 30_000 : false,
-    retry: false,
-  } });
-  const storyValidationSessions = (storySessionsQuery.data?.sessions ?? []).filter(
-    (s) => s.origin.kind === "artifact" && artifact?.id && s.origin.artifactId === artifact.id,
+  const detail = concord.useGetApiWorkspacesWorkspaceIdArtifact(
+    workspaceId,
+    { path, revision },
+    {
+      query: {
+        enabled: Boolean(path),
+      },
+    },
   );
-  const latestValidationId = activeValidationId ?? storyValidationSessions[0]?.id ?? null;
+  const artifact = detail.data?.artifact;
+  const inProduct = Boolean(
+    workspace?.actions.includes("product.use") &&
+    (product || path.startsWith("context/product/stories/")),
+  );
+  const navigation = {
+    ...productNavigation(router.state.location.search),
+    ...(inProduct ? { product: true as const } : {}),
+  };
+  const [depth, setDepth] = useState(1);
+  const neighborhood =
+    concord.useGetApiWorkspacesWorkspaceIdArtifactsArtifactIdNeighborhood(
+      workspaceId,
+      artifact?.artifactId ?? "",
+      { depth: String(depth) },
+      {
+        query: {
+          enabled: Boolean(artifact?.artifactId),
+        },
+      },
+    );
+
+  const isStoryOrFeature = Boolean(
+    artifact?.id && (artifact.type === "story" || artifact.type === "feature"),
+  );
+  const [activeValidationId, setActiveValidationId] = useState<string | null>(
+    null,
+  );
+  const storySessionsQuery =
+    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessions(workspaceId, {
+      query: {
+        enabled:
+          isStoryOrFeature &&
+          Boolean(
+            workspace?.actions.some(
+              (a) =>
+                a === "product.use" ||
+                a === "engineering.use" ||
+                a === "reviews.manage",
+            ),
+          ),
+        retry: false,
+      },
+    });
+  const storyThreadsQuery =
+    concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
+      workspaceId,
+      undefined,
+      {
+        query: {
+          enabled: isStoryOrFeature,
+          retry: false,
+        },
+      },
+    );
+  const showDelivery = workspace?.capabilities.includes("delivery");
+  const storyPrsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+    workspaceId,
+    showDelivery ? { delivery: "true" } : undefined,
+    {
+      query: {
+        enabled: isStoryOrFeature,
+        refetchInterval: showDelivery ? 30_000 : false,
+        retry: false,
+      },
+    },
+  );
+  const storyPrForgeName = gitForgeDisplayName(storyPrsQuery.data?.provider);
+  const storyValidationSessions = (
+    storySessionsQuery.data?.sessions ?? []
+  ).filter(
+    (s) =>
+      s.origin.kind === "artifact" &&
+      artifact?.id &&
+      s.origin.artifactId === artifact.id,
+  );
+  const latestValidationId =
+    activeValidationId ?? storyValidationSessions[0]?.id ?? null;
   const storyThreads = (storyThreadsQuery.data ?? []).filter(
-    (t) => (artifact?.id && t.storyArtifactId === artifact.id) || t.storyPath === artifact?.path,
+    (t) =>
+      (artifact?.id && t.storyArtifactId === artifact.id) ||
+      t.storyPath === artifact?.path,
   );
   const activeStoryThread = storyThreads.find((t) => t.status === "active");
-  const storyPrs = (storyPrsQuery.isError ? [] : storyPrsQuery.data?.pullRequests ?? []).filter(
-    (pr) => (artifact?.path && pr.body.includes(artifact.path)) || (artifact?.id && pr.headRef.toLowerCase().includes(artifact.id.slice(0, 16).toLowerCase())),
+  const storyPrs = (
+    storyPrsQuery.isError ? [] : (storyPrsQuery.data?.pullRequests ?? [])
+  ).filter(
+    (pr) =>
+      (artifact?.path && pr.body.includes(artifact.path)) ||
+      (artifact?.id &&
+        pr.headRef
+          .toLowerCase()
+          .includes(artifact.id.slice(0, 16).toLowerCase())),
   );
   const openStoryPr = storyPrs.find((pr) => pr.state === "open");
   const mergedStoryPr = storyPrs.find((pr) => pr.state === "merged");
-  const hasCompletedValidation = storyValidationSessions.some((s) => s.status === "completed");
+  const hasCompletedValidation = storyValidationSessions.some(
+    (s) => s.status === "completed",
+  );
 
   const lifecycle = mergedStoryPr
     ? { stage: "Shipped", dotClass: "bg-success" }
@@ -1104,384 +3461,988 @@ function ArtifactPage() {
           ? { stage: "Validated", dotClass: "bg-success/80" }
           : { stage: "Published", dotClass: "bg-muted-foreground/70" };
 
-  const owners = Array.isArray(artifact?.properties?.owners) ? (artifact.properties.owners as string[]) : [];
-  const capabilities = Array.isArray(artifact?.properties?.capabilities) ? (artifact.properties.capabilities as string[]) : [];
+  const owners = Array.isArray(artifact?.properties?.owners)
+    ? (artifact.properties.owners as string[])
+    : [];
+  const capabilities = Array.isArray(artifact?.properties?.capabilities)
+    ? (artifact.properties.capabilities as string[])
+    : [];
   const hasTraceability = Boolean(
-    detail.data && (
-      detail.data.backlinks.length > 0
-      || detail.data.incomingRelationships.length > 0
-      || detail.data.outgoingRelationships.length > 0
+    detail.data &&
+    (detail.data.backlinks.length > 0 ||
+      detail.data.incomingRelationships.length > 0 ||
+      detail.data.outgoingRelationships.length > 0),
+  );
+  const isSourceHealthy =
+    detail.data?.indexStatus === "current" &&
+    detail.data?.sourceStatus === "current";
+  const [confirmingDeletePath, setConfirmingDeletePath] = useState<
+    string | null
+  >(null);
+  const canDeleteStory = Boolean(
+    artifact?.type === "story" &&
+    artifact.path.startsWith("context/product/stories/") &&
+    workspace?.actions.includes("product.use"),
+  );
+  const confirmingDelete = Boolean(
+    canDeleteStory && artifact && confirmingDeletePath === artifact.path,
+  );
+  const canEditDraft = Boolean(
+    artifact &&
+    (artifact.authoritative ||
+      (artifact.type === "story" &&
+        artifact.id &&
+        artifact.title &&
+        artifact.status)) &&
+    workspace?.actions.includes(
+      `${artifact.path.split("/")[1]}.use` as WorkspaceAction,
     ),
   );
-  const isSourceHealthy = detail.data?.indexStatus === "current" && detail.data?.sourceStatus === "current";
-  const [confirmingDeletePath, setConfirmingDeletePath] = useState<string | null>(null);
-  const canDeleteStory = Boolean(artifact?.type === "story" && artifact.path.startsWith("context/product/stories/") && workspace?.actions.includes("product.use"));
-  const confirmingDelete = Boolean(canDeleteStory && artifact && confirmingDeletePath === artifact.path);
-  const canEditDraft = Boolean(
-    artifact
-    && (artifact.authoritative || (artifact.type === "story" && artifact.id && artifact.title && artifact.status))
-    && workspace?.actions.includes(`${artifact.path.split("/")[1]}.use` as WorkspaceAction),
+  const showContinueThread = Boolean(
+    isStoryOrFeature &&
+    workspace?.actions.includes("engineering.use") &&
+    activeStoryThread,
   );
-  const showContinueThread = Boolean(isStoryOrFeature && workspace?.actions.includes("engineering.use") && activeStoryThread);
-  const showReviewPr = Boolean(!showContinueThread && isStoryOrFeature && (workspace?.actions.includes("delivery.use") || workspace?.actions.includes("reviews.manage")) && openStoryPr);
+  const showReviewPr = Boolean(
+    !showContinueThread &&
+    isStoryOrFeature &&
+    (workspace?.actions.includes("delivery.use") ||
+      workspace?.actions.includes("reviews.manage")) &&
+    openStoryPr,
+  );
   const hasPrimaryWorkflowAction = showContinueThread || showReviewPr;
 
   const showValidationCard = Boolean(isStoryOrFeature && latestValidationId);
-  const showImplementCard = Boolean(isStoryOrFeature && workspace?.actions.includes("engineering.use"));
-  const showDesignLinksCard = Boolean(artifact?.id && workspace?.capabilities.includes("design"));
-  const showRequirementImpact = Boolean(artifact?.id && artifact.type === "requirement" && workspace?.actions.includes("product.use"));
-  const showImplementationPlan = Boolean(artifact?.type === "requirement" && artifact.authoritative && artifact.status === "approved" && isSourceHealthy && workspace?.actions.includes("delivery.use"));
-  const hasWorkflowPanels = showValidationCard || showImplementCard || showDesignLinksCard || showRequirementImpact || showImplementationPlan;
+  const showImplementCard = Boolean(
+    isStoryOrFeature && workspace?.actions.includes("engineering.use"),
+  );
+  const showDesignLinksCard = Boolean(
+    artifact?.id && workspace?.capabilities.includes("design"),
+  );
+  const showRequirementImpact = Boolean(
+    artifact?.id &&
+    artifact.type === "requirement" &&
+    workspace?.actions.includes("product.use"),
+  );
+  const showImplementationPlan = Boolean(
+    artifact?.type === "requirement" &&
+    artifact.authoritative &&
+    artifact.status === "approved" &&
+    isSourceHealthy &&
+    workspace?.actions.includes("delivery.use"),
+  );
+  const hasWorkflowPanels =
+    showValidationCard ||
+    showImplementCard ||
+    showDesignLinksCard ||
+    showRequirementImpact ||
+    showImplementationPlan;
 
-  return <WorkspaceShell workspace={workspace} active={inProduct ? "product" : "artifacts"} title={artifact?.title ?? artifact?.path}><section className={`${pagePad} ${studioContainer}`}>
-    <nav aria-label="Breadcrumb" className="mb-5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-      {inProduct ? (
-        <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(router.state.location.search)} className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground">
-          <ArrowLeftIcon className="size-3.5" />
-          Product stories
-        </Link>
-      ) : (
-        <Link to="/workspaces/$workspaceId/artifacts" params={{ workspaceId }} search={{ q: "", type: [], status: [], owner: [], capability: [] }} className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground">
-          <ArrowLeftIcon className="size-3.5" />
-          All documents
-        </Link>
-      )}
-      {artifact ? (
-        <>
-          <ChevronRightIcon className="size-3 opacity-50" aria-hidden="true" />
-          <span className="capitalize text-foreground/80">{artifact.type?.replaceAll("-", " ") ?? "Document"}</span>
-        </>
-      ) : null}
-    </nav>
-
-    {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
-    {detail.isError && revision ? <Link to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={{ ...navigation, path }} className="mt-3 inline-block text-sm text-primary hover:underline">Open current artifact</Link> : null}
-
-    {detail.data && artifact ? (
-      <div className="flex flex-col gap-7">
-        {/* Authoritative Header: Title + single primary CTA + grouped AI validation + safe overflow */}
-        <header className="flex flex-col gap-4 border-b border-border/80 pb-6 lg:flex-row lg:items-end lg:justify-between">
-          <div className="flex min-w-0 flex-1 flex-col gap-2">
-            <h1 className={`${pageTitle} break-words text-foreground`}>{artifact.title ?? "Invalid artifact"}</h1>
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
-              {isStoryOrFeature ? (
-                <span className="inline-flex items-center gap-1.5 font-medium text-foreground/90">
-                  <span className={`size-2 rounded-full ${lifecycle.dotClass}`} aria-hidden="true" />
-                  {lifecycle.stage}
-                </span>
-              ) : artifact.status ? (
-                <span className="inline-flex items-center gap-1.5 font-medium capitalize text-foreground/90">
-                  <span className="size-1.5 rounded-full bg-primary/80" aria-hidden="true" />
-                  {artifact.status}
-                </span>
-              ) : null}
-              {artifact.type === "story" ? <StoryFeatureLink artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} /> : null}
-              {owners.length > 0 ? (
-                <span className="hidden items-center gap-3 sm:inline-flex">
-                  {(isStoryOrFeature || artifact.status) ? <span className="h-3 w-px bg-border" aria-hidden="true" /> : null}
-                  <OwnerChips workspaceId={workspaceId} owners={owners} />
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 flex-wrap items-center gap-2">
-            {isStoryOrFeature && workspace?.actions.some((a) => a === "product.use" || a === "engineering.use") ? (
-              <ValidateArtifactButton
-                workspaceId={workspaceId}
-                artifactId={artifact.id!}
-                title={artifact.title ?? artifact.path}
-                capabilities={workspace.capabilities}
-                onStarted={(sessionId) => setActiveValidationId(sessionId)}
+  return (
+    <WorkspaceShell
+      workspace={workspace}
+      active={inProduct ? "product" : "artifacts"}
+      title={artifact?.title ?? artifact?.path}
+    >
+      <section className={`${pagePad} ${studioContainer}`}>
+        <nav
+          aria-label="Breadcrumb"
+          className="mb-5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
+        >
+          {inProduct ? (
+            <Link
+              to="/$workspaceSlug/product"
+              params={{ workspaceSlug }}
+              search={productSearch(router.state.location.search)}
+              className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
+            >
+              <ArrowLeftIcon className="size-3.5" />
+              Product stories
+            </Link>
+          ) : (
+            <Link
+              to="/$workspaceSlug/artifacts"
+              params={{ workspaceSlug }}
+              search={{
+                q: "",
+                type: [],
+                status: [],
+                owner: [],
+                capability: [],
+              }}
+              className="inline-flex items-center gap-1.5 transition-colors hover:text-foreground"
+            >
+              <ArrowLeftIcon className="size-3.5" />
+              All documents
+            </Link>
+          )}
+          {artifact ? (
+            <>
+              <ChevronRightIcon
+                className="size-3 opacity-50"
+                aria-hidden="true"
               />
-            ) : null}
-            {showContinueThread && activeStoryThread ? (
-              <Link to="/workspaces/$workspaceId/workbench" params={{ workspaceId }} search={{ thread: activeStoryThread.id } as Record<string, string>} className={buttonVariants({ size: "default" })}>
-                <TerminalSquareIcon data-icon="inline-start" />
-                Continue thread
-              </Link>
-            ) : showReviewPr && openStoryPr ? (
-              <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "delivery" }} className={buttonVariants({ size: "default" })}>
-                <GitPullRequestIcon data-icon="inline-start" />
-                Review PR #{openStoryPr.number}
-              </Link>
-            ) : null}
-            {canEditDraft ? (
-              <StartDraftButton
-                workspaceId={workspaceId}
-                path={artifact.path}
-                baseRevision={detail.data.indexedRevision}
-                variant={hasPrimaryWorkflowAction ? "outline" : "default"}
-              />
-            ) : null}
-            {canDeleteStory ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More actions" />}>
-                  <MoreHorizontalIcon className="size-4" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44">
-                  <DropdownMenuItem variant="destructive" onClick={() => setConfirmingDeletePath(artifact.path)}>
-                    <Trash2Icon className="size-4" />
-                    Delete story
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : null}
-          </div>
-        </header>
+              <span className="capitalize text-foreground/80">
+                {artifact.type?.replaceAll("-", " ") ?? "Document"}
+              </span>
+            </>
+          ) : null}
+        </nav>
 
-        {confirmingDelete ? (
-          <DeleteStoryConfirmationBanner
-            workspaceId={workspaceId}
-            path={artifact.path}
-            title={artifact.title ?? artifact.path}
-            onCancel={() => setConfirmingDeletePath(null)}
-          />
+        {detail.isError ? <ErrorAlert message={detail.error.message} /> : null}
+        {detail.isError && revision ? (
+          <Link
+            to="/$workspaceSlug/artifacts/$"
+            params={{ workspaceSlug, _splat: path }}
+            search={navigation}
+            className="mt-3 inline-block text-sm text-primary hover:underline"
+          >
+            Open current artifact
+          </Link>
         ) : null}
 
-        {/* Only surface sync banner when something actually needs attention */}
-        {!isSourceHealthy ? (
-          <SourceNotice sourceStatus={detail.data.sourceStatus} errorCode={detail.data.sourceErrorCode} indexedRevision={detail.data.indexedRevision} sourceRevision={detail.data.sourceRevision} indexStatus={detail.data.indexStatus} />
-        ) : null}
-
-        {!artifact.authoritative ? (
-          <Alert variant="destructive">
-            <AlertTitle>Not authoritative</AlertTitle>
-            <AlertDescription>
-              <p>Fix these validation errors in the context repository before relying on this artifact.</p>
-              <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5">
-                {artifact.errors.map((item, index) => (
-                  <li key={`${item.code}-${index}`}><code className="font-mono">{item.field ?? artifact.path}</code> {item.message}</li>
-                ))}
-              </ul>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        {/* Studio 2-column layout: Elevated Editorial Document + Workflow on left, Sticky Inspector Rail on right */}
-        <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start">
-          <div className="flex min-w-0 flex-col gap-7">
-            {/* Elevated Document Reading Surface */}
-            <article className={`min-w-0 rounded-xl border ${surfaceCard} px-6 py-6 sm:px-9 sm:py-8`}>
-              <div className={`${markdownBody} min-w-0`}>
-                <ArtifactMarkdown artifact={artifact} workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} />
-              </div>
-            </article>
-
-            {hasWorkflowPanels ? (
-              <div className="flex min-w-0 flex-col gap-5">
-                {showValidationCard && latestValidationId ? (
-                  <InlineStoryValidationCard
-                    workspaceId={workspaceId}
-                    sessionId={latestValidationId}
-                    canEngineer={Boolean(workspace?.actions.includes("engineering.use"))}
-                    priorCount={Math.max(0, storyValidationSessions.length - 1)}
-                  />
-                ) : null}
-
-                {showImplementCard && artifact.id ? (
-                  <ImplementStoryCard workspaceId={workspaceId} artifactId={artifact.id} path={artifact.path} title={artifact.title ?? artifact.path} />
-                ) : null}
-
-                {showDesignLinksCard && artifact.id && workspace ? (
-                  <StoryDesignLinksCard workspaceId={workspaceId} storyArtifactId={artifact.id} artifactRevision={detail.data.indexedRevision}
-                    connectionId={detail.data.connectionId}
-                    featurePath={artifact.type === "feature" ? artifact.path : undefined}
-                    draftContext={workspace.actions.includes("delivery.use") ? { workspaceId, owners: artifact.owners, capabilities: workspace.capabilities } : undefined}
-                    canEdit={Boolean(artifact.authoritative && isSourceHealthy && (workspace.actions.includes("product.use") || workspace.actions.includes("design.use")))} />
-                ) : null}
-
-                {showRequirementImpact && artifact.id && workspace ? (
-                  <RequirementImpactCard key={`${workspaceId}:${artifact.id}`} workspaceId={workspaceId} stableId={artifact.id} owners={artifact.owners} workspace={workspace} />
-                ) : null}
-
-                {showImplementationPlan && workspace ? (
-                  <StartImplementationPlan key={`${artifact.path}:${detail.data.indexedRevision}`} workspaceId={workspaceId} path={artifact.path}
-                    revision={detail.data.indexedRevision} hasDesign={workspace.capabilities.includes("design")} />
-                ) : null}
-              </div>
-            ) : null}
-          </div>
-
-          {/* Dedicated Sticky Inspector Rail */}
-          <aside className="flex min-w-0 flex-col gap-5 xl:sticky xl:top-6">
-            <Card className={inspectorCard}>
-              <CardHeader className="border-b border-border/70 pb-3">
-                <CardTitle className="text-xs font-semibold text-muted-foreground">Properties</CardTitle>
-              </CardHeader>
-              <CardContent className="flex flex-col gap-3.5 pt-4 text-xs">
-                {isStoryOrFeature ? (
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-muted-foreground">Lifecycle</span>
-                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                      <span className={`size-2 rounded-full ${lifecycle.dotClass}`} aria-hidden="true" />
+        {detail.data && artifact ? (
+          <div className="flex flex-col gap-7">
+            {/* Authoritative Header: Title + single primary CTA + grouped AI validation + safe overflow */}
+            <header className="flex flex-col gap-4 border-b border-border/80 pb-6 lg:flex-row lg:items-end lg:justify-between">
+              <div className="flex min-w-0 flex-1 flex-col gap-2">
+                <h1 className={`${pageTitle} break-words text-foreground`}>
+                  {artifact.title ?? "Invalid artifact"}
+                </h1>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted-foreground">
+                  {isStoryOrFeature ? (
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground/90">
+                      <span
+                        className={`size-2 rounded-full ${lifecycle.dotClass}`}
+                        aria-hidden="true"
+                      />
                       {lifecycle.stage}
                     </span>
-                  </div>
-                ) : null}
-
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">Status</span>
-                  <Badge variant="secondary" className="capitalize">{artifact.status ?? "unknown"}</Badge>
+                  ) : artifact.status ? (
+                    <span className="inline-flex items-center gap-1.5 font-medium capitalize text-foreground/90">
+                      <span
+                        className="size-1.5 rounded-full bg-primary/80"
+                        aria-hidden="true"
+                      />
+                      {artifact.status}
+                    </span>
+                  ) : null}
+                  {artifact.type === "story" ? (
+                    <StoryFeatureLink
+                      artifact={artifact}
+                      workspaceId={workspaceId}
+                      revision={detail.data.indexedRevision}
+                    />
+                  ) : null}
+                  {owners.length > 0 ? (
+                    <span className="hidden items-center gap-3 sm:inline-flex">
+                      {isStoryOrFeature || artifact.status ? (
+                        <span
+                          className="h-3 w-px bg-border"
+                          aria-hidden="true"
+                        />
+                      ) : null}
+                      <OwnerChips workspaceId={workspaceId} owners={owners} />
+                    </span>
+                  ) : null}
                 </div>
+              </div>
 
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-muted-foreground">Type</span>
-                  <span className="font-medium capitalize text-foreground">{artifact.type?.replaceAll("-", " ") ?? "Artifact"}</span>
-                </div>
-
-                {owners.length > 0 ? (
-                  <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
-                    <span className="text-muted-foreground">Owners</span>
-                    <OwnerChips workspaceId={workspaceId} owners={owners} />
-                  </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                {isStoryOrFeature &&
+                workspace?.actions.some(
+                  (a) => a === "product.use" || a === "engineering.use",
+                ) ? (
+                  <ValidateArtifactButton
+                    workspaceId={workspaceId}
+                    artifactId={artifact.id!}
+                    title={artifact.title ?? artifact.path}
+                    capabilities={workspace.capabilities}
+                    onStarted={(sessionId) => setActiveValidationId(sessionId)}
+                  />
                 ) : null}
-
-                {capabilities.length > 0 ? (
-                  <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
-                    <span className="text-muted-foreground">Capabilities</span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {capabilities.map((cap) => (
-                        <Badge key={cap} variant="outline" className="capitalize">{cap}</Badge>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
-                {showDelivery && (storyPrsQuery.isError || storyPrsQuery.data?.delivery?.unavailable) && (
-                  <p role="status">Forgejo pull requests are unavailable.</p>
-                )}
-                {(activeStoryThread || openStoryPr || mergedStoryPr || (showDelivery && storyPrs.length > 0)) ? (
-                  <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
-                    <span className="text-muted-foreground">Delivery</span>
-                    {activeStoryThread ? (
+                {showContinueThread && activeStoryThread ? (
+                  <Link
+                    to="/$workspaceSlug/workbench/$threadNumber"
+                    params={{
+                      workspaceSlug,
+                      threadNumber: String(activeStoryThread.number),
+                    }}
+                    className={buttonVariants({ size: "default" })}
+                  >
+                    <TerminalSquareIcon data-icon="inline-start" />
+                    Continue thread
+                  </Link>
+                ) : showReviewPr && openStoryPr ? (
+                  showDelivery ? (
+                    <>
                       <Link
-                        to="/workspaces/$workspaceId/workbench"
-                        params={{ workspaceId }}
-                        search={{ thread: activeStoryThread.id } as Record<string, string>}
-                        className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                        to="/$workspaceSlug/delivery"
+                        params={{ workspaceSlug }}
+                        search={{ pr: openStoryPr.number }}
+                        className={buttonVariants({ size: "default" })}
                       >
-                        <TerminalSquareIcon className="size-3.5 shrink-0" />
-                        <span className="truncate">Active coding thread</span>
+                        <GitPullRequestIcon data-icon="inline-start" />
+                        Review PR #{openStoryPr.number}
                       </Link>
-                    ) : null}
-                    {openStoryPr ? (
-                      <Link
-                        to="/workspaces/$workspaceId/modules/$module"
-                        params={{ workspaceId, module: "delivery" }}
-                        className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                      <a
+                        href={browserForgeUrl(openStoryPr.url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        className={buttonVariants({
+                          size: "default",
+                          variant: "ghost",
+                        })}
                       >
-                        <GitPullRequestIcon className="size-3.5 shrink-0" />
-                        <span className="truncate">PR #{openStoryPr.number} open</span>
-                      </Link>
-                    ) : mergedStoryPr ? (
-                      <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                        <GitPullRequestIcon className="size-3.5 shrink-0 text-success" />
-                        <span className="truncate">PR #{mergedStoryPr.number} merged</span>
-                      </span>
+                        {openInForgeLabel(storyPrsQuery.data?.provider)}
+                      </a>
+                    </>
+                  ) : (
+                    <a
+                      href={browserForgeUrl(openStoryPr.url)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={buttonVariants({ size: "default" })}
+                    >
+                      <GitPullRequestIcon data-icon="inline-start" />
+                      Review PR #{openStoryPr.number}
+                    </a>
+                  )
+                ) : null}
+                {canEditDraft ? (
+                  <StartDraftButton
+                    workspaceId={workspaceId}
+                    path={artifact.path}
+                    baseRevision={detail.data.indexedRevision}
+                    variant={hasPrimaryWorkflowAction ? "outline" : "default"}
+                  />
+                ) : null}
+                {canDeleteStory ? (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          variant="outline"
+                          size="icon"
+                          aria-label="More actions"
+                        />
+                      }
+                    >
+                      <MoreHorizontalIcon className="size-4" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-44">
+                      <DropdownMenuItem
+                        variant="destructive"
+                        onClick={() => setConfirmingDeletePath(artifact.path)}
+                      >
+                        <Trash2Icon className="size-4" />
+                        Delete story
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                ) : null}
+              </div>
+            </header>
+
+            {confirmingDelete ? (
+              <DeleteStoryConfirmationBanner
+                workspaceId={workspaceId}
+                path={artifact.path}
+                title={artifact.title ?? artifact.path}
+                onCancel={() => setConfirmingDeletePath(null)}
+              />
+            ) : null}
+
+            {/* Only surface sync banner when something actually needs attention */}
+            {!isSourceHealthy ? (
+              <SourceNotice
+                sourceStatus={detail.data.sourceStatus}
+                errorCode={detail.data.sourceErrorCode}
+                indexedRevision={detail.data.indexedRevision}
+                sourceRevision={detail.data.sourceRevision}
+                indexStatus={detail.data.indexStatus}
+              />
+            ) : null}
+
+            {!artifact.authoritative ? (
+              <Alert variant="destructive">
+                <AlertTitle>Not authoritative</AlertTitle>
+                <AlertDescription>
+                  <p>
+                    Fix these validation errors in the context repository before
+                    relying on this artifact.
+                  </p>
+                  <ul className="mt-2 flex list-disc flex-col gap-1.5 pl-5">
+                    {artifact.errors.map((item, index) => (
+                      <li key={`${item.code}-${index}`}>
+                        <code className="font-mono">
+                          {item.field ?? artifact.path}
+                        </code>{" "}
+                        {item.message}
+                      </li>
+                    ))}
+                  </ul>
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
+            {/* Studio 2-column layout: Elevated Editorial Document + Workflow on left, Sticky Inspector Rail on right */}
+            <div className="grid min-w-0 grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start">
+              <div className="flex min-w-0 flex-col gap-7">
+                {/* Elevated Document Reading Surface */}
+                <article
+                  className={`min-w-0 rounded-xl border ${surfaceCard} px-6 py-6 sm:px-9 sm:py-8`}
+                >
+                  <div className={`${markdownBody} min-w-0`}>
+                    <ArtifactMarkdown
+                      artifact={artifact}
+                      workspaceId={workspaceId}
+                      revision={detail.data.indexedRevision}
+                      navigation={navigation}
+                    />
+                  </div>
+                </article>
+
+                {hasWorkflowPanels ? (
+                  <div className="flex min-w-0 flex-col gap-5">
+                    {showValidationCard && latestValidationId ? (
+                      <InlineStoryValidationCard
+                        workspaceId={workspaceId}
+                        sessionId={latestValidationId}
+                        canEngineer={Boolean(
+                          workspace?.actions.includes("engineering.use"),
+                        )}
+                        priorCount={Math.max(
+                          0,
+                          storyValidationSessions.length - 1,
+                        )}
+                      />
                     ) : null}
-                    {showDelivery && storyPrs.map(pr => <div key={pr.number}>
-                      <span className="text-xs">PR #{pr.number}</span>
-                      <DeliveryRevision pr={pr} delivery={storyPrsQuery.data?.delivery} />
-                    </div>)}
+
+                    {showImplementCard && artifact.id ? (
+                      <ImplementStoryCard
+                        workspaceId={workspaceId}
+                        artifactId={artifact.id}
+                        path={artifact.path}
+                        title={artifact.title ?? artifact.path}
+                      />
+                    ) : null}
+
+                    {showDesignLinksCard && artifact.id && workspace ? (
+                      <StoryDesignLinksCard
+                        workspaceId={workspaceId}
+                        storyArtifactId={artifact.id}
+                        artifactPath={artifact.path}
+                        artifactRevision={detail.data.indexedRevision}
+                        connectionId={detail.data.connectionId}
+                        hasDesignCapability={workspace.capabilities.includes(
+                          "design",
+                        )}
+                        canManageSources={workspace.actions.includes(
+                          "workspace.setup",
+                        )}
+                        featurePath={
+                          artifact.type === "feature"
+                            ? artifact.path
+                            : undefined
+                        }
+                        draftContext={
+                          workspace.actions.includes("delivery.use")
+                            ? {
+                                workspaceId,
+                                owners: artifact.owners,
+                                capabilities: workspace.capabilities,
+                              }
+                            : undefined
+                        }
+                        canEdit={Boolean(
+                          artifact.authoritative &&
+                          isSourceHealthy &&
+                          (workspace.actions.includes("product.use") ||
+                            workspace.actions.includes("design.use")),
+                        )}
+                      />
+                    ) : null}
+
+                    {showRequirementImpact && artifact.id && workspace ? (
+                      <RequirementImpactCard
+                        key={`${workspaceId}:${artifact.id}`}
+                        workspaceId={workspaceId}
+                        stableId={artifact.id}
+                        owners={artifact.owners}
+                        workspace={workspace}
+                      />
+                    ) : null}
+
+                    {showImplementationPlan && workspace ? (
+                      <StartImplementationPlan
+                        key={`${artifact.path}:${detail.data.indexedRevision}`}
+                        workspaceId={workspaceId}
+                        path={artifact.path}
+                        revision={detail.data.indexedRevision}
+                        hasDesign={workspace.capabilities.includes("design")}
+                      />
+                    ) : null}
                   </div>
                 ) : null}
+              </div>
 
-                <details className="border-t border-border/70 pt-3.5">
-                  <summary className="cursor-pointer select-none font-medium text-muted-foreground transition-colors hover:text-foreground">Technical details</summary>
-                  <dl className="mt-3 flex flex-col gap-2.5">
-                    <div>
-                      <dt className="text-muted-foreground">Source path</dt>
-                      <dd className="mt-0.5 wrap-anywhere font-mono text-[0.7rem] text-foreground/90">{artifact.path}</dd>
-                    </div>
-                    {artifact.id ? (
-                      <div>
-                        <dt className="text-muted-foreground">Stable ID</dt>
-                        <dd className="mt-0.5 wrap-anywhere font-mono text-[0.7rem] text-foreground/90">{artifact.id}</dd>
+              {/* Dedicated Sticky Inspector Rail */}
+              <aside className="flex min-w-0 flex-col gap-5 xl:sticky xl:top-6">
+                <Card className={inspectorCard}>
+                  <CardHeader className="border-b border-border/70 pb-3">
+                    <CardTitle className="text-xs font-semibold text-muted-foreground">
+                      Properties
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="flex flex-col gap-3.5 pt-4 text-xs">
+                    {isStoryOrFeature ? (
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-muted-foreground">Lifecycle</span>
+                        <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                          <span
+                            className={`size-2 rounded-full ${lifecycle.dotClass}`}
+                            aria-hidden="true"
+                          />
+                          {lifecycle.stage}
+                        </span>
                       </div>
                     ) : null}
-                    <div>
-                      <dt className="text-muted-foreground">Indexed revision</dt>
-                      <dd className="mt-0.5 font-mono text-[0.7rem] text-foreground/90">{detail.data.indexedRevision.slice(0, 7)}</dd>
+
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted-foreground">Status</span>
+                      <Badge variant="secondary" className="capitalize">
+                        {artifact.status ?? "unknown"}
+                      </Badge>
                     </div>
-                  </dl>
-                </details>
-              </CardContent>
-            </Card>
 
-            {hasTraceability ? (
-              <Card className={inspectorCard}>
-                <CardHeader className="border-b border-border/70 pb-3">
-                  <CardTitle className="text-xs font-semibold text-muted-foreground">Traceability</CardTitle>
-                </CardHeader>
-                <CardContent className="flex flex-col gap-4 pt-4">
-                  {(detail.data.backlinks.length > 0 || detail.data.incomingRelationships.length > 0) ? (
-                    <section aria-labelledby="incoming-traceability-heading">
-                      <h2 id="incoming-traceability-heading" className="mb-2.5 text-xs font-medium text-muted-foreground">Incoming</h2>
-                      <TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} backlinks={detail.data.backlinks} relationships={detail.data.incomingRelationships} direction="incoming" />
-                    </section>
-                  ) : null}
-                  {detail.data.outgoingRelationships.length > 0 ? (
-                    <section aria-labelledby="outgoing-relationships-heading" className={detail.data.backlinks.length > 0 || detail.data.incomingRelationships.length > 0 ? "border-t border-border/70 pt-4" : ""}>
-                      <h2 id="outgoing-relationships-heading" className="mb-2.5 text-xs font-medium text-muted-foreground">Outgoing</h2>
-                      <TraceabilityList workspaceId={workspaceId} revision={detail.data.indexedRevision} navigation={navigation} relationships={detail.data.outgoingRelationships} direction="outgoing" />
-                    </section>
-                  ) : null}
-                </CardContent>
-              </Card>
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-muted-foreground">Type</span>
+                      <span className="font-medium capitalize text-foreground">
+                        {artifact.type?.replaceAll("-", " ") ?? "Artifact"}
+                      </span>
+                    </div>
+
+                    {owners.length > 0 ? (
+                      <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
+                        <span className="text-muted-foreground">Owners</span>
+                        <OwnerChips workspaceId={workspaceId} owners={owners} />
+                      </div>
+                    ) : null}
+
+                    {capabilities.length > 0 ? (
+                      <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
+                        <span className="text-muted-foreground">
+                          Capabilities
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
+                          {capabilities.map((cap) => (
+                            <Badge
+                              key={cap}
+                              variant="outline"
+                              className="capitalize"
+                            >
+                              {cap}
+                            </Badge>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {showDelivery &&
+                      (storyPrsQuery.isError ||
+                        storyPrsQuery.data?.delivery?.unavailable) && (
+                        <p role="status">
+                          {storyPrForgeName
+                            ? `${storyPrForgeName} pull requests are unavailable.`
+                            : "Pull requests are unavailable."}
+                        </p>
+                      )}
+                    {activeStoryThread ||
+                    openStoryPr ||
+                    mergedStoryPr ||
+                    (showDelivery && storyPrs.length > 0) ? (
+                      <div className="flex flex-col gap-2 border-t border-border/70 pt-3.5">
+                        <span className="text-muted-foreground">Delivery</span>
+                        {activeStoryThread ? (
+                          <Link
+                            to="/$workspaceSlug/workbench/$threadNumber"
+                            params={{
+                              workspaceSlug,
+                              threadNumber: String(activeStoryThread.number),
+                            }}
+                            className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                          >
+                            <TerminalSquareIcon className="size-3.5 shrink-0" />
+                            <span className="truncate">
+                              Active coding thread
+                            </span>
+                          </Link>
+                        ) : null}
+                        {openStoryPr ? (
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                            {showDelivery ? (
+                              <>
+                                <Link
+                                  to="/$workspaceSlug/delivery"
+                                  params={{ workspaceSlug }}
+                                  search={{ pr: openStoryPr.number }}
+                                  className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                                >
+                                  <GitPullRequestIcon className="size-3.5 shrink-0" />
+                                  <span className="truncate">
+                                    PR #{openStoryPr.number} open
+                                  </span>
+                                </Link>
+                                <a
+                                  href={browserForgeUrl(openStoryPr.url)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-xs text-muted-foreground hover:text-foreground hover:underline"
+                                >
+                                  {openInForgeLabel(
+                                    storyPrsQuery.data?.provider,
+                                  )}
+                                </a>
+                              </>
+                            ) : (
+                              <a
+                                href={browserForgeUrl(openStoryPr.url)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1.5 font-medium text-primary hover:underline"
+                              >
+                                <GitPullRequestIcon className="size-3.5 shrink-0" />
+                                <span className="truncate">
+                                  PR #{openStoryPr.number} open
+                                </span>
+                              </a>
+                            )}
+                          </div>
+                        ) : mergedStoryPr ? (
+                          <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                            <GitPullRequestIcon className="size-3.5 shrink-0 text-success" />
+                            <span className="truncate">
+                              PR #{mergedStoryPr.number} merged
+                            </span>
+                          </span>
+                        ) : null}
+                        {showDelivery &&
+                          storyPrs.map((pr) => (
+                            <div key={pr.number}>
+                              <span className="text-xs">PR #{pr.number}</span>
+                              <DeliveryRevision
+                                pr={pr}
+                                delivery={storyPrsQuery.data?.delivery}
+                              />
+                            </div>
+                          ))}
+                      </div>
+                    ) : null}
+
+                    <details className="border-t border-border/70 pt-3.5">
+                      <summary className="cursor-pointer select-none font-medium text-muted-foreground transition-colors hover:text-foreground">
+                        Technical details
+                      </summary>
+                      <dl className="mt-3 flex flex-col gap-2.5">
+                        <div>
+                          <dt className="text-muted-foreground">Source path</dt>
+                          <dd className="mt-0.5 wrap-anywhere font-mono text-[0.7rem] text-foreground/90">
+                            {artifact.path}
+                          </dd>
+                        </div>
+                        {artifact.id ? (
+                          <div>
+                            <dt className="text-muted-foreground">Stable ID</dt>
+                            <dd className="mt-0.5 wrap-anywhere font-mono text-[0.7rem] text-foreground/90">
+                              {artifact.id}
+                            </dd>
+                          </div>
+                        ) : null}
+                        <div>
+                          <dt className="text-muted-foreground">
+                            Indexed revision
+                          </dt>
+                          <dd className="mt-0.5 font-mono text-[0.7rem] text-foreground/90">
+                            {detail.data.indexedRevision.slice(0, 7)}
+                          </dd>
+                        </div>
+                      </dl>
+                    </details>
+                  </CardContent>
+                </Card>
+
+                {hasTraceability ? (
+                  <Card className={inspectorCard}>
+                    <CardHeader className="border-b border-border/70 pb-3">
+                      <CardTitle className="text-xs font-semibold text-muted-foreground">
+                        Traceability
+                      </CardTitle>
+                    </CardHeader>
+                    <CardContent className="flex flex-col gap-4 pt-4">
+                      {detail.data.backlinks.length > 0 ||
+                      detail.data.incomingRelationships.length > 0 ? (
+                        <section aria-labelledby="incoming-traceability-heading">
+                          <h2
+                            id="incoming-traceability-heading"
+                            className="mb-2.5 text-xs font-medium text-muted-foreground"
+                          >
+                            Incoming
+                          </h2>
+                          <TraceabilityList
+                            workspaceId={workspaceId}
+                            revision={detail.data.indexedRevision}
+                            navigation={navigation}
+                            backlinks={detail.data.backlinks}
+                            relationships={detail.data.incomingRelationships}
+                            direction="incoming"
+                          />
+                        </section>
+                      ) : null}
+                      {detail.data.outgoingRelationships.length > 0 ? (
+                        <section
+                          aria-labelledby="outgoing-relationships-heading"
+                          className={
+                            detail.data.backlinks.length > 0 ||
+                            detail.data.incomingRelationships.length > 0
+                              ? "border-t border-border/70 pt-4"
+                              : ""
+                          }
+                        >
+                          <h2
+                            id="outgoing-relationships-heading"
+                            className="mb-2.5 text-xs font-medium text-muted-foreground"
+                          >
+                            Outgoing
+                          </h2>
+                          <TraceabilityList
+                            workspaceId={workspaceId}
+                            revision={detail.data.indexedRevision}
+                            navigation={navigation}
+                            relationships={detail.data.outgoingRelationships}
+                            direction="outgoing"
+                          />
+                        </section>
+                      ) : null}
+                    </CardContent>
+                  </Card>
+                ) : null}
+              </aside>
+            </div>
+
+            {(neighborhood.data?.edges.length ?? 0) > 0 ? (
+              <RelatedContext
+                workspaceId={workspaceId}
+                depth={depth}
+                onDepthChange={setDepth}
+                neighborhood={neighborhood}
+                navigation={navigation}
+              />
             ) : null}
-          </aside>
-        </div>
-
-        {(neighborhood.data?.edges.length ?? 0) > 0 ? (
-          <RelatedContext workspaceId={workspaceId} depth={depth} onDepthChange={setDepth} neighborhood={neighborhood} navigation={navigation} />
+          </div>
         ) : null}
+      </section>
+    </WorkspaceShell>
+  );
+}
+
+function TraceabilityList({
+  workspaceId,
+  revision,
+  navigation,
+  backlinks = [],
+  relationships,
+  direction,
+}: {
+  workspaceId: string;
+  revision: string;
+  navigation: ProductNavigationContext;
+  backlinks?: ArtifactDetail["backlinks"];
+  relationships:
+    | ArtifactDetail["incomingRelationships"]
+    | ArtifactDetail["outgoingRelationships"];
+  direction: "incoming" | "outgoing";
+}) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  if (!backlinks.length && !relationships.length)
+    return (
+      <p className="text-xs text-muted-foreground">
+        No {direction} links or typed relationships.
+      </p>
+    );
+  return (
+    <ul className="flex min-w-0 flex-col gap-4">
+      {backlinks.map((link, index) => (
+        <li
+          key={`${link.sourceArtifactId}-${link.start}-${index}`}
+          className={traceabilityRow}
+        >
+          <span className="text-xs font-medium text-muted-foreground">
+            {link.kind} backlink
+          </span>
+          <Link
+            className="wrap-anywhere"
+            to="/$workspaceSlug/artifacts/$"
+            params={{ workspaceSlug, _splat: link.sourcePath }}
+            search={artifactNavigationSearch(revision, navigation)}
+          >
+            {link.label || link.sourcePath}
+          </Link>
+          <code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground">
+            {link.sourcePath}
+          </code>
+          <code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground">
+            revision {revision}
+          </code>
+        </li>
+      ))}
+      {relationships.map((relationship, index) => {
+        const path =
+          direction === "incoming"
+            ? relationship.sourcePath
+            : relationship.resolvedTargetArtifactId
+              ? relationship.targetPath
+              : null;
+        const label =
+          direction === "incoming"
+            ? relationship.sourcePath
+            : relationship.target;
+        return (
+          <li
+            key={`${relationship.sourceArtifactId}-${relationship.type}-${relationship.target}-${index}`}
+            className={traceabilityRow}
+          >
+            <span className="text-xs font-medium text-muted-foreground">
+              {relationship.type}
+            </span>
+            {path ? (
+              <Link
+                className="wrap-anywhere"
+                to="/$workspaceSlug/artifacts/$"
+                params={{ workspaceSlug, _splat: path }}
+                search={artifactNavigationSearch(revision, navigation)}
+              >
+                {label}
+              </Link>
+            ) : (
+              <span className="wrap-anywhere">
+                <code>{label}</code>{" "}
+                <Badge variant="destructive" className="ml-1">
+                  Unresolved
+                </Badge>
+              </span>
+            )}
+            <code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground">
+              revision {revision}
+            </code>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function RelatedContext({
+  workspaceId,
+  depth,
+  onDepthChange,
+  neighborhood,
+  navigation,
+}: {
+  workspaceId: string;
+  depth: number;
+  onDepthChange: (depth: number) => void;
+  neighborhood: ReturnType<typeof useQuery<ArtifactNeighborhood, Error>>;
+  navigation: ProductNavigationContext;
+}) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const nodes = new Map(
+    neighborhood.data?.nodes.map((node) => [node.artifact.artifactId, node]) ??
+      [],
+  );
+  const groups = Array.from({ length: depth }, (_, index) => index + 1)
+    .map((distance) => ({
+      distance,
+      edges:
+        neighborhood.data?.edges.filter((edge) => {
+          const sourceDistance =
+            nodes.get(edge.sourceArtifactId)?.distance ?? 0;
+          const targetDistance = edge.resolvedTargetArtifactId
+            ? (nodes.get(edge.resolvedTargetArtifactId)?.distance ?? 0)
+            : sourceDistance;
+          return Math.max(1, sourceDistance, targetDistance) === distance;
+        }) ?? [],
+    }))
+    .filter((group) => group.edges.length > 0);
+  return (
+    <section
+      className="mt-4 min-w-0 border-t border-border/80 pt-7"
+      aria-labelledby="related-context-heading"
+    >
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h2 id="related-context-heading" className={sectionTitle}>
+            Related context
+          </h2>
+          {neighborhood.data ? (
+            <p className="mt-1 wrap-anywhere font-mono text-[0.7rem] text-muted-foreground">
+              Indexed revision {neighborhood.data.indexedRevision.slice(0, 7)}
+            </p>
+          ) : null}
+        </div>
+        <Field className="w-28">
+          <FieldLabel htmlFor="relationship-depth">Depth</FieldLabel>
+          <NativeSelect
+            id="relationship-depth"
+            value={String(depth)}
+            onChange={(event) => onDepthChange(Number(event.target.value))}
+            className="w-full"
+          >
+            <NativeSelectOption value="1">1</NativeSelectOption>
+            <NativeSelectOption value="2">2</NativeSelectOption>
+            <NativeSelectOption value="3">3</NativeSelectOption>
+          </NativeSelect>
+        </Field>
       </div>
-    ) : null}
-  </section></WorkspaceShell>;
+      {neighborhood.isError ? (
+        <div className="mt-5">
+          <RequestErrorAlert error={neighborhood.error} />
+        </div>
+      ) : null}
+      {neighborhood.isPending ? (
+        <p role="status" className="mt-5 text-sm text-muted-foreground">
+          Loading related context...
+        </p>
+      ) : null}
+      {neighborhood.data ? (
+        <>
+          {groups.map((group) => (
+            <section
+              key={group.distance}
+              className="mt-5"
+              aria-labelledby={`distance-${group.distance}`}
+            >
+              <h3
+                id={`distance-${group.distance}`}
+                className="mb-2 text-xs font-medium text-muted-foreground"
+              >
+                Distance {group.distance}
+              </h3>
+              <ul
+                className={`divide-y divide-border/70 overflow-hidden rounded-lg border ${inspectorCard}`}
+                aria-label={`Relationships at distance ${group.distance}`}
+              >
+                {group.edges.map((edge) => {
+                  const source = nodes.get(edge.sourceArtifactId)?.artifact;
+                  const target = edge.resolvedTargetArtifactId
+                    ? nodes.get(edge.resolvedTargetArtifactId)?.artifact
+                    : undefined;
+                  return (
+                    <li
+                      key={edge.key}
+                      className="grid min-w-0 *:min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center"
+                    >
+                      <Link
+                        className="wrap-anywhere font-medium hover:text-primary hover:underline"
+                        to="/$workspaceSlug/artifacts/$"
+                        params={{ workspaceSlug, _splat: edge.sourcePath }}
+                        search={artifactNavigationSearch(
+                          neighborhood.data.indexedRevision,
+                          navigation,
+                        )}
+                      >
+                        {source?.title ?? edge.sourcePath}
+                      </Link>
+                      <Badge
+                        variant="outline"
+                        className="w-fit font-mono text-[0.65rem] sm:mx-auto"
+                      >
+                        {edge.type}
+                      </Badge>
+                      {edge.resolvedTargetArtifactId && edge.targetPath ? (
+                        <Link
+                          className="wrap-anywhere font-medium hover:text-primary hover:underline sm:text-right"
+                          to="/$workspaceSlug/artifacts/$"
+                          params={{ workspaceSlug, _splat: edge.targetPath }}
+                          search={artifactNavigationSearch(
+                            neighborhood.data.indexedRevision,
+                            navigation,
+                          )}
+                        >
+                          {target?.title ?? edge.target}
+                        </Link>
+                      ) : (
+                        <span className="wrap-anywhere sm:text-right">
+                          <code>{edge.target}</code>{" "}
+                          <Badge variant="destructive" className="ml-1">
+                            Unresolved
+                          </Badge>
+                        </span>
+                      )}
+                      <code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground sm:col-span-3">
+                        revision {neighborhood.data.indexedRevision}
+                      </code>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          ))}
+          {groups.length === 0 ? (
+            <p className="mt-5 text-sm text-muted-foreground">
+              No typed relationships within depth {depth}.
+            </p>
+          ) : null}
+        </>
+      ) : null}
+    </section>
+  );
 }
 
-function TraceabilityList({ workspaceId, revision, navigation, backlinks = [], relationships, direction }: { workspaceId: string; revision: string; navigation: ProductNavigationContext; backlinks?: ArtifactDetail["backlinks"]; relationships: ArtifactDetail["incomingRelationships"] | ArtifactDetail["outgoingRelationships"]; direction: "incoming" | "outgoing" }) {
-  if (!backlinks.length && !relationships.length) return <p className="text-xs text-muted-foreground">No {direction} links or typed relationships.</p>;
-  return <ul className="flex min-w-0 flex-col gap-4">{backlinks.map((link, index) => <li key={`${link.sourceArtifactId}-${link.start}-${index}`} className={traceabilityRow}>
-    <span className="text-xs font-medium text-muted-foreground">{link.kind} backlink</span><Link className="wrap-anywhere" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(link.sourcePath, revision, navigation)}>{link.label || link.sourcePath}</Link><code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground">{link.sourcePath}</code><code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground">revision {revision}</code>
-  </li>)}{relationships.map((relationship, index) => {
-    const path = direction === "incoming" ? relationship.sourcePath : relationship.resolvedTargetArtifactId ? relationship.targetPath : null;
-    const label = direction === "incoming" ? relationship.sourcePath : relationship.target;
-    return <li key={`${relationship.sourceArtifactId}-${relationship.type}-${relationship.target}-${index}`} className={traceabilityRow}><span className="text-xs font-medium text-muted-foreground">{relationship.type}</span>{path ? <Link className="wrap-anywhere" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(path, revision, navigation)}>{label}</Link> : <span className="wrap-anywhere"><code>{label}</code> <Badge variant="destructive" className="ml-1">Unresolved</Badge></span>}<code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground">revision {revision}</code></li>;
-  })}</ul>;
-}
-
-function RelatedContext({ workspaceId, depth, onDepthChange, neighborhood, navigation }: { workspaceId: string; depth: number; onDepthChange: (depth: number) => void; neighborhood: ReturnType<typeof useQuery<ArtifactNeighborhood, Error>>; navigation: ProductNavigationContext }) {
-  const nodes = new Map(neighborhood.data?.nodes.map((node) => [node.artifact.artifactId, node]) ?? []);
-  const groups = Array.from({ length: depth }, (_, index) => index + 1).map((distance) => ({
-    distance,
-    edges: neighborhood.data?.edges.filter((edge) => {
-      const sourceDistance = nodes.get(edge.sourceArtifactId)?.distance ?? 0;
-      const targetDistance = edge.resolvedTargetArtifactId ? nodes.get(edge.resolvedTargetArtifactId)?.distance ?? 0 : sourceDistance;
-      return Math.max(1, sourceDistance, targetDistance) === distance;
-    }) ?? [],
-  })).filter((group) => group.edges.length > 0);
-  return <section className="mt-4 min-w-0 border-t border-border/80 pt-7" aria-labelledby="related-context-heading"><div className="flex flex-wrap items-end justify-between gap-4"><div><h2 id="related-context-heading" className={sectionTitle}>Related context</h2>{neighborhood.data ? <p className="mt-1 wrap-anywhere font-mono text-[0.7rem] text-muted-foreground">Indexed revision {neighborhood.data.indexedRevision.slice(0, 7)}</p> : null}</div><Field className="w-28"><FieldLabel htmlFor="relationship-depth">Depth</FieldLabel><NativeSelect id="relationship-depth" value={String(depth)} onChange={(event) => onDepthChange(Number(event.target.value))} className="w-full"><NativeSelectOption value="1">1</NativeSelectOption><NativeSelectOption value="2">2</NativeSelectOption><NativeSelectOption value="3">3</NativeSelectOption></NativeSelect></Field></div>
-    {neighborhood.isError ? <div className="mt-5"><RequestErrorAlert error={neighborhood.error} /></div> : null}
-    {neighborhood.isPending ? <p role="status" className="mt-5 text-sm text-muted-foreground">Loading related context...</p> : null}
-    {neighborhood.data ? <>{groups.map((group) => <section key={group.distance} className="mt-5" aria-labelledby={`distance-${group.distance}`}><h3 id={`distance-${group.distance}`} className="mb-2 text-xs font-medium text-muted-foreground">Distance {group.distance}</h3><ul className={`divide-y divide-border/70 overflow-hidden rounded-lg border ${inspectorCard}`} aria-label={`Relationships at distance ${group.distance}`}>{group.edges.map((edge) => {
-      const source = nodes.get(edge.sourceArtifactId)?.artifact;
-      const target = edge.resolvedTargetArtifactId ? nodes.get(edge.resolvedTargetArtifactId)?.artifact : undefined;
-       return <li key={edge.key} className="grid min-w-0 *:min-w-0 grid-cols-1 gap-x-3 gap-y-1.5 px-4 py-3 text-sm sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:items-center"><Link className="wrap-anywhere font-medium hover:text-primary hover:underline" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.sourcePath, neighborhood.data.indexedRevision, navigation)}>{source?.title ?? edge.sourcePath}</Link><Badge variant="outline" className="w-fit font-mono text-[0.65rem] sm:mx-auto">{edge.type}</Badge>{edge.resolvedTargetArtifactId && edge.targetPath ? <Link className="wrap-anywhere font-medium hover:text-primary hover:underline sm:text-right" to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(edge.targetPath, neighborhood.data.indexedRevision, navigation)}>{target?.title ?? edge.target}</Link> : <span className="wrap-anywhere sm:text-right"><code>{edge.target}</code> <Badge variant="destructive" className="ml-1">Unresolved</Badge></span>}<code className="wrap-anywhere font-mono text-[.62rem] text-muted-foreground sm:col-span-3">revision {neighborhood.data.indexedRevision}</code></li>;
-    })}</ul></section>)}{groups.length === 0 ? <p className="mt-5 text-sm text-muted-foreground">No typed relationships within depth {depth}.</p> : null}</> : null}
-  </section>;
-}
-
-function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { workspaceId: string; path: string; revision: string; hasDesign: boolean }) {
+function StartImplementationPlan({
+  workspaceId,
+  path,
+  revision,
+  hasDesign,
+}: {
+  workspaceId: string;
+  path: string;
+  revision: string;
+  hasDesign: boolean;
+}) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [designPath, setDesignPath] = useState("");
-  const designs = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { capability: "design" }, { query: {
-    queryKey: [...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId, { capability: "design" }), revision],
-    enabled: hasDesign,
-  } });
-  const start = concord.usePostApiWorkspacesWorkspaceIdImplementationPlans({ mutation: {
-    onSuccess: draft => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: {} }),
-  } });
+  const designs = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+    workspaceId,
+    { capability: "design" },
+    {
+      query: {
+        queryKey: [
+          ...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+            workspaceId,
+            { capability: "design" },
+          ),
+          revision,
+        ],
+        enabled: hasDesign,
+      },
+    },
+  );
+  const start = concord.usePostApiWorkspacesWorkspaceIdImplementationPlans({
+    mutation: {
+      onSuccess: async (draft) => {
+        await queryClient.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+        });
+        await router.navigate({
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(draft.number) },
+          search: {},
+        });
+      },
+    },
+  });
   return (
     <section aria-label="Implementation planning">
       <Card className={surfaceCard}>
@@ -1489,7 +4450,10 @@ function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { w
           <CardTitle className={cardSectionTitle}>
             <h2>Implementation planning</h2>
           </CardTitle>
-          <CardDescription className="text-xs">Draft an implementation plan grounded in this approved requirement and optional design context.</CardDescription>
+          <CardDescription className="text-xs">
+            Draft an implementation plan grounded in this approved requirement
+            and optional design context.
+          </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-3 pt-5">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -1504,13 +4468,19 @@ function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { w
                     { value: "", label: "No design selected" },
                     ...(designs.data?.indexedRevision === revision
                       ? designs.data.artifacts
-                          .filter(item => item.authoritative && item.path.startsWith("context/design/"))
+                          .filter(
+                            (item) =>
+                              item.authoritative &&
+                              item.path.startsWith("context/design/"),
+                          )
                           .map((item): RichComboboxOption => ({
                             value: item.path,
                             label: item.title ?? item.path,
                             badge: item.type?.replaceAll("-", " ") ?? "design",
                             subtitle: item.path,
-                            keywords: [item.id, item.type, item.path].filter(Boolean).join(" "),
+                            keywords: [item.id, item.type, item.path]
+                              .filter(Boolean)
+                              .join(" "),
                           }))
                       : []),
                   ]}
@@ -1524,7 +4494,21 @@ function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { w
                 />
               </Field>
             ) : null}
-            <Button className="w-fit shrink-0" variant="secondary" disabled={start.isPending} onClick={() => start.mutate({ workspaceId, data: { requirementPath: path, baseRevision: revision, designPath: designPath || undefined } })}>
+            <Button
+              className="w-fit shrink-0"
+              variant="secondary"
+              disabled={start.isPending}
+              onClick={() =>
+                start.mutate({
+                  workspaceId,
+                  data: {
+                    requirementPath: path,
+                    baseRevision: revision,
+                    designPath: designPath || undefined,
+                  },
+                })
+              }
+            >
               Start implementation plan
             </Button>
           </div>
@@ -1536,17 +4520,56 @@ function StartImplementationPlan({ workspaceId, path, revision, hasDesign }: { w
   );
 }
 
-function StartDraftButton({ workspaceId, path, baseRevision, variant = "default" }: { workspaceId: string; path: string; baseRevision?: string; variant?: "default" | "outline" }) {
-  const start = concord.usePostApiWorkspacesWorkspaceIdDrafts({ mutation: {
-    onSuccess: (draft) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: productSearch(router.state.location.search) }),
-  } });
+function StartDraftButton({
+  workspaceId,
+  path,
+  baseRevision,
+  variant = "default",
+}: {
+  workspaceId: string;
+  path: string;
+  baseRevision?: string;
+  variant?: "default" | "outline";
+}) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const start = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+    mutation: {
+      onSuccess: async (draft) => {
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+          }),
+          queryClient.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+                workspaceId,
+              ),
+          }),
+        ]);
+        await router.navigate({
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(draft.number) },
+          search: productSearch(router.state.location.search),
+        });
+      },
+    },
+  });
   return (
     <div className="flex flex-col items-end gap-1.5">
-      <Button variant={variant} disabled={start.isPending} onClick={() => start.mutate({ workspaceId, data: { path, baseRevision } })}>
+      <Button
+        variant={variant}
+        disabled={start.isPending}
+        onClick={() =>
+          start.mutate({ workspaceId, data: { path, baseRevision } })
+        }
+      >
         <PencilIcon data-icon="inline-start" className="size-3.5" />
         {start.isPending ? "Starting..." : "Edit draft"}
       </Button>
-      {start.isError ? <small className="text-destructive">{start.error.message}</small> : null}
+      {start.isError ? (
+        <small className="text-destructive">{start.error.message}</small>
+      ) : null}
     </div>
   );
 }
@@ -1562,21 +4585,41 @@ function InlineStoryValidationCard({
   canEngineer: boolean;
   priorCount: number;
 }) {
-  const detail = concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(workspaceId, sessionId, { query: {
-    refetchInterval: (query) => {
-      const status = query.state.data?.session.status;
-      return status && ["queued", "running", "waiting_for_approval"].includes(status) ? 2_000 : false;
-    },
-  } });
-  const continueInWorktree = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({ mutation: {
-    onSuccess: (res) => {
-      void router.navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
-    },
-  } });
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const detail =
+    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
+      workspaceId,
+      sessionId,
+      {
+        query: {
+          refetchInterval: (query) => {
+            const status = query.state.data?.session.status;
+            return status &&
+              ["queued", "running", "waiting_for_approval"].includes(status)
+              ? 2_000
+              : false;
+          },
+        },
+      },
+    );
+  const continueInWorktree =
+    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({
+      mutation: {
+        onSuccess: (res) => {
+          void router.navigate({
+            to: "/$workspaceSlug/workbench/$threadNumber",
+            params: { workspaceSlug, threadNumber: String(res.number) },
+          });
+        },
+      },
+    });
 
   const session = detail.data?.session;
   const findings = detail.data?.findings ?? [];
-  const isActive = Boolean(session && ["queued", "running", "waiting_for_approval"].includes(session.status));
+  const isActive = Boolean(
+    session &&
+    ["queued", "running", "waiting_for_approval"].includes(session.status),
+  );
 
   if (detail.isPending || !session) return null;
 
@@ -1592,22 +4635,40 @@ function InlineStoryValidationCard({
             {isActive ? <Spinner data-icon="inline-start" /> : null}
             {analysisStatusLabel(session.status)}
           </Badge>
-          <Badge variant="outline" className="font-mono text-xs">{session.executionProvenance.model}</Badge>
-          {priorCount > 0 ? <span className="text-xs text-muted-foreground">+{priorCount} earlier</span> : null}
+          <Badge variant="outline" className="font-mono text-xs">
+            {session.executionProvenance.model}
+          </Badge>
+          {priorCount > 0 ? (
+            <span className="text-xs text-muted-foreground">
+              +{priorCount} earlier
+            </span>
+          ) : null}
         </div>
         <CardAction className="flex flex-wrap items-center gap-2">
           {canEngineer && session.status === "completed" ? (
-            <Button size="sm" variant="outline" disabled={continueInWorktree.isPending} onClick={() => continueInWorktree.mutate({ workspaceId, sessionId, data: {} })}>
-              {continueInWorktree.isPending ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={continueInWorktree.isPending}
+              onClick={() =>
+                continueInWorktree.mutate({ workspaceId, sessionId, data: {} })
+              }
+            >
+              {continueInWorktree.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <PlayIcon data-icon="inline-start" />
+              )}
               Continue in worktree
             </Button>
           ) : null}
           <Link
-            to="/workspaces/$workspaceId/sessions/$sessionId"
-            params={{ workspaceId, sessionId: session.id }}
+            to="/$workspaceSlug/workbench"
+            params={{ workspaceSlug }}
+            search={{ session: session.id }}
             className={buttonVariants({ size: "sm", variant: "ghost" })}
           >
-            Full receipt
+            Open in Workbench
           </Link>
         </CardAction>
       </CardHeader>
@@ -1621,37 +4682,81 @@ function InlineStoryValidationCard({
         {isActive && findings.length === 0 ? (
           <div className="flex items-center gap-3 py-2 text-sm text-muted-foreground">
             <Spinner />
-            <span>Validating story against pinned context, designs, and code...</span>
+            <span>
+              Validating story against pinned context, designs, and code...
+            </span>
           </div>
         ) : null}
         {findings.map((finding) => (
-          <AnalysisFindingCard key={finding.id} workspaceId={workspaceId} session={session} finding={finding} />
+          <AnalysisFindingCard
+            key={finding.id}
+            workspaceId={workspaceId}
+            session={session}
+            finding={finding}
+          />
         ))}
         {!isActive && findings.length === 0 && !session.error ? (
-          <p className="text-sm text-muted-foreground">Validation finished with no structured findings.</p>
+          <p className="text-sm text-muted-foreground">
+            Validation finished with no structured findings.
+          </p>
         ) : null}
       </CardContent>
     </Card>
   );
 }
 
-function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities, onStarted }: { workspaceId: string; artifactId: string; title: string; capabilities: Capability[]; onStarted?: (sessionId: string) => void }) {
+function ValidateArtifactButton({
+  workspaceId,
+  artifactId,
+  title,
+  capabilities,
+  onStarted,
+}: {
+  workspaceId: string;
+  artifactId: string;
+  title: string;
+  capabilities: Capability[];
+  onStarted?: (sessionId: string) => void;
+}) {
   const client = useQueryClient();
-  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(null);
-  const validate = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessions({ mutation: {
-    onSuccess: async ({ session }) => {
-      await client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(workspaceId) });
-      if (onStarted) onStarted(session.id);
-      else await router.navigate({ to: "/workspaces/$workspaceId/sessions/$sessionId", params: { workspaceId, sessionId: session.id } });
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
+    null,
+  );
+  const validate = concord.usePostApiWorkspacesWorkspaceIdAnalysisSessions({
+    mutation: {
+      onSuccess: async ({ session }) => {
+        await client.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(
+              workspaceId,
+            ),
+        });
+        if (onStarted) onStarted(session.id);
+        else
+          await router.navigate({
+            to: "/$workspaceSlug/workbench",
+            params: { workspaceSlug },
+            search: { session: session.id },
+          });
+      },
     },
-  } });
+  });
   function submitValidate() {
-    validate.mutate({ workspaceId, data: {
+    validate.mutate({
+      workspaceId,
+      data: {
         origin: { kind: "artifact", artifactId },
         instruction: `Validate "${title}" for feasibility, acceptance criteria gaps, affected code, and risks against pinned sources.`,
         capabilities,
-        ...(selectedModel ? { agentProfileId: selectedModel.agentProfileId, model: selectedModel.model } : {}),
-      } });
+        ...(selectedModel
+          ? {
+              agentProfileId: selectedModel.agentProfileId,
+              model: selectedModel.model,
+            }
+          : {}),
+      },
+    });
   }
   return (
     <div className="flex flex-col items-end gap-1.5">
@@ -1664,39 +4769,102 @@ function ValidateArtifactButton({ workspaceId, artifactId, title, capabilities, 
           variant="composer"
           disabled={validate.isPending}
         />
-        <Button variant="ghost" size="sm" className="h-7 px-2.5 text-xs font-medium text-foreground hover:bg-muted" disabled={validate.isPending} onClick={submitValidate}>
-          {validate.isPending ? <Spinner data-icon="inline-start" /> : <SparklesIcon data-icon="inline-start" />}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 px-2.5 text-xs font-medium text-foreground hover:bg-muted"
+          disabled={validate.isPending}
+          onClick={submitValidate}
+        >
+          {validate.isPending ? (
+            <Spinner data-icon="inline-start" />
+          ) : (
+            <SparklesIcon data-icon="inline-start" />
+          )}
           {validate.isPending ? "Validating..." : "Validate with AI"}
         </Button>
       </div>
-      {validate.isError ? <small className="text-destructive">{validate.error.message}</small> : null}
+      {validate.isError ? (
+        <small className="text-destructive">{validate.error.message}</small>
+      ) : null}
     </div>
   );
 }
 
-function DeleteStoryConfirmationBanner({ workspaceId, path, title, onCancel }: { workspaceId: string; path: string; title: string; onCancel: () => void }) {
+function DeleteStoryConfirmationBanner({
+  workspaceId,
+  path,
+  title,
+  onCancel,
+}: {
+  workspaceId: string;
+  path: string;
+  title: string;
+  onCancel: () => void;
+}) {
   const client = useQueryClient();
-  const remove = concord.usePostApiWorkspacesWorkspaceIdStoriesDelete({ mutation: {
-    onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId) }),
-        client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId) }),
-      ]);
-      await router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: {} });
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const remove = concord.usePostApiWorkspacesWorkspaceIdStoriesDelete({
+    mutation: {
+      onSuccess: async () => {
+        await Promise.all([
+          client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+                workspaceId,
+              ),
+          }),
+          client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+                workspaceId,
+              ),
+          }),
+          client.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+          }),
+        ]);
+        await router.navigate({
+          to: "/$workspaceSlug/product",
+          params: { workspaceSlug },
+          search: {},
+        });
+      },
     },
-  } });
+  });
   return (
-    <Alert variant="destructive" className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <Alert
+      variant="destructive"
+      className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
+    >
       <div className="min-w-0">
         <AlertTitle>Delete story</AlertTitle>
         <AlertDescription>
-          Remove “{title}” from the context repository. This creates a deletion commit and returns you to Stories.
-          {remove.isError ? <span className="mt-1 block font-medium">{remove.error.message}</span> : null}
+          Remove “{title}” from the context repository. This creates a deletion
+          commit and returns you to Stories.
+          {remove.isError ? (
+            <span className="mt-1 block font-medium">
+              {remove.error.message}
+            </span>
+          ) : null}
         </AlertDescription>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <Button variant="outline" size="sm" disabled={remove.isPending} onClick={onCancel}>Cancel</Button>
-        <Button variant="destructive" size="sm" disabled={remove.isPending} onClick={() => remove.mutate({ workspaceId, data: { path } })}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={remove.isPending}
+          onClick={onCancel}
+        >
+          Cancel
+        </Button>
+        <Button
+          variant="destructive"
+          size="sm"
+          disabled={remove.isPending}
+          onClick={() => remove.mutate({ workspaceId, data: { path } })}
+        >
           {remove.isPending ? "Deleting..." : "Confirm delete"}
         </Button>
       </div>
@@ -1705,238 +4873,911 @@ function DeleteStoryConfirmationBanner({ workspaceId, path, title, onCancel }: {
 }
 
 function artifactInput(data: FormData): DraftArtifactInput {
-  const relationships = String(data.get("relationships") ?? "").split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
-    const separator = line.indexOf(":");
-    return { type: line.slice(0, separator).trim() as ArtifactRelationshipType, target: line.slice(separator + 1).trim() };
-  });
+  const relationships = String(data.get("relationships") ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const separator = line.indexOf(":");
+      return {
+        type: line.slice(0, separator).trim() as ArtifactRelationshipType,
+        target: line.slice(separator + 1).trim(),
+      };
+    });
   return {
-    id: String(data.get("id")), type: String(data.get("type")) as ArtifactType, title: String(data.get("title")), status: String(data.get("status")) as ArtifactStatus,
-    owners: String(data.get("owners")).split(",").map((item) => item.trim()).filter(Boolean),
-    capabilities: String(data.get("capabilities")).split(",").map((item) => item.trim()).filter(Boolean) as Capability[],
-    relationships, markdown: String(data.get("markdown")),
+    id: String(data.get("id")),
+    type: String(data.get("type")) as ArtifactType,
+    title: String(data.get("title")),
+    status: String(data.get("status")) as ArtifactStatus,
+    owners: String(data.get("owners"))
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean),
+    capabilities: String(data.get("capabilities"))
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean) as Capability[],
+    relationships,
+    markdown: String(data.get("markdown")),
   };
 }
 
 function NewDraftPage() {
-  const { workspaceId } = newDraftRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <NewDocumentDraftPageView workspaceId={workspaceId} />;
 }
 
-function ArtifactFields({ workspaceId, artifact }: { workspaceId?: string; artifact?: DraftArtifactInput }) {
-  const [owners, setOwners] = useState<string[]>(artifact?.owners ?? []);
-  const [relationships, setRelationships] = useState<Array<{ type: ArtifactRelationshipType; target: string }>>(artifact?.relationships ?? []);
-  return <FieldGroup>
-    {!artifact ? <Field><FieldLabel htmlFor="draft-path">Repository path</FieldLabel><Input id="draft-path" name="path" placeholder="context/product/features/checkout.md" required /></Field> : null}
-    <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2"><Field><FieldLabel htmlFor="draft-id">Stable ID</FieldLabel><Input id="draft-id" name="id" defaultValue={artifact?.id} pattern="[a-z0-9]+(?:-[a-z0-9]+)*" required /></Field><Field><FieldLabel htmlFor="draft-title">Title</FieldLabel><Input id="draft-title" name="title" defaultValue={artifact?.title} required /></Field></FieldGroup>
-    <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2"><Field><FieldLabel htmlFor="draft-type">Type</FieldLabel><NativeSelect id="draft-type" name="type" defaultValue={artifact?.type ?? "feature"}>{artifactTypes.map((type) => <NativeSelectOption key={type} value={type}>{type.replaceAll("-", " ")}</NativeSelectOption>)}</NativeSelect></Field><Field><FieldLabel htmlFor="draft-status">Status</FieldLabel><NativeSelect id="draft-status" name="status" defaultValue={artifact?.status ?? "proposed"}>{artifactStatuses.map((status) => <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>)}</NativeSelect></Field></FieldGroup>
-    <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2">
+function formatRelationships(
+  relationships: DraftArtifactInput["relationships"],
+) {
+  return relationships
+    .map(({ type, target }) => `${type}: ${target}`)
+    .join("\n");
+}
+
+function ArtifactFields({
+  workspaceId,
+  artifact,
+  owners: controlledOwners,
+  onOwnersChange,
+  relationships: controlledRelationships,
+  onRelationshipsChange,
+}: {
+  workspaceId?: string;
+  artifact?: DraftArtifactInput;
+  owners?: DraftArtifactInput["owners"];
+  onOwnersChange?: (next: DraftArtifactInput["owners"]) => void;
+  relationships?: DraftArtifactInput["relationships"];
+  onRelationshipsChange?: (next: DraftArtifactInput["relationships"]) => void;
+}) {
+  const [uncontrolledOwners, setUncontrolledOwners] = useState<
+    DraftArtifactInput["owners"]
+  >(artifact?.owners ?? []);
+  const [uncontrolledRelationships, setUncontrolledRelationships] = useState<
+    DraftArtifactInput["relationships"]
+  >(artifact?.relationships ?? []);
+  const owners = controlledOwners ?? uncontrolledOwners;
+  const setOwners = onOwnersChange ?? setUncontrolledOwners;
+  const relationships = controlledRelationships ?? uncontrolledRelationships;
+  const setRelationships =
+    onRelationshipsChange ?? setUncontrolledRelationships;
+  return (
+    <FieldGroup>
+      {!artifact ? (
+        <Field>
+          <FieldLabel htmlFor="draft-path">Repository path</FieldLabel>
+          <Input
+            id="draft-path"
+            name="path"
+            placeholder="context/product/features/checkout.md"
+            required
+          />
+        </Field>
+      ) : null}
+      <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor="draft-id">Stable ID</FieldLabel>
+          <Input
+            id="draft-id"
+            name="id"
+            defaultValue={artifact?.id}
+            pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
+            required
+          />
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="draft-title">Title</FieldLabel>
+          <Input
+            id="draft-title"
+            name="title"
+            defaultValue={artifact?.title}
+            required
+          />
+        </Field>
+      </FieldGroup>
+      <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor="draft-type">Type</FieldLabel>
+          <NativeSelect
+            id="draft-type"
+            name="type"
+            defaultValue={artifact?.type ?? "feature"}
+          >
+            {artifactTypes.map((type) => (
+              <NativeSelectOption key={type} value={type}>
+                {type.replaceAll("-", " ")}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="draft-status">Status</FieldLabel>
+          <NativeSelect
+            id="draft-status"
+            name="status"
+            defaultValue={artifact?.status ?? "proposed"}
+          >
+            {artifactStatuses.map((status) => (
+              <NativeSelectOption key={status} value={status}>
+                {status}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </Field>
+      </FieldGroup>
+      <FieldGroup className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <Field>
+          <FieldLabel htmlFor="draft-owners">Owners</FieldLabel>
+          {workspaceId ? (
+            <>
+              <input type="hidden" name="owners" value={owners.join(", ")} />
+              <OwnerPicker
+                workspaceId={workspaceId}
+                value={owners}
+                onChange={setOwners}
+                id="draft-owners"
+              />
+            </>
+          ) : (
+            <Input
+              id="draft-owners"
+              name="owners"
+              defaultValue={artifact?.owners.join(", ")}
+              placeholder="product@example.com"
+              required
+            />
+          )}
+        </Field>
+        <Field>
+          <FieldLabel htmlFor="draft-capabilities">Capabilities</FieldLabel>
+          <Input
+            id="draft-capabilities"
+            name="capabilities"
+            defaultValue={artifact?.capabilities.join(", ") ?? "product"}
+            placeholder="product"
+            required
+          />
+        </Field>
+      </FieldGroup>
       <Field>
-        <FieldLabel htmlFor="draft-owners">Owners</FieldLabel>
+        <FieldLabel htmlFor="draft-relationships">Relationships</FieldLabel>
         {workspaceId ? (
           <>
-            <input type="hidden" name="owners" value={owners.join(", ")} />
-            <OwnerPicker workspaceId={workspaceId} value={owners} onChange={setOwners} id="draft-owners" />
+            <input
+              type="hidden"
+              name="relationships"
+              value={relationships
+                .map(({ type, target }) => `${type}: ${target}`)
+                .join("\n")}
+            />
+            <RelationshipPicker
+              workspaceId={workspaceId}
+              value={relationships}
+              onChange={setRelationships}
+            />
           </>
         ) : (
-          <Input id="draft-owners" name="owners" defaultValue={artifact?.owners.join(", ")} placeholder="product@example.com" required />
+          <Textarea
+            id="draft-relationships"
+            name="relationships"
+            className="min-h-28 font-mono text-xs"
+            defaultValue={artifact?.relationships
+              .map(({ type, target }) => `${type}: ${target}`)
+              .join("\n")}
+            placeholder="implements: requirement-checkout"
+          />
         )}
       </Field>
-      <Field><FieldLabel htmlFor="draft-capabilities">Capabilities</FieldLabel><Input id="draft-capabilities" name="capabilities" defaultValue={artifact?.capabilities.join(", ") ?? "product"} placeholder="product" required /></Field>
+      <Field>
+        <FieldLabel htmlFor="draft-markdown">Markdown body</FieldLabel>
+        <Textarea
+          id="draft-markdown"
+          name="markdown"
+          className="min-h-72 font-mono text-sm"
+          defaultValue={artifact?.markdown}
+          required
+        />
+      </Field>
     </FieldGroup>
-    <Field>
-      <FieldLabel htmlFor="draft-relationships">Relationships</FieldLabel>
-      {workspaceId ? (
-        <>
-          <input type="hidden" name="relationships" value={relationships.map(({ type, target }) => `${type}: ${target}`).join("\n")} />
-          <RelationshipPicker workspaceId={workspaceId} value={relationships} onChange={setRelationships} />
-        </>
-      ) : (
-        <Textarea id="draft-relationships" name="relationships" className="min-h-28 font-mono text-xs" defaultValue={artifact?.relationships.map(({ type, target }) => `${type}: ${target}`).join("\n")} placeholder="implements: requirement-checkout" />
-      )}
-    </Field>
-    <Field><FieldLabel htmlFor="draft-markdown">Markdown body</FieldLabel><Textarea id="draft-markdown" name="markdown" className="min-h-72 font-mono text-sm" defaultValue={artifact?.markdown} required /></Field>
-  </FieldGroup>;
+  );
 }
 
 function DraftRoutePage() {
-  const { workspaceId, draftId } = draftRoute.useParams();
-  return <DraftPage key={`${workspaceId}:${draftId}`} />;
+  const { workspaceId } = useWorkspaceRoute();
+  const { draftNumber } = draftRoute.useParams();
+  return <DraftPage key={`${workspaceId}:${draftNumber}`} />;
 }
 
 function DraftPage() {
-  const { workspaceId, draftId } = draftRoute.useParams();
+  const { workspaceId, workspaceSlug } = useWorkspaceRoute();
+  const { draftNumber } = draftRoute.useParams();
   const returnFilters = draftRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
   const client = useQueryClient();
-  const draft = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(workspaceId, draftId, { query: {
-    refetchInterval: (query) => query.state.data?.status === "publishing" || query.state.data?.status === "reviewing" || query.state.data?.review?.state === "unavailable" ? 1_500 : false,
-  } });
+  const draft = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftId(
+    workspaceId,
+    draftNumber,
+    {
+      query: {
+        refetchInterval: (query) =>
+          query.state.data?.status === "publishing" ||
+          query.state.data?.status === "reviewing" ||
+          query.state.data?.review?.state === "unavailable"
+            ? 1_500
+            : false,
+      },
+    },
+  );
+  const draftId = draft.data?.id ?? draftNumber;
   const [preview, setPreview] = useState<ContextDraftPreview>();
   const [liveArtifact, setLiveArtifact] = useState<DraftArtifactInput>();
-  const draftKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(workspaceId, draftId);
-  const previewStory = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPreview({ mutation: {
-    onMutate: () => setPreview(undefined),
-    onSuccess: setPreview,
-    onError: () => client.invalidateQueries({ queryKey: draftKey }),
-  } });
+  const draftKey = concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
+    workspaceId,
+    draftNumber,
+  );
+  const invalidateDraftLists = () =>
+    Promise.all([
+      client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+      }),
+      client.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+            workspaceId,
+          ),
+      }),
+    ]);
+  const previewStory =
+    concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPreview({
+      mutation: {
+        onMutate: () => setPreview(undefined),
+        onSuccess: setPreview,
+        onError: () => client.invalidateQueries({ queryKey: draftKey }),
+      },
+    });
   const save = useMutation({
     mutationFn: async (artifact: DraftArtifactInput) => {
-      await concord.patchApiWorkspacesWorkspaceIdDraftsDraftId(workspaceId, draftId, artifact);
-      return concord.postApiWorkspacesWorkspaceIdDraftsDraftIdPreview(workspaceId, draftId);
+      await concord.patchApiWorkspacesWorkspaceIdDraftsDraftId(
+        workspaceId,
+        draftId,
+        artifact,
+      );
+      return concord.postApiWorkspacesWorkspaceIdDraftsDraftIdPreview(
+        workspaceId,
+        draftId,
+      );
     },
     onSuccess: async (result) => {
       toast.add({ title: "Draft saved" });
       setPreview(result);
-      await client.invalidateQueries({ queryKey: draftKey });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: draftKey }),
+        invalidateDraftLists(),
+      ]);
     },
     onError: () => client.invalidateQueries({ queryKey: draftKey }),
   });
-  const publish = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPublish({ mutation: {
-    onSuccess: (result) => client.setQueryData(draftKey, result),
-  } });
-  const rebase = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdRebase({ mutation: {
-    onMutate: () => setPreview(undefined),
-    onSuccess: (rebased) => { client.setQueryData(draftKey, rebased); if (rebased.status === "draft") previewStory.mutate({ workspaceId, draftId }); },
-  } });
-  const resolve = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdResolve({ mutation: {
-    onMutate: () => setPreview(undefined),
-    onSuccess: (resolved) => { client.setQueryData(draftKey, resolved); previewStory.mutate({ workspaceId, draftId }); },
-  } });
+  const publish = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdPublish({
+    mutation: {
+      onSuccess: (result) => {
+        client.setQueryData(draftKey, result);
+        void invalidateDraftLists();
+      },
+    },
+  });
+  const rebase = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdRebase({
+    mutation: {
+      onMutate: () => setPreview(undefined),
+      onSuccess: (rebased) => {
+        client.setQueryData(draftKey, rebased);
+        void invalidateDraftLists();
+        if (rebased.status === "draft")
+          previewStory.mutate({ workspaceId, draftId });
+      },
+    },
+  });
+  const resolve = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdResolve({
+    mutation: {
+      onMutate: () => setPreview(undefined),
+      onSuccess: (resolved) => {
+        client.setQueryData(draftKey, resolved);
+        void invalidateDraftLists();
+        previewStory.mutate({ workspaceId, draftId });
+      },
+    },
+  });
   function submitResolve(artifact: DraftArtifactInput) {
-    resolve.mutate({ workspaceId, draftId, data: { targetRevision: draft.data!.conflictRevision!, artifact, restoreDeleted: restoringDeletedStory(draft.data!) } });
+    resolve.mutate({
+      workspaceId,
+      draftId,
+      data: {
+        targetRevision: draft.data!.conflictRevision!,
+        artifact,
+        restoreDeleted: restoringDeletedStory(draft.data!),
+      },
+    });
   }
-  const abandon = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({ mutation: {
-    onSuccess: (result) => { client.setQueryData(draftKey, result); setPreview(undefined); },
-  } });
+  const abandon = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({
+    mutation: {
+      onSuccess: (result) => {
+        client.setQueryData(draftKey, result);
+        setPreview(undefined);
+        void invalidateDraftLists();
+      },
+    },
+  });
   const current = draft.data;
-  const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, undefined, { query: {
-    queryKey: [...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId), current?.baseRevision],
-    enabled: current?.artifact.type === "story",
-  } });
-  const saveStory = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({ mutation: {
-    onMutate: () => setPreview(undefined),
-    onSuccess: (result) => { toast.add({ title: "Draft saved" }); client.setQueryData(draftKey, result); void client.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId) }); },
-  } });
-  const error = draft.error ?? save.error ?? publish.error ?? rebase.error ?? resolve.error ?? abandon.error ?? previewStory.error;
-  const denied = [error, saveStory.error, previewStory.error, features.error].some((failure) => failure instanceof ApiError && [401, 403, 404].includes(failure.status)) || (current?.artifact.type === "story" && Boolean(workspace && !workspace.actions.includes("product.use")));
+  const draftRepositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
+    workspaceId,
+    {
+      query: {
+        enabled:
+          workspace?.contextPublicationMode === "forgejo_review" ||
+          current?.status === "reviewing",
+      },
+    },
+  );
+  const reviewProvider = draftRepositories.data?.find(
+    (repo) => repo.kind === "context",
+  )?.provider?.type;
+  const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+    workspaceId,
+    undefined,
+    {
+      query: {
+        queryKey: [
+          ...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+            workspaceId,
+          ),
+          current?.baseRevision,
+        ],
+        enabled: current?.artifact.type === "story",
+      },
+    },
+  );
+  const saveStory = concord.usePatchApiWorkspacesWorkspaceIdDraftsDraftId({
+    mutation: {
+      onMutate: () => setPreview(undefined),
+      onSuccess: (result) => {
+        toast.add({ title: "Draft saved" });
+        client.setQueryData(draftKey, result);
+        void invalidateDraftLists();
+      },
+    },
+  });
+  const error =
+    draft.error ??
+    save.error ??
+    publish.error ??
+    rebase.error ??
+    resolve.error ??
+    abandon.error ??
+    previewStory.error;
+  const denied =
+    [error, saveStory.error, previewStory.error, features.error].some(
+      (failure) =>
+        failure instanceof ApiError && [401, 403, 404].includes(failure.status),
+    ) ||
+    (current?.artifact.type === "story" &&
+      Boolean(workspace && !workspace.actions.includes("product.use")));
   const [accessRevoked, setAccessRevoked] = useState(false);
-  const [activeStoryFindingId, setActiveStoryFindingId] = useState<string | null>(null);
+  const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
+  const [activeStoryFindingId, setActiveStoryFindingId] = useState<
+    string | null
+  >(null);
+  const fallbackActive =
+    Object.keys(returnFilters).length > 0 &&
+    workspace?.capabilities.includes("product")
+      ? "product"
+      : "artifacts";
   useEffect(() => {
     if (!denied) return;
     setAccessRevoked(true);
     setPreview(undefined);
-    client.removeQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(workspaceId, draftId).slice(0, -1) });
-    client.removeQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId) });
-    client.removeQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId) });
+    client.removeQueries({
+      queryKey: concord
+        .getGetApiWorkspacesWorkspaceIdDraftsDraftIdQueryKey(
+          workspaceId,
+          draftId,
+        )
+        .slice(0, -1),
+    });
+    client.removeQueries({
+      queryKey:
+        concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+    });
+    client.removeQueries({
+      queryKey:
+        concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+          workspaceId,
+        ),
+    });
+    client.removeQueries({
+      queryKey:
+        concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId),
+    });
   }, [denied, client, workspaceId, draftId]);
-  if (denied || accessRevoked) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10"><Alert variant="destructive"><AlertTitle>Draft access unavailable</AlertTitle><AlertDescription>You no longer have access. Reload once access is restored.</AlertDescription></Alert></section></WorkspaceShell>;
-  if (!current) return <WorkspaceShell workspace={workspace} active="product"><section className="px-[clamp(1.2rem,6vw,6rem)] py-10">{draft.error ? <><ErrorAlert message={draft.error.message} /><Button variant="outline" className="w-fit" onClick={() => void draft.refetch()}>Retry draft</Button></> : <p role="status">Loading draft...</p>}</section></WorkspaceShell>;
-  if (current.artifact.type === "story" && current.status === "abandoned") return <WorkspaceShell workspace={workspace} active="product"><section className="min-w-0 p-6 sm:p-10"><PageHeading>{current.artifact.title || "Untitled story"}</PageHeading><Alert className="my-6"><AlertTitle>Draft closed without publishing</AlertTitle><AlertDescription>Nothing was published. Your saved work stays in history.</AlertDescription></Alert><Link className={buttonVariants({ variant: "outline" })} to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)}>Back to stories</Link></section></WorkspaceShell>;
-  if (current?.artifact.type === "story") return <WorkspaceShell workspace={workspace} active="product" title={current.artifact.title || "Story draft"}><section className={`${pagePad} max-w-6xl`}>
-    <Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={productSearch(returnFilters)} className="mb-5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground">
-      <ArrowLeftIcon className="size-3.5" />
-      All stories
-    </Link>
-    <PageHeading description={draftGuidance(current)}>{(liveArtifact?.title ?? current.artifact.title) || "New story"}</PageHeading>
-    {error || saveStory.error || previewStory.error ? <div className="mt-4"><ErrorAlert message={(error ?? saveStory.error ?? previewStory.error)!.message} /></div> : null}
-    {current.status === "draft" ? (
-      <div className="mt-4 grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
-        <StoryForm
-          key={`${current.id}:${current.baseRevision}`}
-          workspaceId={workspaceId}
-          draft={current}
-          publicationMode={workspace?.contextPublicationMode}
-          features={features.data}
-          featureError={features.error}
-          pending={saveStory.isPending || previewStory.isPending || publish.isPending || abandon.isPending}
-          preview={preview}
-          onChange={() => setPreview(undefined)}
-          onDraftChange={setLiveArtifact}
-          onSave={async (artifact) => { setLiveArtifact(artifact); return saveStory.mutateAsync({ workspaceId, draftId, data: artifact }); }}
-          onPreview={() => previewStory.mutate({ workspaceId, draftId })}
-          onPublish={() => publish.mutate({ workspaceId, draftId, data: { contentHash: preview!.contentHash } })}
-          onDelete={() => { setPreview(undefined); abandon.mutate({ workspaceId, draftId }); }}
-          activeFindingId={activeStoryFindingId}
-          onSelectFinding={setActiveStoryFindingId}
-          renderSidebar={(addFinding, dirty, focusPassage) => <div className="flex min-w-0 flex-col gap-6">
-            <StoryPreview
-              workspaceId={workspaceId}
+  if (denied || accessRevoked)
+    return (
+      <WorkspaceShell workspace={workspace} active={fallbackActive}>
+        <section className="px-[clamp(1.2rem,6vw,6rem)] py-10">
+          <Alert variant="destructive">
+            <AlertTitle>Draft access unavailable</AlertTitle>
+            <AlertDescription>
+              You no longer have access. Reload once access is restored.
+            </AlertDescription>
+          </Alert>
+        </section>
+      </WorkspaceShell>
+    );
+  if (!current)
+    return (
+      <WorkspaceShell workspace={workspace} active={fallbackActive}>
+        <section className="px-[clamp(1.2rem,6vw,6rem)] py-10">
+          {draft.error ? (
+            <>
+              <ErrorAlert message={draft.error.message} />
+              <Button
+                variant="outline"
+                className="w-fit"
+                onClick={() => void draft.refetch()}
+              >
+                Retry draft
+              </Button>
+            </>
+          ) : (
+            <p role="status">Loading draft...</p>
+          )}
+        </section>
+      </WorkspaceShell>
+    );
+  if (current.artifact.type === "story" && current.status === "abandoned")
+    return (
+      <WorkspaceShell
+        workspace={workspace}
+        active="product"
+        title={current.artifact.title || "Abandoned story draft"}
+      >
+        <section className={`${pagePad} max-w-5xl`}>
+          <PageHeading>
+            {current.artifact.title || "Untitled story"}
+          </PageHeading>
+          <AbandonedDraftView
+            workspaceId={workspaceId}
+            draft={current}
+            returnFilters={returnFilters}
+          />
+        </section>
+      </WorkspaceShell>
+    );
+  if (current?.artifact.type === "story")
+    return (
+      <WorkspaceShell
+        workspace={workspace}
+        active="product"
+        title={current.artifact.title || "Story draft"}
+      >
+        <section className={`${pagePad} max-w-6xl`}>
+          <Link
+            to="/$workspaceSlug/product"
+            params={{ workspaceSlug }}
+            search={productSearch(returnFilters)}
+            className="mb-5 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ArrowLeftIcon className="size-3.5" />
+            All stories
+          </Link>
+          <PageHeading description={draftGuidance(current, reviewProvider)}>
+            {(liveArtifact?.title ?? current.artifact.title) || "New story"}
+          </PageHeading>
+          {error || saveStory.error || previewStory.error ? (
+            <div className="mt-4">
+              <ErrorAlert
+                message={
+                  (error ?? saveStory.error ?? previewStory.error)!.message
+                }
+              />
+            </div>
+          ) : null}
+          {current.status === "draft" ? (
+            <div className="mt-4 grid grid-cols-1 gap-8 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+              <StoryForm
+                key={`${current.id}:${current.baseRevision}`}
+                workspaceId={workspaceId}
+                draft={current}
+                publicationMode={workspace?.contextPublicationMode}
+                provider={reviewProvider}
+                features={features.data}
+                featureError={features.error}
+                pending={
+                  saveStory.isPending ||
+                  previewStory.isPending ||
+                  publish.isPending ||
+                  abandon.isPending
+                }
+                preview={preview}
+                onChange={() => setPreview(undefined)}
+                onDraftChange={setLiveArtifact}
+                onSave={async (artifact) => {
+                  setLiveArtifact(artifact);
+                  await saveStory.mutateAsync({
+                    workspaceId,
+                    draftId,
+                    data: artifact,
+                  });
+                  await previewStory.mutateAsync({ workspaceId, draftId });
+                }}
+                onPublish={() =>
+                  publish.mutate({
+                    workspaceId,
+                    draftId,
+                    data: { contentHash: preview!.contentHash },
+                  })
+                }
+                onDelete={() => {
+                  setPreview(undefined);
+                  abandon.mutate({ workspaceId, draftId });
+                }}
+                activeFindingId={activeStoryFindingId}
+                onSelectFinding={setActiveStoryFindingId}
+                renderSidebar={(addFinding, dirty, focusPassage) => (
+                  <div className="flex min-w-0 flex-col gap-6">
+                    <StoryPreview
+                      workspaceId={workspaceId}
+                      draft={current}
+                      liveArtifact={liveArtifact}
+                      preview={preview}
+                      addFinding={addFinding}
+                      dirty={dirty}
+                      activeFindingId={activeStoryFindingId}
+                      onSelectFinding={setActiveStoryFindingId}
+                      onFocusInEditor={focusPassage}
+                    />
+                    <DraftAiReviewCard
+                      workspaceId={workspaceId}
+                      draftId={current.id}
+                      draftUpdatedAt={current.updatedAt}
+                      addFinding={addFinding}
+                      dirty={dirty}
+                      inlineIntegrated
+                    />
+                  </div>
+                )}
+              />
+            </div>
+          ) : current.status === "published" ? (
+            <div className="mt-6 flex flex-col gap-4">
+              <Link
+                className={`${buttonVariants()} w-fit`}
+                to="/$workspaceSlug/artifacts/$"
+                params={{ workspaceSlug, _splat: current.path }}
+                search={artifactNavigationSearch(current.publishedRevision!, {
+                  ...returnFilters,
+                  product: true,
+                })}
+              >
+                View published story
+              </Link>
+              <PublishedDraft draft={current} />
+            </div>
+          ) : current.status === "reviewing" && current.review ? (
+            <ReviewDraft draft={current} provider={reviewProvider} />
+          ) : current.status === "conflicted" ? (
+            <ConflictDraft
+              key={`${current.updatedAt}:${current.conflictRevision}`}
               draft={current}
-              liveArtifact={liveArtifact}
-              preview={preview}
-              addFinding={addFinding}
-              dirty={dirty}
-              activeFindingId={activeStoryFindingId}
-              onSelectFinding={setActiveStoryFindingId}
-              onFocusInEditor={focusPassage}
+              features={features.data}
+              featureError={features.error}
+              pending={resolve.isPending || abandon.isPending}
+              onResolve={(artifact) => submitResolve(artifact)}
+              onAbandon={() => abandon.mutate({ workspaceId, draftId })}
             />
-            <DraftAiReviewCard
-              workspaceId={workspaceId}
-              draftId={current.id}
-              draftUpdatedAt={current.updatedAt}
-              addFinding={addFinding}
-              dirty={dirty}
-              inlineIntegrated
-            />
-          </div>}
-        />
-      </div>
-    ) : current.status === "published" ? (
-      <div className="mt-6 flex flex-col gap-4">
-        <Link className={`${buttonVariants()} w-fit`} to="/workspaces/$workspaceId/artifact" params={{ workspaceId }} search={artifactNavigationSearch(current.path, current.publishedRevision!, { ...returnFilters, product: true })}>View published story</Link>
-        <PublishedDraft draft={current} />
-      </div>
-    ) : current.status === "reviewing" && current.review ? (
-      <ReviewDraft draft={current} />
-    ) : current.status === "conflicted" ? (
-      <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => submitResolve(artifact)} onAbandon={() => abandon.mutate({ workspaceId, draftId })} />
-    ) : (
-      <div className="mt-6 flex flex-col gap-4">
-        <Alert>
-          <AlertTitle>{current.status === "stale" ? "The source changed since you started" : current.status === "publishing" ? "Publishing your changes" : "Draft closed without publishing"}</AlertTitle>
-          <AlertDescription>
-            <p>Your saved content is preserved. {current.status === "publishing" ? "Concord is processing your request. This page updates automatically." : "Update your draft to compare your work with the latest source. If changes overlap, you will choose what to keep."}</p>
-            {current.status === "stale" ? (
-              <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" disabled={rebase.isPending} onClick={() => { setPreview(undefined); rebase.mutate({ workspaceId, draftId }); }}>{rebase.isPending ? "Updating..." : "Update draft to latest version"}</Button>
-                <Button size="sm" variant="outline" disabled={rebase.isPending || abandon.isPending} onClick={() => { setPreview(undefined); abandon.mutate({ workspaceId, draftId }); }}>Abandon draft</Button>
+          ) : (
+            <div className="mt-6 flex flex-col gap-4">
+              <Alert>
+                <AlertTitle>
+                  {current.status === "stale"
+                    ? "The source changed since you started"
+                    : current.status === "publishing"
+                      ? "Publishing your changes"
+                      : "Draft closed without publishing"}
+                </AlertTitle>
+                <AlertDescription>
+                  <p>
+                    Your saved content is preserved.{" "}
+                    {current.status === "publishing"
+                      ? "Concord is processing your request. This page updates automatically."
+                      : "Update your draft to compare your work with the latest source. If changes overlap, you will choose what to keep."}
+                  </p>
+                  {current.status === "stale" ? (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      <Button
+                        size="sm"
+                        disabled={rebase.isPending}
+                        onClick={() => {
+                          setPreview(undefined);
+                          rebase.mutate({ workspaceId, draftId });
+                        }}
+                      >
+                        {rebase.isPending
+                          ? "Updating..."
+                          : "Update draft to latest version"}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={rebase.isPending || abandon.isPending}
+                        onClick={() => setConfirmAbandonOpen(true)}
+                      >
+                        Abandon draft
+                      </Button>
+                    </div>
+                  ) : null}
+                </AlertDescription>
+              </Alert>
+            </div>
+          )}
+          {current.status === "reviewing" &&
+          (current.review?.state === "closed" ||
+            current.review?.state === "stale") ? (
+            <RestartDraftReview draft={current} />
+          ) : null}
+          <ConfirmDialog
+            open={confirmAbandonOpen}
+            onOpenChange={setConfirmAbandonOpen}
+            title="Abandon story draft?"
+            description="This draft will be closed without publishing. Your saved content stays in history and can be reopened in a new draft later."
+            confirmLabel="Abandon draft"
+            pending={abandon.isPending}
+            onConfirm={() => {
+              setConfirmAbandonOpen(false);
+              setPreview(undefined);
+              abandon.mutate({ workspaceId, draftId });
+            }}
+          />
+        </section>
+      </WorkspaceShell>
+    );
+  return (
+    <WorkspaceShell
+      workspace={workspace}
+      active="artifacts"
+      title={current.artifact.title || "Document draft"}
+    >
+      <section className={pagePad}>
+        <Link
+          to="/$workspaceSlug/artifacts"
+          params={{ workspaceSlug }}
+          search={{ q: "", type: [], status: [], owner: [], capability: [] }}
+          className="mb-8 inline-block text-xs"
+        >
+          ← Documents
+        </Link>
+        {error ? <ErrorAlert message={error.message} /> : null}
+        {current ? (
+          <>
+            <div className="flex flex-wrap items-end justify-between gap-5">
+              <div>
+                <p className={`${eyebrow} mb-3 first-letter:uppercase`}>
+                  {current.status} draft
+                </p>
+                <h1 className={`${pageTitle} pb-8`}>
+                  {current.artifact.title}
+                </h1>
               </div>
-            ) : null}
-          </AlertDescription>
-        </Alert>
-      </div>
-    )}
-    {current.status === "reviewing" && (current.review?.state === "closed" || current.review?.state === "stale") ? <RestartStoryReview draft={current} /> : null}
-  </section></WorkspaceShell>;
-  return <WorkspaceShell workspace={workspace} active="product" title={current.artifact.title || "New story draft"}><section className={pagePad}><Link to="/workspaces/$workspaceId/modules/$module" params={{ workspaceId, module: "product" }} search={{}} className="mb-8 inline-block text-xs">← Stories</Link>{error ? <ErrorAlert message={error.message} /> : null}{current ? <><div className="flex flex-wrap items-end justify-between gap-5"><div><p className={`${eyebrow} mb-3 first-letter:uppercase`}>{current.status} draft</p><h1 className={`${pageTitle} pb-8`}>{current.artifact.title}</h1></div><code className="mb-8 max-w-full wrap-anywhere font-mono text-xs">base {current.baseRevision}</code></div><Separator />
-    {current.status === "published" ? <PublishedDraft draft={current} /> : current.status === "abandoned" ? <Alert className="mt-8"><AlertTitle>Draft abandoned</AlertTitle><AlertDescription>Decision recorded. Git was not changed.</AlertDescription></Alert> : current.status === "stale" ? <Alert variant="destructive" className="mt-8"><AlertTitle>Context repository changed</AlertTitle><AlertDescription><p>Your content is preserved. The source moved from <code>{current.baseRevision}</code>{current.conflictRevision ? <> to <code>{current.conflictRevision}</code></> : null} after this draft started.</p><div className="mt-4 flex flex-wrap gap-3"><Button disabled={rebase.isPending} onClick={() => rebase.mutate({ workspaceId, draftId })}>{rebase.isPending ? "Comparing revisions..." : "Rebase draft"}</Button><Button variant="outline" disabled={abandon.isPending} onClick={() => abandon.mutate({ workspaceId, draftId })}>Abandon draft</Button></div></AlertDescription></Alert> : current.status === "conflicted" ? <ConflictDraft draft={current} pending={resolve.isPending || abandon.isPending} onResolve={(artifact) => submitResolve(artifact)} onAbandon={() => abandon.mutate({ workspaceId, draftId })} /> : current.status === "publishing" ? <><Alert className="mt-8"><AlertTitle>Publication queued</AlertTitle><AlertDescription>Checking settings before creating the draft branch.</AlertDescription></Alert><PublicationIntent mode={workspace?.contextPublicationMode} /></> : current.status === "reviewing" && current.review ? <ReviewDraft draft={current} /> : <ArtifactDraftEditor key={current.updatedAt} draft={current} mode={workspace?.contextPublicationMode} preview={preview}
-      saving={save.isPending} publishing={publish.isPending} abandoning={abandon.isPending} onSave={save.mutate}
-      onPublish={() => publish.mutate({ workspaceId, draftId, data: { contentHash: preview!.contentHash } })} onAbandon={() => abandon.mutate({ workspaceId, draftId })} onChange={() => setPreview(undefined)} />}
-    {current.status === "stale" && current.artifact.type === "plan" && <SavedImplementationPlan draft={current} />}
-  </> : null}</section></WorkspaceShell>;
+              <code className="mb-8 max-w-full wrap-anywhere font-mono text-xs">
+                base {current.baseRevision}
+              </code>
+            </div>
+            <Separator />
+            {current.status === "published" ? (
+              <div className="mt-6 flex flex-col gap-4">
+                <Link
+                  className={`${buttonVariants()} w-fit`}
+                  to="/$workspaceSlug/artifacts/$"
+                  params={{ workspaceSlug, _splat: current.path }}
+                  search={artifactNavigationSearch(
+                    current.publishedRevision ?? undefined,
+                  )}
+                >
+                  View published document
+                </Link>
+                <PublishedDraft draft={current} />
+              </div>
+            ) : current.status === "abandoned" ? (
+              <AbandonedDraftView
+                workspaceId={workspaceId}
+                draft={current}
+                returnFilters={returnFilters}
+              />
+            ) : current.status === "stale" ? (
+              <Alert variant="destructive" className="mt-8">
+                <AlertTitle>Context repository changed</AlertTitle>
+                <AlertDescription>
+                  <p>
+                    Your content is preserved. The source moved from{" "}
+                    <code>{current.baseRevision}</code>
+                    {current.conflictRevision ? (
+                      <>
+                        {" "}
+                        to <code>{current.conflictRevision}</code>
+                      </>
+                    ) : null}{" "}
+                    after this draft started.
+                  </p>
+                  <div className="mt-4 flex flex-wrap gap-3">
+                    <Button
+                      disabled={rebase.isPending}
+                      onClick={() => rebase.mutate({ workspaceId, draftId })}
+                    >
+                      {rebase.isPending
+                        ? "Comparing revisions..."
+                        : "Rebase draft"}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={abandon.isPending}
+                      onClick={() => setConfirmAbandonOpen(true)}
+                    >
+                      Abandon draft
+                    </Button>
+                  </div>
+                </AlertDescription>
+              </Alert>
+            ) : current.status === "conflicted" ? (
+              <ConflictDraft
+                key={`${current.updatedAt}:${current.conflictRevision}`}
+                draft={current}
+                pending={resolve.isPending || abandon.isPending}
+                onResolve={(artifact) => submitResolve(artifact)}
+                onAbandon={() => abandon.mutate({ workspaceId, draftId })}
+              />
+            ) : current.status === "publishing" ? (
+              <>
+                <Alert className="mt-8">
+                  <AlertTitle>Publication queued</AlertTitle>
+                  <AlertDescription>
+                    Checking settings before creating the draft branch.
+                  </AlertDescription>
+                </Alert>
+                <PublicationIntent
+                  mode={workspace?.contextPublicationMode}
+                  provider={reviewProvider}
+                  artifactType={current.artifact.type}
+                />
+              </>
+            ) : current.status === "reviewing" && current.review ? (
+              <>
+                <ReviewDraft draft={current} provider={reviewProvider} />
+                {current.review.state === "closed" ||
+                current.review.state === "stale" ? (
+                  <RestartDraftReview draft={current} />
+                ) : null}
+              </>
+            ) : (
+              <ArtifactDraftEditor
+                key={current.updatedAt}
+                draft={current}
+                mode={workspace?.contextPublicationMode}
+                provider={reviewProvider}
+                preview={preview}
+                saving={save.isPending}
+                publishing={publish.isPending}
+                abandoning={abandon.isPending}
+                onSave={save.mutate}
+                onPublish={() =>
+                  publish.mutate({
+                    workspaceId,
+                    draftId,
+                    data: { contentHash: preview!.contentHash },
+                  })
+                }
+                onAbandon={() => abandon.mutate({ workspaceId, draftId })}
+                onChange={() => setPreview(undefined)}
+              />
+            )}
+            {current.status === "stale" && current.artifact.type === "plan" && (
+              <SavedImplementationPlan draft={current} />
+            )}
+            <ConfirmDialog
+              open={confirmAbandonOpen}
+              onOpenChange={setConfirmAbandonOpen}
+              title="Abandon document draft?"
+              description="This draft will be closed without publishing. Your saved content stays in history and can be reopened in a new draft later."
+              confirmLabel="Abandon draft"
+              pending={abandon.isPending}
+              onConfirm={() => {
+                setConfirmAbandonOpen(false);
+                abandon.mutate({ workspaceId, draftId });
+              }}
+            />
+          </>
+        ) : null}
+      </section>
+    </WorkspaceShell>
+  );
 }
 
 function SavedImplementationPlan({ draft }: { draft: ContextDraft }) {
-  return <section aria-label="Saved implementation plan" className={`${markdownBody} break-words`}>
-    <h2>Saved implementation plan</h2>
-    <Streamdown mode="static" remarkPlugins={[remarkGfm]} components={{ img: () => null }}>{draft.artifact.markdown}</Streamdown>
-  </section>;
+  return (
+    <section
+      aria-label="Saved implementation plan"
+      className={`${markdownBody} break-words`}
+    >
+      <h2>Saved implementation plan</h2>
+      <Streamdown
+        mode="static"
+        remarkPlugins={[remarkGfm]}
+        components={{ img: () => null }}
+      >
+        {draft.artifact.markdown}
+      </Streamdown>
+    </section>
+  );
 }
 
-function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandoning, onSave, onPublish, onAbandon, onChange }: {
-  draft: ContextDraft; mode: Workspace["contextPublicationMode"] | undefined; preview?: ContextDraftPreview;
-  saving: boolean; publishing: boolean; abandoning: boolean; onSave: (artifact: DraftArtifactInput) => void;
-  onPublish: () => void; onAbandon: () => void; onChange: () => void;
+function ArtifactDraftEditor({
+  draft,
+  mode,
+  provider,
+  preview,
+  saving,
+  publishing,
+  abandoning,
+  onSave,
+  onPublish,
+  onAbandon,
+  onChange,
+}: {
+  draft: ContextDraft;
+  mode: Workspace["contextPublicationMode"] | undefined;
+  provider?: string | null;
+  preview?: ContextDraftPreview;
+  saving: boolean;
+  publishing: boolean;
+  abandoning: boolean;
+  onSave: (artifact: DraftArtifactInput) => void;
+  onPublish: () => void;
+  onAbandon: () => void;
+  onChange: () => void;
 }) {
+  const providerName = gitForgeDisplayName(provider);
   const form = useRef<HTMLFormElement>(null);
   const [dirty, setDirty] = useState(false);
-  function markEdited() {
-    if (!form.current) return;
-    const changed = Array.from(form.current.elements).some(field => {
-      if (field instanceof HTMLSelectElement) return field.selectedOptions[0]?.defaultSelected !== true;
-      return (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.value !== field.defaultValue;
-    });
-    setDirty(changed);
+  const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
+  const [owners, setOwners] = useState<DraftArtifactInput["owners"]>(
+    draft.artifact.owners,
+  );
+  const [relationships, setRelationships] = useState<
+    DraftArtifactInput["relationships"]
+  >(draft.artifact.relationships);
+  const initialOwners = draft.artifact.owners.join(", ");
+  const initialRelationships = formatRelationships(
+    draft.artifact.relationships,
+  );
+  function markEdited(
+    nextOwners: DraftArtifactInput["owners"] = owners,
+    nextRelationships: DraftArtifactInput["relationships"] = relationships,
+  ) {
+    const ownersChanged = nextOwners.join(", ") !== initialOwners;
+    const relationshipsChanged =
+      formatRelationships(nextRelationships) !== initialRelationships;
+    const formChanged = form.current
+      ? Array.from(form.current.elements).some((field) => {
+          if (field instanceof HTMLSelectElement)
+            return field.selectedOptions[0]?.defaultSelected !== true;
+          if (field instanceof HTMLInputElement && field.type === "hidden") {
+            return false;
+          }
+          return (
+            (field instanceof HTMLInputElement ||
+              field instanceof HTMLTextAreaElement) &&
+            field.value !== field.defaultValue
+          );
+        })
+      : false;
+    setDirty(ownersChanged || relationshipsChanged || formChanged);
     onChange();
   }
   function addFinding(_area: string, text: string) {
@@ -1947,33 +5788,149 @@ function ArtifactDraftEditor({ draft, mode, preview, saving, publishing, abandon
     body.focus();
   }
   function addDesignLink(target: string) {
-    const relationships = form.current?.elements.namedItem("relationships");
-    if (!(relationships instanceof HTMLTextAreaElement)) return;
-    const link = `represented-by: ${target}`;
-    if (!relationships.value.split("\n").some(line => line.trim() === link)) {
-      relationships.value = [relationships.value.trimEnd(), link].filter(Boolean).join("\n");
-      markEdited();
+    if (
+      relationships.some(
+        (rel) => rel.type === "represented-by" && rel.target === target,
+      )
+    ) {
+      return;
     }
-    relationships.focus();
+    const next = [
+      ...relationships,
+      { type: "represented-by" as const, target },
+    ];
+    setRelationships(next);
+    markEdited(owners, next);
   }
-  return <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
-    <form ref={form} onChange={markEdited} onSubmit={event => { event.preventDefault(); onSave(artifactInput(new FormData(event.currentTarget))); }}>
-      <ArtifactFields workspaceId={draft.workspaceId} artifact={draft.artifact} /><PublicationIntent mode={mode} />
-      <div className="mt-6 flex flex-wrap gap-3">
-        <Button type="submit" disabled={saving}>{saving ? "Preparing preview..." : "Save and preview"}</Button>
-        <Button type="button" variant="outline" disabled={dirty || !preview || preview.errors.length > 0 || publishing} onClick={onPublish}>{publishing ? "Queuing..." : mode === "forgejo_review" ? "Send for Forgejo review" : "Publish validated draft"}</Button>
-        <Button type="button" variant="ghost" disabled={abandoning} onClick={onAbandon}>Abandon</Button>
+  return (
+    <div className="mt-10 grid grid-cols-1 gap-10 2xl:grid-cols-[minmax(0,1fr)_minmax(420px,.85fr)]">
+      <form
+        ref={form}
+        onChange={() => markEdited()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSave(artifactInput(new FormData(event.currentTarget)));
+        }}
+      >
+        <ArtifactFields
+          workspaceId={draft.workspaceId}
+          artifact={draft.artifact}
+          owners={owners}
+          onOwnersChange={(next) => {
+            setOwners(next);
+            markEdited(next, relationships);
+          }}
+          relationships={relationships}
+          onRelationshipsChange={(next) => {
+            setRelationships(next);
+            markEdited(owners, next);
+          }}
+        />
+        <PublicationIntent
+          mode={mode}
+          provider={provider}
+          artifactType={draft.artifact.type}
+        />
+        <div className="mt-6 flex flex-wrap gap-3">
+          <Button type="submit" disabled={saving}>
+            {saving ? "Preparing preview..." : "Save and preview"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={
+              dirty || !preview || preview.errors.length > 0 || publishing
+            }
+            onClick={onPublish}
+          >
+            {publishing
+              ? "Queuing..."
+              : mode === "forgejo_review"
+                ? providerName
+                  ? `Send for ${providerName} review`
+                  : "Send for pull request review"
+                : "Publish validated draft"}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={abandoning}
+            onClick={() => setConfirmAbandonOpen(true)}
+          >
+            Abandon
+          </Button>
+        </div>
+        <ConfirmDialog
+          open={confirmAbandonOpen}
+          onOpenChange={setConfirmAbandonOpen}
+          title="Abandon document draft?"
+          description={
+            dirty
+              ? "You have unsaved edits in this document. Abandoning closes the draft and discards unsaved edits, though previously saved content stays in history."
+              : "This draft will be closed without publishing. Previously saved content stays in history and can be reopened later."
+          }
+          confirmLabel="Abandon draft"
+          pending={abandoning}
+          onConfirm={() => {
+            setConfirmAbandonOpen(false);
+            onAbandon();
+          }}
+        />
+      </form>
+      <div className="min-w-0">
+        <DraftPreview preview={preview} artifactType={draft.artifact.type} />
+        {draft.artifact.type === "plan" && (
+          <SavedImplementationPlan draft={draft} />
+        )}
+        {draft.artifact.type === "feature" &&
+        draft.path.startsWith("context/product/features/") &&
+        draft.status === "draft" ? (
+          <DraftAiReviewCard
+            kind="feature"
+            workspaceId={draft.workspaceId}
+            draftId={draft.id}
+            draftUpdatedAt={draft.updatedAt}
+            dirty={dirty || saving}
+            addFinding={addFinding}
+            addDesignLink={addDesignLink}
+          />
+        ) : null}
       </div>
-    </form>
-    <div className="min-w-0"><DraftPreview preview={preview} />
-      {draft.artifact.type === "plan" && <SavedImplementationPlan draft={draft} />}
-      {draft.artifact.type === "feature" && draft.path.startsWith("context/product/features/") && draft.status === "draft" ? <DraftAiReviewCard kind="feature" workspaceId={draft.workspaceId} draftId={draft.id} draftUpdatedAt={draft.updatedAt} dirty={dirty || saving} addFinding={addFinding} addDesignLink={addDesignLink} /> : null}
     </div>
-  </div>;
+  );
 }
 
-function PublicationIntent({ mode }: { mode: Workspace["contextPublicationMode"] | undefined }) {
-  return <Alert className="mt-6"><AlertTitle>{!mode ? "Loading publication settings" : mode === "forgejo_review" ? "This workspace requires a review" : "You can publish directly"}</AlertTitle><AlertDescription>{!mode ? "Wait for workspace settings before publishing." : mode === "forgejo_review" ? "After checking your changes, request a review. Concord opens a pull request in Forgejo. A reviewer with merge permission must merge it before your story is published." : "Save your draft and check the preview. Publishing then adds the story to your team's repository without a pull request."}</AlertDescription></Alert>;
+function PublicationIntent({
+  mode,
+  provider,
+  artifactType,
+}: {
+  mode: Workspace["contextPublicationMode"] | undefined;
+  provider?: string | null;
+  artifactType?: ContextDraft["artifact"]["type"];
+}) {
+  const providerName = gitForgeDisplayName(provider);
+  const noun = artifactType === "story" ? "story" : "document";
+  return (
+    <Alert className="mt-6">
+      <AlertTitle>
+        {!mode
+          ? "Loading publication settings"
+          : mode === "forgejo_review"
+            ? "This workspace requires a review"
+            : "You can publish directly"}
+      </AlertTitle>
+      <AlertDescription>
+        {!mode
+          ? "Wait for workspace settings before publishing."
+          : mode === "forgejo_review"
+            ? providerName
+              ? `After checking your changes, request a review. Concord opens a pull request in ${providerName}. A reviewer with merge permission must merge it before your ${noun} is published.`
+              : `After checking your changes, request a review. Concord opens a pull request on your git host. A reviewer with merge permission must merge it before your ${noun} is published.`
+            : `Save your draft and check the preview. Publishing then adds the ${noun} to your team's repository without a pull request.`}
+      </AlertDescription>
+    </Alert>
+  );
 }
 
 function StoryPreview({
@@ -1999,23 +5956,41 @@ function StoryPreview({
 }) {
   const shown = liveArtifact ?? draft.artifact;
   const body = projectStoryMarkdown(shown.markdown);
-  const retainedReview = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(workspaceId, draft.id, {
-    query: {
-      refetchInterval: (query) => ["queued", "running"].includes(query.state.data?.session?.status ?? "") ? 1000 : false,
-    },
-  });
+  const retainedReview =
+    concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
+      workspaceId,
+      draft.id,
+      {
+        query: {
+          refetchInterval: (query) =>
+            ["queued", "running"].includes(
+              query.state.data?.session?.status ?? "",
+            )
+              ? 1000
+              : false,
+        },
+      },
+    );
   const report = retainedReview.data?.report ?? null;
-  const isStale = Boolean(report && (dirty || report.draftUpdatedAt !== draft.updatedAt));
+  const isStale = Boolean(
+    report && (dirty || report.draftUpdatedAt !== draft.updatedAt),
+  );
 
   return (
-    <section id="story-preview" className="flex min-w-0 scroll-mt-6 flex-col gap-4" aria-label="Story preview">
+    <section
+      id="story-preview"
+      className="flex min-w-0 scroll-mt-6 flex-col gap-4"
+      aria-label="Story preview"
+    >
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-semibold text-muted-foreground">
           {report ? "Annotated story preview" : "Live preview"}
         </h2>
         {preview ? (
           <Badge variant={preview.errors.length ? "destructive" : "default"}>
-            {preview.errors.length ? `${preview.errors.length} ${preview.errors.length === 1 ? "issue" : "issues"}` : "Checks passed"}
+            {preview.errors.length
+              ? `${preview.errors.length} ${preview.errors.length === 1 ? "issue" : "issues"}`
+              : "Checks passed"}
           </Badge>
         ) : (
           <Badge variant="outline">Not checked yet</Badge>
@@ -2023,11 +5998,21 @@ function StoryPreview({
       </div>
       {preview ? (
         <Alert variant={preview.errors.length ? "destructive" : "default"}>
-          <AlertTitle>{preview.errors.length ? "Changes need attention" : "Publication checks passed"}</AlertTitle>
+          <AlertTitle>
+            {preview.errors.length
+              ? "Changes need attention"
+              : "Publication checks passed"}
+          </AlertTitle>
           <AlertDescription>
             {preview.errors.length ? (
-              <ul className="list-disc pl-4">{preview.errors.map((error, index) => <li key={index}>{error.message}</li>)}</ul>
-            ) : "Format and links look good. You can publish when ready."}
+              <ul className="list-disc pl-4">
+                {preview.errors.map((error, index) => (
+                  <li key={index}>{error.message}</li>
+                ))}
+              </ul>
+            ) : (
+              "Format and links look good. You can publish when ready."
+            )}
           </AlertDescription>
         </Alert>
       ) : null}
@@ -2049,72 +6034,657 @@ function StoryPreview({
       </Suspense>
       {preview ? (
         <details className="text-sm">
-          <summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">Technical details: checks, Git diff and Markdown</summary>
+          <summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline">
+            Technical details: checks, Git diff and Markdown
+          </summary>
           <DraftPreview preview={preview} />
-          <p className="mt-3 break-all text-xs">Preview content hash: {preview.contentHash}</p>
+          <p className="mt-3 break-all text-xs">
+            Preview content hash: {preview.contentHash}
+          </p>
         </details>
       ) : null}
     </section>
   );
 }
 
-const reviewStateCopy = {
-  open: { title: "Review open", action: "Review and approve or merge the pull request in Forgejo." },
-  approved: { title: "Approved, waiting for merge", action: "A reviewer with merge permission must merge the pull request in Forgejo to publish these changes." },
-  merged: { title: "Review merged", action: "The changes are in the repository." },
-  closed: { title: "Review closed", action: "The draft and pull request remain in history. Start a new draft for another attempt." },
-  stale: { title: "Review stale", action: "The branch changed outside Concord. Start a new draft." },
-  unavailable: { title: "Review temporarily unavailable", action: "Concord will keep checking. Restore Forgejo access if this state persists." },
-} as const;
+function getReviewStateCopy(provider?: string | null) {
+  const host = gitForgeDisplayName(provider);
+  return {
+    open: {
+      title: "Review open",
+      action: host
+        ? `Review and approve or merge the pull request in ${host}.`
+        : "Review and approve or merge the pull request on your git host.",
+    },
+    approved: {
+      title: "Approved, waiting for merge",
+      action: host
+        ? `A reviewer with merge permission must merge the pull request in ${host} to publish these changes.`
+        : "A reviewer with merge permission must merge the pull request to publish these changes.",
+    },
+    merged: {
+      title: "Review merged",
+      action: "The changes are in the repository.",
+    },
+    closed: {
+      title: "Review closed",
+      action:
+        "The draft and pull request remain in history. Start a new draft for another attempt.",
+    },
+    stale: {
+      title: "Review stale",
+      action: "The branch changed outside Concord. Start a new draft.",
+    },
+    unavailable: {
+      title: "Review temporarily unavailable",
+      action: host
+        ? `Concord will keep checking. Restore ${host} access if this state persists.`
+        : "Concord will keep checking. Restore git host access if this state persists.",
+    },
+  } as const;
+}
 
-function ReviewDraft({ draft }: { draft: ContextDraft }) {
+function ReviewDraft({
+  draft,
+  provider,
+}: {
+  draft: ContextDraft;
+  provider?: string | null;
+}) {
   const review = draft.review!;
-  const copy = reviewStateCopy[review.state];
-  return <section className="mt-8 flex min-w-0 flex-col gap-5"><Alert variant={review.state === "stale" || review.state === "unavailable" ? "destructive" : "default"}><AlertTitle>{copy.title}</AlertTitle><AlertDescription>{copy.action}{review.approval ? <p>Approved by {review.approval.approvedBy} on {new Date(review.approval.approvedAt).toLocaleString()}.</p> : null}{review.error ? <p>{review.error.message}</p> : null}</AlertDescription></Alert>
-    {review.pullRequest ? <a className={buttonVariants({ variant: "outline" })} href={review.pullRequest.url} target="_blank" rel="noreferrer">Open pull request #{review.pullRequest.number} in Forgejo</a> : <p role="status" className="text-sm">Concord is opening the pull request. This page updates automatically.</p>}
-    <details><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline text-sm">Review version details</summary><ReviewDetails draft={draft} /></details>
-  </section>;
+  const copy = getReviewStateCopy(provider)[review.state];
+  return (
+    <section className="mt-8 flex min-w-0 flex-col gap-5">
+      <Alert
+        variant={
+          review.state === "stale" || review.state === "unavailable"
+            ? "destructive"
+            : "default"
+        }
+      >
+        <AlertTitle>{copy.title}</AlertTitle>
+        <AlertDescription>
+          {copy.action}
+          {review.approval ? (
+            <p>
+              Approved by {review.approval.approvedBy} on{" "}
+              {new Date(review.approval.approvedAt).toLocaleString()}.
+            </p>
+          ) : null}
+          {review.error ? <p>{review.error.message}</p> : null}
+        </AlertDescription>
+      </Alert>
+      {review.pullRequest ? (
+        <a
+          className={buttonVariants({ variant: "outline" })}
+          href={browserForgeUrl(review.pullRequest.url)}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {openInForgeLabel(
+            provider,
+            `pull request #${review.pullRequest.number}`,
+          )}
+        </a>
+      ) : (
+        <p role="status" className="text-sm">
+          Concord is opening the pull request. This page updates automatically.
+        </p>
+      )}
+      <details>
+        <summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline text-sm">
+          Review version details
+        </summary>
+        <ReviewDetails draft={draft} />
+      </details>
+    </section>
+  );
 }
 
 function ReviewDetails({ draft }: { draft: ContextDraft }) {
   const review = draft.review!;
-  const details: Array<[string, string | undefined]> = [["Review state", review.state], ["Review branch", review.head.branch], ["Head revision", review.head.revision ?? "Pending branch creation"], ["Target branch", review.target.branch], ["Target revision", review.target.revision], ["Pull request", review.pullRequest ? `#${review.pullRequest.number}` : "Pending"], ["Authoritative revision", review.merge?.revision]];
-  return <dl>{details.filter(([, value]) => value).map(([term, value]) => <div key={term} className="border-b py-3 last:border-b-0"><dt className="text-xs text-muted-foreground">{term}</dt><dd className={`wrap-anywhere text-xs ${term.includes("revision") ? "font-mono text-pin" : term === "Review state" ? "capitalize" : ""}`}>{value}</dd></div>)}</dl>;
+  const details: Array<[string, string | undefined]> = [
+    ["Review state", review.state],
+    ["Review branch", review.head.branch],
+    ["Head revision", review.head.revision ?? "Pending branch creation"],
+    ["Target branch", review.target.branch],
+    ["Target revision", review.target.revision],
+    [
+      "Pull request",
+      review.pullRequest ? `#${review.pullRequest.number}` : "Pending",
+    ],
+    ["Authoritative revision", review.merge?.revision],
+  ];
+  return (
+    <dl>
+      {details
+        .filter(([, value]) => value)
+        .map(([term, value]) => (
+          <div key={term} className="border-b py-3 last:border-b-0">
+            <dt className="text-xs text-muted-foreground">{term}</dt>
+            <dd
+              className={`wrap-anywhere text-xs ${term.includes("revision") ? "font-mono text-pin" : term === "Review state" ? "capitalize" : ""}`}
+            >
+              {value}
+            </dd>
+          </div>
+        ))}
+    </dl>
+  );
 }
 
-function RestartStoryReview({ draft }: { draft: ContextDraft }) {
-  const restart = concord.usePostApiWorkspacesWorkspaceIdDrafts({ mutation: {
-    onSuccess: (next) => router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId: draft.workspaceId, draftId: next.id }, search: productSearch(router.state.location.search) }),
-  } });
-  return <div className="mt-6 flex flex-col gap-3"><p>The earlier review stays in history. Existing stories restart from the latest version; new stories keep their content.</p><Button disabled={restart.isPending} onClick={() => restart.mutate({ workspaceId: draft.workspaceId, data: { path: draft.path, sourceDraftId: draft.id, restoreDeleted: false } })}>Start new draft from current context</Button>{restart.error ? <ErrorAlert message={restart.error.message} /> : null}{restart.error instanceof ApiError && restart.error.code === "restore_confirmation_required" ? <Button variant="outline" disabled={restart.isPending} onClick={() => restart.mutate({ workspaceId: draft.workspaceId, data: { path: draft.path, sourceDraftId: draft.id, restoreDeleted: true } })}>Restore deleted story in a new draft</Button> : null}</div>;
+function useCloneDraftFromSource(
+  draft: ContextDraft,
+  options?: {
+    returnFilters?: ReturnType<typeof productSearch>;
+    successToast?: string;
+  },
+) {
+  const workspaceSlug = useWorkspaceSlug(draft.workspaceId);
+  const isStory = draft.artifact.type === "story";
+  const mutation = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+    mutation: {
+      onSuccess: async (next) => {
+        if (options?.successToast) {
+          toast.add({ title: options.successToast });
+        }
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey: concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(
+              draft.workspaceId,
+            ),
+          }),
+          queryClient.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+                draft.workspaceId,
+              ),
+          }),
+        ]);
+        await router.navigate({
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(next.number) },
+          search: isStory
+            ? productSearch(
+                options?.returnFilters ?? router.state.location.search,
+              )
+            : {},
+        });
+      },
+    },
+  });
+
+  function clone(restoreDeleted: boolean) {
+    mutation.mutate({
+      workspaceId: draft.workspaceId,
+      data: {
+        path: draft.path,
+        sourceDraftId: draft.id,
+        restoreDeleted,
+      },
+    });
+  }
+
+  return {
+    clone,
+    isPending: mutation.isPending,
+    error: mutation.error,
+    needsRestoreConfirmation:
+      mutation.error instanceof ApiError &&
+      mutation.error.code === "restore_confirmation_required",
+  };
+}
+
+function AbandonedDraftView({
+  workspaceId,
+  draft,
+  returnFilters,
+}: {
+  workspaceId: string;
+  draft: ContextDraft;
+  returnFilters: ReturnType<typeof productSearch>;
+}) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const isStory = draft.artifact.type === "story";
+  const noun = isStory ? "story" : "document";
+  const reopen = useCloneDraftFromSource(draft, {
+    returnFilters,
+    successToast: `Reopened ${noun} in a new draft`,
+  });
+
+  return (
+    <div className="mt-6 flex min-w-0 flex-col gap-6">
+      <Alert>
+        <AlertTitle>
+          {isStory ? "Draft closed without publishing" : "Draft abandoned"}
+        </AlertTitle>
+        <AlertDescription>
+          Nothing was published to Git. Your saved draft content is preserved
+          below and can be reopened in a new draft.
+        </AlertDescription>
+      </Alert>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button disabled={reopen.isPending} onClick={() => reopen.clone(false)}>
+          {reopen.isPending ? "Reopening..." : "Reopen in new draft"}
+        </Button>
+        {reopen.needsRestoreConfirmation ? (
+          <Button
+            variant="outline"
+            disabled={reopen.isPending}
+            onClick={() => reopen.clone(true)}
+          >
+            Restore deleted {noun} in a new draft
+          </Button>
+        ) : null}
+        {isStory ? (
+          <Link
+            className={buttonVariants({ variant: "outline" })}
+            to="/$workspaceSlug/product"
+            params={{ workspaceSlug }}
+            search={productSearch(returnFilters)}
+          >
+            Back to stories
+          </Link>
+        ) : (
+          <Link
+            className={buttonVariants({ variant: "outline" })}
+            to="/$workspaceSlug/artifacts"
+            params={{ workspaceSlug }}
+            search={{ q: "", type: [], status: [], owner: [], capability: [] }}
+          >
+            Back to documents
+          </Link>
+        )}
+      </div>
+
+      {reopen.error ? <ErrorAlert message={reopen.error.message} /> : null}
+
+      <Card className="min-w-0">
+        <CardHeader className="border-b border-border/70 pb-4">
+          <CardTitle className="text-base font-semibold">
+            Saved draft content
+          </CardTitle>
+          <CardDescription className="font-mono text-xs">
+            {draft.path}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5 pt-5">
+          <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+            <div>
+              <dt className="text-muted-foreground">Type</dt>
+              <dd className="mt-0.5 font-medium capitalize text-foreground">
+                {draft.artifact.type}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Status</dt>
+              <dd className="mt-0.5 font-medium capitalize text-foreground">
+                {draft.artifact.status}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Owners</dt>
+              <dd className="mt-0.5 text-foreground">
+                {draft.artifact.owners.length
+                  ? draft.artifact.owners.join(", ")
+                  : "None"}
+              </dd>
+            </div>
+          </dl>
+          {draft.artifact.relationships.length > 0 ? (
+            <div className="space-y-1.5 text-xs">
+              <p className="font-medium text-muted-foreground">Relationships</p>
+              <ul className="flex flex-wrap gap-2">
+                {draft.artifact.relationships.map((rel, index) => (
+                  <li
+                    key={`${rel.type}:${rel.target}:${index}`}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/30 px-2 py-1 font-mono"
+                  >
+                    <span className="text-muted-foreground">{rel.type}:</span>
+                    <span>{rel.target}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <div className="border-t border-border/70 pt-4">
+            {draft.artifact.markdown.trim() ? (
+              <div className={`${markdownBody} break-words`}>
+                <Streamdown
+                  mode="static"
+                  remarkPlugins={[remarkGfm]}
+                  components={{ img: () => null }}
+                >
+                  {draft.artifact.markdown}
+                </Streamdown>
+              </div>
+            ) : (
+              <p className="text-sm italic text-muted-foreground">
+                No body content saved in this draft.
+              </p>
+            )}
+          </div>
+          {draft.markdown ? (
+            <details className="border-t border-border/70 pt-4">
+              <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+                View raw Markdown
+              </summary>
+              <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-secondary p-4 font-mono text-xs">
+                {draft.markdown}
+              </pre>
+            </details>
+          ) : null}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function RestartDraftReview({ draft }: { draft: ContextDraft }) {
+  const isStory = draft.artifact.type === "story";
+  const noun = isStory ? "story" : "document";
+  const pluralNoun = isStory ? "stories" : "documents";
+  const restart = useCloneDraftFromSource(draft);
+  return (
+    <div className="mt-6 flex flex-col gap-3">
+      <p>
+        The earlier review stays in history. Existing {pluralNoun} restart from
+        the latest version; new {pluralNoun} keep their content.
+      </p>
+      <Button
+        className="w-fit"
+        disabled={restart.isPending}
+        onClick={() => restart.clone(false)}
+      >
+        Start new draft from current context
+      </Button>
+      {restart.error ? <ErrorAlert message={restart.error.message} /> : null}
+      {restart.needsRestoreConfirmation ? (
+        <Button
+          className="w-fit"
+          variant="outline"
+          disabled={restart.isPending}
+          onClick={() => restart.clone(true)}
+        >
+          Restore deleted {noun} in a new draft
+        </Button>
+      ) : null}
+    </div>
+  );
 }
 
 function restoringDeletedStory(draft: ContextDraft) {
-  return draft.artifact.type === "story" && draft.conflicts.some((conflict) => conflict.field === "artifact" && conflict.base !== null && conflict.current === null);
+  return (
+    draft.artifact.type === "story" &&
+    draft.conflicts.some(
+      (conflict) =>
+        conflict.field === "artifact" &&
+        conflict.base !== null &&
+        conflict.current === null,
+    )
+  );
 }
 
-function ConflictDraft({ draft, pending, onResolve, onAbandon }: { draft: ContextDraft; pending: boolean; onResolve: (artifact: DraftArtifactInput) => void; onAbandon: () => void }) {
-  return <div className="mt-8 grid grid-cols-1 gap-8 2xl:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]"><Card className="h-fit ring-destructive/40"><CardHeader><CardTitle className="text-base font-semibold tracking-tight">Explicit resolution required</CardTitle><CardDescription>The source moved to {draft.conflictRevision}. Concord kept the base, your draft, and the current value for every overlap.</CardDescription></CardHeader><CardContent><ul className="flex flex-col gap-5">{draft.conflicts.map((conflict) => <li key={conflict.field}><Badge variant="outline">{conflict.field}</Badge><dl className="mt-2 grid grid-cols-1 gap-2 text-xs"><div><dt className="text-muted-foreground">Base</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.base, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Your draft</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.draft, null, 2)}</pre></dd></div><div><dt className="text-muted-foreground">Current source</dt><dd><pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">{JSON.stringify(conflict.current, null, 2)}</pre></dd></div></dl></li>)}</ul></CardContent></Card><form key={`${draft.updatedAt}:${draft.conflictRevision}`} onSubmit={(event) => { event.preventDefault(); onResolve(artifactInput(new FormData(event.currentTarget))); }}><FieldSet><FieldLegend>Resolved artifact</FieldLegend><ArtifactFields workspaceId={draft.workspaceId} artifact={draft.artifact} /></FieldSet><div className="mt-6 flex flex-wrap gap-3"><Button type="submit" disabled={pending}>{restoringDeletedStory(draft) ? "Restore deleted story" : "Validate resolution"}</Button><Button type="button" variant="outline" disabled={pending} onClick={onAbandon}>Abandon draft</Button></div></form></div>;
+function ConflictDraft({
+  draft,
+  features,
+  featureError,
+  pending,
+  onResolve,
+  onAbandon,
+}: {
+  draft: ContextDraft;
+  features?: ArtifactCollection;
+  featureError?: Error | null;
+  pending: boolean;
+  onResolve: (artifact: DraftArtifactInput) => void;
+  onAbandon: () => void;
+}) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const [resolvedArtifact, setResolvedArtifact] = useState<DraftArtifactInput>(
+    draft.artifact,
+  );
+  const [choices, setChoices] = useState<Record<string, ConflictChoice>>({});
+  const [formVersion, setFormVersion] = useState(0);
+  const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
+
+  const isStory = draft.artifact.type === "story";
+  const submitLabel = restoringDeletedStory(draft)
+    ? "Restore deleted story"
+    : "Validate resolution";
+
+  function readCurrentArtifact(
+    fallback: DraftArtifactInput,
+  ): DraftArtifactInput {
+    if (isStory || !formRef.current) return fallback;
+    return artifactInput(new FormData(formRef.current));
+  }
+
+  function handleChoose(conflict: ConflictEntry, choice: ConflictChoice) {
+    setResolvedArtifact((prev) =>
+      applyConflictChoice(readCurrentArtifact(prev), conflict, choice),
+    );
+    setChoices((prev) => ({ ...prev, [conflict.field]: choice }));
+    setFormVersion((v) => v + 1);
+  }
+
+  function handleChooseAll(choice: ConflictChoice) {
+    setResolvedArtifact((prev) =>
+      draft.conflicts.reduce(
+        (acc, conflict) => applyConflictChoice(acc, conflict, choice),
+        readCurrentArtifact(prev),
+      ),
+    );
+    const nextChoices: Record<string, ConflictChoice> = {};
+    for (const conflict of draft.conflicts) {
+      nextChoices[conflict.field] = choice;
+    }
+    setChoices(nextChoices);
+    setFormVersion((v) => v + 1);
+  }
+
+  return (
+    <div className="mt-8 grid grid-cols-1 gap-8 2xl:grid-cols-[minmax(0,.9fr)_minmax(0,1.1fr)]">
+      <ConflictComparisonCard
+        draft={draft}
+        choices={choices}
+        onChoose={handleChoose}
+        onChooseAll={handleChooseAll}
+      />
+      {isStory ? (
+        <div className="min-w-0">
+          <StoryForm
+            key={`${draft.updatedAt}:${draft.conflictRevision}:${formVersion}`}
+            workspaceId={draft.workspaceId}
+            draft={draft}
+            initialArtifact={resolvedArtifact}
+            features={features}
+            featureError={featureError}
+            pending={pending}
+            onDraftChange={setResolvedArtifact}
+            resolveMode={{
+              submitLabel,
+              onSubmit: onResolve,
+              onAbandon,
+            }}
+          />
+        </div>
+      ) : (
+        <form
+          ref={formRef}
+          key={`${draft.updatedAt}:${draft.conflictRevision}:${formVersion}`}
+          onSubmit={(event) => {
+            event.preventDefault();
+            onResolve(artifactInput(new FormData(event.currentTarget)));
+          }}
+        >
+          <FieldSet>
+            <FieldLegend>Resolved document</FieldLegend>
+            <ArtifactFields
+              workspaceId={draft.workspaceId}
+              artifact={resolvedArtifact}
+            />
+          </FieldSet>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Button type="submit" disabled={pending}>
+              {submitLabel}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setConfirmAbandonOpen(true)}
+            >
+              Abandon draft
+            </Button>
+          </div>
+          <ConfirmDialog
+            open={confirmAbandonOpen}
+            onOpenChange={setConfirmAbandonOpen}
+            title="Abandon conflicted draft?"
+            description="This draft will be closed without publishing. Your saved content stays in history and can be reopened later."
+            confirmLabel="Abandon draft"
+            pending={pending}
+            onConfirm={() => {
+              setConfirmAbandonOpen(false);
+              onAbandon();
+            }}
+          />
+        </form>
+      )}
+    </div>
+  );
 }
 
-function DraftPreview({ preview }: { preview: ContextDraftPreview | undefined }) {
-  if (!preview) return <Empty className="h-fit rounded-sm"><EmptyHeader><EmptyTitle className={sectionTitle}>Preview not prepared</EmptyTitle><EmptyDescription>Save to check the story and see the Git diff.</EmptyDescription></EmptyHeader></Empty>;
-  return <div className="min-w-0"><h2 className={sectionTitle}>Prepublication check</h2>{preview.errors.length ? <Alert variant="destructive" className="my-5"><AlertTitle>{preview.errors.length} validation {preview.errors.length === 1 ? "error" : "errors"}</AlertTitle><AlertDescription><ul className="mt-2 list-disc pl-5">{preview.errors.map((item, index) => <li key={`${item.code}-${index}`}><code>{item.field}</code> {item.message}</li>)}</ul></AlertDescription></Alert> : <Alert className="my-5"><AlertTitle>Snapshot valid</AlertTitle><AlertDescription>All checks passed.</AlertDescription></Alert>}<Card><CardHeader><CardTitle className="text-sm font-semibold">Exact Git diff</CardTitle></CardHeader><CardContent><UnifiedDiffViewer diff={preview.diff} /></CardContent><CardHeader><CardTitle className="text-sm font-semibold">Exact Markdown</CardTitle></CardHeader><CardContent><pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">{preview.markdown}</pre></CardContent></Card></div>;
+function DraftPreview({
+  preview,
+  artifactType,
+}: {
+  preview: ContextDraftPreview | undefined;
+  artifactType?: ContextDraft["artifact"]["type"];
+}) {
+  const noun = artifactType === "story" ? "story" : "document";
+  if (!preview)
+    return (
+      <Empty className="h-fit rounded-sm">
+        <EmptyHeader>
+          <EmptyTitle className={sectionTitle}>Preview not prepared</EmptyTitle>
+          <EmptyDescription>
+            Save to check the {noun} and see the Git diff.
+          </EmptyDescription>
+        </EmptyHeader>
+      </Empty>
+    );
+  return (
+    <div className="min-w-0">
+      <h2 className={sectionTitle}>Prepublication check</h2>
+      {preview.errors.length ? (
+        <Alert variant="destructive" className="my-5">
+          <AlertTitle>
+            {preview.errors.length} validation{" "}
+            {preview.errors.length === 1 ? "error" : "errors"}
+          </AlertTitle>
+          <AlertDescription>
+            <ul className="mt-2 list-disc pl-5">
+              {preview.errors.map((item, index) => (
+                <li key={`${item.code}-${index}`}>
+                  <code>{item.field}</code> {item.message}
+                </li>
+              ))}
+            </ul>
+          </AlertDescription>
+        </Alert>
+      ) : (
+        <Alert className="my-5">
+          <AlertTitle>Snapshot valid</AlertTitle>
+          <AlertDescription>All checks passed.</AlertDescription>
+        </Alert>
+      )}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-sm font-semibold">
+            Exact Git diff
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <UnifiedDiffViewer diff={preview.diff} />
+        </CardContent>
+        <CardHeader>
+          <CardTitle className="text-sm font-semibold">
+            Exact Markdown
+          </CardTitle>
+        </CardHeader>
+        <CardContent>
+          <pre className="max-h-[28rem] overflow-auto whitespace-pre-wrap bg-secondary p-4 font-mono text-xs">
+            {preview.markdown}
+          </pre>
+        </CardContent>
+      </Card>
+    </div>
+  );
 }
 
 function PublishedDraft({ draft }: { draft: ContextDraft }) {
   const reviewed = draft.review?.state === "merged";
-  return <section className="mt-8 flex min-w-0 flex-col gap-5"><Alert><AlertTitle>Changes published</AlertTitle><AlertDescription>{reviewed ? "The pull request was merged and Concord confirmed the published version." : "Concord saved your changes to the repository and confirmed the published version."} The story list may take a moment to refresh.</AlertDescription></Alert><details><summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline text-sm">Publication receipt and exact Markdown</summary><div className="mt-4 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-2">{reviewed ? <ReviewDetails draft={draft} /> : <dl className="min-w-0 text-sm"><dt>Branch</dt><dd className="break-all">{draft.branch}</dd><dt className="mt-4">Published revision</dt><dd className="break-all">{draft.publishedRevision}</dd></dl>}<pre className="max-h-[60dvh] overflow-auto whitespace-pre-wrap bg-secondary p-5 font-mono text-xs">{draft.publishedMarkdown}</pre></div></details></section>;
+  const noun = draft.artifact.type === "story" ? "story" : "document";
+  return (
+    <section className="mt-8 flex min-w-0 flex-col gap-5">
+      <Alert>
+        <AlertTitle>Changes published</AlertTitle>
+        <AlertDescription>
+          {reviewed
+            ? "The pull request was merged and Concord confirmed the published version."
+            : "Concord saved your changes to the repository and confirmed the published version."}{" "}
+          The {noun} list may take a moment to refresh.
+        </AlertDescription>
+      </Alert>
+      <details>
+        <summary className="cursor-pointer text-muted-foreground underline-offset-4 hover:text-foreground hover:underline text-sm">
+          Publication receipt and exact Markdown
+        </summary>
+        <div className="mt-4 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-2">
+          {reviewed ? (
+            <ReviewDetails draft={draft} />
+          ) : (
+            <dl className="min-w-0 text-sm">
+              <dt>Branch</dt>
+              <dd className="break-all">{draft.branch}</dd>
+              <dt className="mt-4">Published revision</dt>
+              <dd className="break-all">{draft.publishedRevision}</dd>
+            </dl>
+          )}
+          <pre className="max-h-[60dvh] overflow-auto whitespace-pre-wrap bg-secondary p-5 font-mono text-xs">
+            {draft.publishedMarkdown}
+          </pre>
+        </div>
+      </details>
+    </section>
+  );
 }
 
 function MembersPage() {
-  const { workspaceId } = membersRoute.useParams();
+  const { workspaceId } = useWorkspaceRoute();
   return <MembersPageView workspaceId={workspaceId} />;
 }
 
-function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit: boolean }) {
+function ProductStories({
+  workspaceId,
+  canEdit,
+}: {
+  workspaceId: string;
+  canEdit: boolean;
+}) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const session = concord.useGetApiSession(sessionOptions);
-  const filters = moduleRoute.useSearch();
+  const { data: workspace } = useWorkspace(workspaceId);
+  const hasDeliveryCapability = Boolean(
+    workspace?.capabilities.includes("delivery"),
+  );
+  const canStartCoding = Boolean(
+    workspace?.actions.includes("engineering.use"),
+  );
+  const filters = productSearch(productModuleRoute.useSearch());
   const [searchInput, setSearchInput] = useState(filters.q ?? "");
   const [tab, setTab] = useState<"stories" | "drafts">("stories");
   const [startingStoryId, setStartingStoryId] = useState<string | null>(null);
@@ -2122,105 +6692,242 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
 
   const [requestId] = useState(createUuid);
 
-  const drafts = concord.useGetApiWorkspacesWorkspaceIdStoriesDrafts(workspaceId, { query: {
-    enabled: canEdit,
-  } });
-  const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { type: "story", capability: "product", ...filters }, { query: {
-    refetchInterval: 5_000,
-  } });
-  const featureFilters = { type: "feature", capability: "product" };
-  const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, featureFilters, { query: {
-    queryKey: [...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(workspaceId, featureFilters), stories.data?.indexedRevision],
-  } });
-  const threadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId, { query: {
-    retry: false,
-  } });
-  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(workspaceId, undefined, { query: {
-    retry: false,
-  } });
-
-  const options = features.data?.indexedRevision === stories.data?.indexedRevision
-    ? features.data?.artifacts.filter((item) => item.authoritative && item.id) ?? []
-    : [];
-
-  const create = concord.usePostApiWorkspacesWorkspaceIdStoriesDrafts({ mutation: {
-    onSuccess: async (draft) => {
-      await queryClient.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(workspaceId) });
-      await router.navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id }, search: filters });
+  const drafts = concord.useGetApiWorkspacesWorkspaceIdStoriesDrafts(
+    workspaceId,
+    {
+      query: {
+        enabled: canEdit,
+      },
     },
-  } });
+  );
+  const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+    workspaceId,
+    { type: "story", capability: "product", ...filters },
+    {
+      query: {
+        refetchInterval: 5_000,
+      },
+    },
+  );
+  const featureFilters = { type: "feature", capability: "product" };
+  const features = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+    workspaceId,
+    featureFilters,
+    {
+      query: {
+        queryKey: [
+          ...concord.getGetApiWorkspacesWorkspaceIdArtifactsQueryKey(
+            workspaceId,
+            featureFilters,
+          ),
+          stories.data?.indexedRevision,
+        ],
+      },
+    },
+  );
+  const threadsQuery = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
+    workspaceId,
+    undefined,
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+  const prsQuery = concord.useGetApiWorkspacesWorkspaceIdPullRequests(
+    workspaceId,
+    undefined,
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+
+  const options =
+    features.data?.indexedRevision === stories.data?.indexedRevision
+      ? (features.data?.artifacts.filter(
+          (item) => item.authoritative && item.id,
+        ) ?? [])
+      : [];
+
+  const create = concord.usePostApiWorkspacesWorkspaceIdStoriesDrafts({
+    mutation: {
+      onSuccess: async (draft) => {
+        await Promise.all([
+          queryClient.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdStoriesDraftsQueryKey(
+                workspaceId,
+              ),
+          }),
+          queryClient.invalidateQueries({
+            queryKey:
+              concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId),
+          }),
+        ]);
+        await router.navigate({
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(draft.number) },
+          search: filters,
+        });
+      },
+    },
+  });
   function submitCreate() {
-    create.mutate({ workspaceId, data: {
+    create.mutate({
+      workspaceId,
+      data: {
         requestId,
-        artifact: { title: "", status: "proposed", owners: [session.data!.user.email], relationships: [], markdown: "## Description\n\n## Acceptance criteria\n" },
-      } });
+        artifact: {
+          title: "",
+          status: "proposed",
+          owners: [session.data!.user.email],
+          relationships: [],
+          markdown: "## Description\n\n## Acceptance criteria\n",
+        },
+      },
+    });
   }
 
-  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(workspaceId, { query: {
-    staleTime: 60_000,
-  } });
-
-  const startCoding = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({ mutation: {
-    onSuccess: async (res) => {
-      await queryClient.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(workspaceId) });
-      await router.navigate({ to: "/workspaces/$workspaceId/workbench", params: { workspaceId }, search: { thread: res.id } as Record<string, string> });
+  const promptsQuery = concord.useGetApiWorkspacesWorkspaceIdPrompts(
+    workspaceId,
+    {
+      query: {
+        staleTime: 60_000,
+      },
     },
-    onSettled: () => setStartingStoryId(null),
-  } });
-  function submitStartCoding(story: { id: string; path: string; title: string }) {
+  );
+
+  const startCoding = concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreads({
+    mutation: {
+      onSuccess: async (res) => {
+        await queryClient.invalidateQueries({
+          queryKey:
+            concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsQueryKey(
+              workspaceId,
+            ),
+        });
+        await router.navigate({
+          to: "/$workspaceSlug/workbench/$threadNumber",
+          params: { workspaceSlug, threadNumber: String(res.number) },
+        });
+      },
+      onSettled: () => setStartingStoryId(null),
+    },
+  });
+  function submitStartCoding(story: {
+    id: string;
+    path: string;
+    title: string;
+  }) {
     setStartingStoryId(story.id);
     const workbenchTemplate =
-        promptsQuery.data?.find((p) => p.key === "implement_workbench")?.content
-        ?? WORKSPACE_PROMPT_DEFAULTS.implement_workbench.defaultContent;
-    startCoding.mutate({ workspaceId, data: {
-          title: `Implement: ${story.title}`,
-          storyArtifactId: story.id,
-          storyPath: story.path,
-          prompt: renderPromptTemplate(workbenchTemplate, { title: story.title, path: story.path }),
-        } });
+      promptsQuery.data?.find((p) => p.key === "implement_workbench")
+        ?.content ??
+      WORKSPACE_PROMPT_DEFAULTS.implement_workbench.defaultContent;
+    startCoding.mutate({
+      workspaceId,
+      data: {
+        title: `Implement: ${story.title}`,
+        storyArtifactId: story.id,
+        storyPath: story.path,
+        prompt: renderPromptTemplate(workbenchTemplate, {
+          title: story.title,
+          path: story.path,
+        }),
+      },
+    });
   }
 
   const allDrafts = drafts.data?.drafts ?? [];
-  const activeDrafts = allDrafts.filter((d) => !["published", "abandoned"].includes(d.status));
+  const activeDrafts = allDrafts.filter(
+    (d) => !["published", "abandoned"].includes(d.status),
+  );
   const abandonedDrafts = allDrafts.filter((d) => d.status === "abandoned");
   const storyList = stories.data?.artifacts ?? [];
   const threads = threadsQuery.data ?? [];
   const prs = prsQuery.data?.pullRequests ?? [];
-  const hasFilters = Boolean(filters.q || filters.status || filters.feature || filters.owner);
+  const hasFilters = Boolean(
+    filters.q || filters.status || filters.feature || filters.owner,
+  );
 
   const updateFilter = (patch: Partial<ReturnType<typeof productSearch>>) => {
     const merged = { ...filters, ...patch };
-    const cleaned = Object.fromEntries(Object.entries(merged).filter(([, v]) => Boolean(v)));
-    void router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: productSearch(cleaned) });
+    const cleaned = Object.fromEntries(
+      Object.entries(merged).filter(([, v]) => Boolean(v)),
+    );
+    void router.navigate({
+      to: "/$workspaceSlug/product",
+      params: { workspaceSlug },
+      search: productSearch(cleaned),
+    });
   };
 
   return (
     <div className="flex max-w-6xl flex-col gap-6">
       {/* Top action + tabs bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <Tabs value={canEdit ? tab : "stories"} onValueChange={(v) => setTab(v as "stories" | "drafts")}>
+        <Tabs
+          value={canEdit ? tab : "stories"}
+          onValueChange={(v) => setTab(v as "stories" | "drafts")}
+        >
           <TabsList>
             <TabsTrigger value="stories">
-              Published <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{storyList.length}</Badge>
+              Published{" "}
+              <Badge
+                variant="secondary"
+                className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums"
+              >
+                {storyList.length}
+              </Badge>
             </TabsTrigger>
             {canEdit ? (
               <TabsTrigger value="drafts">
-                Drafts {activeDrafts.length > 0 ? <Badge variant="default" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{activeDrafts.length}</Badge> : null}
+                Drafts{" "}
+                {activeDrafts.length > 0 ? (
+                  <Badge
+                    variant="default"
+                    className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums"
+                  >
+                    {activeDrafts.length}
+                  </Badge>
+                ) : null}
               </TabsTrigger>
             ) : null}
           </TabsList>
         </Tabs>
 
         {canEdit ? (
-          <Button id="start-story" size="sm" disabled={create.isPending || !session.data || drafts.isError} onClick={submitCreate}>
-            {create.isPending ? <Spinner data-icon="inline-start" /> : <PlusIcon data-icon="inline-start" />}
-            {create.isPending ? "Creating..." : "New story"}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Link
+              to="/$workspaceSlug/import"
+              params={{ workspaceSlug }}
+              className={buttonVariants({ size: "sm", variant: "outline" })}
+            >
+              Import stories
+            </Link>
+            <Button
+              id="start-story"
+              size="sm"
+              disabled={create.isPending || !session.data || drafts.isError}
+              onClick={submitCreate}
+            >
+              {create.isPending ? (
+                <Spinner data-icon="inline-start" />
+              ) : (
+                <PlusIcon data-icon="inline-start" />
+              )}
+              {create.isPending ? "Creating..." : "New story"}
+            </Button>
+          </div>
         ) : null}
       </div>
 
       {create.error ? <ErrorAlert message={create.error.message} /> : null}
-      {startCoding.isError ? <ErrorAlert message={startCoding.error.message} /> : null}
+      {startCoding.isError ? (
+        <ErrorAlert message={startCoding.error.message} />
+      ) : null}
 
       {tab === "stories" ? (
         <div className="flex flex-col gap-5">
@@ -2246,12 +6953,19 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
             <NativeSelect
               aria-label="Filter by status"
               value={filters.status ?? ""}
-              onChange={(e) => updateFilter({ status: (e.target.value || undefined) as ArtifactStatus | undefined })}
+              onChange={(e) =>
+                updateFilter({
+                  status: (e.target.value || undefined) as
+                    ArtifactStatus | undefined,
+                })
+              }
               className="w-36"
             >
               <NativeSelectOption value="">All statuses</NativeSelectOption>
               {artifactStatuses.map((status) => (
-                <NativeSelectOption key={status} value={status}>{status}</NativeSelectOption>
+                <NativeSelectOption key={status} value={status}>
+                  {status}
+                </NativeSelectOption>
               ))}
             </NativeSelect>
 
@@ -2259,7 +6973,9 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
               <RichCombobox
                 aria-label="Filter by feature"
                 value={filters.feature ?? ""}
-                onValueChange={(next) => updateFilter({ feature: next || undefined })}
+                onValueChange={(next) =>
+                  updateFilter({ feature: next || undefined })
+                }
                 options={[
                   { value: "", label: "All features" },
                   { value: "@unlinked", label: "No feature" },
@@ -2283,7 +6999,11 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                 variant="ghost"
                 onClick={() => {
                   setSearchInput("");
-                  void router.navigate({ to: "/workspaces/$workspaceId/modules/$module", params: { workspaceId, module: "product" }, search: {} });
+                  void router.navigate({
+                    to: "/$workspaceSlug/product",
+                    params: { workspaceSlug },
+                    search: {},
+                  });
                 }}
               >
                 <XIcon data-icon="inline-start" />
@@ -2295,57 +7015,111 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
           {stories.data && stories.data.indexStatus !== "current" ? (
             <Alert variant="destructive">
               <AlertTitle>Story index is {stories.data.indexStatus}</AlertTitle>
-              <AlertDescription>Results may be slightly behind the latest commit.</AlertDescription>
+              <AlertDescription>
+                Results may be slightly behind the latest commit.
+              </AlertDescription>
             </Alert>
           ) : null}
 
           {stories.isPending ? (
-            <p role="status" className="text-sm text-muted-foreground">Loading stories...</p>
+            <p role="status" className="text-sm text-muted-foreground">
+              Loading stories...
+            </p>
           ) : stories.error ? (
             <div className="flex flex-col gap-3">
               <ErrorAlert message={stories.error.message} />
-              <Button variant="outline" size="sm" className="w-fit" onClick={() => void stories.refetch()}>Retry</Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                onClick={() => void stories.refetch()}
+              >
+                Retry
+              </Button>
             </div>
           ) : storyList.length > 0 ? (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {storyList.map((story) => {
-                const storyThreads = threads.filter((t) => (story.id && t.storyArtifactId === story.id) || t.storyPath === story.path);
-                const activeThread = storyThreads.find((t) => t.status === "active");
+                const storyThreads = threads.filter(
+                  (t) =>
+                    (story.id && t.storyArtifactId === story.id) ||
+                    t.storyPath === story.path,
+                );
+                const activeThread = storyThreads.find(
+                  (t) => t.status === "active",
+                );
                 const storyPrs = prs.filter(
-                  (pr) => pr.body.includes(story.path) || (story.id ? pr.headRef.toLowerCase().includes(story.id.slice(0, 16).toLowerCase()) : false),
+                  (pr) =>
+                    pr.body.includes(story.path) ||
+                    (story.id
+                      ? pr.headRef
+                          .toLowerCase()
+                          .includes(story.id.slice(0, 16).toLowerCase())
+                      : false),
                 );
                 const openPr = storyPrs.find((pr) => pr.state === "open");
                 const primaryOwner = story.owners[0] ?? "Unassigned";
-                const ownerInitials = primaryOwner.split(/[@.\s]+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase() || "?";
-                const parents = story.relationships.filter((r) => r.type === "part-of");
+                const ownerInitials =
+                  primaryOwner
+                    .split(/[@.\s]+/)
+                    .filter(Boolean)
+                    .slice(0, 2)
+                    .map((p) => p[0])
+                    .join("")
+                    .toUpperCase() || "?";
+                const parents = story.relationships.filter(
+                  (r) => r.type === "part-of",
+                );
 
                 return (
-                  <Card key={story.path} className="flex flex-col justify-between transition-colors hover:border-primary/40">
+                  <Card
+                    key={story.path}
+                    className="flex flex-col justify-between transition-colors hover:border-primary/40"
+                  >
                     <CardHeader className="pb-3">
                       <div className="flex items-start justify-between gap-2">
                         <CardTitle className="text-base font-semibold leading-snug">
                           <Link
-                            to="/workspaces/$workspaceId/artifact"
-                            params={{ workspaceId }}
-                            search={artifactNavigationSearch(story.path, stories.data!.indexedRevision, { ...filters, product: true })}
+                            to="/$workspaceSlug/artifacts/$"
+                            params={{ workspaceSlug, _splat: story.path }}
+                            search={artifactNavigationSearch(undefined, {
+                              ...filters,
+                              product: true,
+                            })}
                             className="no-underline hover:text-primary"
                           >
                             {story.title || story.id || story.path}
                           </Link>
                         </CardTitle>
-                        <Badge variant={story.status === "active" || story.status === "approved" ? "default" : "secondary"} className="shrink-0 capitalize">
+                        <Badge
+                          variant={
+                            story.status === "active" ||
+                            story.status === "approved"
+                              ? "default"
+                              : "secondary"
+                          }
+                          className="shrink-0 capitalize"
+                        >
                           {story.status ?? "proposed"}
                         </Badge>
                       </div>
                       <CardDescription className="flex flex-wrap items-center gap-2 pt-1 text-xs">
                         <span className="inline-flex items-center gap-1.5">
                           <Avatar className="size-4">
-                            <AvatarFallback className="bg-primary/10 text-[.55rem] font-semibold text-primary">{ownerInitials}</AvatarFallback>
+                            <AvatarFallback className="bg-primary/10 text-[.55rem] font-semibold text-primary">
+                              {ownerInitials}
+                            </AvatarFallback>
                           </Avatar>
                           <span>{primaryOwner}</span>
                         </span>
                         {parents.map((p, idx) => (
-                          <Badge key={idx} variant="outline" className="text-[.65rem]">{p.target}</Badge>
+                          <Badge
+                            key={idx}
+                            variant="outline"
+                            className="text-[.65rem]"
+                          >
+                            {p.target}
+                          </Badge>
                         ))}
                       </CardDescription>
                     </CardHeader>
@@ -2353,17 +7127,21 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                     <CardContent className="flex flex-col gap-3 pt-0">
                       {story.errors.length > 0 ? (
                         <Alert variant="destructive">
-                          <AlertDescription className="text-xs">{story.errors.map((e) => e.message).join(" ")}</AlertDescription>
+                          <AlertDescription className="text-xs">
+                            {story.errors.map((e) => e.message).join(" ")}
+                          </AlertDescription>
                         </Alert>
                       ) : null}
 
-                      {(activeThread || openPr) ? (
+                      {activeThread || openPr ? (
                         <div className="flex flex-wrap items-center gap-2 text-xs">
                           {activeThread ? (
                             <Link
-                              to="/workspaces/$workspaceId/workbench"
-                              params={{ workspaceId }}
-                              search={{ thread: activeThread.id } as Record<string, string>}
+                              to="/$workspaceSlug/workbench/$threadNumber"
+                              params={{
+                                workspaceSlug,
+                                threadNumber: String(activeThread.number),
+                              }}
                               className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
                             >
                               <TerminalSquareIcon className="size-3" />
@@ -2371,15 +7149,39 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                             </Link>
                           ) : null}
                           {openPr ? (
-                            <a
-                              href={openPr.url.replace("http://forgejo:3000", `http://${window.location.hostname || "localhost"}:3000`)}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
-                            >
-                              <GitPullRequestIcon className="size-3" />
-                              PR #{openPr.number}
-                            </a>
+                            <>
+                              {hasDeliveryCapability ? (
+                                <Link
+                                  to="/$workspaceSlug/delivery"
+                                  params={{ workspaceSlug }}
+                                  search={{ pr: openPr.number }}
+                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
+                                >
+                                  <GitPullRequestIcon className="size-3" />
+                                  PR #{openPr.number}
+                                </Link>
+                              ) : (
+                                <a
+                                  href={browserForgeUrl(openPr.url)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="inline-flex items-center gap-1 rounded-md border bg-muted/50 px-2 py-0.5 font-mono text-[.7rem] text-primary no-underline hover:border-primary/50"
+                                >
+                                  <GitPullRequestIcon className="size-3" />
+                                  PR #{openPr.number}
+                                </a>
+                              )}
+                              {hasDeliveryCapability ? (
+                                <a
+                                  href={browserForgeUrl(openPr.url)}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="text-[.7rem] text-muted-foreground hover:text-foreground hover:underline"
+                                >
+                                  {openInForgeLabel(prsQuery.data?.provider)}
+                                </a>
+                              ) : null}
+                            </>
                           ) : null}
                         </div>
                       ) : null}
@@ -2387,31 +7189,52 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
 
                     <CardFooter className="flex items-center justify-between gap-2 border-t pt-3">
                       <Link
-                        to="/workspaces/$workspaceId/artifact"
-                        params={{ workspaceId }}
-                        search={artifactNavigationSearch(story.path, stories.data!.indexedRevision, { ...filters, product: true })}
-                        className={buttonVariants({ size: "sm", variant: "ghost" })}
+                        to="/$workspaceSlug/artifacts/$"
+                        params={{ workspaceSlug, _splat: story.path }}
+                        search={artifactNavigationSearch(undefined, {
+                          ...filters,
+                          product: true,
+                        })}
+                        className={buttonVariants({
+                          size: "sm",
+                          variant: "ghost",
+                        })}
                       >
                         Open story
                       </Link>
                       {activeThread ? (
                         <Link
-                          to="/workspaces/$workspaceId/workbench"
-                          params={{ workspaceId }}
-                          search={{ thread: activeThread.id } as Record<string, string>}
-                          className={buttonVariants({ size: "sm", variant: "outline" })}
+                          to="/$workspaceSlug/workbench/$threadNumber"
+                          params={{
+                            workspaceSlug,
+                            threadNumber: String(activeThread.number),
+                          }}
+                          className={buttonVariants({
+                            size: "sm",
+                            variant: "outline",
+                          })}
                         >
                           <TerminalSquareIcon data-icon="inline-start" />
                           Continue thread
                         </Link>
-                      ) : story.id ? (
+                      ) : canStartCoding && story.id ? (
                         <Button
                           size="sm"
                           variant="outline"
                           disabled={startCoding.isPending}
-                          onClick={() => submitStartCoding({ id: story.id!, path: story.path, title: story.title || story.path })}
+                          onClick={() =>
+                            submitStartCoding({
+                              id: story.id!,
+                              path: story.path,
+                              title: story.title || story.path,
+                            })
+                          }
                         >
-                          {startingStoryId === story.id ? <Spinner data-icon="inline-start" /> : <PlayIcon data-icon="inline-start" />}
+                          {startingStoryId === story.id ? (
+                            <Spinner data-icon="inline-start" />
+                          ) : (
+                            <PlayIcon data-icon="inline-start" />
+                          )}
                           Start coding
                         </Button>
                       ) : null}
@@ -2423,15 +7246,21 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
           ) : (
             <Empty className="border py-14">
               <EmptyHeader>
-                <EmptyTitle>{hasFilters ? "No matching stories" : "No stories yet"}</EmptyTitle>
+                <EmptyTitle>
+                  {hasFilters ? "No matching stories" : "No stories yet"}
+                </EmptyTitle>
                 <EmptyDescription>
                   {hasFilters
                     ? "Try clearing or adjusting your search and status filters."
                     : "Create your first story to link Penpot designs and start coding in a worktree."}
                 </EmptyDescription>
               </EmptyHeader>
-              {!hasFilters ? (
-                <Button size="sm" disabled={create.isPending || !session.data} onClick={submitCreate}>
+              {canEdit && !hasFilters ? (
+                <Button
+                  size="sm"
+                  disabled={create.isPending || !session.data}
+                  onClick={submitCreate}
+                >
                   <PlusIcon data-icon="inline-start" />
                   New story
                 </Button>
@@ -2442,11 +7271,20 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
       ) : (
         <div id="drafts" className="flex flex-col gap-5">
           {drafts.isPending ? (
-            <p role="status" className="text-sm text-muted-foreground">Loading drafts...</p>
+            <p role="status" className="text-sm text-muted-foreground">
+              Loading drafts...
+            </p>
           ) : drafts.error ? (
             <div className="flex flex-col gap-3">
               <ErrorAlert message={drafts.error.message} />
-              <Button variant="outline" size="sm" className="w-fit" onClick={() => void drafts.refetch()}>Retry</Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="w-fit"
+                onClick={() => void drafts.refetch()}
+              >
+                Retry
+              </Button>
             </div>
           ) : (
             <>
@@ -2458,26 +7296,45 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                         <div className="flex items-start justify-between gap-2">
                           <CardTitle className="text-base font-semibold">
                             <Link
-                              to="/workspaces/$workspaceId/drafts/$draftId"
-                              params={{ workspaceId, draftId: draft.id }}
+                              to="/$workspaceSlug/drafts/$draftNumber"
+                              params={{
+                                workspaceSlug,
+                                draftNumber: String(draft.number),
+                              }}
                               search={filters}
                               className="no-underline hover:text-primary"
                             >
                               {draft.artifact.title || "Untitled story"}
                             </Link>
                           </CardTitle>
-                          <Badge variant={draft.status === "conflicted" || draft.status === "stale" ? "destructive" : "secondary"} className="capitalize">
+                          <Badge
+                            variant={
+                              draft.status === "conflicted" ||
+                              draft.status === "stale"
+                                ? "destructive"
+                                : "secondary"
+                            }
+                            className="capitalize"
+                          >
                             {draft.status}
                           </Badge>
                         </div>
-                        <CardDescription>{draftGuidance(draft)}</CardDescription>
+                        <CardDescription>
+                          {draftGuidance(draft)}
+                        </CardDescription>
                       </CardHeader>
                       <CardFooter className="border-t pt-3">
                         <Link
-                          to="/workspaces/$workspaceId/drafts/$draftId"
-                          params={{ workspaceId, draftId: draft.id }}
+                          to="/$workspaceSlug/drafts/$draftNumber"
+                          params={{
+                            workspaceSlug,
+                            draftNumber: String(draft.number),
+                          }}
                           search={filters}
-                          className={buttonVariants({ size: "sm", variant: "outline" })}
+                          className={buttonVariants({
+                            size: "sm",
+                            variant: "outline",
+                          })}
                         >
                           Resume draft
                         </Link>
@@ -2489,7 +7346,10 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                 <Empty className="border py-12">
                   <EmptyHeader>
                     <EmptyTitle>No active drafts</EmptyTitle>
-                    <EmptyDescription>Start a new story or open a published story to draft an update.</EmptyDescription>
+                    <EmptyDescription>
+                      Start a new story or open a published story to draft an
+                      update.
+                    </EmptyDescription>
                   </EmptyHeader>
                 </Empty>
               )}
@@ -2501,16 +7361,24 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
                   </summary>
                   <ul className="mt-3 flex flex-col gap-2 border-t pt-3">
                     {abandonedDrafts.map((draft) => (
-                      <li key={draft.id} className="flex items-center justify-between gap-3 text-xs">
+                      <li
+                        key={draft.id}
+                        className="flex items-center justify-between gap-3 text-xs"
+                      >
                         <Link
                           className="font-medium text-primary hover:underline"
-                          to="/workspaces/$workspaceId/drafts/$draftId"
-                          params={{ workspaceId, draftId: draft.id }}
+                          to="/$workspaceSlug/drafts/$draftNumber"
+                          params={{
+                            workspaceSlug,
+                            draftNumber: String(draft.number),
+                          }}
                           search={filters}
                         >
                           {draft.artifact.title || "Untitled story"}
                         </Link>
-                        <Badge variant="outline" className="capitalize">{draft.status}</Badge>
+                        <Badge variant="outline" className="capitalize">
+                          {draft.status}
+                        </Badge>
                       </li>
                     ))}
                   </ul>
@@ -2524,8 +7392,19 @@ function ProductStories({ workspaceId, canEdit }: { workspaceId: string; canEdit
   );
 }
 
-function StoryFeatureLink({ artifact, workspaceId, revision }: { artifact: IndexedContextArtifact; workspaceId: string; revision: string }) {
-  const parents = artifact.relationships.map((relationship, index) => ({ relationship, index })).filter(({ relationship }) => relationship.type === "part-of");
+function StoryFeatureLink({
+  artifact,
+  workspaceId,
+  revision,
+}: {
+  artifact: IndexedContextArtifact;
+  workspaceId: string;
+  revision: string;
+}) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
+  const parents = artifact.relationships
+    .map((relationship, index) => ({ relationship, index }))
+    .filter(({ relationship }) => relationship.type === "part-of");
   if (!parents.length) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
@@ -2533,11 +7412,22 @@ function StoryFeatureLink({ artifact, workspaceId, revision }: { artifact: Index
       {parents.map(({ relationship, index }) => (
         <span key={index}>
           Feature:{" "}
-          {parents.length === 1 && relationship.targetPath && relationship.resolvedTargetArtifactId && !artifact.errors.some((error) => error.field?.startsWith(`relationships.${index}.`) || error.field === `relationships.${index}` || error.code === "duplicate_story_parent") ? (
+          {parents.length === 1 &&
+          relationship.targetPath &&
+          relationship.resolvedTargetArtifactId &&
+          !artifact.errors.some(
+            (error) =>
+              error.field?.startsWith(`relationships.${index}.`) ||
+              error.field === `relationships.${index}` ||
+              error.code === "duplicate_story_parent",
+          ) ? (
             <Link
-              to="/workspaces/$workspaceId/artifact"
-              params={{ workspaceId }}
-              search={artifactNavigationSearch(relationship.targetPath, revision, { ...productNavigation(router.state.location.search), product: true })}
+              to="/$workspaceSlug/artifacts/$"
+              params={{ workspaceSlug, _splat: relationship.targetPath }}
+              search={artifactNavigationSearch(revision, {
+                ...productNavigation(router.state.location.search),
+                product: true,
+              })}
               className="font-medium text-foreground/90 underline-offset-4 hover:text-primary hover:underline"
             >
               {relationship.target}
@@ -2551,34 +7441,94 @@ function StoryFeatureLink({ artifact, workspaceId, revision }: { artifact: Index
   );
 }
 
-function ModulePage() {
-  const { workspaceId, module } = moduleRoute.useParams();
+function ModulePage({ module }: { module: "product" | "design" | "delivery" }) {
+  const { workspaceId } = useWorkspaceRoute();
+  const search =
+    module === "product"
+      ? productModuleRoute.useSearch()
+      : module === "design"
+        ? designModuleRoute.useSearch()
+        : deliveryModuleRoute.useSearch();
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
-  const moduleMeta = module === "product"
-    ? { title: "Stories", description: "Write product requirements, link Penpot boards, and start coding threads." }
-    : module === "design"
-      ? { title: "Design", description: "Edit Penpot files and sync boards into stories and coding agents." }
-      : { title: "Delivery", description: "Review pull requests by story and merge code together with story status." };
-  const capabilityEnabled = Boolean(workspace?.capabilities.includes(module as "product" | "design" | "delivery"));
-  return <WorkspaceShell workspace={workspace} active={module} title={moduleMeta.title}>
-    <section className={pagePad}>
-      <h1 className="sr-only">{moduleMeta.title}</h1>
-      {workspaces.isError ? (
-        <><ErrorAlert message={workspaces.error.message} /><Button onClick={() => void workspaces.refetch()}>Retry</Button></>
-      ) : workspaces.isPending ? (
-        <p role="status">Checking workspace access...</p>
-      ) : !capabilityEnabled ? (
-        <Alert><AlertTitle>{moduleMeta.title} unavailable</AlertTitle><AlertDescription>{moduleMeta.title} is not enabled on this workspace.</AlertDescription></Alert>
-      ) : module === "product" ? (
-        <ProductStories key={workspaceId} workspaceId={workspaceId} canEdit={Boolean(workspace?.actions.includes("product.use"))} />
-      ) : module === "design" ? (
-        <PenpotArea key={`${workspaceId}-${workspace?.role}`} workspace={workspace!} />
-      ) : (
-        <DeliveryHubView key={workspaceId} workspaceId={workspaceId} canEdit={Boolean(workspace?.actions.includes("delivery.use"))} />
-      )}
-    </section>
-  </WorkspaceShell>;
+  const moduleMeta =
+    module === "product"
+      ? {
+          title: "Stories",
+          description:
+            "Write product requirements, link Penpot boards, and start coding threads.",
+        }
+      : module === "design"
+        ? {
+            title: "Design",
+            description:
+              "Edit Penpot files and sync boards into stories and coding agents.",
+          }
+        : {
+            title: "Delivery",
+            description:
+              "Review pull requests by story and merge code together with story status.",
+          };
+  const capabilityEnabled = Boolean(
+    workspace?.capabilities.includes(
+      module as "product" | "design" | "delivery",
+    ),
+  );
+  return (
+    <WorkspaceShell
+      workspace={workspace}
+      active={module}
+      title={moduleMeta.title}
+    >
+      <section className={pagePad}>
+        <h1 className="sr-only">{moduleMeta.title}</h1>
+        {workspaces.isError ? (
+          <>
+            <ErrorAlert message={workspaces.error.message} />
+            <Button onClick={() => void workspaces.refetch()}>Retry</Button>
+          </>
+        ) : workspaces.isPending ? (
+          <p role="status">Checking workspace access...</p>
+        ) : !capabilityEnabled ? (
+          <Alert>
+            <AlertTitle>{moduleMeta.title} unavailable</AlertTitle>
+            <AlertDescription>
+              {moduleMeta.title} is not enabled on this workspace.
+            </AlertDescription>
+          </Alert>
+        ) : module === "product" ? (
+          <ProductStories
+            key={workspaceId}
+            workspaceId={workspaceId}
+            canEdit={Boolean(workspace?.actions.includes("product.use"))}
+          />
+        ) : module === "design" ? (
+          <PenpotArea
+            key={`${workspaceId}-${workspace?.role}`}
+            workspace={workspace!}
+          />
+        ) : (
+          <DeliveryHubView
+            key={workspaceId}
+            workspaceId={workspaceId}
+            canEdit={Boolean(workspace?.actions.includes("delivery.use"))}
+            canUseEngineering={Boolean(
+              workspace?.actions.includes("engineering.use"),
+            )}
+            initialPrNumber={search.pr}
+          />
+        )}
+      </section>
+    </WorkspaceShell>
+  );
 }
 
-createRoot(document.getElementById("root")!, reactErrorOptions).render(<StrictMode><QueryClientProvider client={queryClient}><Toaster><RouterProvider router={router} /></Toaster></QueryClientProvider></StrictMode>);
+createRoot(document.getElementById("root")!, reactErrorOptions).render(
+  <StrictMode>
+    <QueryClientProvider client={queryClient}>
+      <Toaster>
+        <RouterProvider router={router} />
+      </Toaster>
+    </QueryClientProvider>
+  </StrictMode>,
+);

@@ -1,0 +1,923 @@
+import * as concord from "@/api/generated/concord";
+import { useRef, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  AlertTriangleIcon,
+  CheckCircle2Icon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  ExternalLinkIcon,
+  FolderGit2Icon,
+  GitBranchIcon,
+  ImportIcon,
+  RefreshCwIcon,
+  XCircleIcon,
+} from "lucide-react";
+import type {
+  Workspace,
+  WorkspaceImportRun,
+  WorkspaceImportStage,
+} from "@concord/contracts";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
+import { Spinner } from "@/components/ui/spinner";
+import { toast } from "@/components/ui/toast";
+import { ApiError } from "@/lib/api-client";
+import { pagePad, pageTitle, WorkspaceShell } from "@/lib/page-primitives";
+
+type StoryProviderOption = "github" | "jira_cloud" | "jira_dc" | "gitlab";
+
+const STAGE_LABELS: Record<WorkspaceImportStage, string> = {
+  queued: "Queued",
+  validating: "Validating",
+  fetching: "Fetching repository",
+  pushing: "Pushing branches & tags",
+  updating_repository: "Updating workspace repository",
+  fetching_issues: "Fetching issues",
+  mapping: "Mapping to Features & Stories",
+  publishing: "Publishing canonical context",
+  completed: "Completed",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
+
+function statusVariant(
+  status: WorkspaceImportRun["status"],
+): "default" | "secondary" | "destructive" | "outline" {
+  if (status === "succeeded") return "default";
+  if (status === "failed") return "destructive";
+  if (status === "cancelled") return "outline";
+  return "secondary";
+}
+
+function indexStatusLabel(
+  status: WorkspaceImportRun["applicationIndexStatus"],
+  errorCode: string | null,
+) {
+  if (!status) return null;
+  if (status === "completed") return "Code index ready";
+  if (status === "failed") {
+    return errorCode === "snapshot_too_large"
+      ? "Indexing skipped: repository exceeds size limit (code import succeeded)"
+      : `Indexing failed (${errorCode ?? "error"}) — code import succeeded`;
+  }
+  return "Indexing code…";
+}
+
+export function ImportPageView({ workspace }: { workspace: Workspace }) {
+  const queryClient = useQueryClient();
+  const canCode = workspace.actions.includes("repositories.manage");
+  const canStories =
+    workspace.capabilities.includes("product") &&
+    workspace.actions.includes("product.use");
+
+  const [sourceUrl, setSourceUrl] = useState("");
+  const [codeUsername, setCodeUsername] = useState("");
+  const [codeToken, setCodeToken] = useState("");
+  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [codeSubmitting, setCodeSubmitting] = useState(false);
+  const [codeError, setCodeError] = useState<string | null>(null);
+  const codeTokenRef = useRef<HTMLInputElement>(null);
+
+  const [storyProvider, setStoryProvider] =
+    useState<StoryProviderOption>("github");
+  const [storyBaseUrl, setStoryBaseUrl] = useState("https://api.github.com");
+  const [storyRepo, setStoryRepo] = useState("");
+  const [storyProjectKey, setStoryProjectKey] = useState("");
+  const [storyEmail, setStoryEmail] = useState("");
+  const [storyToken, setStoryToken] = useState("");
+  const [storySubmitting, setStorySubmitting] = useState(false);
+  const [storyError, setStoryError] = useState<string | null>(null);
+  const storyTokenRef = useRef<HTMLInputElement>(null);
+
+  const [expandedWarnings, setExpandedWarnings] = useState<
+    Record<string, boolean>
+  >({});
+
+  const cancelImport =
+    concord.usePostApiWorkspacesWorkspaceIdImportsImportIdCancel({
+      mutation: {
+        onSuccess: async () => {
+          toast.add({ title: "Cancellation requested" });
+          await queryClient.invalidateQueries({
+            queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
+              workspace.id,
+            ),
+          });
+        },
+        onError: (error) => {
+          toast.add({
+            title:
+              error instanceof ApiError
+                ? error.message
+                : "Could not cancel import",
+          });
+        },
+      },
+    });
+
+  const importsQuery = concord.useGetApiWorkspacesWorkspaceIdImports(
+    workspace.id,
+    {
+      query: {
+        enabled: canCode || canStories,
+        refetchInterval: (query) => {
+          const runs = query.state.data?.imports ?? [];
+          const hasActive = runs.some(
+            (r) =>
+              r.status === "queued" ||
+              r.status === "running" ||
+              r.applicationIndexStatus === "pending" ||
+              r.applicationIndexStatus === "running",
+          );
+          return hasActive ? 2_000 : 10_000;
+        },
+      },
+    },
+  );
+
+  const preflightQuery =
+    concord.useGetApiWorkspacesWorkspaceIdImportsCodePreflight(workspace.id, {
+      query: {
+        enabled: canCode,
+      },
+    });
+
+  const imports = importsQuery.data?.imports ?? [];
+  const preflight = preflightQuery.data;
+  const activeCodeRun = imports.find(
+    (r) =>
+      r.kind === "code" && (r.status === "queued" || r.status === "running"),
+  );
+  const activeStoryRun = imports.find(
+    (r) =>
+      r.kind === "stories" && (r.status === "queued" || r.status === "running"),
+  );
+
+  const needsReplaceConfirm = preflight?.state === "has_existing_commits";
+
+  async function handleCodeSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setCodeError(null);
+    if (!sourceUrl.trim()) {
+      setCodeError("Enter an https:// Git repository URL.");
+      return;
+    }
+    if (needsReplaceConfirm && !confirmReplace) {
+      setCodeError(
+        "Confirm destructive replacement before overwriting existing commits.",
+      );
+      return;
+    }
+    const tokenToSend = codeToken.trim();
+    setCodeToken("");
+    setCodeSubmitting(true);
+    try {
+      await concord.postApiWorkspacesWorkspaceIdImportsCode(
+        workspace.id,
+        {
+          sourceUrl: sourceUrl.trim(),
+          ...(codeUsername.trim() ? { username: codeUsername.trim() } : {}),
+          ...(tokenToSend ? { token: tokenToSend } : {}),
+          replaceExisting: needsReplaceConfirm ? confirmReplace : false,
+        },
+        { cache: "no-store" },
+      );
+      toast.add({ title: "Code import queued" });
+      setConfirmReplace(false);
+      await queryClient.invalidateQueries({
+        queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
+          workspace.id,
+        ),
+      });
+      await queryClient.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdImportsCodePreflightQueryKey(
+            workspace.id,
+          ),
+      });
+    } catch (error) {
+      setCodeError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not start code import.",
+      );
+    } finally {
+      setCodeSubmitting(false);
+    }
+  }
+
+  function handleProviderChange(next: StoryProviderOption) {
+    setStoryProvider(next);
+    setStoryError(null);
+    if (next === "github") setStoryBaseUrl("https://api.github.com");
+    else if (next === "gitlab") setStoryBaseUrl("https://gitlab.com");
+    else setStoryBaseUrl("");
+  }
+
+  async function handleStorySubmit(event: React.FormEvent) {
+    event.preventDefault();
+    setStoryError(null);
+    const tokenToSend = storyToken.trim();
+    if (!tokenToSend) {
+      setStoryError("Enter a one-time access token or API token.");
+      return;
+    }
+    setStoryToken("");
+    setStorySubmitting(true);
+    try {
+      if (storyProvider === "github") {
+        await concord.postApiWorkspacesWorkspaceIdImportsStories(
+          workspace.id,
+          {
+            provider: "github",
+            ...(storyBaseUrl.trim() ? { baseUrl: storyBaseUrl.trim() } : {}),
+            repository: storyRepo.trim(),
+            token: tokenToSend,
+          },
+          { cache: "no-store" },
+        );
+      } else if (
+        storyProvider === "jira_cloud" ||
+        storyProvider === "jira_dc"
+      ) {
+        await concord.postApiWorkspacesWorkspaceIdImportsStories(
+          workspace.id,
+          {
+            provider: "jira",
+            deployment:
+              storyProvider === "jira_cloud" ? "cloud" : "data_center",
+            baseUrl: storyBaseUrl.trim(),
+            projectKey: storyProjectKey.trim(),
+            ...(storyProvider === "jira_cloud"
+              ? { email: storyEmail.trim() }
+              : {}),
+            token: tokenToSend,
+          },
+          { cache: "no-store" },
+        );
+      } else {
+        await concord.postApiWorkspacesWorkspaceIdImportsStories(
+          workspace.id,
+          {
+            provider: "gitlab",
+            ...(storyBaseUrl.trim() ? { baseUrl: storyBaseUrl.trim() } : {}),
+            project: storyProjectKey.trim(),
+            token: tokenToSend,
+          },
+          { cache: "no-store" },
+        );
+      }
+      toast.add({ title: "Story import queued" });
+      await queryClient.invalidateQueries({
+        queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
+          workspace.id,
+        ),
+      });
+    } catch (error) {
+      setStoryError(
+        error instanceof ApiError
+          ? error.message
+          : "Could not start story import.",
+      );
+    } finally {
+      setStorySubmitting(false);
+    }
+  }
+
+  function handleCancel(importId: string) {
+    cancelImport.mutate({ workspaceId: workspace.id, importId });
+  }
+
+  function handleRetry(run: WorkspaceImportRun) {
+    if (run.kind === "code") {
+      setSourceUrl(run.sourceConfig.sourceUrl ?? "");
+      setCodeUsername(run.sourceConfig.username ?? "");
+      setCodeToken("");
+      setConfirmReplace(false);
+      setCodeError(null);
+      void queryClient.invalidateQueries({
+        queryKey:
+          concord.getGetApiWorkspacesWorkspaceIdImportsCodePreflightQueryKey(
+            workspace.id,
+          ),
+      });
+      codeTokenRef.current?.focus();
+      toast.add({
+        title:
+          "Non-secret fields pre-filled. Enter a fresh one-time token if needed.",
+      });
+    } else {
+      if (run.provider === "github") {
+        setStoryProvider("github");
+        setStoryBaseUrl(run.sourceConfig.baseUrl ?? "https://api.github.com");
+        setStoryRepo(run.sourceConfig.repository ?? "");
+      } else if (run.provider === "jira") {
+        setStoryProvider(
+          run.sourceConfig.deployment === "data_center"
+            ? "jira_dc"
+            : "jira_cloud",
+        );
+        setStoryBaseUrl(run.sourceConfig.baseUrl ?? "");
+        setStoryProjectKey(run.sourceConfig.projectKey ?? "");
+        setStoryEmail(run.sourceConfig.email ?? "");
+      } else if (run.provider === "gitlab") {
+        setStoryProvider("gitlab");
+        setStoryBaseUrl(run.sourceConfig.baseUrl ?? "https://gitlab.com");
+        setStoryProjectKey(run.sourceConfig.project ?? "");
+      }
+      setStoryToken("");
+      setStoryError(null);
+      storyTokenRef.current?.focus();
+      toast.add({
+        title:
+          "Non-secret fields pre-filled. Enter a fresh one-time token to retry.",
+      });
+    }
+  }
+
+  if (!canCode && !canStories) {
+    return (
+      <WorkspaceShell workspace={workspace} active="repositories">
+        <div className={pagePad}>
+          <h1 className={pageTitle}>Import</h1>
+          <Alert className="mt-4">
+            <AlertTitle>Import not available</AlertTitle>
+            <AlertDescription>
+              You need repository management permission to import code or
+              product authoring permission to import stories.
+            </AlertDescription>
+          </Alert>
+        </div>
+      </WorkspaceShell>
+    );
+  }
+
+  return (
+    <WorkspaceShell workspace={workspace} active="repositories">
+      <div className={`${pagePad} space-y-6`}>
+        <div className="space-y-1">
+          <div className="flex items-center gap-2">
+            <ImportIcon className="h-5 w-5 text-muted-foreground" />
+            <h1 className={pageTitle}>Import existing sources</h1>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Run a one-time import of your existing Git repository or issue
+            tracker backlog into this workspace. One-time tokens are encrypted
+            only for the active run and wiped automatically on completion.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {canCode && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <FolderGit2Icon className="h-4 w-4" />
+                  Import Code
+                </CardTitle>
+                <CardDescription>
+                  Import full Git history (all branches and tags) over HTTPS
+                  into this workspace&apos;s managed Forgejo application
+                  repository.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {preflightQuery.isLoading ? (
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <Spinner className="h-4 w-4" /> Checking managed repository
+                    status…
+                  </div>
+                ) : preflight && !preflight.ready ? (
+                  <Alert variant="destructive">
+                    <AlertTriangleIcon className="h-4 w-4" />
+                    <AlertTitle>Code import unavailable</AlertTitle>
+                    <AlertDescription>
+                      {preflight.reason === "provisioning_not_ready"
+                        ? "Workspace provisioning must complete before importing code."
+                        : "Code import requires a managed primary application repository."}
+                    </AlertDescription>
+                  </Alert>
+                ) : preflight?.state === "has_existing_commits" ? (
+                  <Alert variant="destructive">
+                    <AlertTriangleIcon className="h-4 w-4" />
+                    <AlertTitle>Existing commits detected</AlertTitle>
+                    <AlertDescription>
+                      Managed repository{" "}
+                      <span className="font-mono">
+                        {preflight.repositoryFullName}
+                      </span>{" "}
+                      already has non-seed commits ({preflight.branchCount}{" "}
+                      branch{preflight.branchCount === 1 ? "" : "es"},{" "}
+                      {preflight.tagCount} tag
+                      {preflight.tagCount === 1 ? "" : "s"}). Importing will
+                      overwrite and prune branches and tags not present in the
+                      source.
+                    </AlertDescription>
+                  </Alert>
+                ) : preflight?.state === "seed_only" ? (
+                  <Alert>
+                    <CheckCircle2Icon className="h-4 w-4" />
+                    <AlertTitle>Ready for seed-only import</AlertTitle>
+                    <AlertDescription>
+                      Managed repository{" "}
+                      <span className="font-mono">
+                        {preflight.repositoryFullName}
+                      </span>{" "}
+                      contains only the initial seed commit on{" "}
+                      <span className="font-mono">
+                        {preflight.defaultBranch}
+                      </span>
+                      .
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+                <form onSubmit={handleCodeSubmit} className="space-y-4">
+                  <FieldGroup>
+                    <Field>
+                      <FieldLabel htmlFor="code-source-url">
+                        External HTTPS Git URL
+                      </FieldLabel>
+                      <Input
+                        id="code-source-url"
+                        type="url"
+                        placeholder="https://github.com/org/repo.git"
+                        value={sourceUrl}
+                        onChange={(e) => setSourceUrl(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="code-username">
+                        Username (optional)
+                      </FieldLabel>
+                      <Input
+                        id="code-username"
+                        type="text"
+                        placeholder="Defaults to x-access-token when token-only"
+                        value={codeUsername}
+                        onChange={(e) => setCodeUsername(e.target.value)}
+                        autoComplete="off"
+                      />
+                    </Field>
+                    <Field>
+                      <FieldLabel htmlFor="code-token">
+                        One-time access token (optional for public repos)
+                      </FieldLabel>
+                      <Input
+                        ref={codeTokenRef}
+                        id="code-token"
+                        type="password"
+                        placeholder="ghp_… or glpat-…"
+                        value={codeToken}
+                        onChange={(e) => setCodeToken(e.target.value)}
+                        autoComplete="new-password"
+                      />
+                    </Field>
+                  </FieldGroup>
+
+                  {needsReplaceConfirm && (
+                    <label className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm">
+                      <Checkbox
+                        id="confirm-replace-existing"
+                        checked={confirmReplace}
+                        onCheckedChange={(checked) =>
+                          setConfirmReplace(checked === true)
+                        }
+                      />
+                      <span>
+                        I understand this will permanently overwrite existing
+                        commits and prune branches/tags in the managed Forgejo
+                        repository.
+                      </span>
+                    </label>
+                  )}
+
+                  {codeError && (
+                    <Alert variant="destructive">
+                      <AlertDescription>{codeError}</AlertDescription>
+                    </Alert>
+                  )}
+
+                  <Button
+                    type="submit"
+                    disabled={
+                      codeSubmitting ||
+                      Boolean(activeCodeRun) ||
+                      (preflight ? !preflight.ready : false) ||
+                      (needsReplaceConfirm && !confirmReplace)
+                    }
+                  >
+                    {codeSubmitting ? (
+                      <Spinner className="mr-2 h-4 w-4" />
+                    ) : null}
+                    {activeCodeRun
+                      ? "Code import running…"
+                      : needsReplaceConfirm
+                        ? "Replace & import code"
+                        : "Start code import"}
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          )}
+
+          {canStories && (
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <GitBranchIcon className="h-4 w-4" />
+                  Import Stories
+                </CardTitle>
+                <CardDescription>
+                  Bulk-import issues from GitHub, Jira (Cloud or Data Center),
+                  or GitLab into canonical Features and Stories.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <form onSubmit={handleStorySubmit} className="space-y-4">
+                  <FieldGroup>
+                    <Field>
+                      <FieldLabel htmlFor="story-provider">
+                        Source tracker
+                      </FieldLabel>
+                      <NativeSelect
+                        id="story-provider"
+                        value={storyProvider}
+                        onChange={(e) =>
+                          handleProviderChange(
+                            e.target.value as StoryProviderOption,
+                          )
+                        }
+                      >
+                        <NativeSelectOption value="github">
+                          GitHub (.com or Enterprise Server)
+                        </NativeSelectOption>
+                        <NativeSelectOption value="jira_cloud">
+                          Jira Cloud (REST API v3)
+                        </NativeSelectOption>
+                        <NativeSelectOption value="jira_dc">
+                          Jira Data Center / Server (REST API v2)
+                        </NativeSelectOption>
+                        <NativeSelectOption value="gitlab">
+                          GitLab (.com or Self-Managed)
+                        </NativeSelectOption>
+                      </NativeSelect>
+                    </Field>
+
+                    <Field>
+                      <FieldLabel htmlFor="story-base-url">
+                        {storyProvider === "jira_cloud"
+                          ? "Atlassian site URL"
+                          : storyProvider === "jira_dc"
+                            ? "Jira base URL"
+                            : "Base URL"}
+                      </FieldLabel>
+                      <Input
+                        id="story-base-url"
+                        type="url"
+                        placeholder={
+                          storyProvider === "github"
+                            ? "https://api.github.com"
+                            : storyProvider === "gitlab"
+                              ? "https://gitlab.com"
+                              : "https://your-site.atlassian.net"
+                        }
+                        value={storyBaseUrl}
+                        onChange={(e) => setStoryBaseUrl(e.target.value)}
+                        required={
+                          storyProvider === "jira_cloud" ||
+                          storyProvider === "jira_dc"
+                        }
+                      />
+                    </Field>
+
+                    {storyProvider === "github" ? (
+                      <Field>
+                        <FieldLabel htmlFor="story-repo">
+                          Repository (owner/repo)
+                        </FieldLabel>
+                        <Input
+                          id="story-repo"
+                          type="text"
+                          placeholder="acme/web-app"
+                          value={storyRepo}
+                          onChange={(e) => setStoryRepo(e.target.value)}
+                          required
+                        />
+                      </Field>
+                    ) : (
+                      <Field>
+                        <FieldLabel htmlFor="story-project">
+                          {storyProvider === "gitlab"
+                            ? "Project ID or path"
+                            : "Project key"}
+                        </FieldLabel>
+                        <Input
+                          id="story-project"
+                          type="text"
+                          placeholder={
+                            storyProvider === "gitlab"
+                              ? "group/project or 12345"
+                              : "PROJ"
+                          }
+                          value={storyProjectKey}
+                          onChange={(e) => setStoryProjectKey(e.target.value)}
+                          required
+                        />
+                      </Field>
+                    )}
+
+                    {storyProvider === "jira_cloud" && (
+                      <Field>
+                        <FieldLabel htmlFor="story-email">
+                          Atlassian account email
+                        </FieldLabel>
+                        <Input
+                          id="story-email"
+                          type="email"
+                          placeholder="you@company.com"
+                          value={storyEmail}
+                          onChange={(e) => setStoryEmail(e.target.value)}
+                          required
+                        />
+                      </Field>
+                    )}
+
+                    <Field>
+                      <FieldLabel htmlFor="story-token">
+                        One-time PAT / API token
+                      </FieldLabel>
+                      <Input
+                        ref={storyTokenRef}
+                        id="story-token"
+                        type="password"
+                        placeholder="Token is used once and wiped automatically"
+                        value={storyToken}
+                        onChange={(e) => setStoryToken(e.target.value)}
+                        autoComplete="new-password"
+                        required
+                      />
+                    </Field>
+                  </FieldGroup>
+
+                  {storyError && (
+                    <Alert variant="destructive">
+                      <AlertDescription>{storyError}</AlertDescription>
+                    </Alert>
+                  )}
+
+                  <Button
+                    type="submit"
+                    disabled={storySubmitting || Boolean(activeStoryRun)}
+                  >
+                    {storySubmitting ? (
+                      <Spinner className="mr-2 h-4 w-4" />
+                    ) : null}
+                    {activeStoryRun
+                      ? "Story import running…"
+                      : "Start story import"}
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Recent imports</CardTitle>
+            <CardDescription>
+              Live progress, decoupled indexing status, warnings, and recovery
+              actions for recent Code and Story imports.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            {importsQuery.isLoading ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Spinner className="h-4 w-4" /> Loading import history…
+              </div>
+            ) : imports.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No imports have been run in this workspace yet.
+              </p>
+            ) : (
+              imports.map((run) => {
+                const isActive =
+                  run.status === "queued" || run.status === "running";
+                const canRetry =
+                  run.status === "failed" || run.status === "cancelled";
+                const idxLabel =
+                  run.kind === "code" && run.status === "succeeded"
+                    ? indexStatusLabel(
+                        run.applicationIndexStatus,
+                        run.applicationIndexErrorCode,
+                      )
+                    : null;
+                const warningsOpen = Boolean(expandedWarnings[run.id]);
+
+                return (
+                  <div
+                    key={run.id}
+                    className="rounded-lg border p-4 space-y-2"
+                    data-testid={`import-run-${run.id}`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge variant="outline" className="uppercase">
+                          {run.kind}
+                        </Badge>
+                        <Badge variant={statusVariant(run.status)}>
+                          {run.status}
+                        </Badge>
+                        <span className="text-sm font-medium">
+                          {run.kind === "code"
+                            ? run.sourceConfig.sourceUrl
+                            : `${run.provider}: ${run.sourceConfig.repository ?? run.sourceConfig.projectKey ?? run.sourceConfig.project ?? ""}`}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {isActive && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            disabled={
+                              (cancelImport.isPending &&
+                                cancelImport.variables?.importId === run.id) ||
+                              Boolean(run.cancelRequestedAt)
+                            }
+                            onClick={() => handleCancel(run.id)}
+                          >
+                            <XCircleIcon className="mr-1 h-3.5 w-3.5" />
+                            {run.cancelRequestedAt ? "Cancelling…" : "Cancel"}
+                          </Button>
+                        )}
+                        {canRetry && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => handleRetry(run)}
+                          >
+                            <RefreshCwIcon className="mr-1 h-3.5 w-3.5" />
+                            Retry
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+                      <span>Stage: {STAGE_LABELS[run.stage] ?? run.stage}</span>
+                      {run.progress.fetchedCount !== undefined && (
+                        <span>Fetched: {run.progress.fetchedCount}</span>
+                      )}
+                      {run.summary?.branchCount !== undefined && (
+                        <span>
+                          {run.summary.branchCount} branches,{" "}
+                          {run.summary.tagCount ?? 0} tags
+                        </span>
+                      )}
+                      {run.summary?.importedFeatureCount !== undefined && (
+                        <span>
+                          Imported {run.summary.importedFeatureCount} features,{" "}
+                          {run.summary.importedStoryCount ?? 0} stories
+                          {run.summary.skippedExistingCount
+                            ? ` (${run.summary.skippedExistingCount} skipped)`
+                            : ""}
+                        </span>
+                      )}
+                      {run.summary?.defaultBranch && (
+                        <span className="font-mono">
+                          default: {run.summary.defaultBranch}
+                        </span>
+                      )}
+                    </div>
+
+                    {idxLabel && (
+                      <div className="text-xs text-muted-foreground">
+                        <Badge
+                          variant={
+                            run.applicationIndexStatus === "failed"
+                              ? "destructive"
+                              : "secondary"
+                          }
+                          className="mr-2"
+                        >
+                          Indexing
+                        </Badge>
+                        {idxLabel}
+                      </div>
+                    )}
+
+                    {run.summary?.pullRequestUrl && (
+                      <div className="text-xs">
+                        <a
+                          href={run.summary.pullRequestUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-primary underline"
+                        >
+                          Review Pull Request #{run.summary.pullRequestNumber}
+                          <ExternalLinkIcon className="h-3 w-3" />
+                        </a>
+                      </div>
+                    )}
+
+                    {run.summary?.commitSha && !run.summary.pullRequestUrl && (
+                      <div className="text-xs text-muted-foreground">
+                        Atomic commit:{" "}
+                        {run.summary.commitUrl ? (
+                          <a
+                            href={run.summary.commitUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="font-mono text-primary underline"
+                          >
+                            {run.summary.commitSha.slice(0, 8)}
+                          </a>
+                        ) : (
+                          <span className="font-mono">
+                            {run.summary.commitSha.slice(0, 8)}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {run.status === "failed" && (
+                      <Alert variant="destructive">
+                        <AlertDescription className="text-xs">
+                          <span className="font-medium">
+                            {run.errorCode ?? "import_failed"}:
+                          </span>{" "}
+                          {run.errorMessage ?? "Import failed."}
+                          {run.kind === "code" && (
+                            <span className="block mt-1">
+                              {run.summary?.pushStarted
+                                ? "Failure occurred after push started — confirm destructive replacement when retrying."
+                                : "Failure occurred before pushing — the managed repository was not modified."}
+                            </span>
+                          )}
+                        </AlertDescription>
+                      </Alert>
+                    )}
+
+                    {run.warnings.length > 0 && (
+                      <div className="pt-1">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setExpandedWarnings((prev) => ({
+                              ...prev,
+                              [run.id]: !prev[run.id],
+                            }))
+                          }
+                        >
+                          {warningsOpen ? (
+                            <ChevronDownIcon className="h-3.5 w-3.5" />
+                          ) : (
+                            <ChevronRightIcon className="h-3.5 w-3.5" />
+                          )}
+                          {run.warnings.length} warning
+                          {run.warnings.length === 1 ? "" : "s"}
+                        </Button>
+                        {warningsOpen && (
+                          <ul className="mt-2 space-y-1 rounded-md border bg-muted/40 p-2 text-xs">
+                            {run.warnings.map((w, i) => (
+                              <li key={`${w.externalId}-${i}`}>
+                                <span className="font-mono font-medium">
+                                  {w.externalId}
+                                </span>{" "}
+                                ({w.code}): {w.message}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    </WorkspaceShell>
+  );
+}

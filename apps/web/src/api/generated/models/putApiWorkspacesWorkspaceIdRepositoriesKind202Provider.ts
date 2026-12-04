@@ -15,7 +15,7 @@ export type PutApiWorkspacesWorkspaceIdRepositoriesKind202Provider = {
   /**
      * @minLength 3
      * @maxLength 512
-     * @pattern ^[^/\s]+\/[^/\s]+$
+     * @pattern ^[^/\s]+(?:\/[^/\s]+)+$
      */
   fullName: string;
   /**

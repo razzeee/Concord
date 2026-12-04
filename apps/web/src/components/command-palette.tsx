@@ -1,92 +1,380 @@
 import * as concord from "@/api/generated/concord";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
-import { SearchIcon } from "lucide-react";
-import type { Capability, WorkspaceAction } from "@concord/contracts";
+import { PaletteIcon, SearchIcon } from "lucide-react";
+import type { Capability, Session, WorkspaceAction } from "@concord/contracts";
+import { toast } from "@/components/ui/toast";
+import { BUILTIN_THEMES } from "@/theme/palettes";
+import { useAccountTheme } from "@/theme/use-account-theme";
 import { Button } from "@/components/ui/button";
-import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
+import {
+  Command,
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
+import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
+import { encodeRepoPath } from "@/lib/workspace-route";
 
-const destinations: Array<{ label: string; path: string; capability?: Capability; actions?: WorkspaceAction[] }> = [
+const destinations: Array<{
+  label: string;
+  path: string;
+  capability?: Capability;
+  actions?: WorkspaceAction[];
+}> = [
   { label: "Overview", path: "" },
-  { label: "Stories", path: "/modules/product", capability: "product" },
-  { label: "Design", path: "/modules/design", capability: "design" },
+  { label: "Stories", path: "/product", capability: "product" },
+  { label: "Design", path: "/design", capability: "design" },
   { label: "Documents", path: "/artifacts" },
   { label: "Code", path: "/code" },
   { label: "Workbench", path: "/workbench" },
-  { label: "Delivery", path: "/modules/delivery", capability: "delivery" },
-  { label: "Analysis sessions", path: "/sessions" },
+  { label: "Schedules", path: "/schedules" },
+  { label: "Delivery", path: "/delivery", capability: "delivery" },
   { label: "AgentsView", path: "/agentsview" },
   { label: "Sources", path: "/repositories", actions: ["workspace.setup"] },
-  { label: "Agents & skills", path: "/agents", actions: ["engineering.use", "product.use", "workspace.setup"] },
+  {
+    label: "Import code",
+    path: "/import",
+    actions: ["repositories.manage"],
+  },
+  {
+    label: "Import stories",
+    path: "/import",
+    capability: "product",
+    actions: ["product.use"],
+  },
+  {
+    label: "Agents & skills",
+    path: "/agents",
+    actions: ["engineering.use", "product.use", "workspace.setup"],
+  },
   { label: "Members", path: "/members", actions: ["members.manage"] },
-  { label: "New story", path: "/modules/product#start-story", actions: ["product.use"] },
+  { label: "Settings", path: "/settings", actions: ["workspace.setup"] },
 ];
 
-export function CommandPalette({ openSettings }: { openSettings: () => void }) {
+export function CommandPalette({
+  openSettings,
+  isAdministrator = false,
+  user,
+}: {
+  openSettings: () => void;
+  isAdministrator?: boolean;
+  user?: Session["user"];
+}) {
   const [open, setOpen] = useState(false);
-  const { workspaceId } = useParams({ strict: false });
+  const accountTheme = useAccountTheme(user, {
+    onError: (msg) =>
+      toast.add({ title: "Could not update theme", description: msg }),
+  });
+  const { workspaceSlug } = useParams({ strict: false });
   const navigate = useNavigate();
-  const base = `/workspaces/${workspaceId}`;
-  const workspaces = concord.useGetApiWorkspaces({ query: {
-    enabled: open,
-  } });
-  const workspace = workspaces.data?.find(w => w.id === workspaceId);
+  const workspaces = concord.useGetApiWorkspaces({
+    query: {
+      enabled: open || Boolean(workspaceSlug),
+    },
+  });
+  const workspace = workspaces.data?.find((w) => w.slug === workspaceSlug);
+  const workspaceId = workspace?.id;
+  const base = workspace ? `/${workspace.slug}` : "";
   const canListStories = !!workspace?.capabilities.includes("product");
-  const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId ?? "", { type: "story" }, { query: {
-    enabled: open && canListStories,
-  } });
-  const threads = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(workspaceId ?? "", { query: {
-    enabled: open && !!workspace,
-  } });
+  const canCreateStory =
+    canListStories && !!workspace?.actions.includes("product.use");
+  const canEditDrafts = Boolean(
+    workspace?.actions.some(
+      (action) =>
+        action === "product.use" ||
+        action === "design.use" ||
+        action === "delivery.use",
+    ),
+  );
+  const createStory = useCreateStoryDraft(workspace?.id);
+  const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+    workspaceId ?? "",
+    undefined,
+    {
+      query: {
+        enabled: open && Boolean(workspaceId),
+      },
+    },
+  );
+  const drafts = concord.useGetApiWorkspacesWorkspaceIdDrafts(
+    workspaceId ?? "",
+    undefined,
+    {
+      query: {
+        enabled: open && !!workspace && canEditDrafts,
+      },
+    },
+  );
+  const threads = concord.useGetApiWorkspacesWorkspaceIdWorkbenchThreads(
+    workspaceId ?? "",
+    undefined,
+    {
+      query: {
+        enabled: open && !!workspace,
+      },
+    },
+  );
+  const publishedStories = (artifacts.data?.artifacts ?? []).filter(
+    (item) => item.type === "story",
+  );
+  const publishedDocuments = (artifacts.data?.artifacts ?? []).filter(
+    (item) => item.type !== "story",
+  );
+  const activeDrafts = (drafts.data?.drafts ?? []).filter((draft) =>
+    ["draft", "stale", "conflicted", "reviewing", "publishing"].includes(
+      draft.status,
+    ),
+  );
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
-        setOpen(value => !value);
+        setOpen((value) => !value);
       }
     }
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   }, []);
   function item(label: string, href: string) {
-    return <CommandItem key={href} value={`${label} ${href}`} onSelect={() => { setOpen(false); void navigate({ href }); }}>{label}</CommandItem>;
+    return (
+      <CommandItem
+        key={href}
+        value={`${label} ${href}`}
+        onSelect={() => {
+          setOpen(false);
+          void navigate({ href });
+        }}
+      >
+        {label}
+      </CommandItem>
+    );
   }
-  const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K";
-  return <>
-    <Button
-      variant="outline"
-      size="sm"
-      aria-label="Search or jump to commands"
-      onClick={() => setOpen(true)}
-      className="h-8 gap-2 bg-background/60 px-2.5 text-muted-foreground hover:text-foreground sm:w-56 sm:justify-between"
-    >
-      <span className="flex items-center gap-2 truncate">
-        <SearchIcon className="size-3.5 shrink-0" />
-        <span className="hidden text-xs font-normal sm:inline">Search or jump to…</span>
-      </span>
-      <Kbd className="hidden sm:inline-flex">{shortcutLabel}</Kbd>
-    </Button>
-    <CommandDialog open={open} onOpenChange={setOpen}>
-      <Command><CommandInput placeholder="Search pages, stories and threads…" /><CommandList>
-        <CommandEmpty>No matches.</CommandEmpty>
-        <CommandGroup heading="Actions">
-          {item("Switch workspace", "/")}
-          <CommandItem onSelect={() => { setOpen(false); openSettings(); }}>Account settings</CommandItem>
-        </CommandGroup>
-        {workspace && (
-          <CommandGroup heading={workspace.name}>
-            {destinations
-              .filter(({ capability, actions }) =>
-                (!capability || workspace.capabilities.includes(capability))
-                && (!actions || actions.some(a => workspace.actions.includes(a))),
-              )
-              .map(({ label, path }) => item(label, base + path))}
-          </CommandGroup>
-        )}
-        {canListStories && !!stories.data?.artifacts.length && <CommandGroup heading="Published stories">{stories.data.artifacts.map(story => item(story.title ?? story.path, `${base}/artifact?path=${encodeURIComponent(story.path)}`))}</CommandGroup>}
-        {!!threads.data?.length && <CommandGroup heading="Workbench threads">{threads.data.filter(thread => thread.status === "active").map(thread => item(thread.title, `${base}/workbench?thread=${thread.id}`))}</CommandGroup>}
-      </CommandList></Command>
-    </CommandDialog>
-  </>;
+  const shortcutLabel = /Mac|iPhone|iPad/.test(navigator.platform)
+    ? "⌘K"
+    : "Ctrl K";
+  return (
+    <>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label="Search or jump to commands"
+        onClick={() => setOpen(true)}
+        className="h-8 gap-2 bg-background/60 px-2.5 text-muted-foreground hover:text-foreground sm:w-56 sm:justify-between"
+      >
+        <span className="flex items-center gap-2 truncate">
+          <SearchIcon className="size-3.5 shrink-0" />
+          <span className="hidden text-xs font-normal sm:inline">
+            Search or jump to…
+          </span>
+        </span>
+        <Kbd className="hidden sm:inline-flex">{shortcutLabel}</Kbd>
+      </Button>
+      <CommandDialog open={open} onOpenChange={setOpen}>
+        <Command>
+          <CommandInput placeholder="Search pages, documents, stories, drafts and threads…" />
+          <CommandList>
+            <CommandEmpty>No matches.</CommandEmpty>
+            <CommandGroup heading="Actions">
+              {item("Switch workspace", "/")}
+              <CommandItem
+                onSelect={() => {
+                  setOpen(false);
+                  openSettings();
+                }}
+              >
+                Account settings
+              </CommandItem>
+            </CommandGroup>
+            {user ? (
+              <CommandGroup heading="Themes">
+                {BUILTIN_THEMES.map((preset) => (
+                  <CommandItem
+                    key={`theme:${preset.id}`}
+                    value={`Theme ${preset.label} ${preset.id} appearance color`}
+                    onSelect={() => {
+                      setOpen(false);
+                      accountTheme.selectTheme(preset.id, "both");
+                    }}
+                  >
+                    <PaletteIcon className="size-3.5 text-muted-foreground" />
+                    <span>Theme: {preset.label}</span>
+                  </CommandItem>
+                ))}
+                {accountTheme.themeConfig.customThemes.map((custom) => (
+                  <CommandItem
+                    key={`theme:${custom.id}`}
+                    value={`Theme ${custom.name} ${custom.id} custom appearance color`}
+                    onSelect={() => {
+                      setOpen(false);
+                      accountTheme.selectTheme(custom.id, "both");
+                    }}
+                  >
+                    <PaletteIcon className="size-3.5 text-muted-foreground" />
+                    <span>Theme: {custom.name}</span>
+                  </CommandItem>
+                ))}
+                <CommandItem
+                  value="Customize appearance themes editor colors"
+                  onSelect={() => {
+                    setOpen(false);
+                    openSettings();
+                  }}
+                >
+                  <PaletteIcon className="size-3.5 text-muted-foreground" />
+                  <span>Customize appearance</span>
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
+            {isAdministrator ? (
+              <CommandGroup heading="Admin">
+                <CommandItem
+                  key="/admin/users"
+                  value="Admin Users user management accounts password /admin/users"
+                  onSelect={() => {
+                    setOpen(false);
+                    void navigate({ to: "/admin/users" });
+                  }}
+                >
+                  Users
+                </CommandItem>
+                <CommandItem
+                  key="/admin/auth"
+                  value="Admin Authentication SSO OIDC identity provider login /admin/auth"
+                  onSelect={() => {
+                    setOpen(false);
+                    void navigate({ to: "/admin/auth" });
+                  }}
+                >
+                  Authentication
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
+            {workspace && (
+              <CommandGroup heading={workspace.name}>
+                {destinations
+                  .filter(
+                    ({ capability, actions }) =>
+                      (!capability ||
+                        workspace.capabilities.includes(capability)) &&
+                      (!actions ||
+                        actions.some((a) => workspace.actions.includes(a))),
+                  )
+                  .map(({ label, path }) => item(label, base + path))}
+                {canCreateStory && (
+                  <CommandItem
+                    value="New story create draft"
+                    disabled={!createStory.canCreate || createStory.isPending}
+                    onSelect={() => {
+                      setOpen(false);
+                      createStory.create();
+                    }}
+                  >
+                    New story
+                  </CommandItem>
+                )}
+                {canEditDrafts && (
+                  <CommandItem
+                    value="New document create artifact draft"
+                    onSelect={() => {
+                      setOpen(false);
+                      void navigate({ href: `${base}/drafts/new` });
+                    }}
+                  >
+                    New document
+                  </CommandItem>
+                )}
+                {workspace.actions.includes("schedules.manage") && (
+                  <CommandItem
+                    value="New schedule create recurring once"
+                    onSelect={() => {
+                      setOpen(false);
+                      void navigate({
+                        to: "/$workspaceSlug/schedules",
+                        params: { workspaceSlug: workspace.slug },
+                        search: { new: true },
+                      });
+                    }}
+                  >
+                    New schedule
+                  </CommandItem>
+                )}
+              </CommandGroup>
+            )}
+            {canEditDrafts && activeDrafts.length > 0 && (
+              <CommandGroup heading="Active drafts">
+                {activeDrafts.map((draft) => {
+                  const href = `${base}/drafts/${draft.number}`;
+                  const label = draft.artifact.title || draft.path;
+                  return (
+                    <CommandItem
+                      key={href}
+                      value={`${label} ${draft.artifact.type} ${draft.status} ${draft.path} ${href}`}
+                      onSelect={() => {
+                        setOpen(false);
+                        void navigate({ href });
+                      }}
+                    >
+                      <span className="truncate">{label}</span>
+                      <span className="ml-auto text-xs capitalize text-muted-foreground">
+                        {draft.artifact.type} · {draft.status}
+                      </span>
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            )}
+            {canListStories && publishedStories.length > 0 && (
+              <CommandGroup heading="Published stories">
+                {publishedStories.map((story) =>
+                  item(
+                    story.title ?? story.path,
+                    `${base}/artifacts/${encodeRepoPath(story.path)}`,
+                  ),
+                )}
+              </CommandGroup>
+            )}
+            {publishedDocuments.length > 0 && (
+              <CommandGroup heading="Documents">
+                {publishedDocuments.map((doc) => {
+                  const href = `${base}/artifacts/${encodeRepoPath(doc.path)}`;
+                  const label = doc.title ?? doc.path;
+                  return (
+                    <CommandItem
+                      key={href}
+                      value={`${label} ${doc.type ?? ""} ${doc.path} ${href}`}
+                      onSelect={() => {
+                        setOpen(false);
+                        void navigate({ href });
+                      }}
+                    >
+                      <span className="truncate">{label}</span>
+                      {doc.type ? (
+                        <span className="ml-auto text-xs capitalize text-muted-foreground">
+                          {doc.type}
+                        </span>
+                      ) : null}
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            )}
+            {!!threads.data?.length && (
+              <CommandGroup heading="Workbench threads">
+                {threads.data
+                  .filter((thread) => thread.status === "active")
+                  .map((thread) =>
+                    item(thread.title, `${base}/workbench/${thread.number}`),
+                  )}
+              </CommandGroup>
+            )}
+          </CommandList>
+        </Command>
+      </CommandDialog>
+    </>
+  );
 }

@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+import { applyMention, findActiveMention } from "./composer-mentions";
+
+describe("composer-mentions", () => {
+  it("detects an active @mention at start of input or after whitespace", () => {
+    expect(findActiveMention("@", 1)).toEqual({ start: 0, end: 1, query: "" });
+    expect(findActiveMention("@search", 7)).toEqual({
+      start: 0,
+      end: 7,
+      query: "search",
+    });
+    expect(findActiveMention("Check @src/app", 14)).toEqual({
+      start: 6,
+      end: 14,
+      query: "src/app",
+    });
+    expect(findActiveMention("Look at\n@Code", 13)).toEqual({
+      start: 8,
+      end: 13,
+      query: "Code",
+    });
+  });
+
+  it("ignores @ inside email addresses or after whitespace following a mention", () => {
+    expect(findActiveMention("user@example.com", 16)).toBeNull();
+    expect(findActiveMention("Check @src/app.ts next", 22)).toBeNull();
+    expect(findActiveMention("Plain text without mentions", 10)).toBeNull();
+  });
+
+  it("applies file and symbol mentions and places the cursor after the inserted token", () => {
+    const fileMention = findActiveMention("Update @code", 12)!;
+    expect(
+      applyMention("Update @code", fileMention, {
+        kind: "file",
+        path: "apps/web/src/pages/code-pages.tsx",
+        language: "tsx",
+      }),
+    ).toEqual({
+      value: "Update @apps/web/src/pages/code-pages.tsx ",
+      cursor: 42,
+    });
+
+    const symbolMention = findActiveMention("Fix @search in place", 11)!;
+    expect(
+      applyMention("Fix @search in place", symbolMention, {
+        kind: "symbol",
+        name: "searchApplicationIndex",
+        symbolKind: "function",
+        path: "packages/index/src/search.ts",
+        startLine: 42,
+      }),
+    ).toEqual({
+      value:
+        "Fix @searchApplicationIndex (packages/index/src/search.ts:42) in place",
+      cursor: 61,
+    });
+  });
+});

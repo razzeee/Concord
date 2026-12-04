@@ -4,13 +4,8 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { GetApiWorkspacesWorkspaceIdCode200FiltersScope } from './getApiWorkspacesWorkspaceIdCode200FiltersScope';
-import type { GetApiWorkspacesWorkspaceIdCode200FiltersSymbolKindsItem } from './getApiWorkspacesWorkspaceIdCode200FiltersSymbolKindsItem';
 
 export type GetApiWorkspacesWorkspaceIdCode200Filters = {
   /** @maxLength 200 */
   q: string;
-  scope: GetApiWorkspacesWorkspaceIdCode200FiltersScope;
-  /** @maxItems 7 */
-  symbolKinds: GetApiWorkspacesWorkspaceIdCode200FiltersSymbolKindsItem[];
 };
