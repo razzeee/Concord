@@ -1,16 +1,42 @@
-import type { EnvelopeItem, Event, EventItem, StackFrame, Transport } from "@sentry/core";
+import type {
+  EnvelopeItem,
+  Event,
+  EventItem,
+  StackFrame,
+  Transport,
+} from "@sentry/core";
 
 type Service = "api" | "worker" | "runner" | "web";
-export type Correlation = { requestId?: string; jobId?: string; operationId?: string; queue?: string };
+export type Correlation = {
+  requestId?: string;
+  jobId?: string;
+  operationId?: string;
+  queue?: string;
+};
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-const errorTypes = new Set(["TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError"]);
+const errorTypes = new Set([
+  "TypeError",
+  "RangeError",
+  "ReferenceError",
+  "SyntaxError",
+  "AggregateError",
+]);
 
 export const privacyOptions = {
-  sendClientReports: false, maxBreadcrumbs: 0,
+  sendClientReports: false,
+  maxBreadcrumbs: 0,
   dataCollection: {
-    userInfo: false, cookies: false, httpHeaders: false, httpBodies: [], urlQueryParams: false,
-    stackFrameVariables: false, frameContextLines: 0, databaseQueryData: false, queues: false,
-    genAI: { inputs: false, outputs: false }, mcp: { inputs: false, outputs: false },
+    userInfo: false,
+    cookies: false,
+    httpHeaders: false,
+    httpBodies: [],
+    urlQueryParams: false,
+    stackFrameVariables: false,
+    frameContextLines: 0,
+    databaseQueryData: false,
+    queues: false,
+    genAI: { inputs: false, outputs: false },
+    mcp: { inputs: false, outputs: false },
     graphQL: { document: false, variables: false },
   },
 };
@@ -21,31 +47,52 @@ function isExceptionItem(item: EnvelopeItem): item is EventItem {
 
 // Filter at the transport: SDK-internal errors bypass beforeSend, and
 // attachments and sessions can travel outside the event itself.
-export function exceptionTransport(transport: Transport, filter: (event: Event) => Event | null): Transport {
+export function exceptionTransport(
+  transport: Transport,
+  filter: (event: Event) => Event | null,
+): Transport {
   return {
-    flush: timeout => transport.flush(timeout),
+    flush: (timeout) => transport.flush(timeout),
     send([header, items]) {
       const item = items[0];
-      if (items.length !== 1 || !item || !isExceptionItem(item)) return Promise.resolve({});
+      if (items.length !== 1 || !item || !isExceptionItem(item))
+        return Promise.resolve({});
       const event = filter(item[1]);
       if (!event?.event_id) return Promise.resolve({});
-      event.sdk = { name: header.sdk?.name, version: header.sdk?.version, settings: { infer_ip: "never" } };
+      event.sdk = {
+        name: header.sdk?.name,
+        version: header.sdk?.version,
+        settings: { infer_ip: "never" },
+      };
       return transport.send([
-        { event_id: event.event_id, sent_at: new Date().toISOString(), sdk: header.sdk },
+        {
+          event_id: event.event_id,
+          sent_at: new Date().toISOString(),
+          sdk: header.sdk,
+        },
         [[{ type: "event" }, event]],
       ]);
     },
   };
 }
 
-export function exceptionFilter(service: Service, codeLocation: (filename: string) => string | undefined) {
+export function exceptionFilter(
+  service: Service,
+  codeLocation: (filename: string) => string | undefined,
+) {
   return (event: Event): Event | null => {
     const exception = event.exception?.values?.at(-1);
     if (!exception) return null;
     const frames: StackFrame[] = [];
     for (const frame of exception.stacktrace?.frames ?? []) {
       const filename = frame.filename && codeLocation(frame.filename);
-      if (filename) frames.push({ filename, lineno: frame.lineno, colno: frame.colno, in_app: true });
+      if (filename)
+        frames.push({
+          filename,
+          lineno: frame.lineno,
+          colno: frame.colno,
+          in_app: true,
+        });
     }
     const tags: Record<string, string> = { service };
     for (const key of ["requestId", "jobId", "operationId"]) {
@@ -53,15 +100,32 @@ export function exceptionFilter(service: Service, codeLocation: (filename: strin
       if (typeof id === "string" && uuid.test(id)) tags[key] = id;
     }
     const queue = event.tags?.queue;
-    if (service === "worker" && typeof queue === "string" && /^[a-z]+(?:-[a-z]+){1,4}$/.test(queue)) tags.queue = queue;
+    if (
+      service === "worker" &&
+      typeof queue === "string" &&
+      /^[a-z]+(?:-[a-z]+){1,4}$/.test(queue)
+    )
+      tags.queue = queue;
     return {
-      type: undefined, event_id: event.event_id, timestamp: event.timestamp, platform: event.platform,
-      release: event.release, environment: event.environment, level: event.level, tags,
-      exception: { values: [{
-        type: errorTypes.has(exception.type ?? "") ? exception.type : "Error",
-        value: `Concord ${service} exception`,
-        stacktrace: { frames },
-      }] },
+      type: undefined,
+      event_id: event.event_id,
+      timestamp: event.timestamp,
+      platform: event.platform,
+      release: event.release,
+      environment: event.environment,
+      level: event.level,
+      tags,
+      exception: {
+        values: [
+          {
+            type: errorTypes.has(exception.type ?? "")
+              ? exception.type
+              : "Error",
+            value: `Concord ${service} exception`,
+            stacktrace: { frames },
+          },
+        ],
+      },
     };
   };
 }

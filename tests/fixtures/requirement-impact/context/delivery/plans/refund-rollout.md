@@ -11,4 +11,5 @@ relationships:
   - type: verified-by
     target: refund-receipt
 ---
+
 Enable the cumulative limit after the acceptance check.

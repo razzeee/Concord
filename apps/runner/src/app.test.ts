@@ -1,5 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, symlink, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -13,14 +20,23 @@ const token = "runner-test-token-at-least-24-characters";
 async function fixtureRepository() {
   const directory = await mkdtemp(join(tmpdir(), "concord-git-fixture-"));
   await exec("git", ["init", "--initial-branch=main", directory]);
-  await exec("git", ["config", "user.email", "fixture@example.com"], { cwd: directory });
+  await exec("git", ["config", "user.email", "fixture@example.com"], {
+    cwd: directory,
+  });
   await exec("git", ["config", "user.name", "Fixture"], { cwd: directory });
   await writeFile(join(directory, "artifact.md"), "first\n");
-  await mkdir(join(directory, "context", "product", "features"), { recursive: true });
-  await writeFile(join(directory, "context", "product", "features", "checkout.md"), "pinned artifact\n");
+  await mkdir(join(directory, "context", "product", "features"), {
+    recursive: true,
+  });
+  await writeFile(
+    join(directory, "context", "product", "features", "checkout.md"),
+    "pinned artifact\n",
+  );
   await exec("git", ["add", "."], { cwd: directory });
   await exec("git", ["commit", "-m", "first"], { cwd: directory });
-  const { stdout } = await exec("git", ["rev-parse", "HEAD"], { cwd: directory });
+  const { stdout } = await exec("git", ["rev-parse", "HEAD"], {
+    cwd: directory,
+  });
   return { directory, revision: stdout.trim() };
 }
 
@@ -31,7 +47,12 @@ describe("repository runner", () => {
   test("resolves a local repository and checks out the recorded revision after its branch advances", async () => {
     const fixture = await fixtureRepository();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
 
     const resolved = await app.inject({
       method: "POST",
@@ -51,24 +72,56 @@ describe("repository runner", () => {
       payload: { url: fixture.directory, revision: fixture.revision },
     });
     expect(checkedOut.statusCode).toBe(201);
-    const checkoutId = checkedOut.json<{ checkoutId: string; revision: string }>().checkoutId;
+    const checkoutId = checkedOut.json<{
+      checkoutId: string;
+      revision: string;
+    }>().checkoutId;
     expect(checkedOut.json()).toMatchObject({ revision: fixture.revision });
-    expect(await readFile(join(root, "checkouts", checkoutId, "artifact.md"), "utf8")).toBe("first\n");
-    await expect(writeFile(join(root, "checkouts", checkoutId, "artifact.md"), "changed\n")).rejects.toThrow();
+    expect(
+      await readFile(
+        join(root, "checkouts", checkoutId, "artifact.md"),
+        "utf8",
+      ),
+    ).toBe("first\n");
+    await expect(
+      writeFile(
+        join(root, "checkouts", checkoutId, "artifact.md"),
+        "changed\n",
+      ),
+    ).rejects.toThrow();
   });
 
   test("returns sanitized errors for inaccessible repositories and missing revisions", async () => {
     const fixture = await fixtureRepository();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
     const headers = { authorization: `Bearer ${token}` };
 
-    const inaccessible = await app.inject({ method: "POST", url: "/repositories/resolve", headers, payload: { url: join(fixture.directory, "missing"), ref: "main", credential: { token: "do-not-leak" } } });
+    const inaccessible = await app.inject({
+      method: "POST",
+      url: "/repositories/resolve",
+      headers,
+      payload: {
+        url: join(fixture.directory, "missing"),
+        ref: "main",
+        credential: { token: "do-not-leak" },
+      },
+    });
     expect(inaccessible.statusCode).toBe(422);
     expect(inaccessible.body).toContain("repository_unavailable");
     expect(inaccessible.body).not.toContain("do-not-leak");
 
-    const missing = await app.inject({ method: "POST", url: "/repositories/checkout", headers, payload: { url: fixture.directory, revision: "0".repeat(40) } });
+    const missing = await app.inject({
+      method: "POST",
+      url: "/repositories/checkout",
+      headers,
+      payload: { url: fixture.directory, revision: "0".repeat(40) },
+    });
     expect(missing.statusCode).toBe(422);
     expect(missing.body).toContain("revision_not_found");
   });
@@ -76,9 +129,17 @@ describe("repository runner", () => {
   test("reads the context snapshot from an exact recorded revision", async () => {
     const fixture = await fixtureRepository();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
 
-    await writeFile(join(fixture.directory, "context", "product", "features", "checkout.md"), "moving branch\n");
+    await writeFile(
+      join(fixture.directory, "context", "product", "features", "checkout.md"),
+      "moving branch\n",
+    );
     await exec("git", ["commit", "-am", "advance"], { cwd: fixture.directory });
     const response = await app.inject({
       method: "POST",
@@ -90,14 +151,23 @@ describe("repository runner", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       revision: fixture.revision,
-      files: [{ path: "context/product/features/checkout.md", content: "pinned artifact\n" }],
+      files: [
+        {
+          path: "context/product/features/checkout.md",
+          content: "pinned artifact\n",
+        },
+      ],
     });
 
     const missing = await app.inject({
       method: "POST",
       url: "/repositories/snapshot",
       headers: { authorization: `Bearer ${token}` },
-      payload: { url: fixture.directory, revision: "0".repeat(40), credential: { token: "do-not-leak" } },
+      payload: {
+        url: fixture.directory,
+        revision: "0".repeat(40),
+        credential: { token: "do-not-leak" },
+      },
     });
     expect(missing.statusCode).toBe(422);
     expect(missing.body).toContain("revision_not_found");
@@ -109,48 +179,128 @@ describe("repository runner", () => {
     const submodule = await fixtureRepository();
     await mkdir(join(fixture.directory, "src"));
     await mkdir(join(fixture.directory, "dist"));
-    await writeFile(join(fixture.directory, "src", "main.ts"), "export const version = 'old';\n");
-    await writeFile(join(fixture.directory, "notes.odd"), "unsupported text stays searchable\n");
-    await writeFile(join(fixture.directory, "image.bin"), Buffer.from([0, 1, 2]));
-    await writeFile(join(fixture.directory, "invalid-utf8.txt"), Buffer.from([0xc3, 0x28]));
-    await writeFile(join(fixture.directory, "large.txt"), "x".repeat(1024 * 1024 + 1));
-    await writeFile(join(fixture.directory, "dist", "bundle.js"), "generated\n");
+    await writeFile(
+      join(fixture.directory, "src", "main.ts"),
+      "export const version = 'old';\n",
+    );
+    await writeFile(
+      join(fixture.directory, "notes.odd"),
+      "unsupported text stays searchable\n",
+    );
+    await writeFile(
+      join(fixture.directory, "image.bin"),
+      Buffer.from([0, 1, 2]),
+    );
+    await writeFile(
+      join(fixture.directory, "invalid-utf8.txt"),
+      Buffer.from([0xc3, 0x28]),
+    );
+    await writeFile(
+      join(fixture.directory, "large.txt"),
+      "x".repeat(1024 * 1024 + 1),
+    );
+    await writeFile(
+      join(fixture.directory, "dist", "bundle.js"),
+      "generated\n",
+    );
     await writeFile(join(fixture.directory, ".gitignore"), "ignored.log\n");
     await writeFile(join(fixture.directory, "ignored.log"), "forced\n");
-    await writeFile(join(fixture.directory, ".env.production"), "TOKEN=do-not-return\n");
+    await writeFile(
+      join(fixture.directory, ".env.production"),
+      "TOKEN=do-not-return\n",
+    );
     await symlink("artifact.md", join(fixture.directory, "linked.md"));
     await exec("git", ["add", "."], { cwd: fixture.directory });
-    await exec("git", ["add", "--force", "ignored.log"], { cwd: fixture.directory });
-    await exec("git", ["update-index", "--add", "--cacheinfo", `160000,${submodule.revision},vendor/submodule`], { cwd: fixture.directory });
-    await exec("git", ["commit", "-m", "application snapshot"], { cwd: fixture.directory });
-    const revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })).stdout.trim();
+    await exec("git", ["add", "--force", "ignored.log"], {
+      cwd: fixture.directory,
+    });
+    await exec(
+      "git",
+      [
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `160000,${submodule.revision},vendor/submodule`,
+      ],
+      { cwd: fixture.directory },
+    );
+    await exec("git", ["commit", "-m", "application snapshot"], {
+      cwd: fixture.directory,
+    });
+    const revision = (
+      await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })
+    ).stdout.trim();
 
-    await writeFile(join(fixture.directory, "src", "main.ts"), "export const version = 'new';\n");
+    await writeFile(
+      join(fixture.directory, "src", "main.ts"),
+      "export const version = 'new';\n",
+    );
     await exec("git", ["commit", "-am", "advance"], { cwd: fixture.directory });
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
     const response = await app.inject({
       method: "POST",
       url: "/repositories/application-snapshot",
       headers: { authorization: `Bearer ${token}` },
-      payload: { url: fixture.directory, revision, isolationKey: crypto.randomUUID() },
+      payload: {
+        url: fixture.directory,
+        revision,
+        isolationKey: crypto.randomUUID(),
+      },
     });
 
     expect(response.statusCode, response.body).toBe(200);
     expect(response.json()).toEqual({
       revision,
       files: [
-        { path: ".gitignore", content: "ignored.log\n", byteCount: 12, language: null },
-        { path: "artifact.md", content: "first\n", byteCount: 6, language: "markdown" },
-        { path: "context/product/features/checkout.md", content: "pinned artifact\n", byteCount: 16, language: "markdown" },
-        { path: "notes.odd", content: "unsupported text stays searchable\n", byteCount: 34, language: null },
-        { path: "src/main.ts", content: "export const version = 'old';\n", byteCount: 30, language: "typescript" },
+        {
+          path: ".gitignore",
+          content: "ignored.log\n",
+          byteCount: 12,
+          language: null,
+        },
+        {
+          path: "artifact.md",
+          content: "first\n",
+          byteCount: 6,
+          language: "markdown",
+        },
+        {
+          path: "context/product/features/checkout.md",
+          content: "pinned artifact\n",
+          byteCount: 16,
+          language: "markdown",
+        },
+        {
+          path: "notes.odd",
+          content: "unsupported text stays searchable\n",
+          byteCount: 34,
+          language: null,
+        },
+        {
+          path: "src/main.ts",
+          content: "export const version = 'old';\n",
+          byteCount: 30,
+          language: "typescript",
+        },
       ],
       coverage: {
         totalFileCount: 13,
         indexedFileCount: 5,
         excludedFileCount: 8,
-        exclusionCounts: { binary: 2, oversized: 1, generated: 1, ignored: 1, policyDenied: 2, symlink: 1 },
+        exclusionCounts: {
+          binary: 2,
+          oversized: 1,
+          generated: 1,
+          ignored: 1,
+          policyDenied: 2,
+          symlink: 1,
+        },
       },
     });
     expect(response.body).not.toContain("do-not-return");
@@ -161,75 +311,203 @@ describe("repository runner", () => {
   test("removes a disposable application checkout when the included content is too large", async () => {
     const fixture = await fixtureRepository();
     await mkdir(join(fixture.directory, "bulk"));
-    await Promise.all(Array.from({ length: 33 }, (_, index) => writeFile(join(fixture.directory, "bulk", `${index}.txt`), "x".repeat(1024 * 1024))));
+    await Promise.all(
+      Array.from({ length: 33 }, (_, index) =>
+        writeFile(
+          join(fixture.directory, "bulk", `${index}.txt`),
+          "x".repeat(1024 * 1024),
+        ),
+      ),
+    );
     await exec("git", ["add", "."], { cwd: fixture.directory });
-    await exec("git", ["commit", "-m", "oversized aggregate"], { cwd: fixture.directory });
-    const revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })).stdout.trim();
+    await exec("git", ["commit", "-m", "oversized aggregate"], {
+      cwd: fixture.directory,
+    });
+    const revision = (
+      await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })
+    ).stdout.trim();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
 
-    const response = await app.inject({ method: "POST", url: "/repositories/application-snapshot", headers: { authorization: `Bearer ${token}` }, payload: { url: fixture.directory, revision, isolationKey: crypto.randomUUID() } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/application-snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        url: fixture.directory,
+        revision,
+        isolationKey: crypto.randomUUID(),
+      },
+    });
 
     expect(response.statusCode).toBe(422);
-    expect(response.json()).toMatchObject({ error: { code: "snapshot_too_large" } });
+    expect(response.json()).toMatchObject({
+      error: { code: "snapshot_too_large" },
+    });
     expect(await readdir(join(root, "application-checkouts"))).toEqual([]);
   });
 
   test("rejects more than 10,000 tracked application snapshot candidates instead of truncating", async () => {
     const fixture = await fixtureRepository();
     await mkdir(join(fixture.directory, "many"));
-    await Promise.all(Array.from({ length: 9_999 }, (_, index) => writeFile(join(fixture.directory, "many", `${index}.txt`), "")));
+    await Promise.all(
+      Array.from({ length: 9_999 }, (_, index) =>
+        writeFile(join(fixture.directory, "many", `${index}.txt`), ""),
+      ),
+    );
     await exec("git", ["add", "."], { cwd: fixture.directory });
-    await exec("git", ["commit", "-m", "too many files"], { cwd: fixture.directory });
-    const revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })).stdout.trim();
+    await exec("git", ["commit", "-m", "too many files"], {
+      cwd: fixture.directory,
+    });
+    const revision = (
+      await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })
+    ).stdout.trim();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
 
-    const response = await app.inject({ method: "POST", url: "/repositories/application-snapshot", headers: { authorization: `Bearer ${token}` }, payload: { url: fixture.directory, revision, isolationKey: crypto.randomUUID() } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/application-snapshot",
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        url: fixture.directory,
+        revision,
+        isolationKey: crypto.randomUUID(),
+      },
+    });
 
     expect(response.statusCode).toBe(422);
-    expect(response.json()).toMatchObject({ error: { code: "snapshot_too_large" } });
+    expect(response.json()).toMatchObject({
+      error: { code: "snapshot_too_large" },
+    });
     expect(await readdir(join(root, "application-checkouts"))).toEqual([]);
   });
 
   test("namespaces application mirrors by isolation key and repository URL", async () => {
     const fixture = await fixtureRepository();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
-    const request = (isolationKey: string) => app!.inject({ method: "POST", url: "/repositories/application-snapshot", headers: { authorization: `Bearer ${token}` }, payload: { url: fixture.directory, revision: fixture.revision, isolationKey } });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    const request = (isolationKey: string) =>
+      app!.inject({
+        method: "POST",
+        url: "/repositories/application-snapshot",
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          url: fixture.directory,
+          revision: fixture.revision,
+          isolationKey,
+        },
+      });
 
     const first = await request("11111111-1111-4111-8111-111111111111");
     const second = await request("22222222-2222-4222-8222-222222222222");
 
     expect(first.statusCode).toBe(200);
     expect(second.statusCode).toBe(200);
-    expect(await readdir(join(root, "application-repositories"))).toHaveLength(2);
+    expect(await readdir(join(root, "application-repositories"))).toHaveLength(
+      2,
+    );
   });
 
   test("previews the exact file diff and publishes one deterministic branch commit after retry", async () => {
     const fixture = await fixtureRepository();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
     const headers = { authorization: `Bearer ${token}` };
     const path = "context/product/features/checkout.md";
     const content = "published artifact\n";
 
-    const preview = await app.inject({ method: "POST", url: "/repositories/draft-preview", headers, payload: { path, baseContent: "pinned artifact\n", content } });
+    const preview = await app.inject({
+      method: "POST",
+      url: "/repositories/draft-preview",
+      headers,
+      payload: { path, baseContent: "pinned artifact\n", content },
+    });
     expect(preview.statusCode).toBe(200);
-    expect(preview.json<{ diff: string }>().diff).toContain("-pinned artifact\n+published artifact");
+    expect(preview.json<{ diff: string }>().diff).toContain(
+      "-pinned artifact\n+published artifact",
+    );
 
-    const payload = { url: fixture.directory, ref: "main", revision: fixture.revision, draftId: crypto.randomUUID(), operationId: crypto.randomUUID(), path, content, authoredAt: "2026-09-03T09:00:00.000Z", authorName: "Product Author", authorEmail: "author@example.com" };
-    const first = await app.inject({ method: "POST", url: "/repositories/publish-draft", headers, payload });
-    const retry = await app.inject({ method: "POST", url: "/repositories/publish-draft", headers, payload });
+    const payload = {
+      url: fixture.directory,
+      ref: "main",
+      revision: fixture.revision,
+      draftId: crypto.randomUUID(),
+      operationId: crypto.randomUUID(),
+      path,
+      content,
+      authoredAt: "2026-09-03T09:00:00.000Z",
+      authorName: "Product Author",
+      authorEmail: "author@example.com",
+    };
+    const first = await app.inject({
+      method: "POST",
+      url: "/repositories/publish-draft",
+      headers,
+      payload,
+    });
+    const retry = await app.inject({
+      method: "POST",
+      url: "/repositories/publish-draft",
+      headers,
+      payload,
+    });
 
     expect(first.statusCode, first.body).toBe(201);
     expect(retry.statusCode, retry.body).toBe(201);
     expect(retry.json()).toEqual(first.json());
-    const published = first.json<{ branch: string; revision: string; content: string }>();
-    expect(published).toMatchObject({ branch: `concord/drafts/${payload.draftId}-${payload.operationId}`, content });
-    expect((await exec("git", ["show", `${published.revision}:${path}`], { cwd: fixture.directory })).stdout).toBe(content);
-    expect(preview.json<{ diff: string }>().diff).toBe((await exec("git", ["diff", fixture.revision, published.revision, "--", path], { cwd: fixture.directory })).stdout);
-    expect((await exec("git", ["rev-list", "--count", published.branch], { cwd: fixture.directory })).stdout.trim()).toBe("2");
+    const published = first.json<{
+      branch: string;
+      revision: string;
+      content: string;
+    }>();
+    expect(published).toMatchObject({
+      branch: `concord/drafts/${payload.draftId}-${payload.operationId}`,
+      content,
+    });
+    expect(
+      (
+        await exec("git", ["show", `${published.revision}:${path}`], {
+          cwd: fixture.directory,
+        })
+      ).stdout,
+    ).toBe(content);
+    expect(preview.json<{ diff: string }>().diff).toBe(
+      (
+        await exec(
+          "git",
+          ["diff", fixture.revision, published.revision, "--", path],
+          { cwd: fixture.directory },
+        )
+      ).stdout,
+    );
+    expect(
+      (
+        await exec("git", ["rev-list", "--count", published.branch], {
+          cwd: fixture.directory,
+        })
+      ).stdout.trim(),
+    ).toBe("2");
   });
 
   test("direct story publication advances the pinned source once with exact Git read-back", async () => {
@@ -237,96 +515,293 @@ describe("repository runner", () => {
     const root = await mkdtemp(join(tmpdir(), "concord-story-publication-"));
     const remote = join(root, "remote.git");
     await exec("git", ["clone", "--bare", fixture.directory, remote]);
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
     const path = "context/product/stories/story-outcome.md";
-    const content = "---\nid: story-outcome\ntype: story\ntitle: Outcome\nstatus: proposed\nowners: [po@example.com]\ncapabilities: [product]\nrelationships: []\n---\n## Description\nAn outcome.\n\n## Acceptance criteria\n- A condition.\n";
-    const payload = { url: remote, ref: "main", revision: fixture.revision, draftId: crypto.randomUUID(), operationId: crypto.randomUUID(), path, content, authoredAt: "2026-09-15T09:00:00.000Z", authorName: "Product Author", authorEmail: "author@example.com", advanceSource: true };
-    const first = await app.inject({ method: "POST", url: "/repositories/publish-draft", headers: { authorization: `Bearer ${token}` }, payload });
+    const content =
+      "---\nid: story-outcome\ntype: story\ntitle: Outcome\nstatus: proposed\nowners: [po@example.com]\ncapabilities: [product]\nrelationships: []\n---\n## Description\nAn outcome.\n\n## Acceptance criteria\n- A condition.\n";
+    const payload = {
+      url: remote,
+      ref: "main",
+      revision: fixture.revision,
+      draftId: crypto.randomUUID(),
+      operationId: crypto.randomUUID(),
+      path,
+      content,
+      authoredAt: "2026-09-15T09:00:00.000Z",
+      authorName: "Product Author",
+      authorEmail: "author@example.com",
+      advanceSource: true,
+    };
+    const first = await app.inject({
+      method: "POST",
+      url: "/repositories/publish-draft",
+      headers: { authorization: `Bearer ${token}` },
+      payload,
+    });
     expect(first.statusCode, first.body).toBe(201);
-    const retry = await app.inject({ method: "POST", url: "/repositories/publish-draft", headers: { authorization: `Bearer ${token}` }, payload });
+    const retry = await app.inject({
+      method: "POST",
+      url: "/repositories/publish-draft",
+      headers: { authorization: `Bearer ${token}` },
+      payload,
+    });
     expect(retry.json()).toEqual(first.json());
-    expect((await exec("git", ["--git-dir", remote, "rev-parse", "main"])).stdout.trim()).toBe(first.json().revision);
-    expect((await exec("git", ["--git-dir", remote, "show", `main:${path}`])).stdout).toBe(content);
-    expect((await exec("git", ["--git-dir", remote, "rev-list", "--count", "main"])).stdout.trim()).toBe("2");
+    expect(
+      (
+        await exec("git", ["--git-dir", remote, "rev-parse", "main"])
+      ).stdout.trim(),
+    ).toBe(first.json().revision);
+    expect(
+      (await exec("git", ["--git-dir", remote, "show", `main:${path}`])).stdout,
+    ).toBe(content);
+    expect(
+      (
+        await exec("git", ["--git-dir", remote, "rev-list", "--count", "main"])
+      ).stdout.trim(),
+    ).toBe("2");
   });
 
-  test.each(["extra-file", "extra-parent", "mode"])("rejects a recovered publication branch with an unvalidated %s", async (alteration) => {
-    const fixture = await fixtureRepository();
-    const root = await mkdtemp(join(tmpdir(), "concord-recovered-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
-    const payload = { url: fixture.directory, ref: "main", revision: fixture.revision, draftId: crypto.randomUUID(), operationId: crypto.randomUUID(), path: "context/product/stories/story-safe.md", content: "Expected story bytes\n", authoredAt: "2026-09-15T09:00:00.000Z", authorName: "Product Author", authorEmail: "author@example.com" };
-    const request = (advanceSource: boolean) => app!.inject({ method: "POST", url: "/repositories/publish-draft", headers: { authorization: `Bearer ${token}` }, payload: { ...payload, advanceSource } });
-    const published = (await request(false)).json();
-    const git = (args: string[]) => exec("git", args, { cwd: fixture.directory });
-    await git(["checkout", "--detach", published.branch]);
-    if (alteration === "extra-parent") {
-      const tree = (await git(["rev-parse", `${published.branch}^{tree}`])).stdout.trim();
-      const other = (await git(["commit-tree", tree, "-p", fixture.revision, "-m", "Other commit"])).stdout.trim();
-      const merged = (await git(["commit-tree", tree, "-p", fixture.revision, "-p", other, "-m", `Concord-Operation: ${payload.operationId}`])).stdout.trim();
-      await git(["update-ref", `refs/heads/${published.branch}`, merged]);
-    } else {
-      if (alteration === "extra-file") { await writeFile(join(fixture.directory, "unvalidated.txt"), "Unexpected\n"); await git(["add", "unvalidated.txt"]); }
-      else await git(["update-index", "--chmod=+x", payload.path]);
-      await git(["commit", "--amend", "--no-edit"]);
-      await git(["update-ref", `refs/heads/${published.branch}`, "HEAD"]);
-    }
-    const recovered = await request(true);
-    expect(recovered.statusCode, recovered.body).toBe(409);
-    expect((await git(["rev-parse", "main"])).stdout.trim()).toBe(fixture.revision);
-  });
+  test.each(["extra-file", "extra-parent", "mode"])(
+    "rejects a recovered publication branch with an unvalidated %s",
+    async (alteration) => {
+      const fixture = await fixtureRepository();
+      const root = await mkdtemp(join(tmpdir(), "concord-recovered-"));
+      app = await createRunnerApp({
+        token,
+        checkoutRoot: root,
+        allowLocalRepositories: true,
+        logger: false,
+      });
+      const payload = {
+        url: fixture.directory,
+        ref: "main",
+        revision: fixture.revision,
+        draftId: crypto.randomUUID(),
+        operationId: crypto.randomUUID(),
+        path: "context/product/stories/story-safe.md",
+        content: "Expected story bytes\n",
+        authoredAt: "2026-09-15T09:00:00.000Z",
+        authorName: "Product Author",
+        authorEmail: "author@example.com",
+      };
+      const request = (advanceSource: boolean) =>
+        app!.inject({
+          method: "POST",
+          url: "/repositories/publish-draft",
+          headers: { authorization: `Bearer ${token}` },
+          payload: { ...payload, advanceSource },
+        });
+      const published = (await request(false)).json();
+      const git = (args: string[]) =>
+        exec("git", args, { cwd: fixture.directory });
+      await git(["checkout", "--detach", published.branch]);
+      if (alteration === "extra-parent") {
+        const tree = (
+          await git(["rev-parse", `${published.branch}^{tree}`])
+        ).stdout.trim();
+        const other = (
+          await git([
+            "commit-tree",
+            tree,
+            "-p",
+            fixture.revision,
+            "-m",
+            "Other commit",
+          ])
+        ).stdout.trim();
+        const merged = (
+          await git([
+            "commit-tree",
+            tree,
+            "-p",
+            fixture.revision,
+            "-p",
+            other,
+            "-m",
+            `Concord-Operation: ${payload.operationId}`,
+          ])
+        ).stdout.trim();
+        await git(["update-ref", `refs/heads/${published.branch}`, merged]);
+      } else {
+        if (alteration === "extra-file") {
+          await writeFile(
+            join(fixture.directory, "unvalidated.txt"),
+            "Unexpected\n",
+          );
+          await git(["add", "unvalidated.txt"]);
+        } else await git(["update-index", "--chmod=+x", payload.path]);
+        await git(["commit", "--amend", "--no-edit"]);
+        await git(["update-ref", `refs/heads/${published.branch}`, "HEAD"]);
+      }
+      const recovered = await request(true);
+      expect(recovered.statusCode, recovered.body).toBe(409);
+      expect((await git(["rev-parse", "main"])).stdout.trim()).toBe(
+        fixture.revision,
+      );
+    },
+  );
 
   test("a source CAS failure can rebase and publish a new operation without rewriting the old branch", async () => {
     const fixture = await fixtureRepository();
     const root = await mkdtemp(join(tmpdir(), "concord-republish-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
-    const payload = { url: fixture.directory, ref: "main", revision: fixture.revision, draftId: crypto.randomUUID(), operationId: crypto.randomUUID(), path: "context/product/stories/story-retry.md", content: "Story\n", authoredAt: "2026-09-15T09:00:00.000Z", authorName: "Product Author", authorEmail: "author@example.com" };
-    const request = (body: typeof payload & { advanceSource?: boolean }) => app!.inject({ method: "POST", url: "/repositories/publish-draft", headers: { authorization: `Bearer ${token}` }, payload: body });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
+    const payload = {
+      url: fixture.directory,
+      ref: "main",
+      revision: fixture.revision,
+      draftId: crypto.randomUUID(),
+      operationId: crypto.randomUUID(),
+      path: "context/product/stories/story-retry.md",
+      content: "Story\n",
+      authoredAt: "2026-09-15T09:00:00.000Z",
+      authorName: "Product Author",
+      authorEmail: "author@example.com",
+    };
+    const request = (body: typeof payload & { advanceSource?: boolean }) =>
+      app!.inject({
+        method: "POST",
+        url: "/repositories/publish-draft",
+        headers: { authorization: `Bearer ${token}` },
+        payload: body,
+      });
     const old = (await request(payload)).json();
     await writeFile(join(fixture.directory, "upstream.txt"), "Upstream\n");
     await exec("git", ["add", "."], { cwd: fixture.directory });
-    await exec("git", ["commit", "-m", "Another publication"], { cwd: fixture.directory });
-    const revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })).stdout.trim();
+    await exec("git", ["commit", "-m", "Another publication"], {
+      cwd: fixture.directory,
+    });
+    const revision = (
+      await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })
+    ).stdout.trim();
     await exec("git", ["checkout", "--detach"], { cwd: fixture.directory });
-    expect((await request({ ...payload, advanceSource: true })).statusCode).toBe(409);
-    const rebased = { ...payload, revision, operationId: crypto.randomUUID(), advanceSource: true };
+    expect(
+      (await request({ ...payload, advanceSource: true })).statusCode,
+    ).toBe(409);
+    const rebased = {
+      ...payload,
+      revision,
+      operationId: crypto.randomUUID(),
+      advanceSource: true,
+    };
     const result = await request(rebased);
     expect(result.statusCode, result.body).toBe(201);
     expect((await request(rebased)).json()).toEqual(result.json());
     expect(result.json().branch).not.toBe(old.branch);
-    expect((await exec("git", ["rev-parse", old.branch], { cwd: fixture.directory })).stdout.trim()).toBe(old.revision);
-    expect((await exec("git", ["show", "main:upstream.txt"], { cwd: fixture.directory })).stdout).toBe("Upstream\n");
-    expect((await exec("git", ["show", `main:${payload.path}`], { cwd: fixture.directory })).stdout).toBe(payload.content);
+    expect(
+      (
+        await exec("git", ["rev-parse", old.branch], { cwd: fixture.directory })
+      ).stdout.trim(),
+    ).toBe(old.revision);
+    expect(
+      (
+        await exec("git", ["show", "main:upstream.txt"], {
+          cwd: fixture.directory,
+        })
+      ).stdout,
+    ).toBe("Upstream\n");
+    expect(
+      (
+        await exec("git", ["show", `main:${payload.path}`], {
+          cwd: fixture.directory,
+        })
+      ).stdout,
+    ).toBe(payload.content);
   });
 
   test("rejects stale draft publication without creating a branch", async () => {
     const fixture = await fixtureRepository();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
     await writeFile(join(fixture.directory, "artifact.md"), "advanced\n");
     await exec("git", ["commit", "-am", "advance"], { cwd: fixture.directory });
     const draftId = crypto.randomUUID();
 
-    const response = await app.inject({ method: "POST", url: "/repositories/publish-draft", headers: { authorization: `Bearer ${token}` }, payload: { url: fixture.directory, ref: "main", revision: fixture.revision, draftId, operationId: crypto.randomUUID(), path: "context/product/features/checkout.md", content: "stale\n", authoredAt: "2026-09-03T09:00:00.000Z", authorName: "Product Author", authorEmail: "author@example.com" } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/publish-draft",
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        url: fixture.directory,
+        ref: "main",
+        revision: fixture.revision,
+        draftId,
+        operationId: crypto.randomUUID(),
+        path: "context/product/features/checkout.md",
+        content: "stale\n",
+        authoredAt: "2026-09-03T09:00:00.000Z",
+        authorName: "Product Author",
+        authorEmail: "author@example.com",
+      },
+    });
 
     expect(response.statusCode).toBe(409);
     expect(response.json()).toMatchObject({ error: { code: "stale_base" } });
-    await expect(exec("git", ["rev-parse", `concord/drafts/${draftId}`], { cwd: fixture.directory })).rejects.toThrow();
+    await expect(
+      exec("git", ["rev-parse", `concord/drafts/${draftId}`], {
+        cwd: fixture.directory,
+      }),
+    ).rejects.toThrow();
   });
 
   test("does not follow repository symlinks while writing a draft", async () => {
     const fixture = await fixtureRepository();
     const outside = await mkdtemp(join(tmpdir(), "concord-runner-outside-"));
-    await symlink(outside, join(fixture.directory, "context", "product", "decisions"));
+    await symlink(
+      outside,
+      join(fixture.directory, "context", "product", "decisions"),
+    );
     await exec("git", ["add", "."], { cwd: fixture.directory });
     await exec("git", ["commit", "-m", "symlink"], { cwd: fixture.directory });
-    const revision = (await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })).stdout.trim();
+    const revision = (
+      await exec("git", ["rev-parse", "HEAD"], { cwd: fixture.directory })
+    ).stdout.trim();
     const root = await mkdtemp(join(tmpdir(), "concord-runner-"));
-    app = await createRunnerApp({ token, checkoutRoot: root, allowLocalRepositories: true, logger: false });
+    app = await createRunnerApp({
+      token,
+      checkoutRoot: root,
+      allowLocalRepositories: true,
+      logger: false,
+    });
 
-    const response = await app.inject({ method: "POST", url: "/repositories/publish-draft", headers: { authorization: `Bearer ${token}` }, payload: { url: fixture.directory, ref: "main", revision, draftId: crypto.randomUUID(), operationId: crypto.randomUUID(), path: "context/product/decisions/security.md", content: "blocked\n", authoredAt: "2026-09-03T09:00:00.000Z", authorName: "Product Author", authorEmail: "author@example.com" } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/repositories/publish-draft",
+      headers: { authorization: `Bearer ${token}` },
+      payload: {
+        url: fixture.directory,
+        ref: "main",
+        revision,
+        draftId: crypto.randomUUID(),
+        operationId: crypto.randomUUID(),
+        path: "context/product/decisions/security.md",
+        content: "blocked\n",
+        authoredAt: "2026-09-03T09:00:00.000Z",
+        authorName: "Product Author",
+        authorEmail: "author@example.com",
+      },
+    });
 
     expect(response.statusCode).toBe(422);
-    expect(response.json()).toMatchObject({ error: { code: "invalid_snapshot" } });
-    await expect(readFile(join(outside, "security.md"), "utf8")).rejects.toThrow();
+    expect(response.json()).toMatchObject({
+      error: { code: "invalid_snapshot" },
+    });
+    await expect(
+      readFile(join(outside, "security.md"), "utf8"),
+    ).rejects.toThrow();
   });
 });

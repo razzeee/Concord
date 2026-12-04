@@ -8,6 +8,7 @@ Status: resolved
 How should Concord import a full Git repository (all branches and tags) from an external HTTPS endpoint (public or token-authenticated) into a workspace's managed Forgejo primary application repository?
 
 Specifically, investigate against primary sources (Concord's codebase and Forgejo's API docs for the version bundled in `compose.yaml`):
+
 1. What Forgejo version is bundled in Concord, and how does `workspace_provisioning` currently create and configure the managed primary application repo (`forgejoConnections`, `repositoryConnections`, webhooks, initial commits/branches)?
 2. Compare Forgejo's native `/api/v1/repos/migrate` endpoint (including whether it can target an already-provisioned repo vs. creating a new repo) against a worker-side `git clone --mirror` / `git push --mirror` (or `git fetch` + `git push --all --tags`) using `packages/git`.
 3. How does each approach interact with Concord's `repository_connections` (`sourceGeneration`, `currentRevision`, webhooks), `applicationIndexRuns`, and detecting whether the managed Forgejo repo is empty/template-only versus already containing user commits?

@@ -1,4 +1,4 @@
-import { bytesDigest, digest } from './plan.mjs';
+import { bytesDigest, digest } from "./plan.mjs";
 
 // This literal is part of the administrator-reviewed sudo command. No imports
 // from the checkout, user site, Python environment or Node dependency tree.
@@ -58,20 +58,62 @@ except Exception:
 `;
 
 export function bootstrapCommand(helper, hash, planHash, request) {
-  if (!helper.startsWith('/') || helper.split('/').slice(1).some(v => !v || v === '.' || v === '..') || !/^[a-f0-9]{64}$/.test(hash) || !/^[a-f0-9]{64}$/.test(planHash)) throw Error('bootstrap_input_invalid');
-  if (!request || request.plan_hash !== planHash || request.sequence !== 0 || !['apply', 'resume', 'status', 'inspect', 'verify'].includes(request.operation)) throw Error('bootstrap_request_invalid');
+  if (
+    !helper.startsWith("/") ||
+    helper
+      .split("/")
+      .slice(1)
+      .some((v) => !v || v === "." || v === "..") ||
+    !/^[a-f0-9]{64}$/.test(hash) ||
+    !/^[a-f0-9]{64}$/.test(planHash)
+  )
+    throw Error("bootstrap_input_invalid");
+  if (
+    !request ||
+    request.plan_hash !== planHash ||
+    request.sequence !== 0 ||
+    !["apply", "resume", "status", "inspect", "verify"].includes(
+      request.operation,
+    )
+  )
+    throw Error("bootstrap_request_invalid");
   const requestDigest = digest(request);
-  return { executable: '/usr/bin/sudo', arguments: ['--', '/usr/bin/python3', '-I', '-S', '-c', bootstrap, helper, hash, planHash, requestDigest], bootstrapDigest: bytesDigest(bootstrap), helper, helperDigest: hash, planHash, requestDigest };
+  return {
+    executable: "/usr/bin/sudo",
+    arguments: [
+      "--",
+      "/usr/bin/python3",
+      "-I",
+      "-S",
+      "-c",
+      bootstrap,
+      helper,
+      hash,
+      planHash,
+      requestDigest,
+    ],
+    bootstrapDigest: bytesDigest(bootstrap),
+    helper,
+    helperDigest: hash,
+    planHash,
+    requestDigest,
+  };
 }
 
 export function frame(value) {
   const body = Buffer.from(JSON.stringify(value));
-  if (body.length > 1048576) throw Error('helper_frame_too_large');
-  const size = Buffer.alloc(4); size.writeUInt32BE(body.length);
+  if (body.length > 1048576) throw Error("helper_frame_too_large");
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(body.length);
   return Buffer.concat([size, body]);
 }
 
 export function unframe(bytes) {
-  if (bytes.length < 4 || bytes.readUInt32BE() > 1048576 || bytes.length !== 4 + bytes.readUInt32BE()) throw Error('helper_response_invalid');
-  return JSON.parse(bytes.subarray(4).toString('utf8'));
+  if (
+    bytes.length < 4 ||
+    bytes.readUInt32BE() > 1048576 ||
+    bytes.length !== 4 + bytes.readUInt32BE()
+  )
+    throw Error("helper_response_invalid");
+  return JSON.parse(bytes.subarray(4).toString("utf8"));
 }

@@ -1,5 +1,8 @@
 import { expect, test } from "vitest";
-import { createDeterministicFakeAnalysisAdapter, type AgentSessionInput } from "./index.js";
+import {
+  createDeterministicFakeAnalysisAdapter,
+  type AgentSessionInput,
+} from "./index.js";
 
 async function collect<T>(events: AsyncIterable<T>): Promise<T[]> {
   const result: T[] = [];
@@ -14,8 +17,18 @@ const input: AgentSessionInput = {
   origin: { kind: "task", reference: "issue-13" },
   capabilities: ["core", "product"],
   sources: {
-    context: { kind: "context", availability: "available", revision: "context-revision", evidence: [] },
-    code: { kind: "code", availability: "available", revision: "code-revision", evidence: [] },
+    context: {
+      kind: "context",
+      availability: "available",
+      revision: "context-revision",
+      evidence: [],
+    },
+    code: {
+      kind: "code",
+      availability: "available",
+      revision: "code-revision",
+      evidence: [],
+    },
   },
 };
 
@@ -42,34 +55,50 @@ test("streams the successful session lifecycle in deterministic order", async ()
     [4, "finding"],
     [5, "progress"],
   ]);
-  expect(firstRun.filter((event) => event.type === "progress").map(({ state }) => state)).toEqual([
-    "queued",
-    "running",
-    "completed",
-  ]);
+  expect(
+    firstRun
+      .filter((event) => event.type === "progress")
+      .map(({ state }) => state),
+  ).toEqual(["queued", "running", "completed"]);
 });
 
 test("grounds its finding in deterministically ordered pinned evidence", async () => {
-  const result = await collect(createDeterministicFakeAnalysisAdapter().analyze({
-    ...input,
-    sources: {
-      context: {
-        kind: "context",
-        availability: "available",
-        revision: "context-revision",
-        evidence: [
-          { reference: "context/product/features/zeta.md", summary: "Zeta requirement" },
-          { reference: "context/product/features/alpha.md", summary: "Alpha requirement" },
-        ],
+  const result = await collect(
+    createDeterministicFakeAnalysisAdapter().analyze(
+      {
+        ...input,
+        sources: {
+          context: {
+            kind: "context",
+            availability: "available",
+            revision: "context-revision",
+            evidence: [
+              {
+                reference: "context/product/features/zeta.md",
+                summary: "Zeta requirement",
+              },
+              {
+                reference: "context/product/features/alpha.md",
+                summary: "Alpha requirement",
+              },
+            ],
+          },
+          code: {
+            kind: "code",
+            availability: "available",
+            revision: "code-revision",
+            evidence: [
+              {
+                reference: "src/session.ts:10-24",
+                summary: "Session implementation",
+              },
+            ],
+          },
+        },
       },
-      code: {
-        kind: "code",
-        availability: "available",
-        revision: "code-revision",
-        evidence: [{ reference: "src/session.ts:10-24", summary: "Session implementation" }],
-      },
-    },
-  }, activeSignal));
+      activeSignal,
+    ),
+  );
 
   expect(result.find((event) => event.type === "finding")).toEqual({
     sequence: 4,
@@ -79,9 +108,21 @@ test("grounds its finding in deterministically ordered pinned evidence", async (
       title: "Analysis of issue-13",
       summary: "Reviewed 3 evidence items for: Review the pinned sources",
       evidenceReferences: [
-        { source: "context", revision: "context-revision", reference: "context/product/features/alpha.md" },
-        { source: "context", revision: "context-revision", reference: "context/product/features/zeta.md" },
-        { source: "code", revision: "code-revision", reference: "src/session.ts:10-24" },
+        {
+          source: "context",
+          revision: "context-revision",
+          reference: "context/product/features/alpha.md",
+        },
+        {
+          source: "context",
+          revision: "context-revision",
+          reference: "context/product/features/zeta.md",
+        },
+        {
+          source: "code",
+          revision: "code-revision",
+          reference: "src/session.ts:10-24",
+        },
       ],
       evidenceCoverage: {
         level: "complete",
@@ -97,9 +138,13 @@ test("grounds its finding in deterministically ordered pinned evidence", async (
 });
 
 test("reports no evidence coverage when both sources are available but empty", async () => {
-  const result = await collect(createDeterministicFakeAnalysisAdapter().analyze(input, activeSignal));
+  const result = await collect(
+    createDeterministicFakeAnalysisAdapter().analyze(input, activeSignal),
+  );
 
-  expect(result.find((event) => event.type === "finding")?.finding).toMatchObject({
+  expect(
+    result.find((event) => event.type === "finding")?.finding,
+  ).toMatchObject({
     evidenceReferences: [],
     evidenceCoverage: {
       level: "none",
@@ -112,32 +157,50 @@ test("reports no evidence coverage when both sources are available but empty", a
 });
 
 test("completes with reduced coverage when optional context is unavailable", async () => {
-  const result = await collect(createDeterministicFakeAnalysisAdapter().analyze({
-    ...input,
-    capabilities: ["core"],
-    sources: {
-      context: {
-        kind: "context",
-        availability: "unavailable",
-        revision: "requested-context-revision",
-        reason: "product capability is unavailable",
+  const result = await collect(
+    createDeterministicFakeAnalysisAdapter().analyze(
+      {
+        ...input,
+        capabilities: ["core"],
+        sources: {
+          context: {
+            kind: "context",
+            availability: "unavailable",
+            revision: "requested-context-revision",
+            reason: "product capability is unavailable",
+          },
+          code: {
+            kind: "code",
+            availability: "available",
+            revision: "code-revision",
+            evidence: [
+              {
+                reference: "src/session.ts",
+                summary: "Session implementation",
+              },
+            ],
+          },
+        },
       },
-      code: {
-        kind: "code",
-        availability: "available",
-        revision: "code-revision",
-        evidence: [{ reference: "src/session.ts", summary: "Session implementation" }],
-      },
-    },
-  }, activeSignal));
+      activeSignal,
+    ),
+  );
 
   const findingEvent = result.find((event) => event.type === "finding");
   expect(findingEvent?.finding).toMatchObject({
-    evidenceReferences: [{ source: "code", revision: "code-revision", reference: "src/session.ts" }],
+    evidenceReferences: [
+      {
+        source: "code",
+        revision: "code-revision",
+        reference: "src/session.ts",
+      },
+    ],
     evidenceCoverage: {
       level: "partial",
       availableSources: ["code"],
-      unavailableSources: [{ source: "context", reason: "product capability is unavailable" }],
+      unavailableSources: [
+        { source: "context", reason: "product capability is unavailable" },
+      ],
       evidenceCount: 1,
     },
     uncertainty: "medium",
@@ -146,46 +209,103 @@ test("completes with reduced coverage when optional context is unavailable", asy
 });
 
 test("preserves and orders human-confirmed and agent-discovered relationship provenance", async () => {
-  const result = await collect(createDeterministicFakeAnalysisAdapter().analyze({
-    ...input,
-    sources: {
-      ...input.sources,
-      context: {
-        kind: "context",
-        availability: "available",
-        revision: "context-revision",
-        evidence: [{
-          reference: "context/product/features/session.md",
-          summary: "Session feature",
-          relationships: [
-            { type: "depends-on", source: "session-feature", target: "event-log", provenance: "agent_discovered" },
-            { type: "implements", source: "session-feature", target: "session-requirement", provenance: "human_confirmed" },
-          ],
-        }],
+  const result = await collect(
+    createDeterministicFakeAnalysisAdapter().analyze(
+      {
+        ...input,
+        sources: {
+          ...input.sources,
+          context: {
+            kind: "context",
+            availability: "available",
+            revision: "context-revision",
+            evidence: [
+              {
+                reference: "context/product/features/session.md",
+                summary: "Session feature",
+                relationships: [
+                  {
+                    type: "depends-on",
+                    source: "session-feature",
+                    target: "event-log",
+                    provenance: "agent_discovered",
+                  },
+                  {
+                    type: "implements",
+                    source: "session-feature",
+                    target: "session-requirement",
+                    provenance: "human_confirmed",
+                  },
+                ],
+              },
+            ],
+          },
+        },
       },
-    },
-  }, activeSignal));
+      activeSignal,
+    ),
+  );
 
   const findingEvent = result.find((event) => event.type === "finding");
   expect(findingEvent?.finding.relationships).toEqual([
-    { type: "depends-on", source: "session-feature", target: "event-log", provenance: "agent_discovered" },
-    { type: "implements", source: "session-feature", target: "session-requirement", provenance: "human_confirmed" },
+    {
+      type: "depends-on",
+      source: "session-feature",
+      target: "event-log",
+      provenance: "agent_discovered",
+    },
+    {
+      type: "implements",
+      source: "session-feature",
+      target: "session-requirement",
+      provenance: "human_confirmed",
+    },
   ]);
 });
 
 test("emits a deterministic requested failure for worker tests", async () => {
   const adapter = createDeterministicFakeAnalysisAdapter({
-    failure: { code: "fake_provider_failure", message: "Requested fake failure", retryable: true },
+    failure: {
+      code: "fake_provider_failure",
+      message: "Requested fake failure",
+      retryable: true,
+    },
   });
 
   const result = await collect(adapter.analyze(input, activeSignal));
 
   expect(result).toEqual([
-    { sequence: 1, type: "progress", state: "queued", message: "Analysis queued" },
-    { sequence: 2, type: "progress", state: "running", message: "Analysis started" },
-    { sequence: 3, type: "conversation", role: "assistant", message: "Analyzing task: Review the pinned sources" },
-    { sequence: 4, type: "failure", code: "fake_provider_failure", message: "Requested fake failure", retryable: true },
-    { sequence: 5, type: "progress", state: "failed", message: "Analysis failed" },
+    {
+      sequence: 1,
+      type: "progress",
+      state: "queued",
+      message: "Analysis queued",
+    },
+    {
+      sequence: 2,
+      type: "progress",
+      state: "running",
+      message: "Analysis started",
+    },
+    {
+      sequence: 3,
+      type: "conversation",
+      role: "assistant",
+      message: "Analyzing task: Review the pinned sources",
+    },
+    {
+      sequence: 4,
+      type: "failure",
+      code: "fake_provider_failure",
+      message: "Requested fake failure",
+      retryable: true,
+    },
+    {
+      sequence: 5,
+      type: "progress",
+      state: "failed",
+      message: "Analysis failed",
+    },
   ]);
 });
 
@@ -193,14 +313,26 @@ test("does not start when analysis is already aborted", async () => {
   const controller = new AbortController();
   controller.abort();
 
-  expect(await collect(createDeterministicFakeAnalysisAdapter().analyze(input, controller.signal))).toEqual([]);
+  expect(
+    await collect(
+      createDeterministicFakeAnalysisAdapter().analyze(
+        input,
+        controller.signal,
+      ),
+    ),
+  ).toEqual([]);
 });
 
 test("stops cleanly when analysis is aborted between events", async () => {
   const controller = new AbortController();
-  const iterator = createDeterministicFakeAnalysisAdapter().analyze(input, controller.signal)[Symbol.asyncIterator]();
+  const iterator = createDeterministicFakeAnalysisAdapter()
+    .analyze(input, controller.signal)
+    [Symbol.asyncIterator]();
 
-  expect(await iterator.next()).toMatchObject({ done: false, value: { sequence: 1 } });
+  expect(await iterator.next()).toMatchObject({
+    done: false,
+    value: { sequence: 1 },
+  });
   controller.abort();
 
   expect(await iterator.next()).toEqual({ done: true, value: undefined });

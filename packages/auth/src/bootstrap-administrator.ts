@@ -4,10 +4,16 @@ import { users, type createDatabase } from "@concord/database";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 
-export async function bootstrapAdministrator(db: Database, email: string, password: string) {
+export async function bootstrapAdministrator(
+  db: Database,
+  email: string,
+  password: string,
+) {
   const normalizedEmail = email.trim().toLowerCase();
   if (!normalizedEmail || password.length < 12) {
-    throw new Error("A valid email and password of at least 12 characters are required");
+    throw new Error(
+      "A valid email and password of at least 12 characters are required",
+    );
   }
   const passwordHash = await hash(password);
   const result = await db.execute<{ created: boolean }>(sql`

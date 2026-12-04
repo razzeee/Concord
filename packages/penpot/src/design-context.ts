@@ -2,8 +2,18 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import { and, asc, eq } from "drizzle-orm";
-import { type createDatabase, penpotConnections, penpotSnapshots, penpotSources, storyDesignLinks } from "@concord/database";
-import { extractPenpotDesignBrief, formatDesignBriefsForPrompt, type PenpotDesignBrief } from "./index.js";
+import {
+  type createDatabase,
+  penpotConnections,
+  penpotSnapshots,
+  penpotSources,
+  storyDesignLinks,
+} from "@concord/database";
+import {
+  extractPenpotDesignBrief,
+  formatDesignBriefsForPrompt,
+  type PenpotDesignBrief,
+} from "./index.js";
 export { reviewedDesignMappings } from "./reviewed-design-mappings.js";
 
 type Database = Pick<ReturnType<typeof createDatabase>["db"], "select">;
@@ -11,11 +21,18 @@ type Database = Pick<ReturnType<typeof createDatabase>["db"], "select">;
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 
 export async function readPenpotSnapshotDocument(
-  snapshot: Pick<typeof penpotSnapshots.$inferSelect, "documentKey" | "documentBytes" | "documentChecksum">,
+  snapshot: Pick<
+    typeof penpotSnapshots.$inferSelect,
+    "documentKey" | "documentBytes" | "documentChecksum"
+  >,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<Record<string, unknown> | null> {
-  if (snapshot.documentBytes < 0 || snapshot.documentBytes > MAX_SNAPSHOT_BYTES) return null;
-  const rootDir = resolve((env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim() || "/var/lib/concord-artifacts");
+  if (snapshot.documentBytes < 0 || snapshot.documentBytes > MAX_SNAPSHOT_BYTES)
+    return null;
+  const rootDir = resolve(
+    (env.CONCORD_ARTIFACT_DIR ?? "/var/lib/concord-artifacts").trim() ||
+      "/var/lib/concord-artifacts",
+  );
   const relativeKey = snapshot.documentKey.replace(/^\/+/, "");
   if (!relativeKey) return null;
   const targetPath = resolve(rootDir, relativeKey);
@@ -23,8 +40,14 @@ export async function readPenpotSnapshotDocument(
   try {
     const bytes = await readFile(targetPath);
     if (bytes.length !== snapshot.documentBytes) return null;
-    if (createHash("sha256").update(bytes).digest("hex") !== snapshot.documentChecksum) return null;
-    const parsed: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (
+      createHash("sha256").update(bytes).digest("hex") !==
+      snapshot.documentChecksum
+    )
+      return null;
+    const parsed: unknown = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    );
     return parsed && typeof parsed === "object" && !Array.isArray(parsed)
       ? (parsed as Record<string, unknown>)
       : null;
@@ -34,7 +57,9 @@ export async function readPenpotSnapshotDocument(
 }
 
 export interface LoadedWorkspaceDesignContext {
-  confirmedObjects: (import("@concord/contracts").PenpotReviewObject & { artifactRevision: string | null })[];
+  confirmedObjects: (import("@concord/contracts").PenpotReviewObject & {
+    artifactRevision: string | null;
+  })[];
   objects: import("@concord/contracts").PenpotReviewObject[];
   gaps: string[];
   briefs: PenpotDesignBrief[];
@@ -45,80 +70,164 @@ export interface LoadedWorkspaceDesignContext {
 export async function loadWorkspaceDesignContext(
   db: Database,
   workspaceId: string,
-  options?: { storyArtifactId?: string; publishedObjects?: import("@concord/contracts").PenpotReviewObject[] },
+  options?: {
+    storyArtifactId?: string;
+    publishedObjects?: import("@concord/contracts").PenpotReviewObject[];
+  },
 ): Promise<LoadedWorkspaceDesignContext> {
-  const sources = await db.select({
-    sourceId: penpotSources.id,
-    sourceName: penpotSources.name,
-    fileId: penpotSources.fileId,
-    currentSnapshotId: penpotSources.currentSnapshotId,
-    sourceStatus: penpotSources.status,
-    connectionStatus: penpotConnections.status,
-  })
+  const sources = await db
+    .select({
+      sourceId: penpotSources.id,
+      sourceName: penpotSources.name,
+      fileId: penpotSources.fileId,
+      currentSnapshotId: penpotSources.currentSnapshotId,
+      sourceStatus: penpotSources.status,
+      connectionStatus: penpotConnections.status,
+    })
     .from(penpotSources)
-    .innerJoin(penpotConnections, eq(penpotSources.connectionId, penpotConnections.id))
-    .where(eq(penpotConnections.workspaceId, workspaceId)).orderBy(asc(penpotSources.id));
+    .innerJoin(
+      penpotConnections,
+      eq(penpotSources.connectionId, penpotConnections.id),
+    )
+    .where(eq(penpotConnections.workspaceId, workspaceId))
+    .orderBy(asc(penpotSources.id));
 
   const humanLinks = options?.storyArtifactId
-    ? await db.select().from(storyDesignLinks).where(and(
-        eq(storyDesignLinks.workspaceId, workspaceId),
-        eq(storyDesignLinks.storyArtifactId, options.storyArtifactId),
-      )).orderBy(asc(storyDesignLinks.penpotSourceId), asc(storyDesignLinks.pinnedSnapshotId), asc(storyDesignLinks.penpotObjectId))
+    ? await db
+        .select()
+        .from(storyDesignLinks)
+        .where(
+          and(
+            eq(storyDesignLinks.workspaceId, workspaceId),
+            eq(storyDesignLinks.storyArtifactId, options.storyArtifactId),
+          ),
+        )
+        .orderBy(
+          asc(storyDesignLinks.penpotSourceId),
+          asc(storyDesignLinks.pinnedSnapshotId),
+          asc(storyDesignLinks.penpotObjectId),
+        )
     : [];
-  const links = [...humanLinks, ...(options?.publishedObjects ?? []).map(object => ({
-    penpotSourceId: object.sourceId, pinnedSnapshotId: object.snapshotId, penpotObjectId: object.objectId,
-  }))];
+  const links = [
+    ...humanLinks,
+    ...(options?.publishedObjects ?? []).map((object) => ({
+      penpotSourceId: object.sourceId,
+      pinnedSnapshotId: object.snapshotId,
+      penpotObjectId: object.objectId,
+    })),
+  ];
   const gaps: string[] = [];
   for (const link of links) {
-    if (!sources.some(source => source.sourceId === link.penpotSourceId)) gaps.push(`Mapped Penpot source unavailable for snapshot ${link.pinnedSnapshotId}.`);
+    if (!sources.some((source) => source.sourceId === link.penpotSourceId))
+      gaps.push(
+        `Mapped Penpot source unavailable for snapshot ${link.pinnedSnapshotId}.`,
+      );
   }
   const briefs: PenpotDesignBrief[] = [];
   const objects: LoadedWorkspaceDesignContext["objects"] = [];
   const confirmedObjects: LoadedWorkspaceDesignContext["confirmedObjects"] = [];
   for (const src of sources) {
-    const mapped = links.filter(link => link.penpotSourceId === src.sourceId);
-    const pins = options?.storyArtifactId ? mapped.map(link => link.pinnedSnapshotId) : [src.currentSnapshotId];
-    if (pins.length && (src.connectionStatus !== "current" || src.sourceStatus !== "current")) {
-      gaps.push(`Penpot source ${src.sourceName} is not current. Only retained snapshots are available.`);
+    const mapped = links.filter((link) => link.penpotSourceId === src.sourceId);
+    const pins = options?.storyArtifactId
+      ? mapped.map((link) => link.pinnedSnapshotId)
+      : [src.currentSnapshotId];
+    if (
+      pins.length &&
+      (src.connectionStatus !== "current" || src.sourceStatus !== "current")
+    ) {
+      gaps.push(
+        `Penpot source ${src.sourceName} is not current. Only retained snapshots are available.`,
+      );
     }
     for (const snapshotId of new Set(pins)) {
-      const [snap] = snapshotId ? await db.select().from(penpotSnapshots).where(and(eq(penpotSnapshots.id, snapshotId), eq(penpotSnapshots.sourceId, src.sourceId))).limit(1) : [];
+      const [snap] = snapshotId
+        ? await db
+            .select()
+            .from(penpotSnapshots)
+            .where(
+              and(
+                eq(penpotSnapshots.id, snapshotId),
+                eq(penpotSnapshots.sourceId, src.sourceId),
+              ),
+            )
+            .limit(1)
+        : [];
       if (!snap) {
         gaps.push(`Penpot snapshot unavailable for ${src.sourceName}.`);
         continue;
       }
       const document = await readPenpotSnapshotDocument(snap);
-      for (const link of humanLinks.filter(link => link.penpotSourceId === src.sourceId && link.pinnedSnapshotId === snap.id)) {
-        const object = snap.objects.find(item => item.id === link.penpotObjectId);
-        if (object) confirmedObjects.push({ sourceId: src.sourceId, revision: snap.sourceRevision, snapshotId: snap.id,
-          objectId: object.id, name: object.name, kind: object.kind, artifactRevision: link.artifactRevision });
+      for (const link of humanLinks.filter(
+        (link) =>
+          link.penpotSourceId === src.sourceId &&
+          link.pinnedSnapshotId === snap.id,
+      )) {
+        const object = snap.objects.find(
+          (item) => item.id === link.penpotObjectId,
+        );
+        if (object)
+          confirmedObjects.push({
+            sourceId: src.sourceId,
+            revision: snap.sourceRevision,
+            snapshotId: snap.id,
+            objectId: object.id,
+            name: object.name,
+            kind: object.kind,
+            artifactRevision: link.artifactRevision,
+          });
       }
-      if (src.connectionStatus === "current" && src.sourceStatus === "current") {
+      if (
+        src.connectionStatus === "current" &&
+        src.sourceStatus === "current"
+      ) {
         for (const object of snap.objects.slice(0, 100 - objects.length)) {
-          objects.push({ sourceId: src.sourceId, revision: snap.sourceRevision, snapshotId: snap.id, objectId: object.id, name: object.name, kind: object.kind });
+          objects.push({
+            sourceId: src.sourceId,
+            revision: snap.sourceRevision,
+            snapshotId: snap.id,
+            objectId: object.id,
+            name: object.name,
+            kind: object.kind,
+          });
         }
       }
-      if (!document) gaps.push(`Only indexed object metadata is available for Penpot snapshot ${snap.id}.`);
+      if (!document)
+        gaps.push(
+          `Only indexed object metadata is available for Penpot snapshot ${snap.id}.`,
+        );
       if (mapped.length && snapshotId !== src.currentSnapshotId) {
-        gaps.push(src.currentSnapshotId
-          ? `A newer revision exists for ${src.sourceName}. Only the accepted revision ${snap.sourceRevision} (snapshot ${snap.id}) was supplied.`
-          : `The current revision of ${src.sourceName} is unavailable. Only the accepted snapshot ${snap.id} was supplied.`);
+        gaps.push(
+          src.currentSnapshotId
+            ? `A newer revision exists for ${src.sourceName}. Only the accepted revision ${snap.sourceRevision} (snapshot ${snap.id}) was supplied.`
+            : `The current revision of ${src.sourceName} is unavailable. Only the accepted snapshot ${snap.id} was supplied.`,
+        );
       }
-      briefs.push(extractPenpotDesignBrief({
-        sourceName: src.sourceName, fileId: src.fileId, snapshotId: snap.id, revision: snap.sourceRevision,
-        objects: snap.objects, document,
-        preferredObjectIds: mapped.filter(link => link.pinnedSnapshotId === snap.id).map(link => link.penpotObjectId),
-      }));
+      briefs.push(
+        extractPenpotDesignBrief({
+          sourceName: src.sourceName,
+          fileId: src.fileId,
+          snapshotId: snap.id,
+          revision: snap.sourceRevision,
+          objects: snap.objects,
+          document,
+          preferredObjectIds: mapped
+            .filter((link) => link.pinnedSnapshotId === snap.id)
+            .map((link) => link.penpotObjectId),
+        }),
+      );
     }
   }
-  if (options?.storyArtifactId && !links.length) gaps.push("No pinned Penpot design is mapped to this artifact.");
+  if (options?.storyArtifactId && !links.length)
+    gaps.push("No pinned Penpot design is mapped to this artifact.");
 
   return {
     objects,
     confirmedObjects,
     briefs,
     gaps,
-    promptBlock: [formatDesignBriefsForPrompt(briefs), ...gaps].filter(Boolean).join("\n"),
+    promptBlock: [formatDesignBriefsForPrompt(briefs), ...gaps]
+      .filter(Boolean)
+      .join("\n"),
     linkedCount: links.length,
   };
 }

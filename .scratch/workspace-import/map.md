@@ -32,7 +32,7 @@ Produce a buildable specification at `.scratch/workspace-import/spec.md` coverin
 
 ## Not yet specified
 
-*(All in-scope areas are now ticketed.)*
+_(All in-scope areas are now ticketed.)_
 
 ## Out of scope
 

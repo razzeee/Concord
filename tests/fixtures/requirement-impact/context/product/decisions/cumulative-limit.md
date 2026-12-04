@@ -11,4 +11,5 @@ relationships:
   - type: depends-on
     target: refund-rollout
 ---
+
 Use the remaining payment balance when checking a refund.

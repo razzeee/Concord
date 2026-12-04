@@ -32,15 +32,15 @@ Replace `command-docker.ts` with `command-podman.ts`. Use Node HTTP over the con
 
 Keep the adapter small and concrete. Expose only identity/image/container inspection, pool-container listing, create/start/remove, and bounded supervisor control. Replace Docker-shaped untyped inspection values with validated records containing the fields the runtime actually uses. Do not preserve a generic raw-CLI escape hatch.
 
-| Operation | Native API family and rules |
-| --- | --- |
-| Identity | Read `/libpod/info` and the established pool marker. Check rootless mode, systemd cgroup v2, qualified OCI runtime and service/store binding. |
-| Image | Inspect a local `repository@sha256:<digest>` reference. Require the expected supervisor protocol label, immutable image ID and no declared image volumes. No tag or pull fallback. |
+| Operation            | Native API family and rules                                                                                                                                                                                                    |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Identity             | Read `/libpod/info` and the established pool marker. Check rootless mode, systemd cgroup v2, qualified OCI runtime and service/store binding.                                                                                  |
+| Image                | Inspect a local `repository@sha256:<digest>` reference. Require the expected supervisor protocol label, immutable image ID and no declared image volumes. No tag or pull fallback.                                             |
 | Container inspection | Inspect the exact owned name or full ID. Normalize and verify returned identity, pool labels, image, lifecycle and configured mounts. A specifically recognized missing-container response means absent, not safe to allocate. |
-| Pool listing | List all states with the pool label filter, then validate every returned identity before interpreting ownership. |
-| Create | Submit a strict server-generated SpecGenerator body, validate the returned full ID and inspect the created container before starting. |
-| Start and removal | Address only a verified owned container. Preserve start uncertainty. Verify absence after removal before releasing sources or a slot. |
-| Control | Native exec-create, exec-start/attach and exec-inspect, with fixed command and UID/GID, no TTY, bounded stdin/stdout and verified completion. |
+| Pool listing         | List all states with the pool label filter, then validate every returned identity before interpreting ownership.                                                                                                               |
+| Create               | Submit a strict server-generated SpecGenerator body, validate the returned full ID and inspect the created container before starting.                                                                                          |
+| Start and removal    | Address only a verified owned container. Preserve start uncertainty. Verify absence after removal before releasing sources or a slot.                                                                                          |
+| Control              | Native exec-create, exec-start/attach and exec-inspect, with fixed command and UID/GID, no TTY, bounded stdin/stdout and verified completion.                                                                                  |
 
 Encode endpoint identifiers as path components; do not concatenate unvalidated names or image references into URLs. Bound JSON bodies, diagnostics and framed streams before parsing. Keep the parent's metadata, create/start/remove, artifact and control budgets. Raw API errors may contain paths or request data and must not reach audit, API receipts or logs.
 
@@ -125,13 +125,13 @@ No disk-image size/location is selected here. XFS loop-backed storage on the exi
 
 Use red-green cycles at the following public boundaries, preserving the existing contract, PostgreSQL, worker, source-store and native tests:
 
-| Seam | Required coverage |
-| --- | --- |
-| Native API client with injected transport | Exact qualified request bodies/paths; no pull/redirect/ambient socket; JSON and frame bounds; fragmentation; stdin half-close; exec status; error classification and interrupted requests |
-| Runtime and pool with durable local state | Store/journal bootstrap, identity loss, API restart, socket replacement, interrupted create/start, no rerun or Docker fallback, cancellation/fencing, artifact recovery, fair polling, quarantine and cleanup |
-| Contracts and persisted receipts | New Podman provenance; unchanged historical Docker JSON; rejection of foreign/untagged journals; quiesced cross-store activation and operation eligibility; replay and fences retained across cutover; no old-engine operation allocated or cleaned through Podman |
+| Seam                                                     | Required coverage                                                                                                                                                                                                                                                                                     |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Native API client with injected transport                | Exact qualified request bodies/paths; no pull/redirect/ambient socket; JSON and frame bounds; fragmentation; stdin half-close; exec status; error classification and interrupted requests                                                                                                             |
+| Runtime and pool with durable local state                | Store/journal bootstrap, identity loss, API restart, socket replacement, interrupted create/start, no rerun or Docker fallback, cancellation/fencing, artifact recovery, fair polling, quarantine and cleanup                                                                                         |
+| Contracts and persisted receipts                         | New Podman provenance; unchanged historical Docker JSON; rejection of foreign/untagged journals; quiesced cross-store activation and operation eligibility; replay and fences retained across cutover; no old-engine operation allocated or cleaned through Podman                                    |
 | Host readiness and supervisor effective-state validation | Controlled defaults/hooks/environment, forbidden implicit mounts, truthful native inspect normalization, protected operation-bound attestation before configuration, crash/cancel during attestation, effective resource/mount rechecks before command spawn, failed probes and idle-service behavior |
-| Real dedicated-host acceptance | Recursive read-only canaries, XFS limits, CPU throttling, memory/swap/PID enforcement, UID-1001 control and supervisor attacks, binary collection, daemon/API restart, cancellation, source/workspace cleanup and browser approval/replay |
+| Real dedicated-host acceptance                           | Recursive read-only canaries, XFS limits, CPU throttling, memory/swap/PID enforcement, UID-1001 control and supervisor attacks, binary collection, daemon/API restart, cancellation, source/workspace cleanup and browser approval/replay                                                             |
 
 Promote the disposable mount experiment into repeatable, version-qualified tests without retaining its hidden-service-flag recipe as production setup. Exercise real native exec and supervisor control as a separate early tracer bullet; mount feasibility does not prove attach-stream behavior. Temporary probes and local tests must clean only their own resources and preserve existing stores/images.
 

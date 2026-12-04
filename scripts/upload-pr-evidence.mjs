@@ -1,6 +1,12 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -61,10 +67,14 @@ export function resolveUploadEntries(filePaths, statFn = statSync) {
     }
     const name = path.basename(resolved);
     if (name === "README.md") {
-      throw new Error(`Filename "README.md" is reserved for the gist placeholder: ${inputPath}`);
+      throw new Error(
+        `Filename "README.md" is reserved for the gist placeholder: ${inputPath}`,
+      );
     }
     if (seenNames.has(name)) {
-      throw new Error(`Duplicate filename "${name}". Rename one of the files before uploading.`);
+      throw new Error(
+        `Duplicate filename "${name}". Rename one of the files before uploading.`,
+      );
     }
     seenNames.add(name);
     entries.push({ inputPath, resolved, name });
@@ -79,7 +89,9 @@ export function buildRawGistUrl(owner, gistId, sha, filename) {
 export function formatMarkdownEmbed(filename, url) {
   const ext = path.extname(filename).toLowerCase();
   const label = path.basename(filename, ext).replace(/[-_]+/g, " ");
-  return IMAGE_EXTENSIONS.has(ext) ? `![${label}](${url})` : `[${label}](${url})`;
+  return IMAGE_EXTENSIONS.has(ext)
+    ? `![${label}](${url})`
+    : `[${label}](${url})`;
 }
 
 export function usageText() {
@@ -105,7 +117,12 @@ function makeWorkDir() {
   try {
     return mkdtempSync(path.join(tmpdir(), "concord-pr-evidence-"));
   } catch (error) {
-    if (error && typeof error === "object" && "code" in error && error.code === "ENOSPC") {
+    if (
+      error &&
+      typeof error === "object" &&
+      "code" in error &&
+      error.code === "ENOSPC"
+    ) {
       const fallback = path.join(homedir(), ".cache");
       mkdirSync(fallback, { recursive: true });
       return mkdtempSync(path.join(fallback, "concord-pr-evidence-"));
@@ -117,7 +134,9 @@ function makeWorkDir() {
 function uploadToGist({ gistId, description, entries }) {
   const owner = run("gh", ["api", "user", "--jq", ".login"]);
   if (!owner) {
-    throw new Error("Could not determine GitHub login. Run `gh auth login` first.");
+    throw new Error(
+      "Could not determine GitHub login. Run `gh auth login` first.",
+    );
   }
 
   let targetGistId = gistId;
@@ -143,18 +162,29 @@ function uploadToGist({ gistId, description, entries }) {
   try {
     const repoDir = path.join(workDir, "gist");
     const remoteUrl = `https://gist.github.com/${targetGistId}.git`;
-    const gitAuthArgs = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"];
+    const gitAuthArgs = [
+      "-c",
+      "credential.helper=",
+      "-c",
+      "credential.helper=!gh auth git-credential",
+    ];
 
-    run("git", [...gitAuthArgs, "clone", "--quiet", remoteUrl, repoDir], { stdio: "pipe" });
+    run("git", [...gitAuthArgs, "clone", "--quiet", remoteUrl, repoDir], {
+      stdio: "pipe",
+    });
 
     for (const entry of entries) {
       copyFileSync(entry.resolved, path.join(repoDir, entry.name));
     }
 
-    run("git", ["add", "--", ...entries.map((entry) => entry.name)], { cwd: repoDir });
+    run("git", ["add", "--", ...entries.map((entry) => entry.name)], {
+      cwd: repoDir,
+    });
     const status = run("git", ["status", "--porcelain"], { cwd: repoDir });
     if (status) {
-      run("git", ["commit", "--quiet", "-m", "Upload PR evidence"], { cwd: repoDir });
+      run("git", ["commit", "--quiet", "-m", "Upload PR evidence"], {
+        cwd: repoDir,
+      });
       run("git", [...gitAuthArgs, "push", "--quiet", "origin", "HEAD"], {
         cwd: repoDir,
         stdio: "pipe",
@@ -208,7 +238,10 @@ export function main(argv = process.argv.slice(2)) {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
   try {
     main();
   } catch (error) {

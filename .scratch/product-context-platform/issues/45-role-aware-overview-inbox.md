@@ -8,7 +8,7 @@ Workspace **Overview** currently displays generic counts and a recent activity f
 
 ## Goal
 
-Replace the generic top section of Overview (`WorkspacePage` in `apps/web/src/main.tsx`) with a concise, **role-aware** *"Needs your attention"* inbox so each user immediately sees their next actionable items.
+Replace the generic top section of Overview (`WorkspacePage` in `apps/web/src/main.tsx`) with a concise, **role-aware** _"Needs your attention"_ inbox so each user immediately sees their next actionable items.
 
 ## Scope
 

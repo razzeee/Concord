@@ -5,7 +5,8 @@
   "scripts": {
     "build": "pnpm -r build",
     "check": "pnpm -r check",
-    "format:check": "node scripts/check-changed-files.mjs format",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "lint": "node scripts/check-changed-files.mjs lint",
     "api:generate": "pnpm --filter @concord/api openapi:export && pnpm --filter @concord/web api:generate",
     "dev": "pnpm --filter './packages/*' build && pnpm --parallel --filter './apps/*' dev",

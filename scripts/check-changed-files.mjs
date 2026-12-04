@@ -2,7 +2,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 
 const checks = {
-  format: ["prettier", "--check", "--ignore-unknown"],
   lint: [
     "oxlint",
     "--deny-warnings",

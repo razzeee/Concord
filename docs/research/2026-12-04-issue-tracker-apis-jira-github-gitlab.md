@@ -19,12 +19,14 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
 ## 1. Jira Cloud (REST API v3)
 
 ### Authentication & Base URL
+
 - **Base URL (API token / Basic auth)**: `https://<site>.atlassian.net/rest/api/3/<resource>` ([Jira Cloud REST API v3 — Intro](https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/)).
   - For distributable OAuth 2.0 (3LO) apps, the base URL is `https://api.atlassian.com/ex/jira/<cloudId>/rest/api/3/<resource>` ([Jira Cloud REST API v3 — Intro](https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/)).
-- **Authentication**: HTTP Basic authentication with an Atlassian account email and API token (`Authorization: Basic base64("<email>:<api_token>")`), authorized with the user's Jira permissions (requires *Browse Projects* permission; issue-level security is respected) ([Basic auth for REST APIs](https://developer.atlassian.com/cloud/jira/platform/basic-auth-for-rest-apis/)). Password-based Basic auth and cookie auth were disabled in June 2019 ([Deprecation notice — Basic auth with passwords](https://developer.atlassian.com/cloud/jira/platform/deprecation-notice-basic-auth-and-cookie-based-auth)).
+- **Authentication**: HTTP Basic authentication with an Atlassian account email and API token (`Authorization: Basic base64("<email>:<api_token>")`), authorized with the user's Jira permissions (requires _Browse Projects_ permission; issue-level security is respected) ([Basic auth for REST APIs](https://developer.atlassian.com/cloud/jira/platform/basic-auth-for-rest-apis/)). Password-based Basic auth and cookie auth were disabled in June 2019 ([Deprecation notice — Basic auth with passwords](https://developer.atlassian.com/cloud/jira/platform/deprecation-notice-basic-auth-and-cookie-based-auth)).
   - Note: Atlassian's security policy recommends Basic auth + API tokens for scripts, bots, and ad-hoc/self-hosted clients, while Marketplace/distributable cloud apps must use OAuth 2.0 (3LO) or Forge ([Basic auth for REST APIs](https://developer.atlassian.com/cloud/jira/platform/basic-auth-for-rest-apis/)).
 
 ### Bulk Listing, Pagination & Recent Deprecations
+
 - **Critical deprecation (`CHANGE-2046` / RFC-61)**: `GET /rest/api/3/search` and `POST /rest/api/3/search` have been deprecated and removed on Jira Cloud (returning an error directing callers to `/rest/api/3/search/jql`) ([Jira Cloud REST API v3 — Issue search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/), [RFC-61: Enhanced Search API](https://community.developer.atlassian.com/t/rfc-61-evolving-search-capabilities-addressing-scalability-with-a-new-enhanced-search-api/83027)).
 - **Endpoint**: `POST /rest/api/3/search/jql` (preferred over `GET /rest/api/3/search/jql` to avoid query-string length limits) ([Issue search](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/)).
   - Use a bounded JQL query such as `project = "PROJ" ORDER BY created ASC` (Atlassian discourages unbounded JQL) ([RFC-61](https://community.developer.atlassian.com/t/rfc-61-evolving-search-capabilities-addressing-scalability-with-a-new-enhanced-search-api/83027)).
@@ -35,6 +37,7 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
   - Eventual consistency: `/search/jql` is eventually consistent; for read-after-write consistency up to 50 issue IDs can be passed in `reconcileIssues` ([Search and Reconcile](https://developer.atlassian.com/cloud/jira/platform/search-and-reconcile/)).
 
 ### Rate Limits
+
 - Jira Cloud enforces three independent rate-limiting systems: per-hour points-based quota (enforced March 2, 2026 for Forge/Connect/3LO apps; **API token traffic is exempt from points-based quotas and remains governed by burst limits**), per-second burst limits, and per-issue write limits ([Rate limiting](https://developer.atlassian.com/cloud/jira/platform/rate-limiting/)).
 - On HTTP `429 Too Many Requests` (and some `503` responses), respect:
   - `Retry-After` (seconds; preferred delay header)
@@ -44,6 +47,7 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
   - Structured `RateLimit` / `RateLimit-Policy` headers (`r` remaining, `t` seconds until reset, `q` quota, `w` window) ([Build an app that respects rate limits](https://developer.atlassian.com/cloud/jira/platform/build-an-app-that-respects-rate-limits/)).
 
 ### Issue & Hierarchy Fields (v3)
+
 - **Title**: `fields.summary` (`string`)
 - **Body / description**: `fields.description` — **Atlassian Document Format (ADF)** JSON object (`{ version: 1, type: "doc", content: [...] }`, nullable) ([Jira Cloud REST API v3 — Intro](https://developer.atlassian.com/cloud/jira/platform/rest/v3/intro/), [Atlassian Document Format](https://developer.atlassian.com/cloud/jira/platform/apis/document/structure/)). Passing `expand: "renderedFields"` also returns rendered HTML in `renderedFields.description`. (Alternatively, calling `/rest/api/2/search/jql` on Jira Cloud returns Jira Wiki Markup instead of ADF.)
 - **Status**: `fields.status.name` (`string`) and `fields.status.statusCategory.key` (`"new"` | `"indeterminate"` | `"done"`) ([Jira expressions types](https://developer.atlassian.com/cloud/jira/platform/jira-expressions-type-reference)).
@@ -59,10 +63,12 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
 ## 2. Jira Data Center / Server (REST API v2)
 
 ### Authentication & Base URL
+
 - **Base URL**: `https://<host>[:<port>][/<context>]/rest/api/2/<resource>` (or `/rest/api/latest/<resource>`, which resolves to `2`) ([About the Jira Server REST APIs](https://developer.atlassian.com/server/jira/platform/about-the-jira-server-rest-apis), [Jira Data Center REST API](https://developer.atlassian.com/server/jira/platform/rest/v10002/)).
 - **Authentication**: Personal Access Token (PAT, supported in Jira Core/Software 8.14+ and JSM 4.15+) sent as a Bearer token: `Authorization: Bearer <PAT>` (no username required). OAuth 2.0 and HTTP Basic are also supported, with OAuth 2.0 and PAT recommended ([Using Personal Access Tokens](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html), [Jira Data Center REST API](https://developer.atlassian.com/server/jira/platform/rest/v10002/)).
 
 ### Bulk Listing, Pagination & Rate Limits
+
 - **Endpoint**: `POST /rest/api/2/search` (preferred for long JQL) or `GET /rest/api/2/search` ([Jira Server/DC Search API](https://developer.atlassian.com/server/jira-servicedesk/rest/v1103/api-group-search/), [Query issues example](https://developer.atlassian.com/server/jira/platform/jira-rest-api-example-query-issues-6291606)).
   - Default `fields` is `*navigable` (unlike Cloud `/search/jql`).
 - **Pagination**: Offset-based via `startAt` (0-based integer) and `maxResults` (default 50; capped by instance property `jira.search.views.default.max`, typically 1000). Response returns `{ startAt, maxResults, total, issues: [...] }` ([Query issues example](https://developer.atlassian.com/server/jira/platform/jira-rest-api-example-query-issues-6291606), [Jira Server/DC Search API](https://developer.atlassian.com/server/jira-servicedesk/rest/v1103/api-group-search/)).
@@ -74,6 +80,7 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
   - `Retry-After` (seconds to wait; `0` when tokens remain; non-zero on HTTP `429 Too Many Requests`) ([Improving instance stability with rate limiting — Jira DC 11.3](https://confluence.atlassian.com/adminjiraserver/improving-instance-stability-with-rate-limiting-983794911.html), [Adjusting your code for rate limiting](https://confluence.atlassian.com/adminjiraserver112/adjusting-your-code-for-rate-limiting-1688897806.html)).
 
 ### Issue & Hierarchy Fields (v2)
+
 - Same core fields as Cloud (`fields.summary`, `fields.status`, `fields.issuetype`, `fields.labels`, `fields.assignee`, `fields.reporter`, `fields.created`, `fields.updated`), with four key differences:
   1. **Description markup**: `fields.description` is **Jira Wiki Markup** (`string | null`), not ADF (`expand: ["renderedFields"]` yields HTML in `renderedFields.description`).
   2. **Epic parenting**: Atlassian did **not** backport Cloud's `parent` unification for Epics to Server/Data Center ([Atlassian Staff confirmation on Epic Link deprecation](https://community.developer.atlassian.com/t/deprecation-of-the-epic-link-parent-link-and-other-related-fields-in-rest-apis-and-webhooks/54048)). On Data Center/Server, `fields.parent` links **subtasks → parent issue**, while **story/issue → epic** is stored in the dynamic Jira Software custom field whose schema is `"custom": "com.pyxis.greenhopper.jira:gh-epic-link"` (discover its `id`, e.g. `customfield_10014`, via `GET /rest/api/2/field`; its value on an issue is the Epic's key string, e.g. `"PROJ-1"`).
@@ -85,6 +92,7 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
 ## 3. GitHub (GitHub.com & GitHub Enterprise Server)
 
 ### Authentication & Base URL
+
 - **Base URL**:
   - GitHub.com: `https://api.github.com` ([REST API endpoints for issues](https://docs.github.com/en/rest/issues/issues))
   - GitHub Enterprise Server (GHES): `http(s)://<HOSTNAME>/api/v3` ([GHES — Getting started with the REST API](https://docs.github.com/en/enterprise-server@3.22/rest/using-the-rest-api/getting-started-with-the-rest-api), [GHES — Authenticating to the REST API](https://docs.github.com/en/enterprise-server@3.21/rest/authentication/authenticating-to-the-rest-api))
@@ -95,6 +103,7 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
 - **Token permissions**: Fine-grained PAT requires repository `Issues` (read) and `Metadata` (read) (for `/issue-types`); classic PAT requires `repo` for private repositories ([Permissions for fine-grained PATs](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens), [REST API endpoints for issue types](https://docs.github.com/en/rest/repos/issue-types)).
 
 ### Bulk Listing, Pagination & Rate Limits
+
 - **Endpoint**: `GET /repos/{owner}/{repo}/issues?state=all&per_page=100` ([REST API endpoints for issues](https://docs.github.com/en/rest/issues/issues)).
   - **Default `state` gotcha**: Omitting `state` returns **only `open` issues**; pass `state=all` for full import.
   - **Pull-request gotcha**: GitHub's REST API considers every pull request an issue, so `GET /repos/{owner}/{repo}/issues` returns **both issues and PRs**. Filter out PRs by checking `issue.pull_request !== undefined` ([REST API endpoints for issues](https://docs.github.com/en/rest/issues/issues)).
@@ -105,6 +114,7 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
   - **Secondary rate limits**: Triggered by excessive concurrency or rapid requests (returns HTTP `403` or `429`). Best practice: serialize requests; if `retry-after` is present wait that many seconds; if `x-ratelimit-remaining` is `0` wait until `x-ratelimit-reset`; otherwise back off ≥60s exponentially ([Best practices for using the REST API](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)).
 
 ### Issue & Hierarchy Fields
+
 - **Title**: `title` (`string`)
 - **Body**: `body` (`string | null`, GitHub Flavored Markdown)
 - **Status / state**: `state` (`"open"` | `"closed"`) and `state_reason` (`"completed"` | `"not_planned"` | `"reopened"` | `"duplicate"` | `null`) ([REST API endpoints for issues](https://docs.github.com/en/rest/issues/issues)).
@@ -122,10 +132,12 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
 ## 4. GitLab (GitLab.com & Self-Managed / Dedicated)
 
 ### Authentication & Base URL
+
 - **Base URL**: `https://gitlab.com/api/v4` (GitLab.com) or `https://<host>/api/v4` (Self-Managed / Dedicated) ([GitLab REST API](https://docs.gitlab.com/api/rest/)).
 - **Authentication**: Personal, project, or group access token via `PRIVATE-TOKEN: <token>` (recommended) or `Authorization: Bearer <token>` (also used for OAuth 2.0 tokens). Never pass tokens in URL query strings ([REST API authentication](https://docs.gitlab.com/api/rest/authentication), [GitLab token overview](https://docs.gitlab.com/security/tokens)).
 
 ### Bulk Listing, Pagination & Rate Limits
+
 - **Endpoint**: `GET /projects/:id/issues` where `:id` is the numeric project ID or URL-encoded full path (`group%2Fproject`). Returns both `opened` and `closed` issues by default; private projects return `404` if unauthorized ([Issues API](https://docs.gitlab.com/api/issues/)).
 - **Pagination**:
   - **Offset-based (default, all versions)**: `page` (default `1`), `per_page` (default `20`, max `100`). Returns `Link` header (`prev`, `next`, `first`, `last`) plus `x-next-page`, `x-page`, `x-per-page`, `x-prev-page`, `x-total`, `x-total-pages`.
@@ -137,6 +149,7 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
   - **GitLab.com quotas**: Authenticated API traffic is capped at 2,000 req/min globally, with plan-based burst and sustained limits: Free (100/min, 5,000/hr), Premium (1,250/min, 15,000/hr), Ultimate (2,000/min, 25,000/hr) ([GitLab.com rate limits](https://docs.gitlab.com/user/gitlab_com/rate_limits/)). Self-Managed limits are operator-configured ([Rate limits](https://docs.gitlab.com/rate_limits)).
 
 ### Issue & Hierarchy Fields
+
 - **Identifiers**: `id` (global integer ID), `iid` (project-scoped integer ID, e.g., `#42`), `project_id`.
 - **Title**: `title` (`string`).
 - **Body**: `description` (`string | null`, GitLab Flavored Markdown).
@@ -154,18 +167,18 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
 
 ## 5. Cross-Platform Comparison Matrix
 
-| Dimension | Jira Cloud (v3) | Jira DC / Server (v2) | GitHub (.com / GHES) | GitLab (.com / Self-Managed) |
-| --- | --- | --- | --- | --- |
-| **Base URL** | `https://<site>.atlassian.net/rest/api/3` | `https://<host>[/<ctx>]/rest/api/2` | `https://api.github.com` or `https://<host>/api/v3` | `https://gitlab.com/api/v4` or `https://<host>/api/v4` |
-| **Auth header** | `Authorization: Basic base64(email:token)` | `Authorization: Bearer <PAT>` | `Authorization: Bearer <token>` | `PRIVATE-TOKEN: <token>` or `Authorization: Bearer <token>` |
-| **List endpoint** | `POST /search/jql` (`fields` required!) | `POST /search` | `GET /repos/{o}/{r}/issues?state=all` | `GET /projects/:id/issues` |
-| **Pagination** | Cursor (`nextPageToken`, `isLast`) | Offset (`startAt`, `maxResults`, `total`) | `Link` header `rel="next"` (`per_page<=100`) | Keyset (`pagination=keyset`, GL 18.3+) or Offset (`Link`/`x-next-page`, `per_page<=100`) |
-| **Max page size** | 100 w/ fields (5,000 IDs-only) | `jira.search.views.default.max` (~1000) | 100 | 100 |
-| **Rate-limit headers** | `Retry-After`, `X-RateLimit-*`, `RateLimit-Reason`, `RateLimit` | `Retry-After`, `X-RateLimit-Limit/Remaining/Interval-Seconds/FillRate` | `x-ratelimit-limit/remaining/reset`, `retry-after` | `RateLimit-Limit/Remaining/Reset/ResetTime`, `Retry-After` |
-| **Body format** | ADF JSON (`fields.description`) | Jira Wiki Markup (`fields.description`) | GFM Markdown (`body`) | GLFM Markdown (`description`) |
-| **Parent / Epic** | `fields.parent` (unified) | `fields.parent` (subtasks) + `gh-epic-link` custom field (epics) | `parent_issue_url`, `/sub_issues`, `milestone` | `epic` (Premium/Ultimate), `milestone` |
-| **Canonical URL** | `${baseUrl}/browse/${key}` | `${baseUrl}/browse/${key}` | `html_url` | `web_url` |
-| **Major gotcha** | `/search` removed; `/search/jql` defaults to `id` only | Dynamic custom field ID for Epic Link | PRs mixed in (filter `pull_request`); default `state=open` | Epics REST deprecated (still works); `x-total` omitted >10k |
+| Dimension              | Jira Cloud (v3)                                                 | Jira DC / Server (v2)                                                  | GitHub (.com / GHES)                                       | GitLab (.com / Self-Managed)                                                             |
+| ---------------------- | --------------------------------------------------------------- | ---------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Base URL**           | `https://<site>.atlassian.net/rest/api/3`                       | `https://<host>[/<ctx>]/rest/api/2`                                    | `https://api.github.com` or `https://<host>/api/v3`        | `https://gitlab.com/api/v4` or `https://<host>/api/v4`                                   |
+| **Auth header**        | `Authorization: Basic base64(email:token)`                      | `Authorization: Bearer <PAT>`                                          | `Authorization: Bearer <token>`                            | `PRIVATE-TOKEN: <token>` or `Authorization: Bearer <token>`                              |
+| **List endpoint**      | `POST /search/jql` (`fields` required!)                         | `POST /search`                                                         | `GET /repos/{o}/{r}/issues?state=all`                      | `GET /projects/:id/issues`                                                               |
+| **Pagination**         | Cursor (`nextPageToken`, `isLast`)                              | Offset (`startAt`, `maxResults`, `total`)                              | `Link` header `rel="next"` (`per_page<=100`)               | Keyset (`pagination=keyset`, GL 18.3+) or Offset (`Link`/`x-next-page`, `per_page<=100`) |
+| **Max page size**      | 100 w/ fields (5,000 IDs-only)                                  | `jira.search.views.default.max` (~1000)                                | 100                                                        | 100                                                                                      |
+| **Rate-limit headers** | `Retry-After`, `X-RateLimit-*`, `RateLimit-Reason`, `RateLimit` | `Retry-After`, `X-RateLimit-Limit/Remaining/Interval-Seconds/FillRate` | `x-ratelimit-limit/remaining/reset`, `retry-after`         | `RateLimit-Limit/Remaining/Reset/ResetTime`, `Retry-After`                               |
+| **Body format**        | ADF JSON (`fields.description`)                                 | Jira Wiki Markup (`fields.description`)                                | GFM Markdown (`body`)                                      | GLFM Markdown (`description`)                                                            |
+| **Parent / Epic**      | `fields.parent` (unified)                                       | `fields.parent` (subtasks) + `gh-epic-link` custom field (epics)       | `parent_issue_url`, `/sub_issues`, `milestone`             | `epic` (Premium/Ultimate), `milestone`                                                   |
+| **Canonical URL**      | `${baseUrl}/browse/${key}`                                      | `${baseUrl}/browse/${key}`                                             | `html_url`                                                 | `web_url`                                                                                |
+| **Major gotcha**       | `/search` removed; `/search/jql` defaults to `id` only          | Dynamic custom field ID for Epic Link                                  | PRs mixed in (filter `pull_request`); default `state=open` | Epics REST deprecated (still works); `x-total` omitted >10k                              |
 
 ---
 
@@ -174,6 +187,7 @@ Bulk-importing issues across Jira (Cloud & Data Center/Server), GitHub (.com & E
 All rules below are taken directly from `packages/context/src/index.ts`, `packages/context/src/story.ts`, `packages/context/src/targets.ts`, `packages/contracts/src/index.ts`, and `packages/context/GLOSSARY.md`.
 
 ### Canonical Paths & File Naming
+
 - **Features**: `context/product/features/<id>.md` (`type: "feature"`, capability `"product"`)
 - **Stories**: `context/product/stories/<id>.md` (`type: "story"`, capability `"product"`)
 - Path regex (`packages/contracts/src/index.ts:445`):
@@ -181,6 +195,7 @@ All rules below are taken directly from `packages/context/src/index.ts`, `packag
 - `parseArtifact` (`packages/context/src/index.ts:159-175`) rejects artifacts outside canonical directories (`invalid_path`) or whose frontmatter `type` mismatches their directory (`type_path_mismatch`).
 
 ### Frontmatter Contract
+
 Rendered by `renderContextArtifact` (`packages/context/src/index.ts:74-102`) and validated by `parseArtifact` (`packages/context/src/index.ts:159-218`):
 
 ```yaml
@@ -201,15 +216,17 @@ relationships:
 ```
 
 Key constraints:
+
 - **`id`**: Required, must match `/^[a-z0-9]+(?:-[a-z0-9]+)*$/`, unique across the entire snapshot (`invalid_id`, `duplicate_id`) (`packages/context/src/index.ts:165,173,234-237`).
 - **`type`**: Required; `"feature"` or `"story"` (from `artifactTypeSchema`, `packages/contracts/src/index.ts:361`).
 - **`title`**: Required non-empty trimmed string (`invalid_title`).
-- **`status`**: Required; must be one of `proposed | active | approved | deprecated | superseded | archived` (`artifactStatusSchema`, `packages/contracts/src/index.ts:362`). Per `packages/context/GLOSSARY.md:31-33`, *Artifact status* is the declared standing of product knowledge, **not** sprint/workflow status—imported backlog items should typically map to `proposed` or `active` (and closed/wontfix items to `archived` or `deprecated` as appropriate).
+- **`status`**: Required; must be one of `proposed | active | approved | deprecated | superseded | archived` (`artifactStatusSchema`, `packages/contracts/src/index.ts:362`). Per `packages/context/GLOSSARY.md:31-33`, _Artifact status_ is the declared standing of product knowledge, **not** sprint/workflow status—imported backlog items should typically map to `proposed` or `active` (and closed/wontfix items to `archived` or `deprecated` as appropriate).
 - **`owners`**: Required **non-empty** `string[]` of non-blank strings (`invalid_owners` if empty, `packages/context/src/index.ts:169,178`). Unassigned imported issues will need a fallback owner (e.g., importing user or reporter).
 - **`capabilities`**: Required deduplicated list of known capabilities; must include `"product"` for `context/product/*`, and every non-`"core"` entry must be enabled on the workspace (`packages/context/src/index.ts:179-187`).
 - **Extra frontmatter properties**: `parseArtifact` stores all parsed YAML keys in `artifact.properties` without rejecting unknown keys, and `renderContextArtifact` preserves existing keys not in the 7 managed fields (`packages/context/src/index.ts:87-100,217`). Import provenance fields (e.g., `external_id`, `external_url`, `imported_from`) can therefore coexist cleanly in frontmatter if desired, though `draftArtifactInputSchema` (`packages/contracts/src/index.ts:446-455`) is `.strict()` and only accepts the 7 managed fields plus `markdown`.
 
 ### `part-of` Relationship (Note: Hyphenated)
+
 - The relationship type enum is `implements | verified-by | represented-by | depends-on | supersedes | part-of` (`packages/contracts/src/index.ts:363`) — note the **hyphen** (`part-of`, not `part_of`).
 - Rules enforced in `parseContextSnapshot` (`packages/context/src/index.ts:241-265`):
   - Only a `story` may declare `part-of`, and its resolved target must be a different artifact of `type: "feature"` in the same snapshot (`invalid_story_parent`).
@@ -218,6 +235,7 @@ Key constraints:
   - Target resolution (`packages/context/src/targets.ts:8-17`) checks unique `id` first, then relative/absolute path, then unique filename stem or `title`. Emitting the parent Feature's stable `id` is canonical.
 
 ### Markdown Body Format & Story Validation Constraints
+
 - Max body size in `draftArtifactInputSchema`: 512 KB (`packages/contracts/src/index.ts:454`).
 - **Stories** (`packages/context/src/index.ts:189-195`, `packages/context/src/story.ts:5-52`):
   - Must contain **exactly one** level-2 heading `## Description` and **exactly one** level-2 heading `## Acceptance criteria` (exact heading text, depth 2). Duplicates or non-H2 headings produce `ambiguous_story_section`.

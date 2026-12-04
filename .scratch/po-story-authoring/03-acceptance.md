@@ -44,12 +44,12 @@ unowned sections. The automated journeys assert this preservation too.
 All following primary draft IDs can be opened under
 `http://localhost:4180/workspaces/d3a6e45b-6333-448f-801f-ff940b8fb73c/drafts/`.
 
-| Manual record | Draft ID | Exact Git revision |
-| --- | --- | --- |
+| Manual record     | Draft ID                               | Exact Git revision                         |
+| ----------------- | -------------------------------------- | ------------------------------------------ |
 | Unlinked creation | `cbcadda0-c6c7-4436-bf9e-2e91a486f21c` | `10c854cfb66606193ae958d6934690f835971e73` |
 | Unlinked revision | `5931b8c9-6ab3-400f-a917-ffe4a3e291be` | `0f02803a56bba6a5417affdb6aa1bd31c2adc003` |
-| Linked creation | `f02debbf-2edb-425d-a1fc-5665f0a40f5e` | `f5b4351587bcaa1de2d270b0778a48ace9ac254e` |
-| Linked revision | `dcf47d75-e69c-47bd-8768-f445df3e89cc` | `f594195cc5265a4e05d21bc27bc2dfd83f23659d` |
+| Linked creation   | `f02debbf-2edb-425d-a1fc-5665f0a40f5e` | `f5b4351587bcaa1de2d270b0778a48ace9ac254e` |
+| Linked revision   | `dcf47d75-e69c-47bd-8768-f445df3e89cc` | `f594195cc5265a4e05d21bc27bc2dfd83f23659d` |
 
 The unlinked artifact is `story-3a6257b2-ba81-469e-932f-a8c48de8a3f6`; the linked
 artifact is `story-7a38d36d-2c63-4355-8451-abd51f45ab6e`. Their paths are
@@ -98,12 +98,12 @@ A separate real reviewer login received HTTP 403 and the cleared-editor denial
 screen. There were no page errors. No successful network response or AI result
 was mocked.
 
-| Project / story | Creation draft → revision draft | Creation Git revision → revised Git revision |
-| --- | --- | --- |
+| Project / story  | Creation draft → revision draft                                                 | Creation Git revision → revised Git revision                                            |
+| ---------------- | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
 | Desktop unlinked | `f731c698-6108-4ad6-a9b0-8ced939313f0` → `b426eebb-7e2e-4ca7-b364-7efec67d436a` | `f93cfcd5559a88c7ef5efe71c34d56ecceffac7f` → `fc5a1a9a5b708223416b3e5bd4d2a599a735db3f` |
-| Desktop linked | `730b590e-238a-4955-93b7-62e2694aa32c` → `61047831-1bc8-4927-9631-c113da43a170` | `caad076a3fa7b1c88f7b5025dd940cd2f84ddd46` → `5b3cb6a889f4f8b2f6f33be75b9e926761181ffd` |
-| Narrow unlinked | `fbc5e0d5-f90e-4939-a605-26ffbf61e053` → `620bed3d-4acf-4753-a591-972ac47e546d` | `a7a5428b6a78dee889f7809ab646dc5fa4ddea7a` → `958bec01168eebed98564827f680e4f7a1b8e639` |
-| Narrow linked | `2de3dfd2-cbad-46f9-ba87-1bb332218dff` → `16624fa9-27b1-434d-8dd9-c888943233cb` | `0fa0d3f4e10a7cf760ccc74d9a8a6db72ef904bb` → `f32171a2bca11c8b2e38419788596b7711ac2fd5` |
+| Desktop linked   | `730b590e-238a-4955-93b7-62e2694aa32c` → `61047831-1bc8-4927-9631-c113da43a170` | `caad076a3fa7b1c88f7b5025dd940cd2f84ddd46` → `5b3cb6a889f4f8b2f6f33be75b9e926761181ffd` |
+| Narrow unlinked  | `fbc5e0d5-f90e-4939-a605-26ffbf61e053` → `620bed3d-4acf-4753-a591-972ac47e546d` | `a7a5428b6a78dee889f7809ab646dc5fa4ddea7a` → `958bec01168eebed98564827f680e4f7a1b8e639` |
+| Narrow linked    | `2de3dfd2-cbad-46f9-ba87-1bb332218dff` → `16624fa9-27b1-434d-8dd9-c888943233cb` | `0fa0d3f4e10a7cf760ccc74d9a8a6db72ef904bb` → `f32171a2bca11c8b2e38419788596b7711ac2fd5` |
 
 Artifact IDs, in table order:
 
@@ -165,18 +165,18 @@ rendered DOM comparison. Playwright uses this same Git read directly.
 
 ## Commands and results
 
-| Command | Result |
-| --- | --- |
-| `node /tmp/concord/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'a delayed push cannot roll back'` | Red before fix, 1 failed, 124 unselected |
-| `node /tmp/concord/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'a delayed push cannot roll back\|a delayed Forgejo push\|draft publication records one runner\|merged Forgejo review' --reporter=dot` | 6 passed, 119 unselected |
-| `pnpm --filter @concord/worker check` | Passed |
-| `docker compose --env-file .env.local -p concord-demo up -d --build --no-deps --wait worker` | Build passed, worker healthy; image build also compiled workspace packages |
-| `node /tmp/concord/po03-run.mjs --output=/tmp/concord/po03-results` | 2 live browser tests passed |
-| `node /tmp/concord/po03-readback.mjs` | 5 exact Git/receipt comparisons passed; both environments' canonical indexes checked |
-| `pnpm exec playwright test tests/e2e/po-story.spec.ts` | 2 skipped, opt-in unset; not counted as passes |
-| `pnpm exec tsc --noEmit --target ES2023 --module ESNext --moduleResolution Bundler --strict --skipLibCheck --types node tests/e2e/po-story.spec.ts` | Passed |
-| `git diff --check` | Passed |
-| `docker compose --env-file .env.local -p concord-demo ps` | All 7 healthy |
+| Command                                                                                                                                                                                                                                           | Result                                                                               |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `node /tmp/concord/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'a delayed push cannot roll back'`                                                                                                     | Red before fix, 1 failed, 124 unselected                                             |
+| `node /tmp/concord/concord-story-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'a delayed push cannot roll back\|a delayed Forgejo push\|draft publication records one runner\|merged Forgejo review' --reporter=dot` | 6 passed, 119 unselected                                                             |
+| `pnpm --filter @concord/worker check`                                                                                                                                                                                                             | Passed                                                                               |
+| `docker compose --env-file .env.local -p concord-demo up -d --build --no-deps --wait worker`                                                                                                                                                      | Build passed, worker healthy; image build also compiled workspace packages           |
+| `node /tmp/concord/po03-run.mjs --output=/tmp/concord/po03-results`                                                                                                                                                                               | 2 live browser tests passed                                                          |
+| `node /tmp/concord/po03-readback.mjs`                                                                                                                                                                                                             | 5 exact Git/receipt comparisons passed; both environments' canonical indexes checked |
+| `pnpm exec playwright test tests/e2e/po-story.spec.ts`                                                                                                                                                                                            | 2 skipped, opt-in unset; not counted as passes                                       |
+| `pnpm exec tsc --noEmit --target ES2023 --module ESNext --moduleResolution Bundler --strict --skipLibCheck --types node tests/e2e/po-story.spec.ts`                                                                                               | Passed                                                                               |
+| `git diff --check`                                                                                                                                                                                                                                | Passed                                                                               |
+| `docker compose --env-file .env.local -p concord-demo ps`                                                                                                                                                                                         | All 7 healthy                                                                        |
 
 The database helper creates a UUID-named disposable database on port 15432 and
 drops only that database. No reset-capable test ran against the retained demo DB.
@@ -220,14 +220,14 @@ No image was pulled and no host package was installed.
 
 Commands ran sequentially, each exactly once:
 
-| Command through the wrapper | Result |
-| --- | --- |
-| `pnpm check` | Passed, all 15 workspace projects |
-| `pnpm build` | Passed, all 15 workspace projects |
-| `pnpm test:runner-host` | 37 Node tests passed, 0 skipped |
-| `pnpm test:command-supervisor` | 15 Rust tests passed |
-| `pnpm test:setup` | 174 Node tests passed, 0 skipped; 61 Rust host tests passed; qualification guest runs described below |
-| `pnpm -r --workspace-concurrency=1 test` | 611 passed, 9 skipped, 0 failed; 46 passing files and 3 skipped files |
+| Command through the wrapper              | Result                                                                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `pnpm check`                             | Passed, all 15 workspace projects                                                                     |
+| `pnpm build`                             | Passed, all 15 workspace projects                                                                     |
+| `pnpm test:runner-host`                  | 37 Node tests passed, 0 skipped                                                                       |
+| `pnpm test:command-supervisor`           | 15 Rust tests passed                                                                                  |
+| `pnpm test:setup`                        | 174 Node tests passed, 0 skipped; 61 Rust host tests passed; qualification guest runs described below |
+| `pnpm -r --workspace-concurrency=1 test` | 611 passed, 9 skipped, 0 failed; 46 passing files and 3 skipped files                                 |
 
 `test:setup` included the current qualification Node tests and invoked
 `test:qualification-guest`. Guest-authority passed 5 tests, boot-measurement passed
@@ -304,15 +304,15 @@ printed local time two hours ahead.
 
 Command prefix: `node /tmp/concord/concord-story-tests.mjs --filter @concord/worker test src/service.test.ts`.
 
-| Time | Selection and result |
-| --- | --- |
-| 00:03 | `-t 'clock-skewed delayed parent'`: 1 failed with B instead of C; 1 passed after live-head resolution |
-| 00:11–00:12 | `-t 'clock-skewed' --reporter=dot`: 4 failed and 1 passed before snapshot fencing; all 5 passed after it |
-| 00:13 | `-t 'delayed branch deletion' --reporter=dot`: 1 failed because no resolution occurred; 1 passed after reconciling deletion hints |
-| 00:16 | `-t 'Forgejo\|clock-skewed\|synchronization\|source races\|reordered descendant\|target push\|merge\|provisioning retry rotates\|publication waiting' --reporter=dot`: 42 passed, 89 unselected |
-| 00:26 | `-t 'selected ref rather' --reporter=dot`: 1 failed because the selected release branch was ignored; branch matching was corrected |
-| 00:28 | `-t 'Forgejo\|clock-skewed\|synchronization\|source races\|reordered descendant\|selected ref rather\|deletion\|target push\|merge\|provisioning retry rotates\|publication waiting' --reporter=dot`: 45 passed, 2 fixture failures, 88 unselected. The two new merge tests omitted a required PR URL; the fixture was corrected |
-| 00:28 | `-t 'merge snapshot cannot' --reporter=dot`: with the new snapshot-error guard temporarily removed, success-path protection passed and failure-path protection failed with `unavailable` instead of `stale`. Restoring the guard gave 2 passed, 133 unselected |
+| Time        | Selection and result                                                                                                                                                                                                                                                                                                             |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 00:03       | `-t 'clock-skewed delayed parent'`: 1 failed with B instead of C; 1 passed after live-head resolution                                                                                                                                                                                                                            |
+| 00:11–00:12 | `-t 'clock-skewed' --reporter=dot`: 4 failed and 1 passed before snapshot fencing; all 5 passed after it                                                                                                                                                                                                                         |
+| 00:13       | `-t 'delayed branch deletion' --reporter=dot`: 1 failed because no resolution occurred; 1 passed after reconciling deletion hints                                                                                                                                                                                                |
+| 00:16       | `-t 'Forgejo\|clock-skewed\|synchronization\|source races\|reordered descendant\|target push\|merge\|provisioning retry rotates\|publication waiting' --reporter=dot`: 42 passed, 89 unselected                                                                                                                                  |
+| 00:26       | `-t 'selected ref rather' --reporter=dot`: 1 failed because the selected release branch was ignored; branch matching was corrected                                                                                                                                                                                               |
+| 00:28       | `-t 'Forgejo\|clock-skewed\|synchronization\|source races\|reordered descendant\|selected ref rather\|deletion\|target push\|merge\|provisioning retry rotates\|publication waiting' --reporter=dot`: 45 passed, 2 fixture failures, 88 unselected. The two new merge tests omitted a required PR URL; the fixture was corrected |
+| 00:28       | `-t 'merge snapshot cannot' --reporter=dot`: with the new snapshot-error guard temporarily removed, success-path protection passed and failure-path protection failed with `unavailable` instead of `stale`. Restoring the guard gave 2 passed, 133 unselected                                                                   |
 
 The final targeted coverage totals 47 distinct passing tests across the last
 45-test result and the corrected two-test rerun. It includes six direct-story
@@ -349,8 +349,8 @@ published and showed `Merged and authoritative`. PR #9 ran after the final
 worker rebuild. No webhook, successful response, source revision, or receipt was
 fabricated in the retained environment.
 
-| Journey | Draft ID | Git revision |
-| --- | --- | --- |
+| Journey                | Draft ID                               | Git revision                               |
+| ---------------------- | -------------------------------------- | ------------------------------------------ |
 | Review creation, PR #8 | `d266069f-aecb-443b-8039-204542f3244c` | `53c90148415a1b1279c2cca492efc3f44937192c` |
 | Review revision, PR #9 | `9dd01ce9-7c1a-47ac-8788-b686dbf0389d` | `e8f92c3b6294484e237f257bef6392474d61435f` |
 | Linked direct creation | `784b4b82-d129-4645-9581-c67c5fd4c149` | `7b8da2bc04bca38d8681a608cc23e49617880dd7` |
@@ -426,12 +426,12 @@ behavior while that delivery remains pending.
 
 All commands used owned UUID databases through `/tmp/concord/concord-story-tests.mjs`.
 
-| UTC | Command suffix after `--filter @concord/worker test src/service.test.ts` | Result |
-| --- | --- | --- |
-| 00:42 | `-t 'historical merge push\|merge snapshot cannot' --reporter=dot` | 3 failed, 1 passed; retry changed stale to unavailable |
-| 00:42 | `-t 'historical merge push' --reporter=dot` | 2 failed; the stronger assertion explicitly observed B replaced by M |
-| 00:43 | `-t 'historical merge push\|merge snapshot cannot\|merged Forgejo review\|pending merge webhook\|exhausted merge read-back' --reporter=dot` | 10 passed after the fix |
-| 00:45 | `--reporter=dot` | All 141 tests in `service.test.ts` passed, zero skipped, 28.68 seconds |
+| UTC   | Command suffix after `--filter @concord/worker test src/service.test.ts`                                                                    | Result                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| 00:42 | `-t 'historical merge push\|merge snapshot cannot' --reporter=dot`                                                                          | 3 failed, 1 passed; retry changed stale to unavailable                 |
+| 00:42 | `-t 'historical merge push' --reporter=dot`                                                                                                 | 2 failed; the stronger assertion explicitly observed B replaced by M   |
+| 00:43 | `-t 'historical merge push\|merge snapshot cannot\|merged Forgejo review\|pending merge webhook\|exhausted merge read-back' --reporter=dot` | 10 passed after the fix                                                |
+| 00:45 | `--reporter=dot`                                                                                                                            | All 141 tests in `service.test.ts` passed, zero skipped, 28.68 seconds |
 
 The final file run includes reset-to-target and reset-to-other before preparation
 and during snapshot read-back; successful and failed reads; all three stale retry

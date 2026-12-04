@@ -14,32 +14,99 @@ export const ids = {
 
 export function fileFixture() {
   return {
-    id: ids.file, projectId: ids.project, name: "Checkout", revn: 42, vern: 8, version: 67,
-    createdAt: "2026-09-01T10:00:00Z", modifiedAt: "2026-09-06T11:00:00Z",
-    features: ["components/v2"], isShared: false, hasMediaTrimmed: false, commentThreadSeqn: 0,
+    id: ids.file,
+    projectId: ids.project,
+    name: "Checkout",
+    revn: 42,
+    vern: 8,
+    version: 67,
+    createdAt: "2026-09-01T10:00:00Z",
+    modifiedAt: "2026-09-06T11:00:00Z",
+    features: ["components/v2"],
+    isShared: false,
+    hasMediaTrimmed: false,
+    commentThreadSeqn: 0,
     permissions: { canRead: true, canEdit: true, type: "membership" },
     data: {
-      id: ids.file, pages: [ids.page], options: { componentsV2: true },
+      id: ids.file,
+      pages: [ids.page],
+      options: { componentsV2: true },
       pagesIndex: {
         [ids.page]: {
-          id: ids.page, name: "Page 1",
+          id: ids.page,
+          name: "Page 1",
           objects: {
-            [ids.zero]: { id: ids.zero, type: "frame", name: "Root Frame", parentId: ids.zero, frameId: ids.zero, shapes: [ids.board] },
-            [ids.board]: { id: ids.board, type: "frame", name: "", parentId: ids.zero, frameId: ids.zero, shapes: [ids.shape], x: 0, y: 0, width: 800, height: 600 },
-            [ids.shape]: { id: ids.shape, type: "rect", name: "Library instance", componentFile: ids.library, componentId: ids.component, x: 10, y: 20, width: 100, height: 50 },
+            [ids.zero]: {
+              id: ids.zero,
+              type: "frame",
+              name: "Root Frame",
+              parentId: ids.zero,
+              frameId: ids.zero,
+              shapes: [ids.board],
+            },
+            [ids.board]: {
+              id: ids.board,
+              type: "frame",
+              name: "",
+              parentId: ids.zero,
+              frameId: ids.zero,
+              shapes: [ids.shape],
+              x: 0,
+              y: 0,
+              width: 800,
+              height: 600,
+            },
+            [ids.shape]: {
+              id: ids.shape,
+              type: "rect",
+              name: "Library instance",
+              componentFile: ids.library,
+              componentId: ids.component,
+              x: 10,
+              y: 20,
+              width: 100,
+              height: 50,
+            },
           },
-          flows: { [ids.flow]: { id: ids.flow, name: "Purchase", startingFrame: ids.board } },
+          flows: {
+            [ids.flow]: {
+              id: ids.flow,
+              name: "Purchase",
+              startingFrame: ids.board,
+            },
+          },
         },
       },
-      components: { [ids.component]: { id: ids.component, name: "Button", mainInstancePage: ids.page, mainInstanceId: ids.board } },
-      pluginData: { "concord/test": { permissions: "design content, not volatile metadata", vern: "keep nested keys" } },
+      components: {
+        [ids.component]: {
+          id: ids.component,
+          name: "Button",
+          mainInstancePage: ids.page,
+          mainInstanceId: ids.board,
+        },
+      },
+      pluginData: {
+        "concord/test": {
+          permissions: "design content, not volatile metadata",
+          vern: "keep nested keys",
+        },
+      },
     },
   };
 }
 
 // get-visible-snapshots returns a bare vector, serialized as a JSON array.
-export const historyFixture = [{
-  id: ids.snapshot, label: "Before checkout redesign", revn: 12, version: 67,
-  createdAt: "2026-09-02T10:00:00Z", modifiedAt: "2026-09-02T10:00:00Z",
-  createdBy: "user", profileId: "11111111-1111-4111-8111-111111111111", lockedBy: null, deletedAt: null,
-}];
+export const historyFixture = [
+  {
+    id: ids.snapshot,
+    label: "Before checkout redesign",
+    revn: 12,
+    version: 67,
+    createdAt: "2026-09-02T10:00:00Z",
+    modifiedAt: "2026-09-02T10:00:00Z",
+    createdBy: "user",
+    profileId: "11111111-1111-4111-8111-111111111111",
+    lockedBy: null,
+    deletedAt: null,
+  },
+];

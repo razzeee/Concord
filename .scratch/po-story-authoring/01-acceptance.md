@@ -20,18 +20,18 @@ The direct-source step closes a gap found in the browser: the earlier generic di
 
 All listed commands passed. API and worker tests ran against newly created UUID-named databases on port 15432. Each run dropped only the database it created. The retained application database was never used by these tests.
 
-| Command | Result |
-| --- | --- |
-| `pnpm check` | Passed throughout implementation, including the final code changes |
-| `pnpm --filter './packages/*' build` | Passed |
-| `pnpm --filter @concord/web build` | Passed |
-| `pnpm --filter @concord/contracts test` | 42 passed |
-| `pnpm --filter @concord/context test` | 35 passed |
-| `pnpm --filter @concord/index test` | 15 passed |
-| `node /tmp/concord/story-01-tests.mjs --filter @concord/api exec vitest run src/app.test.ts -t 'Product story\|contributors edit lossless drafts\|review-routed publication'` | 3 selected tests passed, 56 unselected |
-| `node /tmp/concord/story-01-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'story publication derives\|draft publication\|Forgejo review publication\|merged Forgejo review'` | 7 selected tests passed, 110 unselected |
-| `pnpm --filter @concord/runner exec vitest run src/app.test.ts -t 'direct story publication\|previews the exact\|rejects stale'` | 3 selected tests passed, 8 unselected |
-| `git diff --check` | Passed |
+| Command                                                                                                                                                                                                  | Result                                                             |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `pnpm check`                                                                                                                                                                                             | Passed throughout implementation, including the final code changes |
+| `pnpm --filter './packages/*' build`                                                                                                                                                                     | Passed                                                             |
+| `pnpm --filter @concord/web build`                                                                                                                                                                       | Passed                                                             |
+| `pnpm --filter @concord/contracts test`                                                                                                                                                                  | 42 passed                                                          |
+| `pnpm --filter @concord/context test`                                                                                                                                                                    | 35 passed                                                          |
+| `pnpm --filter @concord/index test`                                                                                                                                                                      | 15 passed                                                          |
+| `node /tmp/concord/story-01-tests.mjs --filter @concord/api exec vitest run src/app.test.ts -t 'Product story\|contributors edit lossless drafts\|review-routed publication'`                            | 3 selected tests passed, 56 unselected                             |
+| `node /tmp/concord/story-01-tests.mjs --filter @concord/worker exec vitest run src/service.test.ts -t 'story publication derives\|draft publication\|Forgejo review publication\|merged Forgejo review'` | 7 selected tests passed, 110 unselected                            |
+| `pnpm --filter @concord/runner exec vitest run src/app.test.ts -t 'direct story publication\|previews the exact\|rejects stale'`                                                                         | 3 selected tests passed, 8 unselected                              |
+| `git diff --check`                                                                                                                                                                                       | Passed                                                             |
 
 Observed red-to-green failures included missing story recognition, lost owner/relationship YAML comments, absent story creation/discovery endpoints, a forged worker action reaching publication, missing direct source advancement, and invalid parent/unclosed-fence acceptance.
 

@@ -13,9 +13,21 @@ test("one-shot signed initialization persists schema without runtime or listener
     expect(await readdir(root)).toEqual(["command-state"]);
     const reopened = await openCommandStore(root);
     try {
-      expect(reopened.prepare("SELECT nonce FROM nonces").get()).toEqual({ nonce: "retained-nonce" });
-      for (const table of ["operations", "preparation_actions", "preparation_fences"])
-        expect(reopened.prepare(`SELECT count(*) AS count FROM ${table}`).get()).toEqual({ count: 0 });
-    } finally { reopened.close(); }
-  } finally { await rm(root, { recursive: true, force: true }); }
+      expect(reopened.prepare("SELECT nonce FROM nonces").get()).toEqual({
+        nonce: "retained-nonce",
+      });
+      for (const table of [
+        "operations",
+        "preparation_actions",
+        "preparation_fences",
+      ])
+        expect(
+          reopened.prepare(`SELECT count(*) AS count FROM ${table}`).get(),
+        ).toEqual({ count: 0 });
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

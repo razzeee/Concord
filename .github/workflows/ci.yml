@@ -63,7 +63,7 @@ jobs:
           TEST_DATABASE_URL="$DATABASE_URL" pnpm test:integration
       - name: Check formatting with Prettier
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm format:check "$CHECK_BASE"
+        run: pnpm format:check
       - name: Lint with Oxlint
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm lint "$CHECK_BASE"

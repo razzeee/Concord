@@ -105,10 +105,10 @@ draft** returned 202. The configured context branch at
 The worker indexed that commit. Using the contributor's session, the
 neighborhood API returned three resolved edges from `partial-refunds.md`:
 
-| Relationship | Target ID | Canonical Product path |
-| --- | --- | --- |
-| `depends-on` | `decision-refund-policy` | `decisions/refund-policy.md` |
-| `depends-on` | `persona-shopper` | `personas/shopper.md` |
+| Relationship | Target ID                 | Canonical Product path        |
+| ------------ | ------------------------- | ----------------------------- |
+| `depends-on` | `decision-refund-policy`  | `decisions/refund-policy.md`  |
+| `depends-on` | `persona-shopper`         | `personas/shopper.md`         |
 | `implements` | `journey-return-purchase` | `journeys/return-purchase.md` |
 
 Each target's detail response was authoritative at that same revision and

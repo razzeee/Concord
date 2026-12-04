@@ -16,5 +16,8 @@
     "@sentry/core": "11.23.0",
     "@sentry/node": "11.23.0"
   },
-  "devDependencies": { "typescript": "^5.9.2", "vitest": "^3.2.4" }
+  "devDependencies": {
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
 }

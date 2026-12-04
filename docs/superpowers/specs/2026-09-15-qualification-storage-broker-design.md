@@ -46,14 +46,14 @@ The minimal reviewed bootstrap runs through a trusted system interpreter with is
 
 Provisioning metadata and operational state have different owners:
 
-| Proposed path | Ownership and use |
-| --- | --- |
-| `/var/lib/concord/qualification` | Root-owned `0755` reserved parent. Broker cannot replace it or its children at this level. Validate all ancestors. |
-| `/var/lib/concord/qualification/provision` | Root-owned `0700`; provisioning journal, installation identity and exact created-resource records. Broker never writes here. |
-| `/var/lib/concord/qualification/state` | Broker-owned `0700`; imports, execution copies, operational journal, signing key and private run directories. Files `0600`, private directories `0700`. Root-owned parent prevents replacement of the state root. |
-| `/run/concord-qualification` | Root-owned `0750`, searchable by the dedicated socket-access group; created by the installed root-controlled runtime-directory rule. |
-| `/run/concord-qualification/broker.sock` | Root-owned socket, access-group-owned `0660`, created by a systemd socket unit and passed to the non-root service. Broker cannot replace its protected parent or publish a different public listener. |
-| `/etc/concord-qualification` | Root-owned protected configuration, concrete operator UID allowlist and profile manifest. Public receipt verification key is root-published and installation-bound. No private signing key is published. |
+| Proposed path                              | Ownership and use                                                                                                                                                                                                 |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/var/lib/concord/qualification`           | Root-owned `0755` reserved parent. Broker cannot replace it or its children at this level. Validate all ancestors.                                                                                                |
+| `/var/lib/concord/qualification/provision` | Root-owned `0700`; provisioning journal, installation identity and exact created-resource records. Broker never writes here.                                                                                      |
+| `/var/lib/concord/qualification/state`     | Broker-owned `0700`; imports, execution copies, operational journal, signing key and private run directories. Files `0600`, private directories `0700`. Root-owned parent prevents replacement of the state root. |
+| `/run/concord-qualification`               | Root-owned `0750`, searchable by the dedicated socket-access group; created by the installed root-controlled runtime-directory rule.                                                                              |
+| `/run/concord-qualification/broker.sock`   | Root-owned socket, access-group-owned `0660`, created by a systemd socket unit and passed to the non-root service. Broker cannot replace its protected parent or publish a different public listener.             |
+| `/etc/concord-qualification`               | Root-owned protected configuration, concrete operator UID allowlist and profile manifest. Public receipt verification key is root-published and installation-bound. No private signing key is published.          |
 
 Root provisions an initially empty state directory and drops ownership once. It does not later interpret or repair broker-writable journals as root authority. The broker generates its private signing key as its own UID; the provisioning publication step binds only the validated public key and installation identity. Key replacement requires a separately reviewed configuration change and cannot silently validate older records under a new identity.
 
@@ -63,24 +63,24 @@ Root-owned owner configuration supplies a positive total storage cap in bytes, c
 
 Use these operational defaults, rendered in the provisioning plan:
 
-| Limit | Value and failure behavior |
-| --- | --- |
-| Live VMs | 1, including starting, disconnected and recovery-unknown generations. |
-| Concurrent imports | 1, allowed alongside the one live VM if quota and profile resources permit. No waiting allocation queue. |
-| Retained objects | At most 16 imports and 16 runs, including incomplete/failed objects. Further creates refuse. |
-| Client connections | 8 total, 2 per allowed UID; one outstanding request per connection. |
-| Control message | 64 KiB UTF-8 JSON, depth at most 16; reject duplicate/unknown keys, malformed integers, oversized strings and unknown versions. |
-| Incoming FDs | At most 2, only for import, with the exact role count required below. |
-| Request assembly/idle connection | 10 seconds / 60 seconds; close the client, retain committed operation state. |
-| Approval challenge | 256 random bits, 10-minute lifetime, at most 4 outstanding per UID and 32 total. |
-| Import/full-copy work | 30 minutes each; stop owned copying and retain partial files on timeout. |
-| Gate / QMP readiness | 10 seconds / 120 seconds; no late grant after expiry. Retain outcome and owned process identity. |
-| Guest initial plan | 10 minutes; expiry prevents execution approval, retains the VM. |
-| Guest execution observation | 2 hours per invocation, matching the current guest command bound; failure requests the existing bound guest stop path and records unsettled writes honestly. |
-| QMP request / explicit shutdown | 5 seconds per reply; 30 seconds graceful quit, then 5 seconds TERM and 5 seconds KILL through verified pidfd if needed. |
-| Source/helper payload | Bundle at most 128 MiB; embedded helper at most 32 MiB, with existing manifest checks. |
-| Guest frames and reports | Existing 16 MiB frame cap, queue at most 32 frames; 256 MiB total evidence per run, including captured guest outputs and bounded broker/gate/control diagnostics. Raw QEMU stdout/stderr are disabled as described below. |
-| Journal reserve | 64 MiB globally plus 4 MiB reserved per run for terminal state and shutdown records. Refuse new work before exhausting the reserve. |
+| Limit                            | Value and failure behavior                                                                                                                                                                                                |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Live VMs                         | 1, including starting, disconnected and recovery-unknown generations.                                                                                                                                                     |
+| Concurrent imports               | 1, allowed alongside the one live VM if quota and profile resources permit. No waiting allocation queue.                                                                                                                  |
+| Retained objects                 | At most 16 imports and 16 runs, including incomplete/failed objects. Further creates refuse.                                                                                                                              |
+| Client connections               | 8 total, 2 per allowed UID; one outstanding request per connection.                                                                                                                                                       |
+| Control message                  | 64 KiB UTF-8 JSON, depth at most 16; reject duplicate/unknown keys, malformed integers, oversized strings and unknown versions.                                                                                           |
+| Incoming FDs                     | At most 2, only for import, with the exact role count required below.                                                                                                                                                     |
+| Request assembly/idle connection | 10 seconds / 60 seconds; close the client, retain committed operation state.                                                                                                                                              |
+| Approval challenge               | 256 random bits, 10-minute lifetime, at most 4 outstanding per UID and 32 total.                                                                                                                                          |
+| Import/full-copy work            | 30 minutes each; stop owned copying and retain partial files on timeout.                                                                                                                                                  |
+| Gate / QMP readiness             | 10 seconds / 120 seconds; no late grant after expiry. Retain outcome and owned process identity.                                                                                                                          |
+| Guest initial plan               | 10 minutes; expiry prevents execution approval, retains the VM.                                                                                                                                                           |
+| Guest execution observation      | 2 hours per invocation, matching the current guest command bound; failure requests the existing bound guest stop path and records unsettled writes honestly.                                                              |
+| QMP request / explicit shutdown  | 5 seconds per reply; 30 seconds graceful quit, then 5 seconds TERM and 5 seconds KILL through verified pidfd if needed.                                                                                                   |
+| Source/helper payload            | Bundle at most 128 MiB; embedded helper at most 32 MiB, with existing manifest checks.                                                                                                                                    |
+| Guest frames and reports         | Existing 16 MiB frame cap, queue at most 32 frames; 256 MiB total evidence per run, including captured guest outputs and bounded broker/gate/control diagnostics. Raw QEMU stdout/stderr are disabled as described below. |
+| Journal reserve                  | 64 MiB globally plus 4 MiB reserved per run for terminal state and shutdown records. Refuse new work before exhausting the reserve.                                                                                       |
 
 The total storage cap accounts for imported bases, full execution copies, incomplete allocations, retained failures, bundles, evidence and journal reserves. Reserve the full logical image and disk allocation before creating files; no sparse/reflink discount and no overcommit based on expected cleanup. Serialize reservation updates in the durable journal and use full preallocation for bases and copies. Bound evidence writes at the writer; do not rely on occasional directory scans for quota enforcement. Keep at least 1 GiB filesystem free-space margin beyond committed reservations, and recheck before large allocations. External ENOSPC remains possible and is a retained failure.
 
@@ -193,17 +193,17 @@ For review on another host, the operator obtains the installation identity and p
 
 Implementation acceptance must establish these concrete boundaries:
 
-| Boundary | Required verification |
-| --- | --- |
-| Protocol | Strict version/schema/length handling, truncated ancillary data, missing/extra/wrong-role FDs, credential delegation, unauthorized UID and cross-run access, path/argv/QMP forwarding refusal, bounded connection/challenge counts. |
-| Import and storage | Concurrent operator writes during copy, supplied digest mismatch, destination corruption, short/growing inputs, quota races and ENOSPC, full allocation and zero extension, retained partial failure, no second allocation on retry. |
-| Separate UID custody | Operator attempts to open/write/link/rename the base or execution copy, traverse private parents, acquire `/proc` FDs, ptrace/signal the broker/QEMU or replace a socket. Include the actual host policy and exec transition. |
-| Approvals and replay | Launch cannot apply; actual guest plan gets separate confirmation; wrong/expired/consumed challenges refuse; execution-copy consumption prevents another launch even after proven pre-grant failure or shutdown; lost responses return the original outcome. |
-| Receiving gate | Invalid role/seal/profile, missing grant/EOF, extra bytes, deadline, crash before and after durable start, inherited writer leak, CLOEXEC and exec failures. Prove no unapproved exec and recovery across the one recorded gate-to-QEMU transition after exec but before publication. |
-| Private controls | Operator cannot reach QMP/guest channels; QMP UUID/PID reuse mismatch refuses; bounded startup-only shutdown acts only on owned generation. |
-| Restart and guest recovery | Real systemd main-only stop preserves the owned VM, old/new broker exclusion, unreleased gate exit, no automatic new VM, raw diagnostic output cannot grow files or lose a pipe reader, duplicate execute after applied/unknown state cannot repeat mutation, planned guest reboot preserves bindings. |
-| Retention and scope | Decline, disconnect, timeout, broker crash, guest failure and shutdown retain all objects; caps refuse further work; no implicit export/delete/prune or unrelated service/data changes. |
-| Evidence | Semantic cross-binding failures rejected despite valid signatures; all v4 measurements/receipts retained in v5; independently approved cross-host installation/key anchors; key replacement and review-digest mismatches; no secrets; unknown execution or truncated required reports prevent promotion. |
+| Boundary                   | Required verification                                                                                                                                                                                                                                                                                    |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Protocol                   | Strict version/schema/length handling, truncated ancillary data, missing/extra/wrong-role FDs, credential delegation, unauthorized UID and cross-run access, path/argv/QMP forwarding refusal, bounded connection/challenge counts.                                                                      |
+| Import and storage         | Concurrent operator writes during copy, supplied digest mismatch, destination corruption, short/growing inputs, quota races and ENOSPC, full allocation and zero extension, retained partial failure, no second allocation on retry.                                                                     |
+| Separate UID custody       | Operator attempts to open/write/link/rename the base or execution copy, traverse private parents, acquire `/proc` FDs, ptrace/signal the broker/QEMU or replace a socket. Include the actual host policy and exec transition.                                                                            |
+| Approvals and replay       | Launch cannot apply; actual guest plan gets separate confirmation; wrong/expired/consumed challenges refuse; execution-copy consumption prevents another launch even after proven pre-grant failure or shutdown; lost responses return the original outcome.                                             |
+| Receiving gate             | Invalid role/seal/profile, missing grant/EOF, extra bytes, deadline, crash before and after durable start, inherited writer leak, CLOEXEC and exec failures. Prove no unapproved exec and recovery across the one recorded gate-to-QEMU transition after exec but before publication.                    |
+| Private controls           | Operator cannot reach QMP/guest channels; QMP UUID/PID reuse mismatch refuses; bounded startup-only shutdown acts only on owned generation.                                                                                                                                                              |
+| Restart and guest recovery | Real systemd main-only stop preserves the owned VM, old/new broker exclusion, unreleased gate exit, no automatic new VM, raw diagnostic output cannot grow files or lose a pipe reader, duplicate execute after applied/unknown state cannot repeat mutation, planned guest reboot preserves bindings.   |
+| Retention and scope        | Decline, disconnect, timeout, broker crash, guest failure and shutdown retain all objects; caps refuse further work; no implicit export/delete/prune or unrelated service/data changes.                                                                                                                  |
+| Evidence                   | Semantic cross-binding failures rejected despite valid signatures; all v4 measurements/receipts retained in v5; independently approved cross-host installation/key anchors; key replacement and review-digest mismatches; no secrets; unknown execution or truncated required reports prevent promotion. |
 
 Use unprivileged tests for parsers, state transitions, FD transfer and real-child gate behavior. Separate-UID, protected filesystem, systemd, QEMU handoff and physical guest tests require a future explicitly authorized host plan and run. Record exact observed binaries and policy rather than treating mocks or research versions as physical proof. A real FD handoff followed by separate guest execution approval, retained failure/recovery, explicit shutdown and preserved unrelated state is mandatory before removing the launch guards.
 

@@ -111,7 +111,13 @@ export function RichCombobox({
       isItemEqualToValue={(a, b) => a.value === b.value}
       filter={(option, query) =>
         contains(
-          [option.label, option.subtitle, option.badge, option.keywords, option.value]
+          [
+            option.label,
+            option.subtitle,
+            option.badge,
+            option.keywords,
+            option.value,
+          ]
             .filter(Boolean)
             .join(" "),
           query,
@@ -149,7 +155,9 @@ export function RichCombobox({
       >
         <ComboboxInput
           showTrigger={false}
-          aria-label={searchLabel ?? `Search ${ariaLabel?.toLowerCase() ?? "options"}`}
+          aria-label={
+            searchLabel ?? `Search ${ariaLabel?.toLowerCase() ?? "options"}`
+          }
           placeholder={searchPlaceholder}
         >
           <InputGroupAddon align="inline-start">
@@ -167,7 +175,9 @@ export function RichCombobox({
           </div>
         ) : null}
         <ComboboxEmpty>{emptyText}</ComboboxEmpty>
-        <ComboboxList aria-label={listLabel ?? popupLabel ?? ariaLabel ?? "Options"}>
+        <ComboboxList
+          aria-label={listLabel ?? popupLabel ?? ariaLabel ?? "Options"}
+        >
           {(option: RichComboboxOption) => (
             <ComboboxItem
               key={option.value}

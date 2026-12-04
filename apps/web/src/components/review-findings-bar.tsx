@@ -56,7 +56,10 @@ export function ReviewFindingsBar({
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground">
             <span
-              className={cn("size-2 rounded-full", openCount > 0 ? "bg-destructive" : "bg-success")}
+              className={cn(
+                "size-2 rounded-full",
+                openCount > 0 ? "bg-destructive" : "bg-success",
+              )}
               aria-hidden="true"
             />
             {mergeAdvice}
@@ -124,7 +127,11 @@ export function ReviewFindingsBar({
             aria-pressed={showInline}
             onClick={onToggleInline}
           >
-            {showInline ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+            {showInline ? (
+              <EyeOffIcon className="size-3.5" />
+            ) : (
+              <EyeIcon className="size-3.5" />
+            )}
             {showInline ? "Hide inline" : "Show inline"}
           </Button>
           <Button
@@ -136,14 +143,21 @@ export function ReviewFindingsBar({
             onClick={onToggleSummary}
           >
             Summary
-            <ChevronDownIcon className={cn("size-3.5 transition-transform", showSummary && "rotate-180")} />
+            <ChevronDownIcon
+              className={cn(
+                "size-3.5 transition-transform",
+                showSummary && "rotate-180",
+              )}
+            />
           </Button>
         </div>
       </div>
 
       {showSummary ? (
         <div className="mt-2.5 flex flex-col gap-1.5 border-t border-border/70 pt-2.5 text-xs">
-          <p className="max-w-[78ch] leading-relaxed text-foreground/85">{summary}</p>
+          <p className="max-w-[78ch] leading-relaxed text-foreground/85">
+            {summary}
+          </p>
           <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] text-muted-foreground">
             <span>{model}</span>
             {verifierModel ? <span>verifier {verifierModel}</span> : null}

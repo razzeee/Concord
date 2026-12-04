@@ -11,8 +11,27 @@
   { "name": "leading-zero", "stopAtNs": "01950", "valid": false },
   { "name": "fractional-time", "stopAtNs": "1950.0", "valid": false },
   { "name": "exponent-time", "stopAtNs": "1.95e3", "valid": false },
-  { "name": "elapsed-time-too-wide", "stopAtNs": "10000000000000000000000000", "valid": false },
-  { "name": "beyond-safe-integer-before-apply-end", "offset": "9007199254739093", "stopAtNs": "1899", "valid": false },
-  { "name": "beyond-safe-integer-at-apply-end", "offset": "9007199254739093", "stopAtNs": "1900", "valid": true },
-  { "name": "supported-25-digit-clock", "offset": "9999999999999999999900000", "stopAtNs": "1950", "valid": true }
+  {
+    "name": "elapsed-time-too-wide",
+    "stopAtNs": "10000000000000000000000000",
+    "valid": false
+  },
+  {
+    "name": "beyond-safe-integer-before-apply-end",
+    "offset": "9007199254739093",
+    "stopAtNs": "1899",
+    "valid": false
+  },
+  {
+    "name": "beyond-safe-integer-at-apply-end",
+    "offset": "9007199254739093",
+    "stopAtNs": "1900",
+    "valid": true
+  },
+  {
+    "name": "supported-25-digit-clock",
+    "offset": "9999999999999999999900000",
+    "stopAtNs": "1950",
+    "valid": true
+  }
 ]

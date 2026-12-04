@@ -1,6 +1,7 @@
 import type { GetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200Report } from "@/api/generated/models";
 
-export type StoryAiReport = NonNullable<GetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200Report>;
+export type StoryAiReport =
+  NonNullable<GetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200Report>;
 
 export type StoryFindingCategory =
   | "acceptance_gap"
@@ -60,7 +61,10 @@ export interface StoryInlineFinding {
  * headings, fenced code) so AI findings can anchor directly beneath the exact
  * sentence or criterion they cite.
  */
-export function parseStoryBlocks(markdown: string, section: StorySectionKey): StoryTextBlock[] {
+export function parseStoryBlocks(
+  markdown: string,
+  section: StorySectionKey,
+): StoryTextBlock[] {
   const trimmed = markdown.trim();
   if (!trimmed) return [];
 
@@ -81,12 +85,21 @@ export function parseStoryBlocks(markdown: string, section: StorySectionKey): St
       const marker = fence[1]![0]!;
       const start = i;
       i += 1;
-      while (i < lines.length && !new RegExp(`^\\s*${marker}{${fence[1]!.length},}\\s*$`).test(lines[i]!)) {
+      while (
+        i < lines.length &&
+        !new RegExp(`^\\s*${marker}{${fence[1]!.length},}\\s*$`).test(lines[i]!)
+      ) {
         i += 1;
       }
       if (i < lines.length) i += 1;
       const raw = lines.slice(start, i).join("\n");
-      blocks.push({ section, index: blocks.length, kind: "code", raw, text: raw });
+      blocks.push({
+        section,
+        index: blocks.length,
+        kind: "code",
+        raw,
+        text: raw,
+      });
       continue;
     }
 
@@ -112,10 +125,10 @@ export function parseStoryBlocks(markdown: string, section: StorySectionKey): St
       const rawLines = [line];
       i += 1;
       while (
-        i < lines.length
-        && lines[i]!.trim() !== ""
-        && !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]!)
-        && !/^\s*(#{1,6}\s+|`{3,}|~{3,})/.test(lines[i]!)
+        i < lines.length &&
+        lines[i]!.trim() !== "" &&
+        !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]!) &&
+        !/^\s*(#{1,6}\s+|`{3,}|~{3,})/.test(lines[i]!)
       ) {
         parts.push(lines[i]!.trim());
         rawLines.push(lines[i]!);
@@ -137,10 +150,10 @@ export function parseStoryBlocks(markdown: string, section: StorySectionKey): St
     const rawLines = [line];
     i += 1;
     while (
-      i < lines.length
-      && lines[i]!.trim() !== ""
-      && !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]!)
-      && !/^\s*(#{1,6}\s+|`{3,}|~{3,})/.test(lines[i]!)
+      i < lines.length &&
+      lines[i]!.trim() !== "" &&
+      !/^\s*([-*+]|\d+\.)\s+/.test(lines[i]!) &&
+      !/^\s*(#{1,6}\s+|`{3,}|~{3,})/.test(lines[i]!)
     ) {
       paraLines.push(lines[i]!.trim());
       rawLines.push(lines[i]!);
@@ -162,8 +175,15 @@ export function parseStoryBlocks(markdown: string, section: StorySectionKey): St
  * Finds the start/end character offsets of `quote` within `text`, tolerating
  * whitespace differences, leading list markers, and letter casing.
  */
-export function findQuoteInText(text: string, quote: string): { start: number; end: number } | null {
-  const cleanedQuote = quote.trim().replace(/^[-*+]\s+/, "").replace(/^\d+\.\s+/, "").trim();
+export function findQuoteInText(
+  text: string,
+  quote: string,
+): { start: number; end: number } | null {
+  const cleanedQuote = quote
+    .trim()
+    .replace(/^[-*+]\s+/, "")
+    .replace(/^\d+\.\s+/, "")
+    .trim();
   if (cleanedQuote.length < 4) return null;
 
   // 1. Exact substring match
@@ -211,7 +231,10 @@ export function findQuoteInText(text: string, quote: string): { start: number; e
   return null;
 }
 
-export function locateQuoteInBlocks(blocks: StoryTextBlock[], quote?: string): QuoteMatch | null {
+export function locateQuoteInBlocks(
+  blocks: StoryTextBlock[],
+  quote?: string,
+): QuoteMatch | null {
   if (!quote || !quote.trim()) return null;
   for (const block of blocks) {
     const found = findQuoteInText(block.text, quote);
@@ -254,7 +277,8 @@ export function buildStoryInlineFindings(
       requirement: finding.requirement
         ? { quote: finding.requirement.quote, path: finding.requirement.path }
         : undefined,
-      targetSection: match?.section ?? (isGap ? "acceptance_criteria" : "description"),
+      targetSection:
+        match?.section ?? (isGap ? "acceptance_criteria" : "description"),
       match,
       addAction: isGap
         ? {
@@ -306,7 +330,10 @@ export function buildStoryInlineFindings(
   });
 
   report.recommendations?.forEach((rec, index) => {
-    const targetSection: StorySectionKey = rec.area === "acceptance_criteria" ? "acceptance_criteria" : "description";
+    const targetSection: StorySectionKey =
+      rec.area === "acceptance_criteria"
+        ? "acceptance_criteria"
+        : "description";
     items.push({
       id: `recommendation-${index}`,
       category: "recommendation",
@@ -319,7 +346,10 @@ export function buildStoryInlineFindings(
       match: null,
       addAction: {
         area: rec.area,
-        label: rec.area === "acceptance_criteria" ? "Add to acceptance criteria" : "Add to description",
+        label:
+          rec.area === "acceptance_criteria"
+            ? "Add to acceptance criteria"
+            : "Add to description",
         text: `${rec.title}: ${rec.detail}`,
       },
     });
@@ -331,13 +361,15 @@ export function buildStoryInlineFindings(
   };
 
   return items.sort((a, b) => {
-    const secDiff = sectionOrder[a.targetSection] - sectionOrder[b.targetSection];
+    const secDiff =
+      sectionOrder[a.targetSection] - sectionOrder[b.targetSection];
     if (secDiff !== 0) return secDiff;
     const aAnchored = a.match ? 0 : 1;
     const bAnchored = b.match ? 0 : 1;
     if (aAnchored !== bAnchored) return aAnchored - bAnchored;
     if (a.match && b.match) {
-      if (a.match.blockIndex !== b.match.blockIndex) return a.match.blockIndex - b.match.blockIndex;
+      if (a.match.blockIndex !== b.match.blockIndex)
+        return a.match.blockIndex - b.match.blockIndex;
       if (a.match.start !== b.match.start) return a.match.start - b.match.start;
     }
     return 0;

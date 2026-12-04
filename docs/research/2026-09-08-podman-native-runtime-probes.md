@@ -17,14 +17,14 @@ The final three-case run passed. The tests use the actual `podmanRequest` transp
 
 ## Observations
 
-| Case | Result |
-| --- | --- |
-| Non-TTY native exec as UID/GID 1001 | Stdin half-close reached EOF, exact bytes `00 ff 01 2a 0a` returned on stdout, stderr stayed separate, and native exec inspection reported stopped with exit code 17. |
-| Temporary image and strict client | Built from existing image `c5602f2ebc084a8e7e1fb08f993c842c4667f50fd93af7da35a40096f0c0ee11` without pulling or installing packages. Verified repository digest, image capability labels, native create/inspect, and removal. |
-| Static mount policy | Created and inspected, but did not start, a container with a temporary workspace bind and recursive read-only input. The fake project/UUID arguments were never used to claim or bypass XFS enforcement. |
-| Image-owned Rust control client | The unmodified musl control binary ran as UID/GID 1001 and relayed stdin after EOF through its abstract Unix control connection. A Node echo peer supplied the response; this does not test the real supervisor's attestation, authority or collection state machine. |
-| Plain `ro` nested control | Top canary rejected write-open with `EROFS`; both originally writable nested canaries allowed nonmutating write-opens. |
-| Native `rro` candidate | Top and both nested canaries rejected write-open with `EROFS`. Device/inode identities matched the namespace-side sources, contents matched, and mount parentage linked both nested levels. Inspect still reported `RW: true` for the enforced recursive read-only bind. |
+| Case                                | Result                                                                                                                                                                                                                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Non-TTY native exec as UID/GID 1001 | Stdin half-close reached EOF, exact bytes `00 ff 01 2a 0a` returned on stdout, stderr stayed separate, and native exec inspection reported stopped with exit code 17.                                                                                                    |
+| Temporary image and strict client   | Built from existing image `c5602f2ebc084a8e7e1fb08f993c842c4667f50fd93af7da35a40096f0c0ee11` without pulling or installing packages. Verified repository digest, image capability labels, native create/inspect, and removal.                                            |
+| Static mount policy                 | Created and inspected, but did not start, a container with a temporary workspace bind and recursive read-only input. The fake project/UUID arguments were never used to claim or bypass XFS enforcement.                                                                 |
+| Image-owned Rust control client     | The unmodified musl control binary ran as UID/GID 1001 and relayed stdin after EOF through its abstract Unix control connection. A Node echo peer supplied the response; this does not test the real supervisor's attestation, authority or collection state machine.    |
+| Plain `ro` nested control           | Top canary rejected write-open with `EROFS`; both originally writable nested canaries allowed nonmutating write-opens.                                                                                                                                                   |
+| Native `rro` candidate              | Top and both nested canaries rejected write-open with `EROFS`. Device/inode identities matched the namespace-side sources, contents matched, and mount parentage linked both nested levels. Inspect still reported `RW: true` for the enforced recursive read-only bind. |
 
 The recursive fixture and transient service ran together under `podman unshare` and a private mount namespace. Only disposable canary directories received `container_file_t:s0` labels. No SELinux/seccomp disabling option was used. The test-only empty default-mount override and private empty hooks directory were process-scoped, not installed as service configuration.
 
