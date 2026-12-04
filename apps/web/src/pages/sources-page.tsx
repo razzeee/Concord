@@ -20,6 +20,7 @@ import type {
   RepositoryKind,
   Workspace,
 } from "@concord/contracts";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
   RichCombobox,
@@ -167,7 +168,10 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
   const client = useQueryClient();
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
-  const canManage = workspace?.actions.includes("repositories.manage") ?? false;
+  const isArchived = Boolean(workspace?.archivedAt);
+  const canManage =
+    !isArchived &&
+    (workspace?.actions.includes("repositories.manage") ?? false);
   const repositories = concord.useGetApiWorkspacesWorkspaceIdRepositories(
     workspaceId,
     {
@@ -306,6 +310,18 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
             </span>
           </div>
         </header>
+
+        {isArchived ? (
+          <div className="mb-6">
+            <Alert>
+              <AlertTitle>This workspace is archived</AlertTitle>
+              <AlertDescription>
+                Sources, publication policy, and command access policy are
+                read-only while this workspace is archived.
+              </AlertDescription>
+            </Alert>
+          </div>
+        ) : null}
 
         {error ? (
           <div className="mb-6">
@@ -553,7 +569,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
           <CommandAccessPolicySection
             key={workspaceId}
             workspaceId={workspaceId}
-            isArchived={Boolean(workspace.archivedAt)}
+            isArchived={isArchived}
           />
         ) : null}
 
@@ -853,9 +869,9 @@ function PublicationPolicySection({
     Boolean(contextRepository.revision) &&
     contextRepository.provider?.connectionId === forgejo.id;
   const currentMode = workspace?.contextPublicationMode ?? "direct";
+  const isArchived = Boolean(workspace?.archivedAt);
   const canChange =
-    Boolean(workspace?.actions.includes("workspace.setup")) &&
-    !workspace?.archivedAt;
+    !isArchived && Boolean(workspace?.actions.includes("workspace.setup"));
 
   return (
     <SettingsSection
@@ -942,7 +958,9 @@ function PublicationPolicySection({
           </form>
         ) : (
           <p className="text-xs text-muted-foreground">
-            Only a workspace admin can change this policy.
+            {isArchived
+              ? "Publication policy cannot be changed while this workspace is archived."
+              : "Only a workspace admin can change this policy."}
           </p>
         )}
       </div>
@@ -1046,13 +1064,13 @@ function CommandAccessPolicySection({
                     ? "Restore this workspace in Settings to edit command access policy."
                     : "Leave a list empty to disallow all requests of that kind."}
                 </p>
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={isArchived || save.isPending}
-                >
-                  {save.isPending ? "Saving..." : "Save command access policy"}
-                </Button>
+                {!isArchived ? (
+                  <Button type="submit" size="sm" disabled={save.isPending}>
+                    {save.isPending
+                      ? "Saving..."
+                      : "Save command access policy"}
+                  </Button>
+                ) : null}
               </div>
             </FieldGroup>
           </form>
