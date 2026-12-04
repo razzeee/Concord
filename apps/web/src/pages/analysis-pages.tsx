@@ -1,5 +1,5 @@
 import * as concord from "@/api/generated/concord";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { AiUsagePanel } from "./ai-usage";
 import { Link, useNavigate } from "@tanstack/react-router";
@@ -36,6 +36,11 @@ import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { CommandReceiptCard } from "@/command-receipts";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
+import {
+  isAnalysisSessionActive,
+  useAnalysisSessionActions,
+  useAnalysisSessionStream,
+} from "@/lib/analysis-session";
 import { artifactNavigationSearch } from "@/lib/artifact-navigation";
 import {
   ErrorAlert,
@@ -344,63 +349,25 @@ export function AnalysisSessionPage({
       sessionId,
       {
         query: {
-          refetchInterval: (query) => {
-            const status = query.state.data?.session.status;
-            return status &&
-              ["queued", "running", "waiting_for_approval"].includes(status)
+          refetchInterval: (query) =>
+            isAnalysisSessionActive(query.state.data?.session.status)
               ? 2_000
-              : false;
-          },
+              : false,
         },
       },
     );
-  const [events, setEvents] = useState<AnalysisSessionEvent[]>([]);
-  useEffect(() => setEvents([]), [sessionId]);
-  useEffect(() => {
-    if (!detail.data) return;
-    setEvents((current) => mergeAnalysisEvents(current, detail.data.events));
-  }, [detail.data]);
-  useEffect(() => {
-    if (!detail.isSuccess) return;
-    const source = new EventSource(
-      concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdEventsUrl(
-        workspaceId,
-        sessionId,
-      ),
-      { withCredentials: true },
-    );
-    const receive = (message: MessageEvent<string>) => {
-      const event = JSON.parse(message.data) as AnalysisSessionEvent;
-      setEvents((current) => mergeAnalysisEvents(current, [event]));
-      if (event.type === "lifecycle")
-        void client.invalidateQueries({
-          queryKey: ["workspaces", workspaceId, "ai-usage"],
-        });
-      void client.invalidateQueries({ queryKey: detailKey });
-      void client.invalidateQueries({
-        queryKey:
-          concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsQueryKey(
-            workspaceId,
-          ),
-        exact: true,
-      });
-    };
-    for (const type of [
-      "lifecycle",
-      "progress",
-      "conversation",
-      "finding",
-      "failure",
-    ])
-      source.addEventListener(type, receive as EventListener);
-    source.onerror = () => {
-      void concord.getApiSession().catch(() => {
-        client.clear();
-        window.location.assign("/login");
-      });
-    };
-    return () => source.close();
-  }, [client, detail.isSuccess, sessionId, workspaceId]);
+  const handleLifecycleEvent = useCallback(() => {
+    void client.invalidateQueries({
+      queryKey: ["workspaces", workspaceId, "ai-usage"],
+    });
+  }, [client, workspaceId]);
+  const events = useAnalysisSessionStream({
+    workspaceId,
+    sessionId,
+    initialEvents: detail.data?.events ?? [],
+    enabled: detail.isSuccess,
+    onLifecycleEvent: handleLifecycleEvent,
+  });
   const refreshSession = () =>
     Promise.all([
       client.invalidateQueries({ queryKey: detailKey }),
@@ -412,26 +379,15 @@ export function AnalysisSessionPage({
         exact: true,
       }),
     ]);
-  const cancel =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCancel({
-      mutation: { onSuccess: refreshSession },
-    });
-  const retry =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRetry({
-      mutation: { onSuccess: refreshSession },
-    });
-  const transition = cancel.submittedAt > retry.submittedAt ? cancel : retry;
+  const { cancel, retry, restart, transition } = useAnalysisSessionActions({
+    onRefresh: refreshSession,
+    onRestarted: (nextSessionId) =>
+      navigate({
+        to: "/workspaces/$workspaceId/sessions/$sessionId",
+        params: { workspaceId, sessionId: nextSessionId },
+      }),
+  });
   const current = detail.data?.session;
-  const restart =
-    concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdRestart({
-      mutation: {
-        onSuccess: ({ session }) =>
-          navigate({
-            to: "/workspaces/$workspaceId/sessions/$sessionId",
-            params: { workspaceId, sessionId: session.id },
-          }),
-      },
-    });
   const refreshDetail = () => client.invalidateQueries({ queryKey: detailKey });
   const approve =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdCommandsCommandIdApprove(
@@ -464,10 +420,7 @@ export function AnalysisSessionPage({
   const latestProgress = events.find(
     (ev) => ev.type === "progress" || ev.type === "lifecycle",
   );
-  const isActive = Boolean(
-    current &&
-    ["queued", "running", "waiting_for_approval"].includes(current.status),
-  );
+  const isActive = isAnalysisSessionActive(current?.status);
   const continueInWorktree =
     concord.usePostApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdContinue({
       mutation: {
@@ -493,11 +446,20 @@ export function AnalysisSessionPage({
           className="mb-6 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         >
           <Link
+            to="/workspaces/$workspaceId/workbench"
+            params={{ workspaceId }}
+            search={{ session: sessionId }}
+            className="inline-flex items-center gap-1 hover:text-foreground"
+          >
+            <ArrowLeftIcon className="size-3.5" />
+            Workbench
+          </Link>
+          <span aria-hidden>/</span>
+          <Link
             to="/workspaces/$workspaceId/sessions"
             params={{ workspaceId }}
             className="inline-flex items-center gap-1 hover:text-foreground"
           >
-            <ArrowLeftIcon className="size-3.5" />
             All sessions
           </Link>
           {originArtifactPath ? (
@@ -997,17 +959,6 @@ export function AnalysisSessionPage({
   );
 }
 
-function mergeAnalysisEvents(
-  current: AnalysisSessionEvent[],
-  incoming: AnalysisSessionEvent[],
-) {
-  const byId = new Map(current.map((event) => [event.id, event]));
-  for (const event of incoming) byId.set(event.id, event);
-  return [...byId.values()].toSorted(
-    (left, right) => right.sequence - left.sequence || right.id - left.id,
-  );
-}
-
 function ReceiptRow({
   term,
   value,
@@ -1188,13 +1139,28 @@ export function AnalysisEvidencePage({
   return (
     <WorkspaceShell workspace={workspace} active="sessions">
       <section className={pagePad}>
-        <Link
-          to="/workspaces/$workspaceId/sessions/$sessionId"
-          params={{ workspaceId, sessionId }}
-          className="mb-8 inline-block text-xs"
+        <nav
+          aria-label="Breadcrumb"
+          className="mb-8 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         >
-          ← Analysis receipt
-        </Link>
+          <Link
+            to="/workspaces/$workspaceId/workbench"
+            params={{ workspaceId }}
+            search={{ session: sessionId }}
+            className="inline-flex items-center gap-1 hover:text-foreground"
+          >
+            <ArrowLeftIcon className="size-3.5" />
+            Workbench
+          </Link>
+          <span aria-hidden>/</span>
+          <Link
+            to="/workspaces/$workspaceId/sessions/$sessionId"
+            params={{ workspaceId, sessionId }}
+            className="hover:text-foreground"
+          >
+            Analysis receipt
+          </Link>
+        </nav>
         {!search.reference ? (
           <ErrorAlert message="This link has no target." />
         ) : evidence.isError ? (

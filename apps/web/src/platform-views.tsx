@@ -455,19 +455,14 @@ function severityVariant(severity: RevEngineFinding["severity"]) {
 export function AgentWorkbenchView({
   workspace,
   workspaceId,
+  initialThreadId = null,
+  initialSessionId = null,
 }: {
   workspace: Workspace | undefined;
   workspaceId: string;
+  initialThreadId?: string | null;
+  initialSessionId?: string | null;
 }) {
-  const initialThreadId =
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("thread")
-      : null;
-  const initialSessionId =
-    typeof window !== "undefined"
-      ? new URLSearchParams(window.location.search).get("session")
-      : null;
-
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:rounded-lg">
       <h1 className="sr-only">Workbench</h1>

@@ -1752,8 +1752,9 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   ) : (
                     <Link
                       key={s.id}
-                      to="/workspaces/$workspaceId/sessions/$sessionId"
-                      params={{ workspaceId, sessionId: s.id }}
+                      to="/workspaces/$workspaceId/workbench"
+                      params={{ workspaceId }}
+                      search={{ session: s.id }}
                       className="flex items-center justify-between gap-3 rounded-md border border-primary/40 bg-primary/5 p-3 text-sm no-underline transition-colors hover:border-primary"
                     >
                       <div className="min-w-0">
@@ -2059,12 +2060,15 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
   );
 }
 
+function workspaceSection(pathname: string): string {
+  return pathname.split("/").filter(Boolean)[2] ?? "";
+}
+
 function activeWorkspaceTab(
   pathname: string,
   search: Record<string, unknown>,
 ): string {
   const segments = pathname.split("/").filter(Boolean);
-  // /workspaces/:workspaceId/...
   const section = segments[2] ?? "";
   if (!section) return "activity";
   if (section === "modules") return segments[3] ?? "product";
@@ -2126,7 +2130,7 @@ function WorkspaceLayout() {
   const groupLabel = collapsed
     ? "my-2 border-t border-sidebar-border"
     : "mt-5 mb-1 px-2.5 text-xs font-medium text-muted-foreground/80 first:mt-0";
-  const isFullHeightView = active === "workbench";
+  const isFullHeightView = workspaceSection(pathname) === "workbench";
   return (
     <main
       className={`grid min-h-[calc(100dvh-3.25rem)] min-w-0 grid-cols-1 bg-sidebar transition-[grid-template-columns] duration-150 ${isFullHeightView ? "lg:h-[calc(100dvh-3.25rem)] lg:overflow-hidden" : ""} ${collapsed ? "sm:grid-cols-[3.5rem_minmax(0,1fr)]" : "sm:grid-cols-[14rem_minmax(0,1fr)]"}`}
@@ -2410,10 +2414,16 @@ const analysisStatusLabel = (status: AnalysisSession["status"]) =>
 
 function WorkbenchPage() {
   const { workspaceId } = workbenchRoute.useParams();
+  const { thread, session } = workbenchRoute.useSearch();
   const { data: workspace } = useWorkspace(workspaceId);
   return (
     <WorkspaceShell workspace={workspace} active="workbench">
-      <AgentWorkbenchView workspace={workspace} workspaceId={workspaceId} />
+      <AgentWorkbenchView
+        workspace={workspace}
+        workspaceId={workspaceId}
+        initialThreadId={thread ?? null}
+        initialSessionId={session ?? null}
+      />
     </WorkspaceShell>
   );
 }
@@ -3906,11 +3916,12 @@ function InlineStoryValidationCard({
             </Button>
           ) : null}
           <Link
-            to="/workspaces/$workspaceId/sessions/$sessionId"
-            params={{ workspaceId, sessionId: session.id }}
+            to="/workspaces/$workspaceId/workbench"
+            params={{ workspaceId }}
+            search={{ session: session.id }}
             className={buttonVariants({ size: "sm", variant: "ghost" })}
           >
-            Full receipt
+            Open in Workbench
           </Link>
         </CardAction>
       </CardHeader>
@@ -3976,8 +3987,9 @@ function ValidateArtifactButton({
         if (onStarted) onStarted(session.id);
         else
           await router.navigate({
-            to: "/workspaces/$workspaceId/sessions/$sessionId",
-            params: { workspaceId, sessionId: session.id },
+            to: "/workspaces/$workspaceId/workbench",
+            params: { workspaceId },
+            search: { session: session.id },
           });
       },
     },
