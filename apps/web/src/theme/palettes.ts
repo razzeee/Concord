@@ -9,7 +9,6 @@ import type {
 export type BuiltinThemePreset = {
   id: BuiltinThemeId;
   label: string;
-  description: string;
   light?: ThemeColors;
   dark?: ThemeColors;
 };
@@ -108,7 +107,6 @@ export const THEME_TOKEN_GROUPS: ReadonlyArray<{
   },
 ];
 
-// Exact match to apps/web/src/styles.css :root and .dark defaults.
 export const CONCORD_DEFAULT_LIGHT: ThemeColors = {
   background: "#f8f9fb",
   foreground: "#0f172a",
@@ -179,14 +177,12 @@ export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
   {
     id: "default",
     label: "Concord Default",
-    description: "Clean neutral slate with crisp blue accents",
     light: CONCORD_DEFAULT_LIGHT,
     dark: CONCORD_DEFAULT_DARK,
   },
   {
     id: "catppuccin",
     label: "Catppuccin",
-    description: "Soothing pastel Latte and Mocha palettes",
     light: {
       background: "#eff1f5",
       foreground: "#4c4f69",
@@ -255,7 +251,6 @@ export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
   {
     id: "tokyo-night",
     label: "Tokyo Night",
-    description: "Crisp indigo Day and neon Night",
     light: {
       background: "#e1e2e7",
       foreground: "#3760bf",
@@ -324,7 +319,6 @@ export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
   {
     id: "gruvbox",
     label: "Gruvbox",
-    description: "Warm retro parchment and earthy dark",
     light: {
       background: "#fbf1c7",
       foreground: "#3c3836",
@@ -393,7 +387,6 @@ export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
   {
     id: "nord",
     label: "Nord",
-    description: "Arctic Snow Storm and Polar Night",
     light: {
       background: "#eceff4",
       foreground: "#2e3440",
@@ -462,7 +455,6 @@ export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
   {
     id: "solarized",
     label: "Solarized",
-    description: "Precision-balanced warm light and deep teal dark",
     light: {
       background: "#fdf6e3",
       foreground: "#3e5259",
@@ -531,7 +523,6 @@ export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
   {
     id: "dracula",
     label: "Dracula",
-    description: "High-contrast obsidian dark with violet accents",
     dark: {
       background: "#282a36",
       foreground: "#f8f8f2",
@@ -568,7 +559,6 @@ export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
   {
     id: "rose-pine",
     label: "Rosé Pine",
-    description: "Muted botanical Dawn and pine Main",
     light: {
       background: "#faf4ed",
       foreground: "#575279",
@@ -637,7 +627,6 @@ export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
   {
     id: "one-dark",
     label: "One Dark",
-    description: "Atom One Light and iconic One Dark",
     light: {
       background: "#fafafa",
       foreground: "#383a42",
@@ -708,10 +697,6 @@ export const BUILTIN_THEMES: readonly BuiltinThemePreset[] = [
 const builtinMap = new Map<string, BuiltinThemePreset>(
   BUILTIN_THEMES.map((preset) => [preset.id, preset]),
 );
-
-export function getBuiltinTheme(id: string): BuiltinThemePreset | undefined {
-  return builtinMap.get(id);
-}
 
 export function resolveThemeColors(
   themeId: string,

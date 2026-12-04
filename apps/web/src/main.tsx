@@ -855,6 +855,7 @@ function AppLayout() {
   const [pendingTheme, setPendingTheme] =
     useState<UpdateThemePreference | null>(null);
   const accountTheme = useAccountTheme(data?.user, {
+    onOptimisticApply: setPendingTheme,
     onError: (msg) =>
       toast.add({ title: "Could not save theme", description: msg }),
   });
@@ -1006,9 +1007,13 @@ function AppLayout() {
             existingIds={accountTheme.themeConfig.customThemes.map((t) => t.id)}
             isSaving={accountTheme.isPending}
             onPreviewChange={handleEditorPreview}
-            onSave={(theme) => {
-              accountTheme.saveCustomTheme(theme, { apply: true });
-              setEditorState({ open: false, theme: null });
+            onSave={async (theme) => {
+              const saved = await accountTheme.saveCustomTheme(theme, {
+                apply: true,
+              });
+              if (saved) {
+                setEditorState({ open: false, theme: null });
+              }
             }}
             onCancel={() => {
               themeController.setPreview(null);

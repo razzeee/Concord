@@ -14,6 +14,15 @@ import {
 
 export const THEME_BOOT_STORAGE_KEY = "concord:theme-boot:v1";
 
+export function resolvePreferenceAppearance(
+  preference: ThemePreference,
+  systemDark: boolean,
+): ThemeAppearance {
+  if (preference === "dark") return "dark";
+  if (preference === "light") return "light";
+  return systemDark ? "dark" : "light";
+}
+
 export type ThemePreviewOverride = {
   id?: string;
   appearance: ThemeAppearance;
@@ -116,9 +125,7 @@ export function createThemeController(
           : null,
       };
       storage.setItem(THEME_BOOT_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      /* ignore storage errors */
-    }
+    } catch {}
   };
 
   const applyCssVars = (colors: ThemeColors | null) => {
@@ -138,11 +145,10 @@ export function createThemeController(
   const render = (withTransitionGuard: boolean, preserveBootVars = false) => {
     if (withTransitionGuard) suppressTransitions();
 
-    const dark = preview
-      ? preview.appearance === "dark"
-      : preference === "dark" ||
-        (preference === "system" && darkScheme.matches);
-    const appearance: ThemeAppearance = dark ? "dark" : "light";
+    const appearance: ThemeAppearance = preview
+      ? preview.appearance
+      : resolvePreferenceAppearance(preference, darkScheme.matches);
+    const dark = appearance === "dark";
 
     root.classList.toggle("dark", dark);
     root.dataset.themePreference = preference;
@@ -213,16 +219,11 @@ export function createThemeController(
     clearBootCache() {
       try {
         storage?.removeItem(THEME_BOOT_STORAGE_KEY);
-      } catch {
-        /* ignore storage errors */
-      }
+      } catch {}
     },
     getResolvedAppearance(): ThemeAppearance {
       if (preview) return preview.appearance;
-      const dark =
-        preference === "dark" ||
-        (preference === "system" && darkScheme.matches);
-      return dark ? "dark" : "light";
+      return resolvePreferenceAppearance(preference, darkScheme.matches);
     },
   };
 }

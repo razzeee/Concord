@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BUILTIN_THEME_IDS, themeColorsSchema } from "@concord/contracts";
 import {
@@ -5,7 +6,12 @@ import {
   deriveThemeColors,
   parseColorToHex,
 } from "./color";
-import { BUILTIN_THEMES, THEME_CSS_VAR_MAP } from "./palettes";
+import {
+  BUILTIN_THEMES,
+  CONCORD_DEFAULT_DARK,
+  CONCORD_DEFAULT_LIGHT,
+  THEME_CSS_VAR_MAP,
+} from "./palettes";
 import { exportConcordTheme, parseImportedTheme } from "./import-export";
 
 describe("color math and theme derivation", () => {
@@ -76,6 +82,29 @@ describe("built-in programmer presets", () => {
       }
     }
   });
+  it("keeps CONCORD_DEFAULT_LIGHT and CONCORD_DEFAULT_DARK in sync with styles.css", () => {
+    const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+    const parseBlock = (selector: string) => {
+      const match = css.match(new RegExp(`${selector}\\s*\\{([^}]*)\\}`));
+      expect(match).not.toBeNull();
+      const map = new Map<string, string>();
+      for (const line of match![1]!.split(";")) {
+        const pair = /^\s*(--[a-z0-9-]+)\s*:\s*(#[0-9a-f]{6})\s*$/i.exec(line);
+        if (pair) map.set(pair[1]!, pair[2]!.toLowerCase());
+      }
+      return map;
+    };
+    const rootVars = parseBlock(":root");
+    const darkVars = parseBlock("\\.dark");
+    for (const [key, cssVar] of Object.entries(THEME_CSS_VAR_MAP)) {
+      expect(CONCORD_DEFAULT_LIGHT[key as keyof typeof CONCORD_DEFAULT_LIGHT]).toBe(
+        rootVars.get(cssVar),
+      );
+      expect(CONCORD_DEFAULT_DARK[key as keyof typeof CONCORD_DEFAULT_DARK]).toBe(
+        darkVars.get(cssVar),
+      );
+    }
+  });
 });
 
 describe("VS Code and Concord JSON theme importer", () => {
@@ -130,5 +159,8 @@ describe("VS Code and Concord JSON theme importer", () => {
   it("returns actionable errors for invalid JSON or empty color maps", () => {
     expect(parseImportedTheme("{ bad json", []).ok).toBe(false);
     expect(parseImportedTheme("{}", []).ok).toBe(false);
+    expect(
+      parseImportedTheme('{"colors":{"foo":"not-a-color"}}', []).ok,
+    ).toBe(false);
   });
 });

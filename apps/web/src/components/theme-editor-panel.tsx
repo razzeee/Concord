@@ -29,6 +29,11 @@ import { slugifyThemeId } from "@/theme/import-export";
 import { THEME_TOKEN_GROUPS } from "@/theme/palettes";
 import type { ThemePreviewOverride } from "@/theme";
 
+const DEFAULT_SEEDS: Record<ThemeAppearance, { bg: string; accent: string }> = {
+  dark: { bg: "#1e1e2e", accent: "#cba6f7" },
+  light: { bg: "#f8f9fb", accent: "#1d4ed8" },
+};
+
 const QUICK_BG_SWATCHES: Record<ThemeAppearance, readonly { label: string; hex: string }[]> = {
   dark: [
     { label: "Slate", hex: "#0e1116" },
@@ -108,19 +113,18 @@ function ColorTokenInput({
           onChange={(e) => commitText(e.target.value)}
           onBlur={() => setDraft(null)}
           spellCheck={false}
-          className="h-7 w-22 font-mono text-xs"
+          className="w-24 font-mono text-xs"
         />
         {defaultValue && defaultValue !== value ? (
           <Button
             type="button"
             variant="ghost"
-            size="icon"
-            className="size-6"
+            size="icon-xs"
             aria-label={`Reset ${label}`}
             title={`Reset ${label}`}
             onClick={() => onChange(defaultValue)}
           >
-            <RotateCcwIcon className="size-3" />
+            <RotateCcwIcon />
           </Button>
         ) : (
           <span className="w-6 shrink-0" />
@@ -144,7 +148,7 @@ export function ThemeEditorPanel({
   existingIds: readonly string[];
   isSaving: boolean;
   onPreviewChange: (preview: ThemePreviewOverride | null) => void;
-  onSave: (theme: CustomTheme) => void;
+  onSave: (theme: CustomTheme) => Promise<void> | void;
   onCancel: () => void;
 }) {
   const isEditing = Boolean(initialTheme);
@@ -171,33 +175,33 @@ export function ThemeEditorPanel({
       ? initialTheme.colors
       : initialTheme?.variants?.light ?? null;
 
-  const [palettes, setPalettes] = useState<{
+  const initialPaletteMap: {
     light: ThemeColors | null;
     dark: ThemeColors | null;
-  }>(() => ({
+  } = {
     light:
       initialLight ??
       (defaultAppearance === "light" && !initialTheme
-        ? deriveThemeColors("light", "#f8f9fb", "#1d4ed8")
+        ? deriveThemeColors("light", DEFAULT_SEEDS.light.bg, DEFAULT_SEEDS.light.accent)
         : null),
     dark:
       initialDark ??
       (defaultAppearance === "dark" && !initialTheme
-        ? deriveThemeColors("dark", "#1e1e2e", "#cba6f7")
+        ? deriveThemeColors("dark", DEFAULT_SEEDS.dark.bg, DEFAULT_SEEDS.dark.accent)
         : null),
-  }));
+  };
 
-  const [baselinePalettes] = useState(() => palettes);
+  const [palettes, setPalettes] = useState(initialPaletteMap);
+  const [baselinePalettes, setBaselinePalettes] = useState(initialPaletteMap);
 
   const activeColors =
     palettes[activePolarity] ??
     deriveThemeColors(
       activePolarity,
-      activePolarity === "dark" ? "#1e1e2e" : "#f8f9fb",
-      activePolarity === "dark" ? "#cba6f7" : "#1d4ed8",
+      DEFAULT_SEEDS[activePolarity].bg,
+      DEFAULT_SEEDS[activePolarity].accent,
     );
 
-  // Sync live preview to the external themeController while editor is mounted.
   useEffect(() => {
     onPreviewChange({
       id: initialTheme?.id ?? "custom-preview",
@@ -242,11 +246,12 @@ export function ThemeEditorPanel({
 
   const handleSwitchPolarity = (next: ThemeAppearance) => {
     if (!palettes[next]) {
-      const seedBg = next === "dark" ? "#1e1e2e" : "#f8f9fb";
-      const seedAccent = activeColors.primary;
-      const derived = deriveThemeColors(next, seedBg, seedAccent);
-      if (!isEditing && !hasOppositeVariant) {
-        // Switching polarity on a brand-new single-polarity theme replaces the base polarity.
+      const derived = deriveThemeColors(
+        next,
+        DEFAULT_SEEDS[next].bg,
+        activeColors.primary,
+      );
+      if (!hasOppositeVariant) {
         setBaseAppearance(next);
         setPalettes({
           light: next === "light" ? derived : null,
@@ -255,18 +260,25 @@ export function ThemeEditorPanel({
       } else {
         setPalettes((prev) => ({ ...prev, [next]: derived }));
       }
+      setBaselinePalettes((prev) => ({
+        ...prev,
+        [next]: prev[next] ?? derived,
+      }));
     }
     setActivePolarity(next);
   };
 
   const handleAddOppositeVariant = () => {
-    const seedBg = oppositePolarity === "dark" ? "#1e1e2e" : "#f8f9fb";
     const derived = deriveThemeColors(
       oppositePolarity,
-      seedBg,
+      DEFAULT_SEEDS[oppositePolarity].bg,
       activeColors.primary,
     );
     setPalettes((prev) => ({ ...prev, [oppositePolarity]: derived }));
+    setBaselinePalettes((prev) => ({
+      ...prev,
+      [oppositePolarity]: prev[oppositePolarity] ?? derived,
+    }));
     setActivePolarity(oppositePolarity);
   };
 
@@ -291,16 +303,10 @@ export function ThemeEditorPanel({
       ...(otherColors ? { variants: { [oppositePolarity]: otherColors } } : {}),
       managed,
     };
-    onSave(nextTheme);
+    void onSave(nextTheme);
   };
 
-  const baselineForActive =
-    baselinePalettes[activePolarity] ??
-    deriveThemeColors(
-      activePolarity,
-      activeColors.background,
-      activeColors.primary,
-    );
+  const baselineForActive = baselinePalettes[activePolarity] ?? activeColors;
 
   return (
     <aside
@@ -349,22 +355,21 @@ export function ThemeEditorPanel({
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+                size="xs"
+                className="text-muted-foreground hover:text-destructive"
                 onClick={handleRemoveOppositeVariant}
               >
-                <Trash2Icon data-icon="inline-start" className="size-3" />
+                <Trash2Icon data-icon="inline-start" />
                 Remove {oppositePolarity} variant
               </Button>
             ) : (
               <Button
                 type="button"
                 variant="ghost"
-                size="sm"
-                className="h-6 px-2 text-xs"
+                size="xs"
                 onClick={handleAddOppositeVariant}
               >
-                <PlusIcon data-icon="inline-start" className="size-3" />
+                <PlusIcon data-icon="inline-start" />
                 Add {oppositePolarity} variant
               </Button>
             )}

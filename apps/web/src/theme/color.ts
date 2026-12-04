@@ -39,7 +39,6 @@ function linearToSrgb(c: number): number {
     : 1.055 * clamped ** (1 / 2.4) - 0.055;
 }
 
-// Convert linear Display-P3 to linear sRGB via standard CIE XYZ matrix.
 function linearP3ToLinearSrgb({ r, g, b }: Rgb): Rgb {
   return {
     r: 1.2249401 * r - 0.2249401 * g,
@@ -230,7 +229,6 @@ export function ensureContrast(
   const goLight = preferLight ?? bgLum < 0.35;
   const start = hexToOklch(fgHex);
 
-  // Binary search lightness toward white (1) or black (0).
   let low = 0;
   let high = 1;
   let best = goLight ? "#ffffff" : "#000000";
@@ -353,7 +351,6 @@ export function deriveThemeColors(
     isDark,
   );
 
-  // Keep primary vibrant while readable against background for links/focus rings.
   const primary = ensureContrast(
     accentRaw,
     background,

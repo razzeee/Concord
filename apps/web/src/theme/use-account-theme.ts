@@ -14,31 +14,47 @@ import {
   type ThemePreference,
   type UpdateThemePreference,
 } from "@concord/contracts";
+import { resolvePreferenceAppearance } from "@/theme";
 import { slugifyThemeId } from "./import-export";
 
 export function getResolvedAppearance(
   preference: ThemePreference,
 ): ThemeAppearance {
-  if (preference === "dark") return "dark";
-  if (preference === "light") return "light";
-  if (
+  const systemDark =
     typeof window !== "undefined" &&
-    window.matchMedia("(prefers-color-scheme: dark)").matches
-  ) {
-    return "dark";
-  }
-  return "light";
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  return resolvePreferenceAppearance(preference, systemDark);
 }
 
-function resolveSinglePolarityPreference(
+function buildThemeApplyPayload(
   currentPreference: ThemePreference,
+  nextConfig: ThemeConfig,
+  themeId: string,
   supportsLight: boolean,
   supportsDark: boolean,
-): ThemePreference | undefined {
-  const resolved = getResolvedAppearance(currentPreference);
-  if (supportsDark && !supportsLight && resolved === "light") return "dark";
-  if (supportsLight && !supportsDark && resolved === "dark") return "light";
-  return undefined;
+  half: "both" | "light" | "dark",
+): UpdateThemePreference {
+  const updatedConfig: ThemeConfig = { ...nextConfig };
+  let nextPreference: ThemePreference | undefined;
+
+  if (half === "light") {
+    updatedConfig.lightThemeId = themeId;
+  } else if (half === "dark") {
+    updatedConfig.darkThemeId = themeId;
+  } else {
+    if (supportsLight) updatedConfig.lightThemeId = themeId;
+    if (supportsDark) updatedConfig.darkThemeId = themeId;
+    const resolved = getResolvedAppearance(currentPreference);
+    if (supportsDark && !supportsLight && resolved === "light") {
+      nextPreference = "dark";
+    } else if (supportsLight && !supportsDark && resolved === "dark") {
+      nextPreference = "light";
+    }
+  }
+
+  return nextPreference
+    ? { themePreference: nextPreference, themeConfig: updatedConfig }
+    : { themeConfig: updatedConfig };
 }
 
 export function useAccountTheme(
@@ -106,38 +122,18 @@ export function useAccountTheme(
     const supportsDark =
       themeSupportsAppearance(themeId, "dark", currentConfig.customThemes) ===
       "ok";
-
-    const nextConfig: ThemeConfig = {
-      ...currentConfig,
-      lightThemeId: currentConfig.lightThemeId,
-      darkThemeId: currentConfig.darkThemeId,
-    };
-    let nextPreference: ThemePreference | undefined;
-
-    if (half === "light") {
-      if (!supportsLight) return;
-      nextConfig.lightThemeId = themeId;
-    } else if (half === "dark") {
-      if (!supportsDark) return;
-      nextConfig.darkThemeId = themeId;
-    } else {
-      if (supportsLight) nextConfig.lightThemeId = themeId;
-      if (supportsDark) nextConfig.darkThemeId = themeId;
-
-      // Single-polarity theme: switch polarity if currently viewing the opposite half
-      // so clicking a card always produces immediate visible feedback.
-      nextPreference = resolveSinglePolarityPreference(
-        currentPreference,
-        supportsLight,
-        supportsDark,
-      );
+    if ((half === "light" && !supportsLight) || (half === "dark" && !supportsDark)) {
+      return;
     }
-
-    mutation.mutate({
-      data: nextPreference
-        ? { themePreference: nextPreference, themeConfig: nextConfig }
-        : { themeConfig: nextConfig },
-    });
+    const data = buildThemeApplyPayload(
+      currentPreference,
+      currentConfig,
+      themeId,
+      supportsLight,
+      supportsDark,
+      half,
+    );
+    mutation.mutate({ data });
   };
 
   const resetToDefault = () => {
@@ -152,10 +148,10 @@ export function useAccountTheme(
     });
   };
 
-  const saveCustomTheme = (
+  const saveCustomTheme = async (
     theme: CustomTheme,
     opts?: { apply?: boolean },
-  ) => {
+  ): Promise<boolean> => {
     const exists = currentConfig.customThemes.some((t) => t.id === theme.id);
     const customThemes = exists
       ? currentConfig.customThemes.map((t) => (t.id === theme.id ? theme : t))
@@ -166,7 +162,7 @@ export function useAccountTheme(
     const supportsDark =
       theme.appearance === "dark" || Boolean(theme.variants?.dark);
 
-    const nextConfig: ThemeConfig = {
+    const baseConfig: ThemeConfig = {
       lightThemeId:
         !supportsLight && currentConfig.lightThemeId === theme.id
           ? "default"
@@ -177,23 +173,24 @@ export function useAccountTheme(
           : currentConfig.darkThemeId,
       customThemes,
     };
-    let nextPreference: ThemePreference | undefined;
 
-    if (opts?.apply) {
-      if (supportsLight) nextConfig.lightThemeId = theme.id;
-      if (supportsDark) nextConfig.darkThemeId = theme.id;
-      nextPreference = resolveSinglePolarityPreference(
-        currentPreference,
-        supportsLight,
-        supportsDark,
-      );
+    const data: UpdateThemePreference = opts?.apply
+      ? buildThemeApplyPayload(
+          currentPreference,
+          baseConfig,
+          theme.id,
+          supportsLight,
+          supportsDark,
+          "both",
+        )
+      : { themeConfig: baseConfig };
+
+    try {
+      await mutation.mutateAsync({ data });
+      return true;
+    } catch {
+      return false;
     }
-
-    mutation.mutate({
-      data: nextPreference
-        ? { themePreference: nextPreference, themeConfig: nextConfig }
-        : { themeConfig: nextConfig },
-    });
   };
 
   const deleteCustomTheme = (id: string) => {
@@ -226,7 +223,7 @@ export function useAccountTheme(
       id: copyId,
       name: copyName,
     };
-    saveCustomTheme(copy, { apply: false });
+    void saveCustomTheme(copy, { apply: false });
   };
 
   return {

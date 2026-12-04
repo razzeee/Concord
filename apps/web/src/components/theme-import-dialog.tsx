@@ -29,7 +29,7 @@ export function ThemeImportDialog({
   onOpenChange: (open: boolean) => void;
   existingIds: readonly string[];
   isSaving: boolean;
-  onImport: (theme: CustomTheme) => void;
+  onImport: (theme: CustomTheme) => Promise<boolean> | boolean;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [rawText, setRawText] = useState("");
@@ -78,20 +78,22 @@ export function ThemeImportDialog({
     setFileError(null);
   };
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!parsed?.ok) return;
     const trimmed = effectiveName.trim() || parsed.theme.name;
     const id =
       trimmed === parsed.theme.name
         ? parsed.theme.id
         : slugifyThemeId(trimmed, existingIds);
-    onImport({
+    const saved = await onImport({
       ...parsed.theme,
       id,
       name: trimmed.slice(0, MAX_THEME_NAME_LENGTH),
     });
-    reset();
-    onOpenChange(false);
+    if (saved) {
+      reset();
+      onOpenChange(false);
+    }
   };
 
   return (
@@ -170,12 +172,12 @@ export function ThemeImportDialog({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium">Preview</span>
                 <div className="flex items-center gap-1.5">
-                  <Badge variant="secondary" className="text-[10px]">
+                  <Badge variant="secondary">
                     {parsed.source === "vscode"
                       ? "VS Code theme"
                       : "Concord theme"}
                   </Badge>
-                  <Badge variant="outline" className="text-[10px] capitalize">
+                  <Badge variant="outline" className="capitalize">
                     {parsed.theme.appearance}
                   </Badge>
                 </div>
@@ -209,7 +211,7 @@ export function ThemeImportDialog({
             type="button"
             size="sm"
             disabled={!parsed?.ok || isSaving || !effectiveName.trim()}
-            onClick={handleConfirm}
+            onClick={() => void handleConfirm()}
           >
             {isSaving ? "Importing…" : "Import & apply"}
           </Button>

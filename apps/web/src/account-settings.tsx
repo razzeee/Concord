@@ -244,7 +244,6 @@ export function AccountSettingsDialog({
               </Alert>
             ) : null}
 
-            {/* Avatar section */}
             <section
               className="flex flex-col gap-3"
               aria-labelledby="account-avatar-heading"
@@ -355,7 +354,6 @@ export function AccountSettingsDialog({
 
             <Separator />
 
-            {/* Appearance / Theme section */}
             <section
               className="flex flex-col gap-4"
               aria-labelledby="account-theme-heading"
@@ -584,18 +582,16 @@ export function AccountSettingsDialog({
                                 </span>
                                 <Button
                                   type="button"
-                                  size="sm"
+                                  size="xs"
                                   variant="ghost"
-                                  className="h-7 px-2 text-xs"
                                   onClick={() => setConfirmDeleteId(null)}
                                 >
                                   Cancel
                                 </Button>
                                 <Button
                                   type="button"
-                                  size="sm"
+                                  size="xs"
                                   variant="destructive"
-                                  className="h-7 px-2 text-xs"
                                   disabled={accountTheme.isPending}
                                   onClick={() => {
                                     accountTheme.deleteCustomTheme(custom.id);
@@ -609,23 +605,21 @@ export function AccountSettingsDialog({
                               <>
                                 <Button
                                   type="button"
-                                  size="sm"
+                                  size="xs"
                                   variant="ghost"
-                                  className="h-7 px-2 text-xs"
                                   aria-label={`Edit ${custom.name}`}
                                   onClick={() => {
                                     onOpenChange(false);
                                     onOpenThemeEditor(custom);
                                   }}
                                 >
-                                  <PencilIcon className="size-3" />
+                                  <PencilIcon data-icon="inline-start" />
                                   Edit
                                 </Button>
                                 <Button
                                   type="button"
-                                  size="icon"
+                                  size="icon-sm"
                                   variant="ghost"
-                                  className="size-7"
                                   aria-label={`Duplicate ${custom.name}`}
                                   title="Duplicate"
                                   disabled={
@@ -640,9 +634,8 @@ export function AccountSettingsDialog({
                                 </Button>
                                 <Button
                                   type="button"
-                                  size="icon"
+                                  size="icon-sm"
                                   variant="ghost"
-                                  className="size-7"
                                   aria-label={`Export ${custom.name}`}
                                   title="Export JSON"
                                   onClick={() => downloadThemeJson(custom)}
@@ -651,9 +644,9 @@ export function AccountSettingsDialog({
                                 </Button>
                                 <Button
                                   type="button"
-                                  size="icon"
+                                  size="icon-sm"
                                   variant="ghost"
-                                  className="size-7 text-destructive hover:text-destructive"
+                                  className="text-destructive hover:text-destructive"
                                   aria-label={`Delete ${custom.name}`}
                                   title="Delete"
                                   disabled={accountTheme.isPending}

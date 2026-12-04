@@ -1,5 +1,6 @@
 import {
   BUILTIN_THEME_IDS,
+  MAX_THEME_NAME_LENGTH,
   customThemeSchema,
   type CustomTheme,
   type ThemeAppearance,
@@ -27,7 +28,7 @@ export function slugifyThemeId(
       .replace(/^-+|-+$/g, "")
       .slice(0, 40) || "custom-theme";
 
-  let candidate = builtinSet.has(base) ? `${base}-custom` : base;
+  const candidate = builtinSet.has(base) ? `${base}-custom` : base;
   if (!used.has(candidate)) return candidate;
 
   for (let suffix = 2; suffix < 1000; suffix += 1) {
@@ -37,8 +38,10 @@ export function slugifyThemeId(
   return `custom-${Date.now().toString(36).slice(-8)}`;
 }
 
-// Strip // line comments, /* */ block comments, and trailing commas outside string literals.
-export function stripJsonc(input: string): string {
+function scanJsonText(
+  input: string,
+  onOutsideChar: (index: number, ch: string) => { skipTo?: number; drop?: boolean },
+): string {
   let out = "";
   let inString = false;
   let escaped = false;
@@ -46,75 +49,57 @@ export function stripJsonc(input: string): string {
 
   while (i < input.length) {
     const ch = input[i]!;
-    const next = input[i + 1];
-
     if (inString) {
       out += ch;
-      if (escaped) {
-        escaped = false;
-      } else if (ch === "\\") {
-        escaped = true;
-      } else if (ch === '"') {
-        inString = false;
-      }
-      i += 1;
-      continue;
-    }
-
-    if (ch === '"') {
-      inString = true;
-      out += ch;
-      i += 1;
-      continue;
-    }
-
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < input.length && input[i] !== "\n") i += 1;
-      continue;
-    }
-
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i < input.length && !(input[i] === "*" && input[i + 1] === "/")) {
-        i += 1;
-      }
-      i += 2;
-      continue;
-    }
-
-    out += ch;
-    i += 1;
-  }
-
-  // Remove trailing commas before } or ] outside strings.
-  let cleaned = "";
-  inString = false;
-  escaped = false;
-  for (let j = 0; j < out.length; j += 1) {
-    const ch = out[j]!;
-    if (inString) {
-      cleaned += ch;
       if (escaped) escaped = false;
       else if (ch === "\\") escaped = true;
       else if (ch === '"') inString = false;
+      i += 1;
       continue;
     }
     if (ch === '"') {
       inString = true;
-      cleaned += ch;
+      out += ch;
+      i += 1;
       continue;
     }
-    if (ch === ",") {
-      let k = j + 1;
-      while (k < out.length && /\s/.test(out[k]!)) k += 1;
-      if (out[k] === "}" || out[k] === "]") {
-        continue;
-      }
+    const action = onOutsideChar(i, ch);
+    if (action.skipTo !== undefined) {
+      i = action.skipTo;
+      continue;
     }
-    cleaned += ch;
+    if (!action.drop) out += ch;
+    i += 1;
   }
-  return cleaned;
+  return out;
+}
+
+export function stripJsonc(input: string): string {
+  const withoutComments = scanJsonText(input, (i, ch) => {
+    const next = input[i + 1];
+    if (ch === "/" && next === "/") {
+      let end = i + 2;
+      while (end < input.length && input[end] !== "\n") end += 1;
+      return { skipTo: end };
+    }
+    if (ch === "/" && next === "*") {
+      let end = i + 2;
+      while (end < input.length && !(input[end] === "*" && input[end + 1] === "/")) {
+        end += 1;
+      }
+      return { skipTo: end + 2 };
+    }
+    return {};
+  });
+
+  return scanJsonText(withoutComments, (i, ch) => {
+    if (ch !== ",") return {};
+    let k = i + 1;
+    while (k < withoutComments.length && /\s/.test(withoutComments[k]!)) k += 1;
+    return withoutComments[k] === "}" || withoutComments[k] === "]"
+      ? { drop: true }
+      : {};
+  });
 }
 
 export function exportConcordTheme(theme: CustomTheme): string {
@@ -144,65 +129,53 @@ function firstColor(
   return null;
 }
 
-export function parseImportedTheme(
-  rawText: string,
+function parseConcordTheme(
+  parsed: Record<string, unknown>,
   existingIds: readonly string[],
-  fallbackName = "Imported Theme",
+  fallbackName: string,
 ): ImportResult {
-  const trimmed = rawText.trim();
-  if (!trimmed) {
-    return { ok: false, error: "Paste or upload a JSON theme file." };
-  }
+  const { version: _v, ...rest } = parsed;
+  const rawName =
+    typeof rest.name === "string" && rest.name.trim()
+      ? rest.name.trim().slice(0, MAX_THEME_NAME_LENGTH)
+      : fallbackName;
+  const rawId =
+    typeof rest.id === "string" ? rest.id : slugifyThemeId(rawName, existingIds);
+  const id =
+    existingIds.includes(rawId) || builtinSet.has(rawId)
+      ? slugifyThemeId(rawName, existingIds)
+      : rawId;
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stripJsonc(trimmed));
-  } catch {
+  const validated = customThemeSchema.safeParse({
+    ...rest,
+    id,
+    name: rawName,
+  });
+  if (!validated.success) {
     return {
       ok: false,
-      error: "Could not parse JSON. Check for syntax errors in the theme file.",
+      error: `Invalid Concord theme file: ${validated.error.issues[0]?.message ?? "schema mismatch"}`,
     };
   }
+  return { ok: true, theme: validated.data, source: "concord" };
+}
 
-  if (!isPlainObject(parsed)) {
-    return { ok: false, error: "Theme file must be a JSON object." };
-  }
-
-  // 1. Concord Theme File format (version: 1)
-  if (parsed.version === 1 && isPlainObject(parsed.colors)) {
-    const { version: _v, ...rest } = parsed;
-    const rawName =
-      typeof rest.name === "string" && rest.name.trim()
-        ? rest.name.trim().slice(0, 48)
-        : fallbackName;
-    const rawId =
-      typeof rest.id === "string" ? rest.id : slugifyThemeId(rawName, existingIds);
-    const id =
-      existingIds.includes(rawId) || builtinSet.has(rawId)
-        ? slugifyThemeId(rawName, existingIds)
-        : rawId;
-
-    const validated = customThemeSchema.safeParse({
-      ...rest,
-      id,
-      name: rawName,
-    });
-    if (!validated.success) {
-      return {
-        ok: false,
-        error: `Invalid Concord theme file: ${validated.error.issues[0]?.message ?? "schema mismatch"}`,
-      };
-    }
-    return { ok: true, theme: validated.data, source: "concord" };
-  }
-
-  // 2. VS Code *-color-theme.json format
+function parseVsCodeTheme(
+  parsed: Record<string, unknown>,
+  existingIds: readonly string[],
+  fallbackName: string,
+): ImportResult {
   const colorsMap = isPlainObject(parsed.colors) ? parsed.colors : null;
-  if (!colorsMap || Object.keys(colorsMap).length === 0) {
+  const hasUsableColor =
+    colorsMap !== null &&
+    Object.values(colorsMap).some(
+      (value) => typeof value === "string" && parseColorToHex(value) !== null,
+    );
+  if (!colorsMap || !hasUsableColor) {
     return {
       ok: false,
       error:
-        "No usable color definitions found. Expected a VS Code color theme with a \"colors\" object or a Concord v1 theme file.",
+        'No usable color definitions found. Expected a VS Code color theme with valid hex colors in "colors" or a Concord v1 theme file.',
     };
   }
 
@@ -397,7 +370,7 @@ export function parseImportedTheme(
     typeof parsed.name === "string" && parsed.name.trim()
       ? parsed.name.trim()
       : fallbackName
-  ).slice(0, 48);
+  ).slice(0, MAX_THEME_NAME_LENGTH);
   const id = slugifyThemeId(name, existingIds);
 
   const validated = customThemeSchema.safeParse({
@@ -414,4 +387,34 @@ export function parseImportedTheme(
   }
 
   return { ok: true, theme: validated.data, source: "vscode" };
+}
+
+export function parseImportedTheme(
+  rawText: string,
+  existingIds: readonly string[],
+  fallbackName = "Imported Theme",
+): ImportResult {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Paste or upload a JSON theme file." };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripJsonc(trimmed));
+  } catch {
+    return {
+      ok: false,
+      error: "Could not parse JSON. Check for syntax errors in the theme file.",
+    };
+  }
+
+  if (!isPlainObject(parsed)) {
+    return { ok: false, error: "Theme file must be a JSON object." };
+  }
+
+  if (parsed.version === 1 && isPlainObject(parsed.colors)) {
+    return parseConcordTheme(parsed, existingIds, fallbackName);
+  }
+  return parseVsCodeTheme(parsed, existingIds, fallbackName);
 }
