@@ -1389,5 +1389,13 @@ export type AgentSkillUseCase = z.infer<typeof agentSkillUseCaseSchema>;
 export type AgentSkill = z.infer<typeof agentSkillSchema>;
 export type CreateAgentSkill = z.infer<typeof createAgentSkillSchema>;
 export type UpdateAgentSkill = z.infer<typeof updateAgentSkillSchema>;
+export const workbenchSkillSummarySchema = z.object({
+  id: z.string().trim().min(1).max(120),
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(500),
+  source: z.enum(["workspace", "repo"]),
+  path: z.string().trim().max(500).nullable(),
+}).strict();
+export type WorkbenchSkillSummary = z.infer<typeof workbenchSkillSummarySchema>;
 export * from "./prompts.js";
 export * from "./workbench-question.js";

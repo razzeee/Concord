@@ -32,6 +32,7 @@ import {
   updateAgentProfileSchema,
   updateAgentSkillSchema,
   updateWorkspacePromptSchema,
+  workbenchSkillSummarySchema,
   workspacePromptKeySchema,
   type AgentSkillUseCase,
   type Capability,
@@ -94,7 +95,7 @@ import { recordCommandRequest } from "@concord/commands";
 import { retainWorkbenchCapture, type CommandArtifactStore } from "@concord/commands/artifact-store";
 import { readCommandReceipts } from "@concord/commands/receipts";
 import { commandLimits, commandRequestSchema, type CommandReceipt } from "@concord/contracts";
-import { createWorktreeExecutionEnv } from "@concord/agents/interactive";
+import { createWorktreeExecutionEnv, listWorktreeSkills } from "@concord/agents/interactive";
 import { createConfiguredModels, createPiDurableDriver, piDurableVersion, type PiDurableJournal, type PiDurableTurn } from "@concord/agents/pi-durable";
 import { encryptRepositoryCredential, decryptRepositoryCredential } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
@@ -2827,6 +2828,17 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
 
   // ==================== 2H. INTERACTIVE PI DURABLE WORKBENCH (WORKTREES + LIVE STREAMING + STEERING) ====================
 
+  async function loadEnabledWorkspaceSkills(workspaceId: string) {
+    const rows = await db.select().from(workspaceAgentSkills)
+      .where(and(eq(workspaceAgentSkills.workspaceId, workspaceId), eq(workspaceAgentSkills.enabled, true)))
+      .orderBy(asc(workspaceAgentSkills.name));
+    return rows.map((s) => ({
+      name: s.name,
+      description: s.description,
+      instructions: s.instructions,
+    }));
+  }
+
   async function resolveInteractiveContext(workspaceId: string, userId: string, thread: typeof interactiveThreads.$inferSelect) {
     const [profile] = await db.select().from(workspaceAgentProfiles)
       .where(and(eq(workspaceAgentProfiles.id, thread.agentProfileId), eq(workspaceAgentProfiles.workspaceId, workspaceId)))
@@ -2837,9 +2849,8 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
     const apiKey = profile.encryptedCredential
       ? decryptRepositoryCredential(profile.encryptedCredential, options.encryptionKey).token
       : null;
-    const [linkedDesignContext, skills, ctxRun] = await Promise.all([
+    const [linkedDesignContext, ctxRun] = await Promise.all([
       loadWorkspaceDesignContext(db, workspaceId, { storyArtifactId: thread.storyArtifactId ?? undefined }),
-      loadActiveSkills(workspaceId, "implementation"),
       latestContextRun(workspaceId),
     ]);
     let designPromptBlock = linkedDesignContext.promptBlock;
@@ -2996,7 +3007,7 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       baseUrl: profile.baseUrl,
       apiKey,
       systemContext,
-      workspaceSkills: skills.map((s) => ({ name: s.name, description: s.description, instructions: s.instructions })),
+      loadWorkspaceSkills: () => loadEnabledWorkspaceSkills(workspaceId),
     };
 
     if (requestCommand) {
@@ -3281,6 +3292,20 @@ export function registerPlatformExtensionRoutes(app: FastifyInstance, db: Databa
       diff,
       commands,
     };
+  });
+
+  app.get("/api/workspaces/:workspaceId/workbench/threads/:threadId/skills", async (request, reply) => {
+    const ctx = await requireWorkspaceMember(request, reply);
+    if (!ctx) return;
+    const threadId = idSchema.parse((request.params as { threadId: string }).threadId);
+    const [thread] = await db.select({ id: interactiveThreads.id, worktreePath: interactiveThreads.worktreePath })
+      .from(interactiveThreads)
+      .where(and(eq(interactiveThreads.id, threadId), eq(interactiveThreads.workspaceId, ctx.workspaceId)))
+      .limit(1);
+    if (!thread) throw new ExtensionHttpError(404, "thread_not_found", "Interactive thread not found");
+    const workspaceSkills = await loadEnabledWorkspaceSkills(ctx.workspaceId);
+    const skills = await listWorktreeSkills(thread.worktreePath, workspaceSkills);
+    return skills.map((s) => workbenchSkillSummarySchema.parse(s));
   });
 
   app.get("/api/workspaces/:workspaceId/workbench/threads/:threadId/stream", async (request, reply) => {

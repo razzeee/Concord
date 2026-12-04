@@ -187,6 +187,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /workbench/threads": read(z.array(threadDetail)),
   "POST /workbench/threads": response(201, thread, object({ title: optionalString, prompt: string, storyArtifactId: optionalString, storyPath: optionalString, agentProfileId: optionalString, model: optionalString, branch: optionalString })),
   "GET /workbench/threads/:threadId": read(object({ thread: threadDetail, view, diff, commands: z.array(c.commandReceiptSchema) })),
+  "GET /workbench/threads/:threadId/skills": read(z.array(c.workbenchSkillSummarySchema)),
   "GET /workbench/threads/:threadId/stream": stream,
   "POST /workbench/threads/:threadId/questions/:taskId/respond": response(200, object({ responded: boolean }), c.questionResponseSchema),
   "POST /workbench/threads/:threadId/messages": response(202, object({ submissionId: string, mode: string, provider: nullableString, model: nullableString }), object({ content: string, mode: z.enum(["steer", "follow-up"]).optional(), agentProfileId: optionalString, model: optionalString })),
