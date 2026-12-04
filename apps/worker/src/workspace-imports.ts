@@ -68,25 +68,51 @@ export async function sweepExpiredImportCredentials(
   db: Database,
 ): Promise<number> {
   const now = new Date();
-  await db
-    .update(workspaceImports)
-    .set({
-      status: "failed",
-      stage: "failed",
-      errorCode: "credential_expired",
-      errorMessage:
-        "One-time import credentials expired before the import could complete",
-      credentialEncrypted: null,
-      finishedAt: now,
-      updatedAt: now,
-    })
-    .where(
-      and(
-        inArray(workspaceImports.status, ["queued", "running"]),
-        isNotNull(workspaceImports.credentialEncrypted),
-        lt(workspaceImports.credentialExpiresAt, now),
-      ),
-    );
+  await db.transaction(async (tx) => {
+    const expiredRows = await tx
+      .update(workspaceImports)
+      .set({
+        status: "failed",
+        stage: "failed",
+        errorCode: "credential_expired",
+        errorMessage:
+          "One-time import credentials expired before the import could complete",
+        credentialEncrypted: null,
+        finishedAt: now,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          inArray(workspaceImports.status, ["queued", "running"]),
+          isNotNull(workspaceImports.credentialEncrypted),
+          lt(workspaceImports.credentialExpiresAt, now),
+        ),
+      )
+      .returning({
+        id: workspaceImports.id,
+        workspaceId: workspaceImports.workspaceId,
+        kind: workspaceImports.kind,
+        provider: workspaceImports.provider,
+        createdByUserId: workspaceImports.createdByUserId,
+      });
+
+    for (const expired of expiredRows) {
+      await recordAudit(tx, {
+        workspaceId: expired.workspaceId,
+        actorId: expired.createdByUserId,
+        action: `workspace_import.${expired.kind}.failed`,
+        targetType: "workspace_import",
+        targetId: expired.id,
+        requestId: expired.id,
+        outcome: "failed",
+        metadata: {
+          kind: expired.kind,
+          provider: expired.provider,
+          errorCode: "credential_expired",
+        },
+      });
+    }
+  });
 
   const cleared = await db
     .update(workspaceImports)
@@ -299,6 +325,7 @@ async function runCodeImport(
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${`repository:${repo.id}`}))`,
     );
+    let inspectedRefs = false;
     if (
       forgejoProvider?.listRepositoryBranches &&
       forgejoProvider?.listRepositoryTags &&
@@ -308,6 +335,7 @@ async function runCodeImport(
         repo.fullName,
       );
       existingTags = await forgejoProvider.listRepositoryTags(repo.fullName);
+      inspectedRefs = true;
     } else if (deps.refsInspector) {
       const targetCred = repo.credentialEncrypted
         ? decryptRepositoryCredential(
@@ -321,9 +349,18 @@ async function runCodeImport(
       });
       existingBranches = inspected.branches;
       existingTags = inspected.tags;
+      inspectedRefs = true;
+    }
+
+    if (!inspectedRefs && !replaceExisting) {
+      throw new ImportProcessingError(
+        "repository_unavailable",
+        "Could not inspect managed repository refs before importing.",
+      );
     }
 
     const isSeedOnly =
+      inspectedRefs &&
       existingTags.length === 0 &&
       existingBranches.length <= 1 &&
       (existingBranches.length === 0 ||
@@ -393,8 +430,7 @@ async function runCodeImport(
   } catch (error) {
     const pushFailed =
       !(error instanceof RepositoryImportError) ||
-      error.code === "repository_push_failed" ||
-      error.code === "repository_import_failed";
+      error.code === "repository_push_failed";
     if (pushFailed) {
       await db
         .update(workspaceImports)

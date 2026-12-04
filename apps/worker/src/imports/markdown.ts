@@ -210,8 +210,8 @@ export function convertJiraWikiToMarkdown(
     } else if (/^bq\.\s+(.*)$/.test(next)) {
       next = `> ${next.slice(4)}`;
     }
-    next = next.replace(/\[([^\]|]+)\|(https?:\/\/[^\]]+)\]/g, "[$1]($2)");
-    next = next.replace(/\[(https?:\/\/[^\]]+)\]/g, "[$1]($1)");
+    next = next.replace(/\[([^\]|]+)\|(https:\/\/[^\]]+)\]/g, "[$1]($2)");
+    next = next.replace(/\[(https:\/\/[^\]]+)\]/g, "[$1]($1)");
     next = next.replace(/\{\{([^}]+)\}\}/g, "`$1`");
     next = next.replace(
       /(^|[\s(])\*([^*\n]+)\*(?=[\s.,;:!?)']|$)/g,

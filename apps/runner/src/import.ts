@@ -131,17 +131,21 @@ async function assertMinimumFreeSpace(
   path: string,
   minBytes = MIN_FREE_BYTES,
 ): Promise<void> {
+  let stats;
   try {
-    const stats = await statfs(path);
-    const available = Number(stats.bavail) * Number(stats.bsize);
-    if (Number.isFinite(available) && available < minBytes) {
-      throw new ImportRunnerError(
-        "source_capacity_exhausted",
-        "Insufficient free disk space on runner",
-      );
-    }
-  } catch (error) {
-    if (error instanceof ImportRunnerError) throw error;
+    stats = await statfs(path);
+  } catch {
+    throw new ImportRunnerError(
+      "source_capacity_exhausted",
+      "Could not verify free disk space on runner",
+    );
+  }
+  const available = Number(stats.bavail) * Number(stats.bsize);
+  if (!Number.isFinite(available) || available < minBytes) {
+    throw new ImportRunnerError(
+      "source_capacity_exhausted",
+      "Insufficient free disk space on runner",
+    );
   }
 }
 
@@ -547,18 +551,23 @@ export async function importExternalRepository(
     if (tags.length > 0) refspecs.push("+refs/tags/*:refs/tags/*");
 
     if (refspecs.length > 0) {
-      const pushRes = await runHardenedGit(
-        ["--git-dir", bareDir, "push", input.targetUrl, ...refspecs],
-        {
-          allowProtocols: destProtocols,
-          scopedAuth: {
-            url: input.targetUrl,
-            credential: input.targetCredential,
+      let pushRes;
+      try {
+        pushRes = await runHardenedGit(
+          ["--git-dir", bareDir, "push", input.targetUrl, ...refspecs],
+          {
+            allowProtocols: destProtocols,
+            scopedAuth: {
+              url: input.targetUrl,
+              credential: input.targetCredential,
+            },
+            extraConfig: pushExtraConfig,
+            timeoutMs: IMPORT_TIMEOUT_MS,
           },
-          extraConfig: pushExtraConfig,
-          timeoutMs: IMPORT_TIMEOUT_MS,
-        },
-      );
+        );
+      } catch {
+        throw new ImportRunnerError("repository_push_failed");
+      }
       if (pushRes.exitCode !== 0) {
         throw new ImportRunnerError("repository_push_failed");
       }

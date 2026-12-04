@@ -145,7 +145,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
               r.applicationIndexStatus === "pending" ||
               r.applicationIndexStatus === "running",
           );
-          return hasActive ? 2_000 : false;
+          return hasActive ? 2_000 : 10_000;
         },
       },
     },
@@ -859,7 +859,7 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                     )}
 
                     {run.status === "failed" && (
-                      <Alert variant="destructive" className="py-2">
+                      <Alert variant="destructive">
                         <AlertDescription className="text-xs">
                           <span className="font-medium">
                             {run.errorCode ?? "import_failed"}:
@@ -882,7 +882,6 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                           type="button"
                           variant="ghost"
                           size="sm"
-                          className="h-auto px-1 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-400"
                           onClick={() =>
                             setExpandedWarnings((prev) => ({
                               ...prev,

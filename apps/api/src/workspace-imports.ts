@@ -340,6 +340,7 @@ export function registerWorkspaceImportRoutes(
 
         let branches: Array<{ name: string; revision: string }> = [];
         let tags: Array<{ name: string; revision: string }> = [];
+        let inspectedRefs = false;
 
         if (repo.forgejoConnectionId && repo.fullName) {
           const [fj] = await db
@@ -359,6 +360,7 @@ export function registerWorkspaceImportRoutes(
             ) {
               branches = await provider.listRepositoryBranches(repo.fullName);
               tags = await provider.listRepositoryTags(repo.fullName);
+              inspectedRefs = true;
             }
           }
         } else if (options.refsInspector && repo.url) {
@@ -374,6 +376,22 @@ export function registerWorkspaceImportRoutes(
           });
           branches = inspected.branches;
           tags = inspected.tags;
+          inspectedRefs = true;
+        }
+
+        if (!inspectedRefs) {
+          const response: CodeImportPreflightResponse = {
+            ready: false,
+            state: "not_ready",
+            reason: "repository_unavailable",
+            repositoryId: repo.id,
+            repositoryFullName: repo.fullName ?? null,
+            defaultBranch: repo.defaultBranch ?? repo.ref,
+            seedRevision,
+            branchCount: 0,
+            tagCount: 0,
+          };
+          return response;
         }
 
         const isSeedOnly =

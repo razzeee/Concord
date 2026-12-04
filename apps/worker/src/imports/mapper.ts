@@ -240,7 +240,8 @@ export function mapExternalIssuesToContextBatch(
   for (const story of rawStories) {
     const key = `${story.provider}\0${story.externalId}`;
     if (existingExternalKeys.has(key)) {
-      skippedExistingCount += 1;
+      skippedExistingCount +=
+        1 + (subtasksByParent.get(story.externalId)?.length ?? 0);
       continue;
     }
     const title = story.title.trim() || `Imported story ${story.externalId}`;

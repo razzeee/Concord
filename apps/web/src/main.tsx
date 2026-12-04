@@ -1669,10 +1669,7 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
 
         {/* 4-stage delivery pipeline */}
         {showImportCallout ? (
-          <Card
-            className="border-primary/30 bg-primary/5"
-            data-testid="import-onboarding-callout"
-          >
+          <Card data-testid="import-onboarding-callout">
             <CardContent className="flex flex-wrap items-center justify-between gap-3 py-4">
               <div className="space-y-0.5">
                 <p className="text-sm font-medium text-foreground">
