@@ -195,10 +195,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { createThemeController } from "@/theme";
 import {
   ActivityIcon,
+  ArchiveIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   BookOpenIcon,
   BotIcon,
+  CheckCircle2Icon,
+  CircleIcon,
   Code2Icon,
   FileTextIcon,
   GitPullRequestIcon,
@@ -211,6 +214,7 @@ import {
   PlugIcon,
   PlusIcon,
   SearchIcon,
+  SettingsIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   MoreHorizontalIcon,
@@ -275,6 +279,11 @@ const MembersPageView = lazy(() =>
 );
 const RepositoriesPageView = lazy(() =>
   import("@/pages/sources-page").then((m) => ({ default: m.RepositoriesPage })),
+);
+const WorkspaceSettingsPageView = lazy(() =>
+  import("@/pages/workspace-settings-page").then((m) => ({
+    default: m.WorkspaceSettingsPage,
+  })),
 );
 const CodePageView = lazy(() =>
   import("@/pages/code-pages").then((m) => ({ default: m.CodePage })),
@@ -456,6 +465,14 @@ const workspaceRoute = createRoute({
       ),
     );
     void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdRepositoriesQueryOptions(
+        workspaceId,
+      ),
+    );
+    void queryClient.prefetchQuery(
+      concord.getGetApiWorkspacesWorkspaceIdAgentsQueryOptions(workspaceId),
+    );
+    void queryClient.prefetchQuery(
       concord.getGetApiWorkspacesWorkspaceIdActivityQueryOptions(workspaceId),
     );
   },
@@ -469,6 +486,11 @@ const membersRoute = createRoute({
       concord.getGetApiWorkspacesWorkspaceIdMembersQueryOptions(workspaceId),
     ),
   component: MembersPage,
+});
+const settingsRoute = createRoute({
+  getParentRoute: () => workspaceLayoutRoute,
+  path: "/settings",
+  component: WorkspaceSettingsPage,
 });
 const repositoriesRoute = createRoute({
   getParentRoute: () => workspaceLayoutRoute,
@@ -758,6 +780,7 @@ const routeTree = rootRoute.addChildren([
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
       membersRoute,
+      settingsRoute,
       repositoriesRoute,
       artifactsRoute,
       codeRoute,
@@ -941,6 +964,54 @@ function AppLayout() {
   );
 }
 
+function WorkspaceCard({ workspace }: { workspace: Workspace }) {
+  const archived = Boolean(workspace.archivedAt);
+  return (
+    <Link
+      to="/workspaces/$workspaceId"
+      params={{ workspaceId: workspace.id }}
+      className="group block no-underline"
+    >
+      <Card
+        className={`h-full transition-colors group-hover:border-primary/50 ${archived ? "border-border/70 bg-card/60 opacity-85 group-hover:opacity-100" : ""}`}
+      >
+        <CardHeader>
+          <CardTitle className="flex items-center justify-between gap-2 text-lg font-semibold group-hover:text-primary">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate">{workspace.name}</span>
+              {archived ? (
+                <Badge variant="outline" className="shrink-0">
+                  Archived
+                </Badge>
+              ) : null}
+            </span>
+            <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
+          </CardTitle>
+          <CardDescription>
+            <span className="capitalize">
+              {workspace.role.replaceAll("_", " ")}
+            </span>
+            {archived
+              ? " · Read-only"
+              : `, ${workspace.contextPublicationMode === "forgejo_review" ? "Forgejo review required" : "direct publish"}`}
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ul aria-label="Capabilities" className="flex flex-wrap gap-1.5">
+            {workspace.capabilities.map((capability) => (
+              <li key={capability}>
+                <Badge variant="secondary" className="capitalize">
+                  {capability}
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
+    </Link>
+  );
+}
+
 function WorkspacesPage() {
   useDocumentTitle("Workspaces");
   const client = useQueryClient();
@@ -956,6 +1027,12 @@ function WorkspacesPage() {
       },
     },
   });
+  const activeWorkspaces = (workspaces.data ?? []).filter(
+    (workspace) => !workspace.archivedAt,
+  );
+  const archivedWorkspaces = (workspaces.data ?? []).filter((workspace) =>
+    Boolean(workspace.archivedAt),
+  );
   return (
     <main className="mx-auto max-w-5xl px-5 py-10 sm:px-8 sm:py-14">
       <section className="flex flex-col items-start justify-between gap-4 pb-8 sm:flex-row sm:items-end">
@@ -978,47 +1055,12 @@ function WorkspacesPage() {
         <ErrorAlert message={workspaces.error.message} />
       ) : null}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {workspaces.data?.map((workspace) => (
-          <Link
-            key={workspace.id}
-            to="/workspaces/$workspaceId"
-            params={{ workspaceId: workspace.id }}
-            className="group block no-underline"
-          >
-            <Card className="h-full transition-colors group-hover:border-primary/50">
-              <CardHeader>
-                <CardTitle className="flex items-center justify-between gap-2 text-lg font-semibold group-hover:text-primary">
-                  <span className="truncate">{workspace.name}</span>
-                  <ArrowRightIcon className="size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-primary" />
-                </CardTitle>
-                <CardDescription>
-                  <span className="capitalize">
-                    {workspace.role.replaceAll("_", " ")}
-                  </span>
-                  ,{" "}
-                  {workspace.contextPublicationMode === "forgejo_review"
-                    ? "Forgejo review required"
-                    : "direct publish"}
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <ul
-                  aria-label="Capabilities"
-                  className="flex flex-wrap gap-1.5"
-                >
-                  {workspace.capabilities.map((capability) => (
-                    <li key={capability}>
-                      <Badge variant="secondary" className="capitalize">
-                        {capability}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-          </Link>
+        {activeWorkspaces.map((workspace) => (
+          <WorkspaceCard key={workspace.id} workspace={workspace} />
         ))}
-        {workspaces.data?.length === 0 ? (
+        {workspaces.data &&
+        activeWorkspaces.length === 0 &&
+        archivedWorkspaces.length === 0 ? (
           <Empty className="col-span-full border py-16">
             <EmptyHeader>
               <EmptyTitle>No workspaces yet</EmptyTitle>
@@ -1030,6 +1072,18 @@ function WorkspacesPage() {
           </Empty>
         ) : null}
       </section>
+      {archivedWorkspaces.length > 0 ? (
+        <section className="mt-10">
+          <h2 className="mb-3 text-sm font-medium text-muted-foreground">
+            Archived workspaces
+          </h2>
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {archivedWorkspaces.map((workspace) => (
+              <WorkspaceCard key={workspace.id} workspace={workspace} />
+            ))}
+          </div>
+        </section>
+      ) : null}
     </main>
   );
 }
@@ -1190,6 +1244,41 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       },
     },
   );
+  const hasDesignCapability = Boolean(
+    workspace?.capabilities.includes("design"),
+  );
+  const repositoriesSummary =
+    concord.useGetApiWorkspacesWorkspaceIdRepositories(workspaceId, {
+      query: {
+        retry: false,
+      },
+    });
+  const agentsSummary = concord.useGetApiWorkspacesWorkspaceIdAgents(
+    workspaceId,
+    {
+      query: {
+        retry: false,
+      },
+    },
+  );
+  const penpotConnection = concord.useGetApiWorkspacesWorkspaceIdPenpot(
+    workspaceId,
+    {
+      query: {
+        enabled: hasDesignCapability,
+        retry: false,
+      },
+    },
+  );
+  const canSetup = Boolean(workspace?.actions.includes("workspace.setup"));
+  const canManageAgents = Boolean(
+    workspace?.actions.some(
+      (a) =>
+        a === "engineering.use" ||
+        a === "product.use" ||
+        a === "workspace.setup",
+    ),
+  );
   const canProduct = Boolean(workspace?.actions.includes("product.use"));
   const createStory = useCreateStoryDraft(workspaceId);
   const canDesign = Boolean(workspace?.actions.includes("design.use"));
@@ -1303,6 +1392,79 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
     (canEngineer && unblockedActiveThreads.length > 0) ||
     ((canDeliver || canReview) && openPrs.length > 0) ||
     (canDesign && staleDesigns.length > 0);
+
+  const onboardingPending =
+    Boolean(workspace) &&
+    !workspace?.archivedAt &&
+    (repositoriesSummary.isPending ||
+      agentsSummary.isPending ||
+      (hasDesignCapability && penpotConnection.isPending));
+  const onboardingReady =
+    Boolean(workspace) &&
+    !workspace?.archivedAt &&
+    repositoriesSummary.isSuccess &&
+    agentsSummary.isSuccess &&
+    (!hasDesignCapability || penpotConnection.isSuccess);
+  const onboardingError =
+    Boolean(workspace) &&
+    !workspace?.archivedAt &&
+    (repositoriesSummary.isError ||
+      agentsSummary.isError ||
+      (hasDesignCapability && penpotConnection.isError));
+  const repoList = repositoriesSummary.data ?? [];
+  const repositoriesSynced =
+    repoList.length > 0 && repoList.every((repo) => repo.status === "current");
+  const hasEnabledAgent = (agentsSummary.data ?? []).some(
+    (agent) => agent.enabled,
+  );
+  const penpotConnected =
+    !hasDesignCapability || Boolean(penpotConnection.data?.connection);
+  const onboardingItems = [
+    {
+      id: "repositories",
+      label: "Connect and synchronize repositories",
+      description:
+        repoList.length === 0
+          ? "Link your context and application repositories so stories, code search, and worktrees have a source of truth."
+          : "Finish synchronizing your connected repositories to pin a current revision.",
+      done: repositoriesSynced,
+      actionLabel: "Open Sources",
+      to: "/workspaces/$workspaceId/repositories" as const,
+      canAct: canSetup,
+      fallbackHint: "Ask a workspace admin to connect repositories in Sources.",
+    },
+    {
+      id: "agents",
+      label: "Configure an AI agent",
+      description:
+        "Enable at least one workspace bot or personal agent to run analysis sessions, reviews, and workbench threads.",
+      done: hasEnabledAgent,
+      actionLabel: "Configure agents",
+      to: "/workspaces/$workspaceId/agents" as const,
+      canAct: canManageAgents,
+      fallbackHint: "Ask a workspace admin to enable an AI agent.",
+    },
+    ...(hasDesignCapability
+      ? [
+          {
+            id: "penpot",
+            label: "Connect Penpot",
+            description:
+              "Design capability is enabled. Connect your Penpot workspace to import boards and design tokens.",
+            done: penpotConnected,
+            actionLabel: "Connect Penpot",
+            to: "/workspaces/$workspaceId/repositories" as const,
+            canAct: canSetup,
+            fallbackHint: "Ask a workspace admin to connect Penpot in Sources.",
+          },
+        ]
+      : []),
+  ];
+  const completedOnboardingCount = onboardingItems.filter(
+    (item) => item.done,
+  ).length;
+  const showOnboardingChecklist =
+    onboardingReady && completedOnboardingCount < onboardingItems.length;
 
   return (
     <WorkspaceShell workspace={workspace} active="activity">
@@ -1454,6 +1616,63 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
             </Link>
           )}
         </div>
+
+        {showOnboardingChecklist ? (
+          <Card className="mt-6 border-primary/30 bg-card">
+            <CardHeader className="flex flex-col gap-2 border-b pb-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <CardTitle className={sectionTitle}>
+                  Finish setting up this workspace
+                </CardTitle>
+                <CardDescription>
+                  Complete these prerequisites so your team can write stories,
+                  sync designs, and run agents.
+                </CardDescription>
+              </div>
+              <Badge variant="outline" className="w-fit shrink-0 tabular-nums">
+                {completedOnboardingCount} of {onboardingItems.length} complete
+              </Badge>
+            </CardHeader>
+            <CardContent className="divide-y divide-border/70 pt-2">
+              {onboardingItems.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-col gap-3 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    {item.done ? (
+                      <CheckCircle2Icon className="mt-0.5 size-4 shrink-0 text-success" />
+                    ) : (
+                      <CircleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    )}
+                    <div className="min-w-0">
+                      <p
+                        className={`text-sm font-medium ${item.done ? "text-muted-foreground line-through" : "text-foreground"}`}
+                      >
+                        {item.label}
+                      </p>
+                      {!item.done ? (
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {item.canAct ? item.description : item.fallbackHint}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  {!item.done && item.canAct ? (
+                    <Link
+                      to={item.to}
+                      params={{ workspaceId }}
+                      className={`${buttonVariants({ size: "sm", variant: "outline" })} shrink-0`}
+                    >
+                      {item.actionLabel}
+                      <ArrowRightIcon data-icon="inline-end" />
+                    </Link>
+                  ) : null}
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        ) : null}
 
         <div className="mt-8 grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <Card>
@@ -1672,7 +1891,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   </Link>
                 ))}
               {!hasAttentionItems &&
-              ((canReview && sessionsSummary.isPending) ||
+              (onboardingPending ||
+                (canReview && sessionsSummary.isPending) ||
                 (canEditDrafts && draftsSummary.isPending) ||
                 (canEngineer && threadsSummary.isPending) ||
                 ((canDeliver || canReview) && prsSummary.isPending) ||
@@ -1683,8 +1903,11 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                 </div>
               ) : !hasAttentionItems ? (
                 <p className="py-4 text-sm text-muted-foreground">
-                  You&apos;re all caught up. Nothing needs your attention right
-                  now.
+                  {showOnboardingChecklist
+                    ? "Complete the workspace setup checklist above to get started."
+                    : onboardingError
+                      ? "Could not check workspace setup status. Refresh to try again."
+                      : "You\u2019re all caught up. Nothing needs your attention right now."}
                 </p>
               ) : null}
             </CardContent>
@@ -1717,6 +1940,11 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                   const verbMap: Record<string, string> = {
                     "workspace.created": "created this workspace",
                     "workspace.ready": "finished repository setup",
+                    "workspace.renamed": "renamed this workspace",
+                    "workspace.capabilities_changed":
+                      "updated workspace capabilities",
+                    "workspace.archived": "archived this workspace",
+                    "workspace.restored": "restored this workspace",
                     "context_draft.created": "started a story draft",
                     "context_draft.published": "published a story",
                     "story.deleted": "deleted a story",
@@ -1853,6 +2081,7 @@ function activeWorkspaceTab(
   if (section === "repositories") return "repositories";
   if (section === "agents") return "agents";
   if (section === "members") return "members";
+  if (section === "settings") return "settings";
   return "activity";
 }
 
@@ -2119,6 +2348,17 @@ function WorkspaceLayout() {
                           {!collapsed ? "Members" : null}
                         </Link>
                       ) : null}
+                      {canManageSources ? (
+                        <Link
+                          to="/workspaces/$workspaceId/settings"
+                          params={{ workspaceId }}
+                          title="Settings"
+                          className={navLink("settings")}
+                        >
+                          <SettingsIcon className="size-4 shrink-0" />
+                          {!collapsed ? "Settings" : null}
+                        </Link>
+                      ) : null}
                     </>
                   ) : null}
                 </>
@@ -2129,6 +2369,27 @@ function WorkspaceLayout() {
       </aside>
       <div className="flex min-h-0 min-w-0 flex-col sm:pr-1 sm:pb-1">
         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background sm:rounded-lg sm:border sm:border-border/70">
+          {workspace?.archivedAt ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/60 px-5 py-2.5 text-xs text-muted-foreground sm:px-8"
+            >
+              <span className="flex items-center gap-2 font-medium text-foreground">
+                <ArchiveIcon className="size-3.5 shrink-0 text-muted-foreground" />
+                This workspace is archived and read-only.
+              </span>
+              {workspace.actions.includes("workspace.setup") &&
+              active !== "settings" ? (
+                <Link
+                  to="/workspaces/$workspaceId/settings"
+                  params={{ workspaceId }}
+                  className="font-medium text-primary underline underline-offset-4"
+                >
+                  Restore in Settings
+                </Link>
+              ) : null}
+            </div>
+          ) : null}
           <Suspense fallback={<PageSkeleton />}>
             <Outlet />
           </Suspense>
@@ -2207,6 +2468,13 @@ function AnalysisEvidencePage() {
 function RepositoriesPage() {
   const { workspaceId } = repositoriesRoute.useParams();
   return <RepositoriesPageView workspaceId={workspaceId} />;
+}
+
+function WorkspaceSettingsPage() {
+  const { workspaceId } = settingsRoute.useParams();
+  return (
+    <WorkspaceSettingsPageView key={workspaceId} workspaceId={workspaceId} />
+  );
 }
 
 function CodePage() {

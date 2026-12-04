@@ -540,6 +540,142 @@ integration("walking-skeleton API", () => {
     ]);
   });
 
+  test("owners can rename, toggle optional capabilities, and archive/restore workspaces", async () => {
+    const ownerCookie = await signIn();
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/workspaces",
+      headers: { cookie: ownerCookie, origin },
+      payload: {
+        name: "Lifecycle test",
+        slug: "lifecycle-test",
+        capabilities: ["core"],
+      },
+    });
+    const workspaceId = created.json<{ id: string }>().id;
+    await signIn("viewer@example.com");
+    const [viewer] = await database.db
+      .select()
+      .from(users)
+      .where(eq(users.email, "viewer@example.com"));
+    await database.db
+      .insert(workspaceMemberships)
+      .values({ workspaceId, userId: viewer!.id, role: "viewer" });
+    const viewerCookie = await signIn("viewer@example.com");
+
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}`,
+          headers: { cookie: viewerCookie, origin },
+          payload: { name: "Blocked" },
+        })
+      ).statusCode,
+    ).toBe(403);
+
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: `/api/workspaces/${workspaceId}`,
+          headers: { cookie: ownerCookie, origin },
+          payload: { capabilities: ["product"] },
+        })
+      ).statusCode,
+    ).toBe(400);
+
+    const renamed = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: {
+        name: "Renamed workspace",
+        capabilities: ["core", "product", "design"],
+      },
+    });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    expect(renamed.json()).toMatchObject({
+      name: "Renamed workspace",
+      capabilities: ["core", "product", "design"],
+      archivedAt: null,
+    });
+    expect(renamed.json<{ actions: string[] }>().actions).toEqual(
+      expect.arrayContaining(["product.use", "design.use"]),
+    );
+
+    const disabled = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { capabilities: ["core", "product"] },
+    });
+    expect(disabled.statusCode, disabled.body).toBe(200);
+    expect(disabled.json<{ actions: string[] }>().actions).not.toContain(
+      "design.use",
+    );
+
+    const archived = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { archived: true },
+    });
+    expect(archived.statusCode, archived.body).toBe(200);
+    expect(archived.json<{ archivedAt: string | null }>().archivedAt).toEqual(
+      expect.any(String),
+    );
+    expect(archived.json<{ actions: string[] }>().actions).toEqual([
+      "workspace.view",
+      "workspace.setup",
+    ]);
+
+    const editWhileArchived = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { name: "Blocked while archived" },
+    });
+    expect(editWhileArchived.statusCode).toBe(409);
+    expect(editWhileArchived.json()).toMatchObject({
+      error: { code: "workspace_archived" },
+    });
+
+    const memberWhileArchived = await app.inject({
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/members`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { email: "new@example.com", role: "viewer" },
+    });
+    expect(memberWhileArchived.statusCode).toBe(403);
+    expect(memberWhileArchived.json()).toMatchObject({
+      error: { code: "workspace_archived" },
+    });
+
+    const policyWhileArchived = await app.inject({
+      method: "PUT",
+      url: `/api/workspaces/${workspaceId}/command-access-policy`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { destinations: [], secretNames: [] },
+    });
+    expect(policyWhileArchived.statusCode).toBe(403);
+    expect(policyWhileArchived.json()).toMatchObject({
+      error: { code: "workspace_archived" },
+    });
+
+    const restored = await app.inject({
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}`,
+      headers: { cookie: ownerCookie, origin },
+      payload: { archived: false },
+    });
+    expect(restored.statusCode, restored.body).toBe(200);
+    expect(restored.json()).toMatchObject({ archivedAt: null });
+    expect(restored.json<{ actions: string[] }>().actions).toEqual(
+      expect.arrayContaining(["members.manage", "product.use"]),
+    );
+  });
+
   test("workspace creation rolls every record back when a late write fails", async () => {
     const cookie = await signIn();
     await database.db.execute(sql`
@@ -8270,10 +8406,17 @@ integration("walking-skeleton API", () => {
   test("administrators manage local users, passwords, admin roles, and OIDC identities with audit logs and fail-closed checks", async () => {
     const adminCookie = await signIn("admin@example.com");
 
-    const unauthenticated = await app.inject({ method: "GET", url: "/api/admin/users" });
+    const unauthenticated = await app.inject({
+      method: "GET",
+      url: "/api/admin/users",
+    });
     expect(unauthenticated.statusCode).toBe(401);
 
-    const listedInitial = await app.inject({ method: "GET", url: "/api/admin/users", headers: { cookie: adminCookie } });
+    const listedInitial = await app.inject({
+      method: "GET",
+      url: "/api/admin/users",
+      headers: { cookie: adminCookie },
+    });
     expect(listedInitial.statusCode).toBe(200);
     const initialBody = listedInitial.json();
     expect(initialBody.configuredOidcIssuer).toBeNull();
@@ -8293,7 +8436,9 @@ integration("walking-skeleton API", () => {
       payload: { isAdministrator: false },
     });
     expect(demoteLast.statusCode).toBe(409);
-    expect(demoteLast.json()).toMatchObject({ error: { code: "last_administrator" } });
+    expect(demoteLast.json()).toMatchObject({
+      error: { code: "last_administrator" },
+    });
 
     const initialUserPassword = "initial-user-password-123";
     const createdResponse = await app.inject({
@@ -8328,7 +8473,9 @@ integration("walking-skeleton API", () => {
       },
     });
     expect(duplicate.statusCode).toBe(409);
-    expect(duplicate.json()).toMatchObject({ error: { code: "email_already_exists" } });
+    expect(duplicate.json()).toMatchObject({
+      error: { code: "email_already_exists" },
+    });
 
     const memberLogin = await app.inject({
       method: "POST",
@@ -8338,13 +8485,63 @@ integration("walking-skeleton API", () => {
     });
     expect(memberLogin.statusCode).toBe(200);
     const memberSetCookie = memberLogin.headers["set-cookie"];
-    const memberCookie = (Array.isArray(memberSetCookie) ? memberSetCookie[0] : memberSetCookie)!.split(";")[0]!;
+    const memberCookie = (
+      Array.isArray(memberSetCookie) ? memberSetCookie[0] : memberSetCookie
+    )!.split(";")[0]!;
 
-    expect((await app.inject({ method: "GET", url: "/api/admin/users", headers: { cookie: memberCookie } })).statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url: "/api/admin/users", headers: { cookie: memberCookie, origin }, payload: { name: "X", email: "x@example.com", password: "long-enough-password" } })).statusCode).toBe(403);
-    expect((await app.inject({ method: "PATCH", url: `/api/admin/users/${adminId}`, headers: { cookie: memberCookie, origin }, payload: { isAdministrator: false } })).statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url: `/api/admin/users/${adminId}/oidc-identities`, headers: { cookie: memberCookie, origin }, payload: { issuer: "https://id.example.org", subject: "sub-1" } })).statusCode).toBe(403);
-    expect((await app.inject({ method: "POST", url: `/api/admin/users/${adminId}/oidc-identities/unlink`, headers: { cookie: memberCookie, origin }, payload: { issuer: "https://id.example.org", subject: "sub-1" } })).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/admin/users",
+          headers: { cookie: memberCookie },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/admin/users",
+          headers: { cookie: memberCookie, origin },
+          payload: {
+            name: "X",
+            email: "x@example.com",
+            password: "long-enough-password",
+          },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "PATCH",
+          url: `/api/admin/users/${adminId}`,
+          headers: { cookie: memberCookie, origin },
+          payload: { isAdministrator: false },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/admin/users/${adminId}/oidc-identities`,
+          headers: { cookie: memberCookie, origin },
+          payload: { issuer: "https://id.example.org", subject: "sub-1" },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: `/api/admin/users/${adminId}/oidc-identities/unlink`,
+          headers: { cookie: memberCookie, origin },
+          payload: { issuer: "https://id.example.org", subject: "sub-1" },
+        })
+      ).statusCode,
+    ).toBe(403);
 
     const resetPassword = "reset-user-password-456";
     const resetResponse = await app.inject({
@@ -8354,9 +8551,35 @@ integration("walking-skeleton API", () => {
       payload: { password: resetPassword },
     });
     expect(resetResponse.statusCode).toBe(200);
-    expect((await app.inject({ method: "GET", url: "/api/session", headers: { cookie: memberCookie } })).statusCode).toBe(401);
-    expect((await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin }, payload: { email: "ada@example.com", password: initialUserPassword } })).statusCode).toBe(401);
-    expect((await app.inject({ method: "POST", url: "/api/auth/login", headers: { origin }, payload: { email: "ada@example.com", password: resetPassword } })).statusCode).toBe(200);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/session",
+          headers: { cookie: memberCookie },
+        })
+      ).statusCode,
+    ).toBe(401);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/login",
+          headers: { origin },
+          payload: { email: "ada@example.com", password: initialUserPassword },
+        })
+      ).statusCode,
+    ).toBe(401);
+    expect(
+      (
+        await app.inject({
+          method: "POST",
+          url: "/api/auth/login",
+          headers: { origin },
+          payload: { email: "ada@example.com", password: resetPassword },
+        })
+      ).statusCode,
+    ).toBe(200);
 
     const promoted = await app.inject({
       method: "PATCH",
@@ -8365,7 +8588,10 @@ integration("walking-skeleton API", () => {
       payload: { isAdministrator: true },
     });
     expect(promoted.statusCode).toBe(200);
-    expect(promoted.json()).toMatchObject({ id: createdUser.id, isAdministrator: true });
+    expect(promoted.json()).toMatchObject({
+      id: createdUser.id,
+      isAdministrator: true,
+    });
 
     const demotedFirst = await app.inject({
       method: "PATCH",
@@ -8374,9 +8600,20 @@ integration("walking-skeleton API", () => {
       payload: { isAdministrator: false },
     });
     expect(demotedFirst.statusCode).toBe(200);
-    expect(demotedFirst.json()).toMatchObject({ id: adminId, isAdministrator: false });
+    expect(demotedFirst.json()).toMatchObject({
+      id: adminId,
+      isAdministrator: false,
+    });
 
-    expect((await app.inject({ method: "GET", url: "/api/admin/users", headers: { cookie: adminCookie } })).statusCode).toBe(403);
+    expect(
+      (
+        await app.inject({
+          method: "GET",
+          url: "/api/admin/users",
+          headers: { cookie: adminCookie },
+        })
+      ).statusCode,
+    ).toBe(403);
 
     const secondAdminLogin = await app.inject({
       method: "POST",
@@ -8385,36 +8622,60 @@ integration("walking-skeleton API", () => {
       payload: { email: "ada@example.com", password: resetPassword },
     });
     const secondSetCookie = secondAdminLogin.headers["set-cookie"];
-    const secondAdminCookie = (Array.isArray(secondSetCookie) ? secondSetCookie[0] : secondSetCookie)!.split(";")[0]!;
+    const secondAdminCookie = (
+      Array.isArray(secondSetCookie) ? secondSetCookie[0] : secondSetCookie
+    )!.split(";")[0]!;
 
     const linked = await app.inject({
       method: "POST",
       url: `/api/admin/users/${adminId}/oidc-identities`,
       headers: { cookie: secondAdminCookie, origin },
-      payload: { issuer: "https://identity.example.org", subject: "provider-subject-1" },
+      payload: {
+        issuer: "https://identity.example.org",
+        subject: "provider-subject-1",
+      },
     });
     expect(linked.statusCode).toBe(201);
-    expect(linked.json()).toEqual({ issuer: "https://identity.example.org", subject: "provider-subject-1" });
+    expect(linked.json()).toEqual({
+      issuer: "https://identity.example.org",
+      subject: "provider-subject-1",
+    });
 
     const duplicateLink = await app.inject({
       method: "POST",
       url: `/api/admin/users/${createdUser.id}/oidc-identities`,
       headers: { cookie: secondAdminCookie, origin },
-      payload: { issuer: "https://identity.example.org", subject: "provider-subject-1" },
+      payload: {
+        issuer: "https://identity.example.org",
+        subject: "provider-subject-1",
+      },
     });
     expect(duplicateLink.statusCode).toBe(409);
-    expect(duplicateLink.json()).toMatchObject({ error: { code: "oidc_identity_already_linked" } });
+    expect(duplicateLink.json()).toMatchObject({
+      error: { code: "oidc_identity_already_linked" },
+    });
 
-    const listedWithOidc = await app.inject({ method: "GET", url: "/api/admin/users", headers: { cookie: secondAdminCookie } });
+    const listedWithOidc = await app.inject({
+      method: "GET",
+      url: "/api/admin/users",
+      headers: { cookie: secondAdminCookie },
+    });
     expect(listedWithOidc.statusCode).toBe(200);
-    const adminRow = listedWithOidc.json().users.find((u: { id: string }) => u.id === adminId);
-    expect(adminRow.oidcIdentities).toEqual([{ issuer: "https://identity.example.org", subject: "provider-subject-1" }]);
+    const adminRow = listedWithOidc
+      .json()
+      .users.find((u: { id: string }) => u.id === adminId);
+    expect(adminRow.oidcIdentities).toEqual([
+      { issuer: "https://identity.example.org", subject: "provider-subject-1" },
+    ]);
 
     const unlinked = await app.inject({
       method: "POST",
       url: `/api/admin/users/${adminId}/oidc-identities/unlink`,
       headers: { cookie: secondAdminCookie, origin },
-      payload: { issuer: "https://identity.example.org", subject: "provider-subject-1" },
+      payload: {
+        issuer: "https://identity.example.org",
+        subject: "provider-subject-1",
+      },
     });
     expect(unlinked.statusCode).toBe(204);
 
@@ -8422,12 +8683,20 @@ integration("walking-skeleton API", () => {
       method: "POST",
       url: `/api/admin/users/${adminId}/oidc-identities/unlink`,
       headers: { cookie: secondAdminCookie, origin },
-      payload: { issuer: "https://identity.example.org", subject: "provider-subject-1" },
+      payload: {
+        issuer: "https://identity.example.org",
+        subject: "provider-subject-1",
+      },
     });
     expect(unlinkMissing.statusCode).toBe(404);
-    expect(unlinkMissing.json()).toMatchObject({ error: { code: "oidc_identity_not_found" } });
+    expect(unlinkMissing.json()).toMatchObject({
+      error: { code: "oidc_identity_not_found" },
+    });
 
-    const audits = await database.db.select().from(auditEvents).orderBy(asc(auditEvents.id));
+    const audits = await database.db
+      .select()
+      .from(auditEvents)
+      .orderBy(asc(auditEvents.id));
     expect(audits.map((a) => a.action)).toEqual([
       "admin.user_created",
       "admin.user_password_reset",

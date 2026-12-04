@@ -116,6 +116,7 @@ export const policyDecisionSchema = z.discriminatedUnion("outcome", [
       "membership_required",
       "role_forbidden",
       "capability_disabled",
+      "workspace_archived",
     ]),
   }),
   z.object({ outcome: z.literal("approval_required") }),
@@ -136,6 +137,7 @@ export const workspaceSchema = z.object({
   role: workspaceRoleSchema,
   actions: z.array(workspaceActionSchema),
   contextPublicationMode: contextPublicationModeSchema.default("direct"),
+  archivedAt: z.string().datetime().nullable().default(null),
   createdAt: z.string().datetime(),
 });
 export const createWorkspaceSchema = workspaceSchema.pick({
@@ -144,8 +146,19 @@ export const createWorkspaceSchema = workspaceSchema.pick({
   capabilities: true,
 });
 export const updateWorkspaceSchema = z
-  .object({ contextPublicationMode: contextPublicationModeSchema })
-  .strict();
+  .object({
+    name: z.string().trim().min(2).max(100).optional(),
+    capabilities: capabilitiesSchema.optional(),
+    contextPublicationMode: contextPublicationModeSchema.optional(),
+    archived: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (value) => Object.values(value).some((field) => field !== undefined),
+    {
+      message: "At least one workspace setting must be provided",
+    },
+  );
 
 export const workspaceMemberSchema = userSchema
   .pick({ id: true, email: true, name: true })

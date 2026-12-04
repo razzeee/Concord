@@ -1526,6 +1526,7 @@ async function decideWorkspaceJob(tx: Transaction, data: WorkspaceJob) {
     access?.role ?? null,
     access?.capabilities ?? [],
     data.action,
+    access?.archived,
   );
 }
 
@@ -2136,6 +2137,7 @@ export async function processRepositorySynchronization(
       access?.role ?? null,
       access?.capabilities ?? [],
       data.action,
+      access?.archived,
     );
     const [current] = await tx
       .select()
@@ -2245,6 +2247,7 @@ export async function processRepositorySynchronization(
       access?.role ?? null,
       access?.capabilities ?? [],
       data.action,
+      access?.archived,
     );
     const [currentProvider] = providerId
       ? await tx
@@ -3850,6 +3853,7 @@ export async function processContextDraftPublication(
       access?.role ?? null,
       access?.capabilities ?? [],
       data.action,
+      access?.archived,
     );
     const [connection] = draft
       ? await tx
@@ -4050,6 +4054,7 @@ export async function processContextDraftPublication(
         access?.role ?? null,
         access?.capabilities ?? [],
         data.action,
+        access?.archived,
       );
       const [workspace] = await tx
         .select()
@@ -4407,6 +4412,7 @@ export async function processContextReviewOpening(
       access?.role ?? null,
       access?.capabilities ?? [],
       data.action,
+      access?.archived,
     );
     const [repository] = review
       ? await tx
@@ -4491,6 +4497,7 @@ export async function processContextReviewOpening(
       access?.role ?? null,
       access?.capabilities ?? [],
       data.action,
+      access?.archived,
     );
     if (decision.outcome === "allow") return true;
     await tx
@@ -4601,6 +4608,7 @@ export async function processContextReviewOpening(
       access?.role ?? null,
       access?.capabilities ?? [],
       data.action,
+      access?.archived,
     );
     const [workspace] = await tx
       .select()

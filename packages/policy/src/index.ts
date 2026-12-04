@@ -25,14 +25,22 @@ const actionCapabilities: Record<WorkspaceAction, Capability> = {
   "reviews.manage": "core",
 };
 
+const archivedAllowedActions = new Set<WorkspaceAction>([
+  "workspace.view",
+  "workspace.setup",
+]);
+
 export function decideWorkspaceAction(
   role: WorkspaceRole | null,
   capabilities: Capability[],
   action: WorkspaceAction,
+  archived = false,
 ) {
   if (!role) return { outcome: "deny", reason: "membership_required" } as const;
   if (!roleAllowsAction(role, action))
     return { outcome: "deny", reason: "role_forbidden" } as const;
+  if (archived && !archivedAllowedActions.has(action))
+    return { outcome: "deny", reason: "workspace_archived" } as const;
   if (!capabilities.includes(actionCapabilities[action]))
     return { outcome: "deny", reason: "capability_disabled" } as const;
   return { outcome: "allow" } as const;
@@ -41,11 +49,27 @@ export function decideWorkspaceAction(
 export function getWorkspaceActions(
   role: WorkspaceRole,
   capabilities: Capability[],
+  archived = false,
 ) {
   return getRoleActions(role).filter(
     (action) =>
-      decideWorkspaceAction(role, capabilities, action).outcome === "allow",
+      decideWorkspaceAction(role, capabilities, action, archived).outcome ===
+      "allow",
   );
+}
+
+export function decideAnalysisRead(
+  role: WorkspaceRole | null,
+  capabilities: Capability[],
+) {
+  const reviewDecision = decideWorkspaceAction(
+    role,
+    capabilities,
+    "reviews.manage",
+    false,
+  );
+  if (reviewDecision.outcome === "allow") return reviewDecision;
+  return decideWorkspaceAction(role, capabilities, "engineering.use", false);
 }
 
 export function getRolesAllowingAction(

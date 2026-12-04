@@ -37,9 +37,16 @@ const destinations: Array<{
     actions: ["engineering.use", "product.use", "workspace.setup"],
   },
   { label: "Members", path: "/members", actions: ["members.manage"] },
+  { label: "Settings", path: "/settings", actions: ["workspace.setup"] },
 ];
 
-export function CommandPalette({ openSettings, isAdministrator = false }: { openSettings: () => void; isAdministrator?: boolean }) {
+export function CommandPalette({
+  openSettings,
+  isAdministrator = false,
+}: {
+  openSettings: () => void;
+  isAdministrator?: boolean;
+}) {
   const [open, setOpen] = useState(false);
   const { workspaceId } = useParams({ strict: false });
   const navigate = useNavigate();

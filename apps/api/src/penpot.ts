@@ -132,6 +132,13 @@ export function registerPenpotRoutes(
         "Only workspace admins can manage Penpot",
       );
     }
+    if (write && access.archived) {
+      throw new PenpotHttpError(
+        403,
+        "workspace_archived",
+        "This workspace is archived. Restore it before making changes.",
+      );
+    }
     if (request.validationError) throw request.validationError;
     return { workspaceId, userId: user.id, user };
   }

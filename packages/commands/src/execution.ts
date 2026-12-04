@@ -153,6 +153,7 @@ async function authority(
         requester?.role ?? null,
         workspace.capabilities as Capability[],
         "engineering.use",
+        workspace.archivedAt !== null,
       ).outcome !== "allow")
   )
     return null;
