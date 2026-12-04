@@ -5,6 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor';
+import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem';
 import type { GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind } from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind';
 
 export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem = {
@@ -12,6 +13,7 @@ export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem 
   kind: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind;
   text: string;
   author?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor;
+  images?: GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem[];
   toolName?: string;
   toolCallId?: string;
   isError?: boolean;

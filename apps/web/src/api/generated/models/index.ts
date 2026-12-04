@@ -562,6 +562,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemKind';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewPendingQuestionsItemQuestionsItem';
@@ -1158,6 +1159,8 @@ export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompactBody
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdFork201';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessages202';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItem';
+export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItemMimeType';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPr200';
 export * from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdPushPrBody';

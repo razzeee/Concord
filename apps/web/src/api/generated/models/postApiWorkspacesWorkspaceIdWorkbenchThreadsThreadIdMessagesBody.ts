@@ -4,10 +4,13 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItem } from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItem';
 import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode } from './postApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode';
 
 export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBody = {
-  content: string;
+  content?: string;
+  /** @maxItems 8 */
+  images?: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyImagesItem[];
   mode?: PostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesBodyMode;
   agentProfileId?: string;
   model?: string;

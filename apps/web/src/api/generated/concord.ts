@@ -5928,6 +5928,124 @@ export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdStream<TDa
 
 
 
+export const getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexUrl = (workspaceId: string,
+    threadId: string,
+    entryId: string,
+    imageIndex: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/workbench/threads/${threadId}/entries/${entryId}/images/${imageIndex}`
+}
+
+export const getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex = async (workspaceId: string,
+    threadId: string,
+    entryId: string,
+    imageIndex: string, options?: Parameters<typeof concordFetch>[1]): Promise<Blob> => {
+
+  return concordFetch<Blob>(getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexUrl(workspaceId,threadId,entryId,imageIndex),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexQueryKey = (workspaceId: string,
+    threadId: string,
+    entryId: string,
+    imageIndex: string,) => {
+    return [
+    'api','workspaces',workspaceId,'workbench','threads',threadId,'entries',entryId,'images',imageIndex
+    ] as const;
+    }
+
+
+export const getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError = ErrorType<ApiError>>(workspaceId: string,
+    threadId: string,
+    entryId: string,
+    imageIndex: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexQueryKey(workspaceId,threadId,entryId,imageIndex);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>> = ({ signal }) => getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex(workspaceId,threadId,entryId,imageIndex, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined && threadId !== null && threadId !== undefined && entryId !== null && entryId !== undefined && imageIndex !== null && imageIndex !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>>
+export type GetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    threadId: string,
+    entryId: string,
+    imageIndex: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    threadId: string,
+    entryId: string,
+    imageIndex: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    threadId: string,
+    entryId: string,
+    imageIndex: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError = ErrorType<ApiError>>(
+ workspaceId: string,
+    threadId: string,
+    entryId: string,
+    imageIndex: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndex>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdEntriesEntryIdImagesImageIndexQueryOptions(workspaceId,threadId,entryId,imageIndex,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
 export const getPostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdMessagesUrl = (workspaceId: string,
     threadId: string,) => {
 

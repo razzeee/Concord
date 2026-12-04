@@ -364,7 +364,10 @@ async function createOwnedApp(options: AppOptions) {
     await app.register(cookie);
     await app.register(helmet, {
       contentSecurityPolicy: {
-        directives: { frameSrc: ["'self'", "https:", "http:"] },
+        directives: {
+          frameSrc: ["'self'", "https:", "http:"],
+          imgSrc: ["'self'", "data:", "blob:"],
+        },
       },
     });
     if (options.rateLimitEnabled !== false) {
