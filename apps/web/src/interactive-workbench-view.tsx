@@ -28,6 +28,7 @@ import {
   BrainIcon,
   CheckIcon,
   ChevronRightIcon,
+  Code2Icon,
   FileDiffIcon,
   FilePenIcon,
   FileTextIcon,
@@ -149,6 +150,7 @@ import {
   type LightboxImageItem,
 } from "@/components/workbench-image-lightbox";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
+import { parseMentionContextBlocks } from "@/components/composer-mentions";
 import { parseInvokedSkillBlocks } from "@/lib/composer-skills";
 import {
   hasDraggedFiles,
@@ -341,6 +343,7 @@ const TOOL_META: Record<
   codemode: { category: "run", verb: "Ran script", icon: WrenchIcon },
   subagent: { category: "run", verb: "Subagent", icon: BotIcon },
   skill: { category: "run", verb: "Loaded skill", icon: BookOpenIcon },
+  workspace_context: { category: "read", verb: "Context", icon: BookOpenIcon },
 };
 
 function summarizeTraceSteps(steps: PairedToolStep[]): string {
@@ -2477,8 +2480,16 @@ export function InteractiveWorkbenchPanel({
                         <MessageScrollerContent className="mx-auto w-full max-w-3xl gap-5 pb-6">
                           {groupedTurns.map((turn) => {
                             if (turn.kind === "user") {
-                              const { displayText, loadedSkills } =
-                                parseInvokedSkillBlocks(turn.item.text);
+                              const mentionParsed = parseMentionContextBlocks(
+                                turn.item.text,
+                              );
+                              const skillParsed = parseInvokedSkillBlocks(
+                                mentionParsed.displayText,
+                              );
+                              const displayText = skillParsed.displayText;
+                              const loadedSkills = skillParsed.loadedSkills;
+                              const loadedMentions =
+                                mentionParsed.loadedMentions;
                               const author = turn.item.author;
                               const turnImages = (turn.item.images ?? []).map(
                                 (img, idx) => ({
@@ -2560,7 +2571,8 @@ export function InteractiveWorkbenchPanel({
                                               text={displayText}
                                             />
                                           ) : null}
-                                          {loadedSkills.length > 0 ? (
+                                          {loadedSkills.length > 0 ||
+                                          loadedMentions.length > 0 ? (
                                             <div
                                               className={cn(
                                                 "flex flex-wrap items-center gap-1.5",
@@ -2571,12 +2583,36 @@ export function InteractiveWorkbenchPanel({
                                             >
                                               {loadedSkills.map((sk) => (
                                                 <Badge
-                                                  key={sk.name}
+                                                  key={`skill:${sk.name}`}
                                                   variant="outline"
                                                   className="h-5 gap-1 px-1.5 font-mono text-[11px]"
                                                 >
                                                   <BookOpenIcon className="size-3" />
                                                   ${sk.name}
+                                                </Badge>
+                                              ))}
+                                              {loadedMentions.map((m) => (
+                                                <Badge
+                                                  key={`mention:${m.kind}:${m.path}:${m.name ?? ""}:${m.line ?? ""}`}
+                                                  variant="outline"
+                                                  title={
+                                                    m.lines
+                                                      ? `${m.path} (lines ${m.lines})`
+                                                      : m.path
+                                                  }
+                                                  className="h-5 max-w-[260px] gap-1 px-1.5 font-mono text-[11px]"
+                                                >
+                                                  {m.kind === "symbol" ? (
+                                                    <Code2Icon className="size-3 shrink-0" />
+                                                  ) : (
+                                                    <FileTextIcon className="size-3 shrink-0" />
+                                                  )}
+                                                  <span className="truncate">
+                                                    {m.kind === "symbol" &&
+                                                    m.name
+                                                      ? `@${m.name}${m.line ? `:${m.line}` : ""}`
+                                                      : `@${m.path}${m.line ? `:${m.line}` : ""}`}
+                                                  </span>
                                                 </Badge>
                                               ))}
                                             </div>

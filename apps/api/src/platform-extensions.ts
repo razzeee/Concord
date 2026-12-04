@@ -152,6 +152,7 @@ import {
 } from "@concord/contracts";
 import {
   createWorktreeExecutionEnv,
+  isRepoSkillPath,
   listWorktreeSkills,
   WorkbenchImageError,
 } from "@concord/agents/interactive";
@@ -180,6 +181,11 @@ import {
   requirementVersions,
 } from "./requirement-impact.js";
 import { DeliveryError, forgeDelivery } from "./delivery.js";
+import {
+  createWorkspaceContextLookup,
+  loadEffectiveDesignContext,
+  loadWorkspaceContextSummary,
+} from "./workbench-context.js";
 import { requirementImpactSelectionSchema } from "@concord/contracts";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -876,9 +882,7 @@ export function registerPlatformExtensionRoutes(
         const isRepoInstruction =
           f.path === "AGENTS.md" ||
           f.path === "CLAUDE.md" ||
-          /^(?:\.agents\/skills|\.claude\/skills|skills)\/(?:[^/]+\/)?SKILL\.md$/.test(
-            f.path,
-          );
+          isRepoSkillPath(f.path);
         if (!isRepoInstruction || !f.content.trim()) continue;
         const nameMatch = /^name:\s*(.+)$/m.exec(f.content);
         const name = nameMatch
@@ -5350,57 +5354,77 @@ export function registerPlatformExtensionRoutes(
           options.encryptionKey,
         ).token
       : null;
-    const [linkedDesignContext, ctxRun] = await Promise.all([
-      loadWorkspaceDesignContext(db, workspaceId, {
-        storyArtifactId: thread.storyArtifactId ?? undefined,
-      }),
+    const [workspaceRow, ctxRun] = await Promise.all([
+      db
+        .select({ capabilities: workspaces.capabilities })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1)
+        .then((rows) => rows[0] ?? null),
       latestContextRun(workspaceId),
     ]);
-    let designPromptBlock = linkedDesignContext.promptBlock;
-    const hasBoards = linkedDesignContext.briefs.some(
-      (brief) => brief.boards.length > 0,
-    );
-    const hasNewerRevision = linkedDesignContext.gaps.some((gap) =>
-      gap.startsWith("A newer revision exists"),
-    );
-    if (thread.storyArtifactId && (!hasBoards || hasNewerRevision)) {
-      const currentDesignContext = await loadWorkspaceDesignContext(
-        db,
-        workspaceId,
-      );
-      if (
-        currentDesignContext.briefs.some((brief) => brief.boards.length > 0)
-      ) {
-        designPromptBlock = currentDesignContext.promptBlock;
-      }
-    }
+    const workspaceCapabilities = (workspaceRow?.capabilities ?? [
+      "core",
+    ]) as Capability[];
+    const designPromptBlock = workspaceCapabilities.includes("design")
+      ? (
+          await loadEffectiveDesignContext(
+            db,
+            workspaceId,
+            thread.storyArtifactId,
+          )
+        ).promptBlock
+      : "";
     let storySection = "";
-    if (ctxRun && (thread.storyArtifactId || thread.storyPath)) {
-      const [artifact] = await db
-        .select()
-        .from(indexedContextArtifacts)
-        .where(
-          and(
-            eq(indexedContextArtifacts.runId, ctxRun.id),
-            or(
-              ...(thread.storyArtifactId
-                ? [eq(indexedContextArtifacts.stableId, thread.storyArtifactId)]
-                : []),
-              ...(thread.storyPath
-                ? [eq(indexedContextArtifacts.path, thread.storyPath)]
-                : []),
-            ),
-          ),
-        )
-        .limit(1);
-      if (artifact) {
-        storySection = `Target Product Story (${artifact.path}):\nTitle: ${artifact.title}\n\n${artifact.markdown}`;
+    let workspaceContextSummary = "";
+    if (ctxRun) {
+      const capabilityFilter = arrayContained(
+        indexedContextArtifacts.capabilities,
+        workspaceCapabilities,
+      );
+      const [linkedStory, summary] = await Promise.all([
+        thread.storyArtifactId || thread.storyPath
+          ? db
+              .select()
+              .from(indexedContextArtifacts)
+              .where(
+                and(
+                  eq(indexedContextArtifacts.runId, ctxRun.id),
+                  capabilityFilter,
+                  or(
+                    ...(thread.storyArtifactId
+                      ? [
+                          eq(
+                            indexedContextArtifacts.stableId,
+                            thread.storyArtifactId,
+                          ),
+                        ]
+                      : []),
+                    ...(thread.storyPath
+                      ? [eq(indexedContextArtifacts.path, thread.storyPath)]
+                      : []),
+                  ),
+                ),
+              )
+              .limit(1)
+              .then((rows) => rows[0] ?? null)
+          : Promise.resolve(null),
+        loadWorkspaceContextSummary(db, {
+          runId: ctxRun.id,
+          revision: ctxRun.revision,
+          capabilities: workspaceCapabilities,
+        }),
+      ]);
+      if (linkedStory) {
+        storySection = `Target Product Story (${linkedStory.path}):\nTitle: ${linkedStory.title}\n\n${linkedStory.markdown}`;
       }
+      workspaceContextSummary = summary;
     }
     const systemContext = [
       `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
-      "Worktree note: This Git worktree contains the primary application repository only. Product stories and Penpot design briefs are already provided inline below — do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree.",
+      "Worktree note: This Git worktree contains the primary application repository only. Do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree. Use the read-only `workspace_context` tool to search or read indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
       storySection,
+      workspaceContextSummary,
       designPromptBlock,
     ]
       .filter(Boolean)
@@ -5613,6 +5637,12 @@ export function registerPlatformExtensionRoutes(
       apiKey,
       systemContext,
       loadWorkspaceSkills: () => loadEnabledWorkspaceSkills(workspaceId),
+      lookupWorkspaceContext: createWorkspaceContextLookup(db, {
+        workspaceId,
+        capabilities: workspaceCapabilities,
+        latestContextRun,
+        defaultStoryArtifactId: thread.storyArtifactId,
+      }),
     };
 
     if (thread.guest) {

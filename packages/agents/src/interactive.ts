@@ -43,7 +43,7 @@ import {
   imageLimits,
   type ImageProcessor,
 } from "@earendil-works/pi-durable/tools";
-import { arr, obj, str } from "@earendil-works/pi-schema";
+import { arr, lit, obj, opt, str, union } from "@earendil-works/pi-schema";
 import {
   actorSchema,
   commandSchema,
@@ -82,12 +82,33 @@ import {
   expandInvokedSkills,
   findSkillByReference,
   formatAvailableSkillsCatalog,
+  formatProjectInstructionsSection,
   formatSkillContentBlock,
   mergeAvailableSkills,
   summarizeInteractiveSkill,
   type InteractiveSkill,
   type WorkspaceSkillInput,
 } from "./skills.js";
+export { isRepoSkillPath } from "./skills.js";
+import { expandMentionedContext } from "./mentions.js";
+
+export interface WorkspaceContextLookupInput {
+  action: "list" | "search" | "get" | "design";
+  query?: string;
+  idOrPath?: string;
+  type?: string;
+}
+
+export interface WorkspaceContextLookupResult {
+  text: string;
+  isError?: boolean;
+}
+
+export type WorkspaceContextLookup = (
+  input: WorkspaceContextLookupInput,
+) => Promise<WorkspaceContextLookupResult>;
+
+const MAX_WORKSPACE_CONTEXT_TOOL_CHARS = 24_000;
 
 async function resolveAvailableSkills(
   loadWorkspaceSkills: (() => Promise<WorkspaceSkillInput[]>) | undefined,
@@ -234,7 +255,9 @@ export function createConcordSkillsExtension(input: {
   reviewedCommands?: boolean;
   systemContext?: string;
   loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
+  lookupWorkspaceContext?: WorkspaceContextLookup;
 }) {
+  const lookupWorkspaceContext = input.lookupWorkspaceContext;
   return defineExtension({
     name: "concord-context",
     sections: [
@@ -246,6 +269,12 @@ export function createConcordSkillsExtension(input: {
             input.reviewedCommands
               ? "Use read, grep, find, ls, write and edit for files. Use request_command with an exact executable, argument list and relative working directory for commands. Its receipt identifies the frozen inputs and policy decision."
               : "Use your coding tools (`read`, `write`, `edit`, `bash`), `codemode` for multi-step scripts, and `subagent` for delegated reviews/research.",
+            ...(lookupWorkspaceContext
+              ? [
+                  "Use `workspace_context` (read-only) to browse, search, or read Concord's indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
+                ]
+              : []),
+            "When a user message includes `@path` or `@symbol (path:line)` mentions, bounded excerpts may be attached as `<mentioned_file>` or `<mentioned_symbol>` blocks; use `read` if you need more of a file.",
             "Keep edits focused, idiomatic, and ready to commit and push as a pull request.",
             ...(input.systemContext ? ["", input.systemContext] : []),
           ].join("\n"),
@@ -257,11 +286,7 @@ export function createConcordSkillsExtension(input: {
           env,
           context,
         );
-        if (projectInstructions.length === 0) return "";
-        const blocks = projectInstructions.map(
-          (doc) => `### Project Instructions (${doc.path})\n${doc.content}`,
-        );
-        return blocks.join("\n\n");
+        return formatProjectInstructionsSection(projectInstructions);
       }),
       section("concord-skills", async ({ env }, context) => {
         const skills = await resolveAvailableSkills(
@@ -307,6 +332,45 @@ export function createConcordSkillsExtension(input: {
           };
         },
       }),
+      ...(lookupWorkspaceContext
+        ? [
+            defineTool({
+              name: "workspace_context",
+              description:
+                "Read-only lookup of Concord's indexed canonical context artifacts (stories, features, requirements, decisions, glossary) and Penpot design briefs.",
+              parameters: obj({
+                action: union([
+                  lit("list"),
+                  lit("search"),
+                  lit("get"),
+                  lit("design"),
+                ]),
+                query: opt(str()),
+                idOrPath: opt(str()),
+                type: opt(str()),
+              }),
+              replay: "safe",
+              execute: async (args) => {
+                const res = await lookupWorkspaceContext({
+                  action: args.action,
+                  ...(args.query !== undefined ? { query: args.query } : {}),
+                  ...(args.idOrPath !== undefined
+                    ? { idOrPath: args.idOrPath }
+                    : {}),
+                  ...(args.type !== undefined ? { type: args.type } : {}),
+                });
+                const bounded =
+                  res.text.length > MAX_WORKSPACE_CONTEXT_TOOL_CHARS
+                    ? `${res.text.slice(0, MAX_WORKSPACE_CONTEXT_TOOL_CHARS)}\n... (truncated)`
+                    : res.text;
+                return {
+                  output: [{ type: "text", text: bounded }],
+                  ...(res.isError ? { isError: true } : {}),
+                };
+              },
+            }),
+          ]
+        : []),
     ],
   });
 }
@@ -876,6 +940,7 @@ export async function openInteractivePiSession(
     closeEnvironment?: () => void;
     systemContext?: string;
     loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
+    lookupWorkspaceContext?: WorkspaceContextLookup;
   } & (
       | {
           env: ExecutionEnv;
@@ -960,6 +1025,7 @@ export async function openInteractivePiSession(
       reviewedCommands: Boolean(requestCommand),
       systemContext: config.systemContext,
       loadWorkspaceSkills: config.loadWorkspaceSkills,
+      lookupWorkspaceContext: config.lookupWorkspaceContext,
     }),
   );
 
@@ -1073,16 +1139,29 @@ export async function openInteractivePiSession(
         : activeModel;
 
       const trimmedContent = content.trim();
-      const expanded = trimmedContent
-        ? expandInvokedSkills(
-            trimmedContent,
-            await resolveAvailableSkills(
-              config.loadWorkspaceSkills,
-              env,
-              BACKGROUND_CONTEXT,
-            ),
-          ).expanded
-        : "";
+      let expanded = "";
+      if (trimmedContent) {
+        const [availableSkills, mentionExpansion] = await Promise.all([
+          resolveAvailableSkills(
+            config.loadWorkspaceSkills,
+            env,
+            BACKGROUND_CONTEXT,
+          ),
+          expandMentionedContext(trimmedContent, env, BACKGROUND_CONTEXT),
+        ]);
+        const { invokedSkills } = expandInvokedSkills(
+          trimmedContent,
+          availableSkills,
+        );
+        const primedBlocks = [
+          ...invokedSkills.map(formatSkillContentBlock),
+          ...mentionExpansion.blocks,
+        ];
+        expanded =
+          primedBlocks.length > 0
+            ? `${trimmedContent}\n\n${primedBlocks.join("\n\n")}`
+            : trimmedContent;
+      }
       const actorId = typeof actor === "string" ? actor : actor?.id;
       const author =
         typeof actor === "object" && actor !== null
