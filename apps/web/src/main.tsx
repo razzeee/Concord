@@ -1083,10 +1083,19 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
   );
 }
 
+function slugifyWorkspaceName(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 function WorkspacesPage() {
   useDocumentTitle("Workspaces");
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
+  const session = concord.useGetApiSession(sessionOptions);
   const workspaces = concord.useGetApiWorkspaces();
   const create = concord.usePostApiWorkspaces({
     mutation: {
@@ -1119,7 +1128,7 @@ function WorkspacesPage() {
             <PlusIcon data-icon="inline-start" />
             New workspace
           </DialogTrigger>
-          <WorkspaceDialog create={create} />
+          <WorkspaceDialog key={open ? "open" : "closed"} create={create} />
         </Dialog>
       </section>
       {workspaces.isError ? (
@@ -1136,10 +1145,22 @@ function WorkspacesPage() {
             <EmptyHeader>
               <EmptyTitle>No workspaces yet</EmptyTitle>
               <EmptyDescription>
-                Create a workspace to connect repositories and write your first
-                story.
+                Create a new workspace to connect repositories and start
+                building, or ask a workspace admin to add{" "}
+                {session.data?.user.email ? (
+                  <span className="font-mono text-foreground">
+                    {session.data.user.email}
+                  </span>
+                ) : (
+                  "your account"
+                )}{" "}
+                to an existing workspace.
               </EmptyDescription>
             </EmptyHeader>
+            <Button size="sm" onClick={() => setOpen(true)}>
+              <PlusIcon data-icon="inline-start" />
+              New workspace
+            </Button>
           </Empty>
         ) : null}
       </section>
@@ -1164,6 +1185,9 @@ function WorkspaceDialog({
 }: {
   create: ReturnType<typeof concord.usePostApiWorkspaces<ApiError>>;
 }) {
+  const [name, setName] = useState("");
+  const [slug, setSlug] = useState("");
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [capabilities, setCapabilities] = useState<
     Array<"product" | "design" | "delivery">
   >([]);
@@ -1176,16 +1200,21 @@ function WorkspaceDialog({
         ? [...current, capability]
         : current.filter((item) => item !== capability),
     );
+  const resetForm = () => {
+    setName("");
+    setSlug("");
+    setSlugManuallyEdited(false);
+    setCapabilities([]);
+  };
   return (
     <DialogContent className="max-h-[90dvh] overflow-y-auto bg-card p-6 sm:max-w-lg">
       <form
         onSubmit={(event) => {
           event.preventDefault();
-          const data = new FormData(event.currentTarget);
           create.mutate({
             data: {
-              name: String(data.get("name")),
-              slug: String(data.get("slug")),
+              name: name.trim(),
+              slug: slug.trim(),
               capabilities: ["core", ...capabilities],
             },
           });
@@ -1205,6 +1234,15 @@ function WorkspaceDialog({
             <Input
               id="workspace-name"
               name="name"
+              value={name}
+              onChange={(event) => {
+                const nextName = event.target.value;
+                setName(nextName);
+                if (!slugManuallyEdited) {
+                  setSlug(slugifyWorkspaceName(nextName));
+                }
+              }}
+              placeholder="Acme Product"
               required
               minLength={2}
               autoFocus
@@ -1215,9 +1253,21 @@ function WorkspaceDialog({
             <Input
               id="workspace-slug"
               name="slug"
+              value={slug}
+              onChange={(event) => {
+                const nextSlug = event.target.value;
+                setSlug(nextSlug);
+                setSlugManuallyEdited(nextSlug.length > 0);
+              }}
+              placeholder="acme-product"
+              className="font-mono text-xs"
               required
               pattern="[a-z0-9]+(?:-[a-z0-9]+)*"
             />
+            <p className="text-xs text-muted-foreground">
+              Lowercase letters, numbers, and hyphens only (for example,{" "}
+              <code className="font-mono">acme-product</code>).
+            </p>
           </Field>
           <FieldSet className="border p-4">
             <FieldLegend>Capabilities</FieldLegend>
@@ -1254,7 +1304,7 @@ function WorkspaceDialog({
         <DialogFooter className="mt-6 rounded-none bg-transparent">
           <DialogClose
             render={<Button type="button" variant="outline" />}
-            onClick={() => setCapabilities([])}
+            onClick={resetForm}
           >
             Cancel
           </DialogClose>

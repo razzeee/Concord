@@ -27,6 +27,7 @@ import type {
   ApiError,
   DeleteApiWorkspacesWorkspaceIdPromptsPromptKey200,
   DeleteApiWorkspacesWorkspaceIdStoriesStoryArtifactIdDesignLinksLinkId200,
+  GetApiAccountIdentities200,
   GetApiAccountPenpot200,
   GetApiAccountPenpotParams,
   GetApiAccountTheme200,
@@ -99,6 +100,8 @@ import type {
   GetHealthReady503,
   PatchApiAccountAvatar200,
   PatchApiAccountAvatarBody,
+  PatchApiAccountProfile200,
+  PatchApiAccountProfileBody,
   PatchApiAccountTheme200,
   PatchApiAccountThemeBody,
   PatchApiAdminUsersUserId200,
@@ -115,6 +118,7 @@ import type {
   PatchApiWorkspacesWorkspaceIdSkillsSkillIdBody,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200,
   PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody,
+  PostApiAccountPasswordBody,
   PostApiAccountPenpotCredentials200,
   PostApiAccountPenpotProvision200,
   PostApiAccountPenpotProvisionBody,
@@ -601,6 +605,74 @@ export function useGetApiWorkspacesWorkspaceIdPenpot<TData = Awaited<ReturnType<
 
 
 
+export const getDeleteApiWorkspacesWorkspaceIdPenpotUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/penpot`
+}
+
+export const deleteApiWorkspacesWorkspaceIdPenpot = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdPenpotUrl(workspaceId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiWorkspacesWorkspaceIdPenpotMutationKey = () => ['deleteApiWorkspacesWorkspaceIdPenpot'] as const;
+
+export const getDeleteApiWorkspacesWorkspaceIdPenpotMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpot>>, TError,DeleteApiWorkspacesWorkspaceIdPenpotMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpot>>, TError,DeleteApiWorkspacesWorkspaceIdPenpotMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiWorkspacesWorkspaceIdPenpotMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpot>>, DeleteApiWorkspacesWorkspaceIdPenpotMutationVariables> = (props) => {
+          const {workspaceId} = props ?? {};
+
+          return  deleteApiWorkspacesWorkspaceIdPenpot(workspaceId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiWorkspacesWorkspaceIdPenpotMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpot>>>
+
+    export type DeleteApiWorkspacesWorkspaceIdPenpotMutationError = ErrorType<ApiError>
+    export type DeleteApiWorkspacesWorkspaceIdPenpotMutationVariables = {workspaceId: string}
+
+    export const useDeleteApiWorkspacesWorkspaceIdPenpot = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpot>>, TError,DeleteApiWorkspacesWorkspaceIdPenpotMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpot>>,
+        TError,
+        DeleteApiWorkspacesWorkspaceIdPenpotMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiWorkspacesWorkspaceIdPenpotMutationOptions(options), queryClient);
+    }
+
 export const getGetApiWorkspacesWorkspaceIdPenpotSourcesUrl = (workspaceId: string,) => {
 
 
@@ -762,6 +834,76 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getPostApiWorkspacesWorkspaceIdPenpotSourcesMutationOptions(options), queryClient);
+    }
+
+export const getDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdUrl = (workspaceId: string,
+    sourceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/penpot/sources/${sourceId}`
+}
+
+export const deleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId = async (workspaceId: string,
+    sourceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdUrl(workspaceId,sourceId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationKey = () => ['deleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId'] as const;
+
+export const getDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId>>, TError,DeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId>>, TError,DeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationVariables, TContext> => {
+
+const mutationKey = getDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId>>, DeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationVariables> = (props) => {
+          const {workspaceId,sourceId} = props ?? {};
+
+          return  deleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId(workspaceId,sourceId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId>>>
+
+    export type DeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationError = ErrorType<ApiError>
+    export type DeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationVariables = {workspaceId: string;sourceId: string}
+
+    export const useDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId>>, TError,DeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdPenpotSourcesSourceId>>,
+        TError,
+        DeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteApiWorkspacesWorkspaceIdPenpotSourcesSourceIdMutationOptions(options), queryClient);
     }
 
 export const getPostApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSynchronizeUrl = (workspaceId: string,
@@ -7727,6 +7869,236 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getPatchApiAccountAvatarMutationOptions(options), queryClient);
     }
+
+export const getPatchApiAccountProfileUrl = () => {
+
+
+
+
+  return `/api/account/profile`
+}
+
+export const patchApiAccountProfile = async (patchApiAccountProfileBody: PatchApiAccountProfileBody, options?: Parameters<typeof concordFetch>[1]): Promise<PatchApiAccountProfile200> => {
+
+  return concordFetch<PatchApiAccountProfile200>(getPatchApiAccountProfileUrl(),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(patchApiAccountProfileBody)
+  }
+);}
+
+
+
+
+
+export const getPatchApiAccountProfileMutationKey = () => ['patchApiAccountProfile'] as const;
+
+export const getPatchApiAccountProfileMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchApiAccountProfile>>, TError,PatchApiAccountProfileMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof patchApiAccountProfile>>, TError,PatchApiAccountProfileMutationVariables, TContext> => {
+
+const mutationKey = getPatchApiAccountProfileMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof patchApiAccountProfile>>, PatchApiAccountProfileMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  patchApiAccountProfile(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PatchApiAccountProfileMutationResult = NonNullable<Awaited<ReturnType<typeof patchApiAccountProfile>>>
+    export type PatchApiAccountProfileMutationBody = PatchApiAccountProfileBody
+    export type PatchApiAccountProfileMutationError = ErrorType<ApiError>
+    export type PatchApiAccountProfileMutationVariables = {data: PatchApiAccountProfileBody}
+
+    export const usePatchApiAccountProfile = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof patchApiAccountProfile>>, TError,PatchApiAccountProfileMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof patchApiAccountProfile>>,
+        TError,
+        PatchApiAccountProfileMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPatchApiAccountProfileMutationOptions(options), queryClient);
+    }
+
+export const getPostApiAccountPasswordUrl = () => {
+
+
+
+
+  return `/api/account/password`
+}
+
+export const postApiAccountPassword = async (postApiAccountPasswordBody: PostApiAccountPasswordBody, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
+
+  return concordFetch<void>(getPostApiAccountPasswordUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiAccountPasswordBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiAccountPasswordMutationKey = () => ['postApiAccountPassword'] as const;
+
+export const getPostApiAccountPasswordMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountPassword>>, TError,PostApiAccountPasswordMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiAccountPassword>>, TError,PostApiAccountPasswordMutationVariables, TContext> => {
+
+const mutationKey = getPostApiAccountPasswordMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiAccountPassword>>, PostApiAccountPasswordMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  postApiAccountPassword(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PostApiAccountPasswordMutationResult = NonNullable<Awaited<ReturnType<typeof postApiAccountPassword>>>
+    export type PostApiAccountPasswordMutationBody = PostApiAccountPasswordBody
+    export type PostApiAccountPasswordMutationError = ErrorType<ApiError>
+    export type PostApiAccountPasswordMutationVariables = {data: PostApiAccountPasswordBody}
+
+    export const usePostApiAccountPassword = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiAccountPassword>>, TError,PostApiAccountPasswordMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof postApiAccountPassword>>,
+        TError,
+        PostApiAccountPasswordMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPostApiAccountPasswordMutationOptions(options), queryClient);
+    }
+
+export const getGetApiAccountIdentitiesUrl = () => {
+
+
+
+
+  return `/api/account/identities`
+}
+
+export const getApiAccountIdentities = async ( options?: Parameters<typeof concordFetch>[1]): Promise<GetApiAccountIdentities200> => {
+
+  return concordFetch<GetApiAccountIdentities200>(getGetApiAccountIdentitiesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetApiAccountIdentitiesQueryKey = () => {
+    return [
+    'api','account','identities'
+    ] as const;
+    }
+
+
+export const getGetApiAccountIdentitiesQueryOptions = <TData = Awaited<ReturnType<typeof getApiAccountIdentities>>, TError = ErrorType<ApiError>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountIdentities>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiAccountIdentitiesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiAccountIdentities>>> = ({ signal }) => getApiAccountIdentities({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiAccountIdentities>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiAccountIdentitiesQueryResult = NonNullable<Awaited<ReturnType<typeof getApiAccountIdentities>>>
+export type GetApiAccountIdentitiesQueryError = ErrorType<ApiError>
+
+
+export function useGetApiAccountIdentities<TData = Awaited<ReturnType<typeof getApiAccountIdentities>>, TError = ErrorType<ApiError>>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountIdentities>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountIdentities>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountIdentities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountIdentities<TData = Awaited<ReturnType<typeof getApiAccountIdentities>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountIdentities>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiAccountIdentities>>,
+          TError,
+          Awaited<ReturnType<typeof getApiAccountIdentities>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountIdentities<TData = Awaited<ReturnType<typeof getApiAccountIdentities>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountIdentities>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiAccountIdentities<TData = Awaited<ReturnType<typeof getApiAccountIdentities>>, TError = ErrorType<ApiError>>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiAccountIdentities>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiAccountIdentitiesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
 
 export const getGetApiWorkspacesUrl = () => {
 

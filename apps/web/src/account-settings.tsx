@@ -38,6 +38,12 @@ import { Separator } from "@/components/ui/separator";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import {
+  AccountIdentitiesSection,
+  AccountPasswordSection,
+  AccountPenpotSection,
+  AccountProfileSection,
+} from "@/account-settings-sections";
 import { ThemeImportDialog } from "@/components/theme-import-dialog";
 import { ThemePreviewCard } from "@/components/theme-preview-card";
 import { exportConcordTheme } from "@/theme/import-export";
@@ -122,6 +128,21 @@ export function AccountSettingsDialog({
   const [importOpen, setImportOpen] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const identitiesQuery = concord.useGetApiAccountIdentities({
+    query: { enabled: open },
+  });
+
+  const patchSessionUser = useCallback(
+    async (patch: Partial<Session["user"]>) => {
+      const queryKey = concord.getGetApiSessionQueryKey();
+      await client.cancelQueries({ queryKey });
+      client.setQueryData<Session>(queryKey, (session) =>
+        session ? { user: { ...session.user, ...patch } } : session,
+      );
+    },
+    [client],
+  );
+
   const initials =
     user.name
       .split(/\s+/)
@@ -153,14 +174,7 @@ export function AccountSettingsDialog({
         setSourceImage(null);
         setZoom(1);
         setCrop({ x: 0, y: 0 });
-        await client.cancelQueries({
-          queryKey: concord.getGetApiSessionQueryKey(),
-        });
-        client.setQueryData<Session>(
-          concord.getGetApiSessionQueryKey(),
-          (session) =>
-            session ? { user: { ...session.user, avatarUrl } } : session,
-        );
+        await patchSessionUser({ avatarUrl });
       },
       onError: (err) => setLocalError(err.message),
     },
@@ -250,6 +264,15 @@ export function AccountSettingsDialog({
                 <AlertDescription>{localError}</AlertDescription>
               </Alert>
             ) : null}
+
+            <AccountProfileSection
+              key={open ? "profile-open" : "profile-closed"}
+              user={user}
+              onPatchUser={patchSessionUser}
+              onError={setLocalError}
+            />
+
+            <Separator />
 
             <section
               className="flex flex-col gap-3"
@@ -663,6 +686,32 @@ export function AccountSettingsDialog({
                 )}
               </div>
             </section>
+
+            <Separator />
+
+            <AccountPasswordSection
+              key={open ? "password-open" : "password-closed"}
+              hasLocalPassword={identitiesQuery.data?.hasLocalPassword ?? false}
+              loading={identitiesQuery.isPending}
+              error={identitiesQuery.error}
+            />
+
+            <Separator />
+
+            <AccountIdentitiesSection
+              identities={identitiesQuery.data?.oidcIdentities ?? []}
+              loading={identitiesQuery.isPending}
+              loaded={identitiesQuery.isSuccess}
+              error={identitiesQuery.error}
+              onRetry={() => void identitiesQuery.refetch()}
+            />
+
+            <Separator />
+
+            <AccountPenpotSection
+              key={open ? "penpot-open" : "penpot-closed"}
+              open={open}
+            />
           </div>
         </DialogContent>
       </Dialog>

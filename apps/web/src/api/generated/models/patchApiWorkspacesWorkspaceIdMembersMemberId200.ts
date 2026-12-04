@@ -13,6 +13,8 @@ export type PatchApiWorkspacesWorkspaceIdMembersMemberId200 = {
   email: string;
   /** @minLength 1 */
   name: string;
+  /** @nullable */
+  avatarUrl?: string | null;
   role: PatchApiWorkspacesWorkspaceIdMembersMemberId200Role;
   aiValidationEnabled: boolean;
 };

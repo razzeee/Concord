@@ -64,16 +64,24 @@ import {
   sql,
 } from "drizzle-orm";
 import { recordAudit } from "@concord/audit";
-import { auditEvents, piDurableOperations } from "@concord/database";
+import {
+  auditEvents,
+  oidcIdentities,
+  piDurableOperations,
+} from "@concord/database";
 import {
   authenticatePassword,
   createSession,
   getSessionUser,
+  hashPassword,
   loadWorkspaceAccess,
   revokeSession,
+  revokeUserSessions,
   sessionCookieName,
+  verifyPassword,
 } from "@concord/auth";
 import {
+  accountIdentitiesResponseSchema,
   addWorkspaceMemberSchema,
   analysisSessionEvidenceDetailSchema,
   analysisSessionEvidenceQuerySchema,
@@ -91,7 +99,9 @@ import {
   artifactTypeSchema,
   cancelAnalysisSessionRequestSchema,
   capabilitySchema,
+  changeAccountPasswordSchema,
   codeMentionCollectionSchema,
+  updateAccountProfileSchema,
   updateWorkspaceMemberSchema,
   codeSearchCollectionSchema,
   contextDraftPreviewSchema,
@@ -2019,6 +2029,110 @@ async function createOwnedApp(options: AppOptions) {
       return { avatarUrl: updated.avatarUrl ?? null };
     });
 
+    app.patch("/api/account/profile", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = updateAccountProfileSchema.parse(request.body);
+      const updated = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .update(users)
+          .set({ name: input.name })
+          .where(eq(users.id, user.id))
+          .returning({ name: users.name });
+        if (!row)
+          throw new HttpError(404, "user_not_found", "Account was not found");
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: user.id,
+          action: "account.profile_updated",
+          targetType: "user",
+          targetId: user.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { oldName: user.name, newName: row.name },
+        });
+        return row;
+      });
+      return updated;
+    });
+
+    app.post("/api/account/password", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const input = changeAccountPasswordSchema.parse(request.body);
+      const [account] = await db
+        .select({ passwordHash: users.passwordHash })
+        .from(users)
+        .where(eq(users.id, user.id))
+        .limit(1);
+      if (!account)
+        throw new HttpError(404, "user_not_found", "Account was not found");
+      if (!account.passwordHash) {
+        throw new HttpError(
+          400,
+          "no_local_password",
+          "This account signs in with single sign-on and does not have a local password",
+        );
+      }
+      const valid = await verifyPassword(
+        account.passwordHash,
+        input.currentPassword,
+      );
+      if (!valid) {
+        throw new HttpError(
+          401,
+          "invalid_credentials",
+          "Current password is incorrect",
+        );
+      }
+      const nextHash = await hashPassword(input.newPassword);
+      await db.transaction(async (tx) => {
+        await tx
+          .update(users)
+          .set({ passwordHash: nextHash })
+          .where(eq(users.id, user.id));
+        await revokeUserSessions(
+          tx,
+          user.id,
+          request.cookies[sessionCookieName],
+        );
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: user.id,
+          action: "account.password_changed",
+          targetType: "user",
+          targetId: user.id,
+          requestId: request.id,
+          outcome: "succeeded",
+        });
+      });
+      return reply.code(204).send();
+    });
+
+    app.get("/api/account/identities", async (request, reply) => {
+      const user = await requireUser(request, reply);
+      if (!user) return;
+      const [[account], rows] = await Promise.all([
+        db
+          .select({ passwordHash: users.passwordHash })
+          .from(users)
+          .where(eq(users.id, user.id))
+          .limit(1),
+        db
+          .select({
+            issuer: oidcIdentities.issuer,
+            subject: oidcIdentities.subject,
+          })
+          .from(oidcIdentities)
+          .where(eq(oidcIdentities.userId, user.id))
+          .orderBy(asc(oidcIdentities.issuer), asc(oidcIdentities.subject)),
+      ]);
+      return accountIdentitiesResponseSchema.parse({
+        hasLocalPassword: Boolean(account?.passwordHash),
+        oidcIdentities: rows,
+      });
+    });
+
     app.get("/api/workspaces", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
@@ -2464,6 +2578,7 @@ async function createOwnedApp(options: AppOptions) {
           id: users.id,
           email: users.email,
           name: users.name,
+          avatarUrl: users.avatarDataUrl,
           role: workspaceMemberships.role,
           aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
         })
@@ -2484,7 +2599,12 @@ async function createOwnedApp(options: AppOptions) {
         );
         await authorizeWorkspace(tx, user.id, workspaceId, "members.manage");
         const [target] = await tx
-          .select({ id: users.id, email: users.email, name: users.name })
+          .select({
+            id: users.id,
+            email: users.email,
+            name: users.name,
+            avatarUrl: users.avatarDataUrl,
+          })
           .from(users)
           .where(eq(sql`lower(${users.email})`, input.email))
           .limit(1);
@@ -2566,6 +2686,7 @@ async function createOwnedApp(options: AppOptions) {
               id: users.id,
               email: users.email,
               name: users.name,
+              avatarUrl: users.avatarDataUrl,
               role: workspaceMemberships.role,
               aiValidationEnabled: workspaceMemberships.aiValidationEnabled,
             })

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { recordAudit } from "@concord/audit";
-import { hashPassword, hashToken } from "@concord/auth";
+import { hashToken } from "@concord/auth";
 import { normalizedEmailSchema, oidcIssuerSchema } from "@concord/contracts";
 import {
   oidcIdentities,
@@ -172,9 +172,6 @@ export function registerOidcRoutes(
           ? claims.preferred_username.trim()
           : (email.split("@")[0] ?? email);
     const displayName = rawName.slice(0, 120);
-    const randomPasswordHash = await hashPassword(
-      randomBytes(32).toString("base64url"),
-    );
 
     return db.transaction(async (tx) => {
       const [concurrentIdentity] = await tx
@@ -201,7 +198,7 @@ export function registerOidcRoutes(
         .values({
           name: displayName,
           email,
-          passwordHash: randomPasswordHash,
+          passwordHash: null,
           isAdministrator: false,
         })
         .returning({ id: users.id });
@@ -313,14 +310,19 @@ export function registerOidcRoutes(
       if (!claims || claims.iss !== active.issuer)
         return reply.redirect(failureLocation);
       const [identity] = await db
-        .select({ userId: oidcIdentities.userId })
+        .select({
+          userId: oidcIdentities.userId,
+          deactivatedAt: users.deactivatedAt,
+        })
         .from(oidcIdentities)
+        .innerJoin(users, eq(users.id, oidcIdentities.userId))
         .where(
           and(
             eq(oidcIdentities.issuer, claims.iss),
             eq(oidcIdentities.subject, claims.sub),
           ),
         );
+      if (identity?.deactivatedAt) return reply.redirect(failureLocation);
       let userId = identity?.userId ?? null;
       if (!userId && active.autoProvisionUsers) {
         userId = await provisionNewUserByVerifiedEmail(

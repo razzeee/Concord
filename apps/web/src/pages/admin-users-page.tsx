@@ -6,17 +6,20 @@ import type { AdminUser, AdminUserOidcIdentity } from "@concord/contracts";
 import {
   KeyRoundIcon,
   Link2Icon,
+  PencilIcon,
   PlusIcon,
   SearchIcon,
   ShieldCheckIcon,
   ShieldIcon,
   ShieldOffIcon,
   UnlinkIcon,
+  UserCheckIcon,
+  UserXIcon,
   UsersIcon,
 } from "lucide-react";
 import { AdminNav } from "@/components/admin-nav";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -48,7 +51,163 @@ function initialsFor(name: string, email: string): string {
   return source.slice(0, 2).toUpperCase();
 }
 
-type RoleFilter = "all" | "admin" | "oidc";
+type RoleFilter = "all" | "admin" | "oidc" | "deactivated";
+
+function EditUserDialog({
+  target,
+  onClose,
+  onSaved,
+}: {
+  target: AdminUser | null;
+  onClose: () => void;
+  onSaved: (updated: AdminUser) => Promise<unknown>;
+}) {
+  const [name, setName] = useState(target?.name ?? "");
+  const [email, setEmail] = useState(target?.email ?? "");
+
+  const updateUser = concord.usePatchApiAdminUsersUserId({
+    mutation: {
+      onSuccess: async (updated) => {
+        toast.add({ title: `Updated ${updated.name}` });
+        onClose();
+        await onSaved(updated);
+      },
+    },
+  });
+
+  const changed = Boolean(
+    target &&
+    (name.trim() !== target.name ||
+      email.trim().toLowerCase() !== target.email.toLowerCase()),
+  );
+
+  return (
+    <Dialog
+      open={Boolean(target)}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          updateUser.reset();
+          onClose();
+        }
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Edit user</DialogTitle>
+          <DialogDescription>
+            Update the display name or email address for this Concord account.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!target || !changed) return;
+            updateUser.mutate({
+              userId: target.id,
+              data: {
+                name: name.trim(),
+                email: email.trim(),
+              },
+            });
+          }}
+        >
+          {updateUser.error ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not update user</AlertTitle>
+              <AlertDescription>{updateUser.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          <Field>
+            <FieldLabel htmlFor="edit-user-name">Name</FieldLabel>
+            <Input
+              id="edit-user-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              maxLength={120}
+              required
+              autoFocus
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="edit-user-email">Email</FieldLabel>
+            <Input
+              id="edit-user-email"
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              maxLength={320}
+              required
+            />
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={!changed || updateUser.isPending}>
+              {updateUser.isPending ? "Saving..." : "Save changes"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeactivateUserDialog({
+  target,
+  onClose,
+  onConfirmed,
+  isPending,
+  error,
+}: {
+  target: AdminUser | null;
+  onClose: () => void;
+  onConfirmed: (target: AdminUser) => void;
+  isPending: boolean;
+  error: Error | null;
+}) {
+  return (
+    <Dialog
+      open={Boolean(target)}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose();
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Deactivate {target?.name ?? "user"}?</DialogTitle>
+          <DialogDescription>
+            {target
+              ? `${target.name} (${target.email}) will be signed out immediately and blocked from signing in with a password or SSO until reactivated.`
+              : null}
+          </DialogDescription>
+        </DialogHeader>
+        {error ? (
+          <Alert variant="destructive">
+            <AlertTitle>Could not deactivate user</AlertTitle>
+            <AlertDescription>{error.message}</AlertDescription>
+          </Alert>
+        ) : null}
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            type="button"
+            variant="destructive"
+            disabled={isPending || !target}
+            onClick={() => {
+              if (target) onConfirmed(target);
+            }}
+          >
+            {isPending ? "Deactivating..." : "Deactivate user"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
 
 function CreateUserDialog({
   open,
@@ -369,6 +528,10 @@ export function AdminUsersPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
   const [createOpen, setCreateOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<AdminUser | null>(null);
+  const [deactivateTarget, setDeactivateTarget] = useState<AdminUser | null>(
+    null,
+  );
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
   const [oidcTarget, setOidcTarget] = useState<AdminUser | null>(null);
 
@@ -376,6 +539,20 @@ export function AdminUsersPage() {
     client.invalidateQueries({
       queryKey: concord.getGetApiAdminUsersQueryKey(),
     });
+
+  const toggleDeactivated = concord.usePatchApiAdminUsersUserId({
+    mutation: {
+      onSuccess: async (updated) => {
+        setDeactivateTarget(null);
+        toast.add({
+          title: updated.deactivatedAt
+            ? `Deactivated ${updated.name}`
+            : `Reactivated ${updated.name}`,
+        });
+        await refreshUsers();
+      },
+    },
+  });
 
   const toggleAdmin = concord.usePatchApiAdminUsersUserId({
     mutation: {
@@ -407,18 +584,29 @@ export function AdminUsersPage() {
   const userList = usersQuery.data?.users ?? [];
   const configuredOidcIssuer = usersQuery.data?.configuredOidcIssuer ?? null;
   const adminCount = userList.filter((user) => user.isAdministrator).length;
+  const activeAdminCount = userList.filter(
+    (user) => user.isAdministrator && !user.deactivatedAt,
+  ).length;
+  const deactivatedCount = userList.filter((user) =>
+    Boolean(user.deactivatedAt),
+  ).length;
   const oidcLinkedCount = userList.filter(
     (user) => user.oidcIdentities.length > 0,
   ).length;
   const showOidcControls = Boolean(configuredOidcIssuer) || oidcLinkedCount > 0;
   const activeRoleFilter: RoleFilter =
-    !showOidcControls && roleFilter === "oidc" ? "all" : roleFilter;
+    (!showOidcControls && roleFilter === "oidc") ||
+    (deactivatedCount === 0 && roleFilter === "deactivated")
+      ? "all"
+      : roleFilter;
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return userList.filter((user) => {
       if (activeRoleFilter === "admin" && !user.isAdministrator) return false;
       if (activeRoleFilter === "oidc" && user.oidcIdentities.length === 0)
+        return false;
+      if (activeRoleFilter === "deactivated" && !user.deactivatedAt)
         return false;
       if (!q) return true;
       return (
@@ -443,7 +631,11 @@ export function AdminUsersPage() {
     });
   };
 
-  const pageError = usersQuery.error ?? unlinkOidc.error ?? toggleAdmin.error;
+  const pageError =
+    usersQuery.error ??
+    unlinkOidc.error ??
+    toggleAdmin.error ??
+    (!deactivateTarget ? toggleDeactivated.error : null);
 
   return (
     <main className={`mx-auto max-w-5xl ${pagePad}`}>
@@ -533,6 +725,14 @@ export function AdminUsersPage() {
                           },
                         ]
                       : []),
+                    ...(deactivatedCount > 0
+                      ? [
+                          {
+                            value: "deactivated" as const,
+                            label: `Deactivated (${deactivatedCount})`,
+                          },
+                        ]
+                      : []),
                   ] as const
                 ).map((option) => (
                   <button
@@ -568,19 +768,32 @@ export function AdminUsersPage() {
               <div className="divide-y divide-border/80">
                 {filteredUsers.map((user) => {
                   const isSelf = user.id === currentUser?.id;
-                  const isLastAdmin = user.isAdministrator && adminCount <= 1;
+                  const isDeactivated = Boolean(user.deactivatedAt);
+                  const isLastActiveAdmin =
+                    user.isAdministrator &&
+                    !isDeactivated &&
+                    activeAdminCount <= 1;
                   const isTogglingThisUser =
                     toggleAdmin.isPending &&
                     toggleAdmin.variables?.userId === user.id;
+                  const isReactivatingThisUser =
+                    toggleDeactivated.isPending &&
+                    toggleDeactivated.variables?.userId === user.id;
 
                   return (
                     <article
                       key={user.id}
-                      className="flex flex-col gap-3.5 px-5 py-4"
+                      className={`flex flex-col gap-3.5 px-5 py-4 ${isDeactivated ? "bg-muted/20 opacity-80" : ""}`}
                     >
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="flex min-w-0 items-start gap-3">
                           <Avatar className="mt-0.5 size-8 shrink-0">
+                            {user.avatarUrl ? (
+                              <AvatarImage
+                                src={user.avatarUrl}
+                                alt={user.name}
+                              />
+                            ) : null}
                             <AvatarFallback className="bg-muted text-xs font-medium text-foreground">
                               {initialsFor(user.name, user.email)}
                             </AvatarFallback>
@@ -599,6 +812,14 @@ export function AdminUsersPage() {
                                   Admin
                                 </Badge>
                               ) : null}
+                              {isDeactivated ? (
+                                <Badge
+                                  variant="secondary"
+                                  className="text-[0.68rem]"
+                                >
+                                  Deactivated
+                                </Badge>
+                              ) : null}
                               {isSelf ? (
                                 <span className="rounded-full border border-border bg-muted/60 px-2 py-0.25 text-[0.68rem] font-medium text-muted-foreground">
                                   You
@@ -610,11 +831,26 @@ export function AdminUsersPage() {
                             </p>
                             <p className="mt-0.5 text-[0.7rem] text-muted-foreground">
                               Created <RelativeTime iso={user.createdAt} />
+                              {user.deactivatedAt ? (
+                                <>
+                                  {" · Deactivated "}
+                                  <RelativeTime iso={user.deactivatedAt} />
+                                </>
+                              ) : null}
                             </p>
                           </div>
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setEditTarget(user)}
+                          >
+                            <PencilIcon className="size-3.5" />
+                            Edit
+                          </Button>
                           <Button
                             type="button"
                             size="sm"
@@ -639,10 +875,10 @@ export function AdminUsersPage() {
                             type="button"
                             size="sm"
                             variant={user.isAdministrator ? "ghost" : "outline"}
-                            disabled={isLastAdmin || isTogglingThisUser}
+                            disabled={isLastActiveAdmin || isTogglingThisUser}
                             title={
-                              isLastAdmin
-                                ? "Concord must retain at least one administrator"
+                              isLastActiveAdmin
+                                ? "Concord must retain at least one active administrator"
                                 : user.isAdministrator
                                   ? "Remove administrator role"
                                   : "Grant administrator role"
@@ -668,6 +904,46 @@ export function AdminUsersPage() {
                               </>
                             )}
                           </Button>
+                          {isDeactivated ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={isReactivatingThisUser}
+                              onClick={() =>
+                                toggleDeactivated.mutate({
+                                  userId: user.id,
+                                  data: { deactivated: false },
+                                })
+                              }
+                            >
+                              <UserCheckIcon className="size-3.5" />
+                              {isReactivatingThisUser
+                                ? "Reactivating..."
+                                : "Reactivate"}
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost-destructive"
+                              disabled={isSelf || isLastActiveAdmin}
+                              title={
+                                isSelf
+                                  ? "You cannot deactivate your own account"
+                                  : isLastActiveAdmin
+                                    ? "Concord must retain at least one active administrator"
+                                    : "Deactivate user"
+                              }
+                              onClick={() => {
+                                toggleDeactivated.reset();
+                                setDeactivateTarget(user);
+                              }}
+                            >
+                              <UserXIcon className="size-3.5" />
+                              Deactivate
+                            </Button>
+                          )}
                         </div>
                       </div>
 
@@ -740,6 +1016,36 @@ export function AdminUsersPage() {
         open={createOpen}
         onOpenChange={setCreateOpen}
         onCreated={refreshUsers}
+      />
+
+      <EditUserDialog
+        key={editTarget?.id ?? "none"}
+        target={editTarget}
+        onClose={() => setEditTarget(null)}
+        onSaved={async (updated) => {
+          await refreshUsers();
+          if (updated.id === currentUser?.id) {
+            await client.invalidateQueries({
+              queryKey: concord.getGetApiSessionQueryKey(),
+            });
+          }
+        }}
+      />
+
+      <DeactivateUserDialog
+        target={deactivateTarget}
+        onClose={() => {
+          toggleDeactivated.reset();
+          setDeactivateTarget(null);
+        }}
+        isPending={toggleDeactivated.isPending}
+        error={toggleDeactivated.error}
+        onConfirmed={(target) =>
+          toggleDeactivated.mutate({
+            userId: target.id,
+            data: { deactivated: true },
+          })
+        }
       />
 
       <ResetPasswordDialog

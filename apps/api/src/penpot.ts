@@ -277,6 +277,35 @@ export function registerPenpotRoutes(
       .where(eq(penpotConnections.workspaceId, access.workspaceId));
     return { connection: connection ? publicConnection(connection) : null };
   });
+  app.delete(base, async (request, reply) => {
+    const access = await authorize(request, reply, true);
+    if (!access) return;
+    await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtextextended(${`penpot:${access.workspaceId}`}, 0))`,
+      );
+      const [removed] = await tx
+        .delete(penpotConnections)
+        .where(eq(penpotConnections.workspaceId, access.workspaceId))
+        .returning({
+          id: penpotConnections.id,
+          baseUrl: penpotConnections.baseUrl,
+        });
+      if (removed) {
+        await recordAudit(tx, {
+          workspaceId: access.workspaceId,
+          actorId: access.userId,
+          action: "penpot.connection_disconnected",
+          targetType: "penpot_connection",
+          targetId: removed.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { baseUrl: removed.baseUrl },
+        });
+      }
+    });
+    return reply.code(204).send();
+  });
   app.get(`${base}/sources`, async (request, reply) => {
     const access = await authorize(request, reply);
     if (!access) return;
@@ -290,6 +319,54 @@ export function registerPenpotRoutes(
       .where(eq(penpotConnections.workspaceId, access.workspaceId))
       .orderBy(asc(penpotSources.createdAt));
     return { sources: sources.map(({ source }) => publicSource(source)) };
+  });
+  app.delete(`${base}/sources/:sourceId`, async (request, reply) => {
+    const access = await authorize(request, reply, true);
+    if (!access) return;
+    const sourceId = idSchema.parse(
+      (request.params as { sourceId: string }).sourceId,
+    );
+    await db.transaction(async (tx) => {
+      const [connection] = await tx
+        .select({ id: penpotConnections.id })
+        .from(penpotConnections)
+        .where(eq(penpotConnections.workspaceId, access.workspaceId))
+        .for("update");
+      if (!connection) {
+        throw new PenpotHttpError(
+          404,
+          "not_found",
+          "Penpot connection was not found",
+        );
+      }
+      const [removed] = await tx
+        .delete(penpotSources)
+        .where(
+          and(
+            eq(penpotSources.id, sourceId),
+            eq(penpotSources.connectionId, connection.id),
+          ),
+        )
+        .returning({ id: penpotSources.id, fileId: penpotSources.fileId });
+      if (!removed) {
+        throw new PenpotHttpError(
+          404,
+          "not_found",
+          "Penpot source was not found",
+        );
+      }
+      await recordAudit(tx, {
+        workspaceId: access.workspaceId,
+        actorId: access.userId,
+        action: "penpot.source_removed",
+        targetType: "penpot_source",
+        targetId: removed.id,
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: { fileId: removed.fileId },
+      });
+    });
+    return reply.code(204).send();
   });
   for (const refresh of [false, true])
     app.post(

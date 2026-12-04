@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { hash, verify } from "argon2";
-import { and, eq, gt, ne, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, ne, sql } from "drizzle-orm";
 import {
   normalizeThemeConfig,
   type Capability,
@@ -27,6 +27,10 @@ export async function hashPassword(password: string) {
   return hash(password);
 }
 
+export async function verifyPassword(passwordHash: string, password: string) {
+  return verify(passwordHash, password);
+}
+
 export async function authenticatePassword(
   db: Database,
   email: string,
@@ -37,7 +41,13 @@ export async function authenticatePassword(
     .from(users)
     .where(eq(sql`lower(${users.email})`, email.toLowerCase()))
     .limit(1);
-  if (!user || !(await verify(user.passwordHash, password))) return null;
+  if (
+    !user ||
+    user.deactivatedAt !== null ||
+    !user.passwordHash ||
+    !(await verify(user.passwordHash, password))
+  )
+    return null;
   return user;
 }
 
@@ -71,6 +81,7 @@ export async function getSessionUser(db: Database, token: string | undefined) {
       and(
         eq(sessions.tokenHash, hashToken(token)),
         gt(sessions.expiresAt, new Date()),
+        isNull(users.deactivatedAt),
       ),
     )
     .limit(1);

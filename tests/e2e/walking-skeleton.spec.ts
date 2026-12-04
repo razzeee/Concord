@@ -731,11 +731,6 @@ test("owner publishes a context draft through Forgejo review", async ({
   await expect(applicationSource.getByText(/^[0-9a-f]{40,64}$/)).toHaveText(
     managedApplicationRevision!,
   );
-  await expect(
-    page
-      .getByLabel("How drafts are published")
-      .locator('option[value="forgejo_review"]'),
-  ).toBeDisabled();
 
   await page
     .getByRole("button", { name: "Load accessible repositories" })
@@ -765,6 +760,7 @@ test("owner publishes a context draft through Forgejo review", async ({
   const firstRevision = await revision.textContent();
   expect(firstRevision).toBeTruthy();
 
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page
     .getByLabel("How drafts are published")
     .selectOption("forgejo_review");
