@@ -299,11 +299,15 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
     const mockFetch: typeof fetch = async (input, init) => {
       calls += 1;
       const url = String(input);
-      expect((init?.headers as Record<string, string>)["Authorization"]).toBe(
-        "Bearer gh-tok",
-      );
       expect(
-        (init?.headers as Record<string, string>)["X-GitHub-Api-Version"],
+        (init?.headers as Record<string, string> | undefined)?.[
+          "Authorization"
+        ],
+      ).toBe("Bearer gh-tok");
+      expect(
+        (init?.headers as Record<string, string> | undefined)?.[
+          "X-GitHub-Api-Version"
+        ],
       ).toBe("2022-11-28");
 
       if (calls === 1) {
@@ -405,9 +409,11 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
       const url = String(input);
       expect(url).toBe("https://acme.atlassian.net/rest/api/3/search/jql");
       expect(init?.method).toBe("POST");
-      expect((init?.headers as Record<string, string>)["Authorization"]).toBe(
-        `Basic ${Buffer.from("pm@acme.com:jira-tok").toString("base64")}`,
-      );
+      expect(
+        (init?.headers as Record<string, string> | undefined)?.[
+          "Authorization"
+        ],
+      ).toBe(`Basic ${Buffer.from("pm@acme.com:jira-tok").toString("base64")}`);
       const body = JSON.parse(String(init?.body));
       expect(Array.isArray(body.fields)).toBe(true);
       if (!body.nextPageToken) {
@@ -505,9 +511,11 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
   it("fetches Jira Data Center v2 issues with dynamic gh-epic-link discovery and offset pagination", async () => {
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
-      expect((init?.headers as Record<string, string>)["Authorization"]).toBe(
-        "Bearer dc-pat",
-      );
+      expect(
+        (init?.headers as Record<string, string> | undefined)?.[
+          "Authorization"
+        ],
+      ).toBe("Bearer dc-pat");
       if (url.endsWith("/rest/api/2/field")) {
         return new Response(
           JSON.stringify([
@@ -589,9 +597,11 @@ describe("provider adapters (GitHub, Jira Cloud v3, Jira DC v2, GitLab)", () => 
     let sawOffsetFallback = false;
     const mockFetch: typeof fetch = async (input, init) => {
       const url = String(input);
-      expect((init?.headers as Record<string, string>)["PRIVATE-TOKEN"]).toBe(
-        "gl-pat",
-      );
+      expect(
+        (init?.headers as Record<string, string> | undefined)?.[
+          "PRIVATE-TOKEN"
+        ],
+      ).toBe("gl-pat");
       if (url.includes("pagination=keyset")) {
         // Simulate older self-hosted GitLab rejecting keyset pagination
         return new Response(

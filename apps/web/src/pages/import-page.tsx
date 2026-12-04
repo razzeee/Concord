@@ -1,5 +1,5 @@
 import * as concord from "@/api/generated/concord";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangleIcon,
@@ -107,15 +107,28 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
   const [expandedWarnings, setExpandedWarnings] = useState<
     Record<string, boolean>
   >({});
-  const [cancellingId, setCancellingId] = useState<string | null>(null);
 
-  // Clear one-time tokens on unmount or workspace switch
-  useEffect(() => {
-    return () => {
-      setCodeToken("");
-      setStoryToken("");
-    };
-  }, [workspace.id]);
+  const cancelImport =
+    concord.usePostApiWorkspacesWorkspaceIdImportsImportIdCancel({
+      mutation: {
+        onSuccess: async () => {
+          toast.add({ title: "Cancellation requested" });
+          await queryClient.invalidateQueries({
+            queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
+              workspace.id,
+            ),
+          });
+        },
+        onError: (error) => {
+          toast.add({
+            title:
+              error instanceof ApiError
+                ? error.message
+                : "Could not cancel import",
+          });
+        },
+      },
+    });
 
   const importsQuery = concord.useGetApiWorkspacesWorkspaceIdImports(
     workspace.id,
@@ -288,28 +301,8 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
     }
   }
 
-  async function handleCancel(importId: string) {
-    setCancellingId(importId);
-    try {
-      await concord.postApiWorkspacesWorkspaceIdImportsImportIdCancel(
-        workspace.id,
-        importId,
-        { cache: "no-store" },
-      );
-      toast.add({ title: "Cancellation requested" });
-      await queryClient.invalidateQueries({
-        queryKey: concord.getGetApiWorkspacesWorkspaceIdImportsQueryKey(
-          workspace.id,
-        ),
-      });
-    } catch (error) {
-      toast.add({
-        title:
-          error instanceof ApiError ? error.message : "Could not cancel import",
-      });
-    } finally {
-      setCancellingId(null);
-    }
+  function handleCancel(importId: string) {
+    cancelImport.mutate({ workspaceId: workspace.id, importId });
   }
 
   function handleRetry(run: WorkspaceImportRun) {
@@ -760,7 +753,8 @@ export function ImportPageView({ workspace }: { workspace: Workspace }) {
                             size="sm"
                             variant="outline"
                             disabled={
-                              cancellingId === run.id ||
+                              (cancelImport.isPending &&
+                                cancelImport.variables?.importId === run.id) ||
                               Boolean(run.cancelRequestedAt)
                             }
                             onClick={() => handleCancel(run.id)}

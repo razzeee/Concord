@@ -310,9 +310,10 @@ export function mapExternalIssuesToContextBatch(
     });
   }
 
-  // 3. Validate full batch via parseContextSnapshot; skip individual invalid items with warnings
+  // 3. Validate full batch via parseContextSnapshot; if a Feature fails validation,
+  // unlink its child Stories with a warning instead of dropping them, and skip irredeemable items.
   let validCandidates = [...candidates];
-  for (let pass = 0; pass < 3; pass += 1) {
+  for (let pass = 0; pass < 4; pass += 1) {
     if (validCandidates.length === 0) break;
     const candidateByPath = new Map(validCandidates.map((c) => [c.path, c]));
     const parsed = parseContextSnapshot(
@@ -320,20 +321,58 @@ export function mapExternalIssuesToContextBatch(
       options.enabledCapabilities,
     ).artifacts;
     const invalidPaths = new Set<string>();
+    const droppedFeatureIds = new Set<string>();
     for (const artifact of parsed) {
       if (!candidateByPath.has(artifact.path)) continue;
       if (artifact.errors.length > 0) {
-        invalidPaths.add(artifact.path);
         const item = candidateByPath.get(artifact.path)!;
-        warnings.push({
-          externalId: item.externalId,
-          code: artifact.errors[0]?.code ?? "invalid_artifact",
-          message: artifact.errors.map((e) => e.message).join("; "),
-        });
+        // On pass 0, collect invalid features first so child stories can be unlinked instead of dropped
+        if (item.kind === "feature") {
+          invalidPaths.add(artifact.path);
+          if (artifact.id) droppedFeatureIds.add(artifact.id);
+          warnings.push({
+            externalId: item.externalId,
+            code: artifact.errors[0]?.code ?? "invalid_artifact",
+            message: artifact.errors.map((e) => e.message).join("; "),
+          });
+        } else {
+          const onlyParentErrors = artifact.errors.every(
+            (e) =>
+              e.code === "unresolved_relationship" ||
+              e.code === "invalid_story_parent",
+          );
+          if (!onlyParentErrors || droppedFeatureIds.size === 0) {
+            invalidPaths.add(artifact.path);
+            warnings.push({
+              externalId: item.externalId,
+              code: artifact.errors[0]?.code ?? "invalid_artifact",
+              message: artifact.errors.map((e) => e.message).join("; "),
+            });
+          }
+        }
       }
     }
     if (invalidPaths.size === 0) break;
-    validCandidates = validCandidates.filter((c) => !invalidPaths.has(c.path));
+    validCandidates = validCandidates
+      .filter((c) => !invalidPaths.has(c.path))
+      .map((c) => {
+        if (c.kind !== "story" || droppedFeatureIds.size === 0) return c;
+        let updated = c.content;
+        for (const fid of droppedFeatureIds) {
+          const pattern = new RegExp(
+            `relationships:\\n  - type: part-of\\n    target: ${fid}\\n`,
+          );
+          if (pattern.test(updated)) {
+            updated = updated.replace(pattern, "relationships: []\n");
+            warnings.push({
+              externalId: c.externalId,
+              code: "missing_parent_feature",
+              message: `Parent feature ${fid} failed validation; imported as an unlinked story.`,
+            });
+          }
+        }
+        return updated === c.content ? c : { ...c, content: updated };
+      });
   }
 
   return {

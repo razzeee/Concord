@@ -1558,15 +1558,20 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
       return false;
     }
   });
-  const managedAppRepo = repoList.find(
-    (repo) => repo.kind === "primary_application" && repo.status === "current",
-  );
+  const codePreflight =
+    concord.useGetApiWorkspacesWorkspaceIdImportsCodePreflight(workspaceId, {
+      query: {
+        enabled:
+          canImportCode && !workspace?.archivedAt && !importCalloutDismissed,
+        retry: false,
+      },
+    });
   const showImportCallout =
     canImportAnything &&
     !workspace?.archivedAt &&
     !importCalloutDismissed &&
     ((canImportStories && !storiesSummary.isPending && storyCount === 0) ||
-      (canImportCode && Boolean(managedAppRepo)));
+      (canImportCode && codePreflight.data?.state === "seed_only"));
   const repositoriesSynced =
     repoList.length > 0 && repoList.every((repo) => repo.status === "current");
   const hasEnabledAgent = (agentsSummary.data ?? []).some(
@@ -2720,7 +2725,7 @@ function ImportPage() {
         <div className="p-6 text-sm text-muted-foreground">Loading import…</div>
       }
     >
-      <ImportPageView workspace={workspace} />
+      <ImportPageView key={workspace.id} workspace={workspace} />
     </Suspense>
   );
 }

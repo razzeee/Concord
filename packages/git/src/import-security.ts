@@ -208,11 +208,20 @@ function isPrivateIpAllowlisted(
   return false;
 }
 
+function hasUnsafeUrlChar(value: string): boolean {
+  if (/[\s\\]/.test(value)) return true;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export function validateExternalImportUrl(
   rawUrl: string,
   options: ExternalUrlOptions = {},
 ): URL {
-  if (!rawUrl || /[\s\0-\x1f\x7f\\]/.test(rawUrl)) {
+  if (!rawUrl || hasUnsafeUrlChar(rawUrl)) {
     throw new ImportSecurityError(
       "invalid_source_url",
       "Source URL must not contain whitespace, backslashes, or control characters",

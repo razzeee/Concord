@@ -8,7 +8,7 @@ import {
   vi,
 } from "vitest";
 import { eq, sql } from "drizzle-orm";
-import { bootstrapAdministrator, hashPassword } from "@concord/auth";
+import { hashPassword } from "@concord/auth";
 import {
   auditEvents,
   createDatabase,

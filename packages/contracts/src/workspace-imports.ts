@@ -5,13 +5,22 @@ const uuidSchema = z.string().uuid();
 const revisionSchema = z.string().regex(/^[0-9a-f]{40,64}$/);
 const branchNameSchema = z.string().trim().min(1).max(255);
 
+function hasUnsafeUrlChar(value: string): boolean {
+  if (/[\s\\]/.test(value)) return true;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
 export const externalHttpsUrlSchema = z
   .string()
   .trim()
   .min(1)
   .max(2048)
   .superRefine((value, ctx) => {
-    if (/[\s\0-\x1f\x7f\\]/.test(value)) {
+    if (hasUnsafeUrlChar(value)) {
       ctx.addIssue({
         code: "custom",
         message:

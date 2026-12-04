@@ -365,13 +365,14 @@ async function runCodeImport(
     return;
   }
 
-  // Record pushStarted: true before invoking the runner push so mid-push failures are clearly distinguishable
+  // Do not mark pushStarted until the runner actually begins/fails pushing;
+  // pre-push failures (invalid URL, SSRF, empty repo, lease mismatch, fetch error) leave the managed repo untouched.
   const prePushSummary: WorkspaceImportSummary = {
     sourceUrl,
     replaceExisting,
     previousDefaultBranch,
     previousRevision,
-    pushStarted: true,
+    pushStarted: false,
   };
   await db
     .update(workspaceImports)
@@ -382,15 +383,40 @@ async function runCodeImport(
     })
     .where(eq(workspaceImports.id, row.id));
 
-  const imported = await deps.repositoryImporter({
-    sourceUrl,
-    sourceCredential,
-    targetUrl: repo.url,
-    targetCredential,
-    replaceExisting,
-    seedBranch: previousDefaultBranch,
-    seedRevision,
-  });
+  let imported;
+  try {
+    imported = await deps.repositoryImporter({
+      sourceUrl,
+      sourceCredential,
+      targetUrl: repo.url,
+      targetCredential,
+      replaceExisting,
+      seedBranch: previousDefaultBranch,
+      seedRevision,
+    });
+  } catch (error) {
+    const errCode =
+      error instanceof RepositoryImportError
+        ? error.code
+        : "repository_import_failed";
+    const isPrePushError =
+      errCode === "invalid_source_url" ||
+      errCode === "blocked_source_host" ||
+      errCode === "empty_source_repository" ||
+      errCode === "repository_not_empty" ||
+      errCode === "repository_unavailable" ||
+      errCode === "source_capacity_exhausted";
+    if (!isPrePushError) {
+      await db
+        .update(workspaceImports)
+        .set({
+          summary: { ...prePushSummary, pushStarted: true },
+          updatedAt: new Date(),
+        })
+        .where(eq(workspaceImports.id, row.id));
+    }
+    throw error;
+  }
 
   await db
     .update(workspaceImports)

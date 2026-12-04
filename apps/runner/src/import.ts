@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, posix } from "node:path";
+import { isAbsolute, join, posix } from "node:path";
 import type { FastifyInstance } from "fastify";
 import {
   runnerImportRepositoryRequestSchema,

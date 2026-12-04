@@ -20,7 +20,7 @@ import type {
   RepositoryKind,
 } from "@concord/contracts";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   RichCombobox,
   type RichComboboxOption,
@@ -298,9 +298,9 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
               <Link
                 to="/workspaces/$workspaceId/import"
                 params={{ workspaceId }}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground no-underline hover:bg-primary/90"
+                className={buttonVariants({ size: "sm" })}
               >
-                <ImportIcon className="size-3.5" />
+                <ImportIcon data-icon="inline-start" className="size-3.5" />
                 Import existing sources
               </Link>
             )}

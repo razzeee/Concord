@@ -41,7 +41,6 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
   let workspaceId: string;
   let adminId: string;
   let appRepoId: string;
-  let contextRepoId: string;
 
   beforeAll(async () => {
     await migrateDatabase(url!);
@@ -146,25 +145,21 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       synchronizedAt: new Date(),
     });
 
-    const [ctxRepo] = await database.db
-      .insert(repositoryConnections)
-      .values({
-        workspaceId,
-        kind: "context",
-        managed: true,
-        forgejoConnectionId: fj!.id,
-        externalRepositoryId: 11,
-        fullName: "concord/context",
-        defaultBranch: "main",
-        url: "http://forgejo:3000/concord/context.git",
-        ref: "main",
-        status: "current",
-        currentRevision: SEED_SHA,
-        sourceGeneration: 1,
-        generation: 1,
-      })
-      .returning();
-    contextRepoId = ctxRepo!.id;
+    await database.db.insert(repositoryConnections).values({
+      workspaceId,
+      kind: "context",
+      managed: true,
+      forgejoConnectionId: fj!.id,
+      externalRepositoryId: 11,
+      fullName: "concord/context",
+      defaultBranch: "main",
+      url: "http://forgejo:3000/concord/context.git",
+      ref: "main",
+      status: "current",
+      currentRevision: SEED_SHA,
+      sourceGeneration: 1,
+      generation: 1,
+    });
   });
 
   test("executes seed-only Code import, aligns default branch, bumps sourceGeneration, prunes orphaned main, and wipes credentials", async () => {

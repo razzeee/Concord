@@ -5761,7 +5761,9 @@ async function startOwnedWorker(
     `);
     });
     await boss.schedule("workspace-event-cleanup", "45 * * * *");
-    await sweepExpiredImportCredentials(db).catch(() => {});
+    await sweepExpiredImportCredentials(db).catch((error) => {
+      reportException(error, { queue: "import-credential-sweep" });
+    });
     await work(boss, "import-credential-sweep", async () => {
       await sweepExpiredImportCredentials(db);
     });
