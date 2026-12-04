@@ -14,6 +14,7 @@ import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -84,6 +85,7 @@ function initialsFor(name: string, email: string): string {
 }
 
 export function MembersPage({ workspaceId }: { workspaceId: string }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const client = useQueryClient();
   const navigate = useNavigate();
   const session = concord.useGetApiSession(sessionOptions);
@@ -134,8 +136,8 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
           member.role !== "admin"
         ) {
           await navigate({
-            to: "/workspaces/$workspaceId",
-            params: { workspaceId },
+            to: "/$workspaceSlug",
+            params: { workspaceSlug },
           });
         }
       },
@@ -228,8 +230,8 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
               Member management is disabled while this workspace is archived.{" "}
               {workspace?.actions.includes("workspace.setup") ? (
                 <Link
-                  to="/workspaces/$workspaceId/settings"
-                  params={{ workspaceId }}
+                  to="/$workspaceSlug/settings"
+                  params={{ workspaceSlug }}
                   className="font-medium underline underline-offset-4"
                 >
                   Restore it in Settings

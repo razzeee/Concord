@@ -386,6 +386,13 @@
       "when": 1796400000006,
       "tag": "0055_workspace_schedules",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1796400000007,
+      "tag": "0056_workspace_resource_numbers",
+      "breakpoints": true
     }
   ]
 }

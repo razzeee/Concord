@@ -3,10 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { toast } from "@/components/ui/toast";
 import { sessionOptions } from "@/lib/page-primitives";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 
 export function useCreateStoryDraft(workspaceId: string | undefined) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const session = concord.useGetApiSession(sessionOptions);
   const mutation = concord.usePostApiWorkspacesWorkspaceIdStoriesDrafts({
     mutation: {
@@ -17,8 +19,8 @@ export function useCreateStoryDraft(workspaceId: string | undefined) {
           ),
         });
         await navigate({
-          to: "/workspaces/$workspaceId/drafts/$draftId",
-          params: { workspaceId: variables.workspaceId, draftId: draft.id },
+          to: "/$workspaceSlug/drafts/$draftNumber",
+          params: { workspaceSlug, draftNumber: String(draft.number) },
         });
       },
       onError: (error) => {

@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash, randomBytes } from "node:crypto";
+import { parsePositiveResourceNumber } from "./resource-number.js";
 import {
   and,
   arrayContained,
@@ -5509,12 +5510,19 @@ export function registerPlatformExtensionRoutes(
                   countPendingWorkbenchApprovals,
                 );
               }
+              const [workspaceRow] = await db
+                .select({ slug: workspaces.slug })
+                .from(workspaces)
+                .where(eq(workspaces.id, workspaceId))
+                .limit(1);
               return {
                 id: recorded.id,
                 status: recorded.status,
                 sessionId: sessionInfo.session.id,
                 digest: recorded.digest,
-                reviewPath: `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
+                reviewPath: workspaceRow?.slug
+                  ? `/${workspaceRow.slug}/sessions/${sessionInfo.session.number}`
+                  : `/workspaces/${workspaceId}/sessions/${sessionInfo.session.id}`,
               };
             } catch (error) {
               const failedAt = new Date();
@@ -5707,6 +5715,7 @@ export function registerPlatformExtensionRoutes(
           scheduleName,
         }) => ({
           id: r.id,
+          number: r.number,
           workspaceId: r.workspaceId,
           agentProfileId: r.agentProfileId,
           activeProvider: profileProvider ?? null,
@@ -5982,6 +5991,7 @@ export function registerPlatformExtensionRoutes(
 
       return reply.code(201).send({
         id: created!.id,
+        number: created!.number,
         title: created!.title,
         branch: created!.branch,
         baseBranch: created!.baseBranch,
@@ -5997,9 +6007,10 @@ export function registerPlatformExtensionRoutes(
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const threadId = idSchema.parse(
-        (request.params as { threadId: string }).threadId,
-      );
+      const rawThreadParam = (request.params as { threadId: string }).threadId;
+      const threadNumber = parsePositiveResourceNumber(rawThreadParam);
+      const threadId =
+        threadNumber !== null ? null : idSchema.parse(rawThreadParam);
       const [threadRow] = await db
         .select({
           thread: interactiveThreads,
@@ -6012,7 +6023,9 @@ export function registerPlatformExtensionRoutes(
         )
         .where(
           and(
-            eq(interactiveThreads.id, threadId),
+            threadNumber !== null
+              ? eq(interactiveThreads.number, threadNumber)
+              : eq(interactiveThreads.id, threadId!),
             eq(interactiveThreads.workspaceId, ctx.workspaceId),
           ),
         )
@@ -6091,6 +6104,7 @@ export function registerPlatformExtensionRoutes(
       return {
         thread: {
           id: thread.id,
+          number: thread.number,
           workspaceId: thread.workspaceId,
           agentProfileId: thread.agentProfileId,
           activeProvider: activeModel.provider ?? profileRow?.provider ?? null,
@@ -6802,6 +6816,7 @@ export function registerPlatformExtensionRoutes(
 
       return reply.code(201).send({
         id: created!.id,
+        number: created!.number,
         title: created!.title,
         branch: created!.branch,
         baseBranch: created!.baseBranch,
@@ -7020,6 +7035,7 @@ export function registerPlatformExtensionRoutes(
 
       return reply.code(201).send({
         id: created!.id,
+        number: created!.number,
         title: created!.title,
         branch: created!.branch,
         baseBranch: created!.baseBranch,

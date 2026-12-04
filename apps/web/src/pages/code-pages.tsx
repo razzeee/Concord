@@ -55,20 +55,7 @@ import {
   useWorkspace,
   WorkspaceShell,
 } from "@/lib/page-primitives";
-
-function codeFileSearch(result: {
-  connectionId: string;
-  sourceGeneration: number;
-  revision: string;
-  path: string;
-}) {
-  return {
-    connectionId: result.connectionId,
-    sourceGeneration: result.sourceGeneration,
-    revision: result.revision,
-    path: result.path,
-  };
-}
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 
 function formatByteCount(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
@@ -234,6 +221,7 @@ export function CodePage({
   search: CodeSearchParams;
 }) {
   const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
   const code = concord.useGetApiWorkspacesWorkspaceIdCode(
     workspaceId,
@@ -290,8 +278,8 @@ export function CodePage({
             event.preventDefault();
             const data = new FormData(event.currentTarget);
             void navigate({
-              to: "/workspaces/$workspaceId/code",
-              params: { workspaceId },
+              to: "/$workspaceSlug/code",
+              params: { workspaceSlug },
               search: { q: String(data.get("q") ?? "").trim() },
             });
           }}
@@ -322,8 +310,8 @@ export function CodePage({
                   variant="ghost"
                   onClick={() =>
                     void navigate({
-                      to: "/workspaces/$workspaceId/code",
-                      params: { workspaceId },
+                      to: "/$workspaceSlug/code",
+                      params: { workspaceSlug },
                       search: { q: "" },
                     })
                   }
@@ -346,8 +334,8 @@ export function CodePage({
               </EmptyDescription>
             </EmptyHeader>
             <Link
-              to="/workspaces/$workspaceId/repositories"
-              params={{ workspaceId }}
+              to="/$workspaceSlug/repositories"
+              params={{ workspaceSlug }}
               className={buttonVariants({ size: "sm" })}
             >
               Open Sources
@@ -397,9 +385,8 @@ export function CodePage({
                     {code.data.files.map((file) => (
                       <li key={file.path}>
                         <Link
-                          to="/workspaces/$workspaceId/code/file"
-                          params={{ workspaceId }}
-                          search={codeFileSearch(file)}
+                          to="/$workspaceSlug/code/$"
+                          params={{ workspaceSlug, _splat: file.path }}
                           className="flex items-center justify-between gap-4 px-4 py-3 text-sm no-underline transition-colors hover:bg-muted/50"
                         >
                           <span className="flex min-w-0 items-center gap-2.5">
@@ -440,31 +427,52 @@ export function CodePage({
 }
 
 export type CodeFileSearchParams = {
-  connectionId: string;
-  sourceGeneration: number;
-  revision: string;
-  path: string;
+  connectionId?: string;
+  sourceGeneration?: number;
+  rev?: string;
 };
 
 export function CodeFilePage({
   workspaceId,
+  path,
   search,
 }: {
   workspaceId: string;
+  path: string;
   search: CodeFileSearchParams;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const { data: workspace } = useWorkspace(workspaceId);
+  const needsContext =
+    !search.connectionId || !search.sourceGeneration || !search.rev;
+  const codeIndex = concord.useGetApiWorkspacesWorkspaceIdCode(
+    workspaceId,
+    {},
+    { query: { enabled: needsContext } },
+  );
+  const resolvedConnectionId =
+    search.connectionId || codeIndex.data?.repository.connectionId || "";
+  const resolvedSourceGeneration =
+    search.sourceGeneration ||
+    codeIndex.data?.files[0]?.sourceGeneration ||
+    (codeIndex.data ? 1 : 0);
+  const resolvedRevision = search.rev || codeIndex.data?.indexedRevision || "";
   const validSearch = Boolean(
-    search.connectionId &&
-    search.sourceGeneration > 0 &&
-    search.revision &&
-    search.path,
+    resolvedConnectionId &&
+    resolvedSourceGeneration > 0 &&
+    resolvedRevision &&
+    path,
   );
   const detail = concord.useGetApiWorkspacesWorkspaceIdCodeFile(
     workspaceId,
-    { ...search, sourceGeneration: String(search.sourceGeneration) },
+    {
+      connectionId: resolvedConnectionId,
+      sourceGeneration: String(resolvedSourceGeneration),
+      revision: resolvedRevision,
+      path,
+    },
     {
       query: {
         enabled: validSearch,
@@ -504,9 +512,8 @@ export function CodeFilePage({
         });
         setThreadDialogOpen(false);
         await navigate({
-          to: "/workspaces/$workspaceId/workbench",
-          params: { workspaceId },
-          search: { thread: res.id },
+          to: "/$workspaceSlug/workbench/$threadNumber",
+          params: { workspaceSlug, threadNumber: String(res.number) },
         });
       },
     },
@@ -526,7 +533,7 @@ export function CodeFilePage({
     <WorkspaceShell
       workspace={workspace}
       active="code"
-      title={file?.path ?? search.path}
+      title={file?.path ?? path}
     >
       <section className={`${pagePad} flex max-w-6xl flex-col gap-5`}>
         <nav
@@ -534,8 +541,8 @@ export function CodeFilePage({
           className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground"
         >
           <Link
-            to="/workspaces/$workspaceId/code"
-            params={{ workspaceId }}
+            to="/$workspaceSlug/code"
+            params={{ workspaceSlug }}
             search={{ q: "" }}
             className="inline-flex items-center gap-1 hover:text-foreground"
           >

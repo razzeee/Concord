@@ -97,15 +97,16 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "./components/ui/native-select.js";
+import { encodeRepoPath, useWorkspaceSlug } from "@/lib/workspace-route";
 
-function impactEvidenceLinks(workspaceId: string, report: RequirementImpact) {
-  const root = `${window.location.origin}/workspaces/${workspaceId}`;
+function impactEvidenceLinks(workspaceSlug: string, report: RequirementImpact) {
+  const root = `${window.location.origin}/${workspaceSlug}`;
   return {
     context: (path: string, revision: string) =>
       `${root}/context-evidence?${new URLSearchParams({ connectionId: report.contextConnectionId, revision, path })}`,
     code: (ref: RequirementImpact["features"][number]["references"][number]) =>
       report.codeSource
-        ? `${root}/code/file?${new URLSearchParams({ connectionId: report.codeSource.connectionId, sourceGeneration: String(report.codeSource.sourceGeneration), path: ref.path, revision: ref.revision })}#L${ref.line}`
+        ? `${root}/code/${encodeRepoPath(ref.path)}?${new URLSearchParams({ connectionId: report.codeSource.connectionId, sourceGeneration: String(report.codeSource.sourceGeneration), rev: ref.revision })}#L${ref.line}`
         : undefined,
   };
 }
@@ -205,7 +206,7 @@ export function RequirementImpactCard({
   const [after, setAfter] = useState("");
   const report =
     concord.usePostApiWorkspacesWorkspaceIdRequirementsStableIdImpact();
-  const links = report.data && impactEvidenceLinks(workspaceId, report.data);
+  const links = report.data && impactEvidenceLinks(workspace.slug, report.data);
   return (
     <Card className={surfaceCard}>
       <CardHeader className={cardHeaderBorder}>
@@ -470,7 +471,11 @@ export function AgentWorkbenchView({
   workspaceId: string;
   search: WorkbenchRouteSearch;
   onSelect: (
-    selection: { kind: "thread" | "analysis"; id: string } | null,
+    selection: {
+      kind: "thread" | "analysis";
+      id: string;
+      number?: number;
+    } | null,
     opts?: { replace?: boolean },
   ) => void;
   onClearDraft: () => void;
@@ -635,6 +640,7 @@ export function DraftAiReviewCard({
   inlineIntegrated?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const reviewKey =
     concord.getGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReviewQueryKey(
       workspaceId,
@@ -861,8 +867,8 @@ export function DraftAiReviewCard({
             No enabled agent has Product access. Configure a workspace bot or
             personal agent in{" "}
             <Link
-              to="/workspaces/$workspaceId/agents"
-              params={{ workspaceId }}
+              to="/$workspaceSlug/agents"
+              params={{ workspaceSlug }}
               className="text-primary underline"
             >
               Agents &amp; skills
@@ -1113,15 +1119,14 @@ export function DraftAiReviewCard({
                       >
                         <a
                           className="break-all font-mono text-primary underline underline-offset-4"
-                          href={`/workspaces/${workspaceId}/code/file?${new URLSearchParams(
+                          href={`/${workspaceSlug}/code/${encodeRepoPath(symbol.path)}?${new URLSearchParams(
                             {
                               connectionId:
                                 result.storyCodeImpact!.connectionId,
                               sourceGeneration: String(
                                 result.storyCodeImpact!.sourceGeneration,
                               ),
-                              revision: result.codeRevision!,
-                              path: symbol.path,
+                              rev: result.codeRevision!,
                             },
                           )}#L${symbol.line}`}
                         >
@@ -1156,7 +1161,7 @@ export function DraftAiReviewCard({
                     </p>
                     <a
                       className="break-all underline"
-                      href={`/workspaces/${workspaceId}/design-evidence?${new URLSearchParams(
+                      href={`/${workspaceSlug}/design-evidence?${new URLSearchParams(
                         {
                           source: object.sourceId,
                           snapshot: object.snapshotId,
@@ -1443,6 +1448,7 @@ export function ImplementStoryCard({
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [selectedModel, setSelectedModel] = useState<SelectedModel | null>(
     null,
   );
@@ -1464,9 +1470,8 @@ export function ImplementStoryCard({
       mutation: {
         onSuccess: (res) => {
           void navigate({
-            to: "/workspaces/$workspaceId/workbench",
-            params: { workspaceId },
-            search: { thread: res.id } as Record<string, string>,
+            to: "/$workspaceSlug/workbench/$threadNumber",
+            params: { workspaceSlug, threadNumber: String(res.number) },
           });
         },
       },
@@ -1613,8 +1618,8 @@ export function ImplementStoryCard({
           <p className="text-xs text-muted-foreground">
             Configure an enabled workspace bot or personal agent in{" "}
             <Link
-              to="/workspaces/$workspaceId/agents"
-              params={{ workspaceId }}
+              to="/$workspaceSlug/agents"
+              params={{ workspaceSlug }}
               className="text-primary underline"
             >
               Agents &amp; skills
@@ -1879,6 +1884,7 @@ export function StoryDesignLinksCard({
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [selectedKey, setSelectedKey] = useState("");
   const [unlinkingTarget, setUnlinkingTarget] = useState<string | null>(null);
   const [mockupOpen, setMockupOpen] = useState(false);
@@ -2012,8 +2018,8 @@ export function StoryDesignLinksCard({
           "Save and publish the draft to remove the mapping from Git.",
       });
       await navigate({
-        to: "/workspaces/$workspaceId/drafts/$draftId",
-        params: { workspaceId, draftId: created.id },
+        to: "/$workspaceSlug/drafts/$draftNumber",
+        params: { workspaceSlug, draftNumber: String(created.number) },
       });
     } catch (err) {
       toast.add({
@@ -2293,8 +2299,8 @@ export function StoryDesignLinksCard({
               <span className="flex flex-wrap items-center gap-3">
                 {hasDesignCapability ? (
                   <Link
-                    to="/workspaces/$workspaceId/modules/$module"
-                    params={{ workspaceId, module: "design" }}
+                    to="/$workspaceSlug/design"
+                    params={{ workspaceSlug }}
                     className="font-medium text-primary underline-offset-4 hover:underline"
                   >
                     Open Design
@@ -2302,8 +2308,8 @@ export function StoryDesignLinksCard({
                 ) : null}
                 {canManageSources ? (
                   <Link
-                    to="/workspaces/$workspaceId/repositories"
-                    params={{ workspaceId }}
+                    to="/$workspaceSlug/repositories"
+                    params={{ workspaceSlug }}
                     className="font-medium text-primary underline-offset-4 hover:underline"
                   >
                     Configure in Sources
@@ -2736,6 +2742,7 @@ export function DeliveryHubView({
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
   const [expandedDiffPrs, setExpandedDiffPrs] = useState<
@@ -2944,8 +2951,8 @@ export function DeliveryHubView({
     const prompt = formatFindingFixPrompt(finding);
     if (pr.workbenchThreadId) {
       void navigate({
-        to: "/workspaces/$workspaceId/workbench",
-        params: { workspaceId },
+        to: "/$workspaceSlug/workbench",
+        params: { workspaceSlug },
         search: {
           thread: pr.workbenchThreadId,
           draft: prompt,
@@ -2953,8 +2960,8 @@ export function DeliveryHubView({
       });
     } else {
       void navigate({
-        to: "/workspaces/$workspaceId/workbench",
-        params: { workspaceId },
+        to: "/$workspaceSlug/workbench",
+        params: { workspaceSlug },
         search: {
           newThread: "1",
           title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 120),
@@ -3163,9 +3170,8 @@ export function DeliveryHubView({
               ) : null}
               {pr.workbenchThreadId ? (
                 <Link
-                  to="/workspaces/$workspaceId/workbench"
-                  params={{ workspaceId }}
-                  search={{ thread: pr.workbenchThreadId }}
+                  to="/$workspaceSlug/workbench/$threadNumber"
+                  params={{ workspaceSlug, threadNumber: pr.workbenchThreadId }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                 >
                   <TerminalSquareIcon className="size-3" />
@@ -3295,8 +3301,8 @@ export function DeliveryHubView({
               disabled={reviewPrMutation.isPending}
             />
             <Link
-              to="/workspaces/$workspaceId/workbench"
-              params={{ workspaceId }}
+              to="/$workspaceSlug/workbench"
+              params={{ workspaceSlug }}
               className={buttonVariants({ variant: "outline" })}
             >
               Open workbench

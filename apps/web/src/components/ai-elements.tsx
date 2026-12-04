@@ -13,7 +13,12 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -37,7 +42,6 @@ import {
 import type { FileFindingSummary } from "@/lib/diff-annotations";
 import { cn } from "@/lib/utils";
 
-
 export type ProviderModelCatalog = {
   agentId: string;
   name: string;
@@ -55,9 +59,11 @@ export type SelectedModel = {
  * Shared hook to fetch discovered models for all connected providers in a workspace.
  */
 export function useWorkspaceModels(workspaceId: string) {
-  return concord.useGetApiWorkspacesWorkspaceIdAgentsModels(workspaceId, { query: {
-    staleTime: 5 * 60_000,
-  } });
+  return concord.useGetApiWorkspacesWorkspaceIdAgentsModels(workspaceId, {
+    query: {
+      staleTime: 5 * 60_000,
+    },
+  });
 }
 
 /**
@@ -80,7 +86,10 @@ export function WorkspaceModelPicker({
   allowedAgentIds?: string[];
 }) {
   const catalogQuery = useWorkspaceModels(workspaceId);
-  const providers = (catalogQuery.data ?? []).filter(provider => !allowedAgentIds || allowedAgentIds.includes(provider.agentId));
+  const providers = (catalogQuery.data ?? []).filter(
+    (provider) =>
+      !allowedAgentIds || allowedAgentIds.includes(provider.agentId),
+  );
 
   const resolved: SelectedModel | null = React.useMemo(() => {
     if (value?.agentProfileId && value?.model) return value;
@@ -92,29 +101,40 @@ export function WorkspaceModelPicker({
 
   if (providers.length === 0) return null;
 
-  const encodedValue = resolved ? `${resolved.agentProfileId}::${resolved.model}` : "";
-  const activeProvider = providers.find((p) => p.agentId === resolved?.agentProfileId) ?? providers[0];
-  const activeModelObj = activeProvider?.models.find((m) => m.id === resolved?.model);
-  const displayLabel = activeModelObj?.name || resolved?.model || activeProvider?.defaultModel || "Select model";
-
-  const triggerElement = variant === "composer" ? (
-    <InputGroupButton
-      size="sm"
-      variant="ghost"
-      disabled={disabled}
-      aria-label={`Model: ${displayLabel}`}
-      className="h-7 max-w-[240px] gap-1.5 px-2 font-mono text-xs text-muted-foreground hover:text-foreground"
-    />
-  ) : (
-    <Button
-      type="button"
-      size="sm"
-      variant="outline"
-      disabled={disabled}
-      aria-label={`Model: ${displayLabel}`}
-      className="h-8 max-w-[240px] gap-1.5 font-mono text-xs font-normal"
-    />
+  const encodedValue = resolved
+    ? `${resolved.agentProfileId}::${resolved.model}`
+    : "";
+  const activeProvider =
+    providers.find((p) => p.agentId === resolved?.agentProfileId) ??
+    providers[0];
+  const activeModelObj = activeProvider?.models.find(
+    (m) => m.id === resolved?.model,
   );
+  const displayLabel =
+    activeModelObj?.name ||
+    resolved?.model ||
+    activeProvider?.defaultModel ||
+    "Select model";
+
+  const triggerElement =
+    variant === "composer" ? (
+      <InputGroupButton
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        aria-label={`Model: ${displayLabel}`}
+        className="h-7 max-w-[240px] gap-1.5 px-2 font-mono text-xs text-muted-foreground hover:text-foreground"
+      />
+    ) : (
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={disabled}
+        aria-label={`Model: ${displayLabel}`}
+        className="h-8 max-w-[240px] gap-1.5 font-mono text-xs font-normal"
+      />
+    );
 
   return (
     <DropdownMenu>
@@ -123,7 +143,10 @@ export function WorkspaceModelPicker({
         <span className="truncate">{displayLabel}</span>
         <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-80 w-72 overflow-y-auto">
+      <DropdownMenuContent
+        align="start"
+        className="max-h-80 w-72 overflow-y-auto"
+      >
         <DropdownMenuRadioGroup
           value={encodedValue}
           onValueChange={(nextEncoded) => {
@@ -140,7 +163,9 @@ export function WorkspaceModelPicker({
               <DropdownMenuGroup>
                 <DropdownMenuLabel className="flex items-center justify-between gap-2">
                   <span className="truncate">{provider.name}</span>
-                  <span className="font-mono text-[.65rem] font-normal text-muted-foreground">{provider.provider}</span>
+                  <span className="font-mono text-[.65rem] font-normal text-muted-foreground">
+                    {provider.provider}
+                  </span>
                 </DropdownMenuLabel>
                 {provider.models.map((m) => (
                   <DropdownMenuRadioItem
@@ -149,9 +174,16 @@ export function WorkspaceModelPicker({
                     closeOnClick
                   >
                     <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                      <span className="truncate font-mono text-xs">{m.name || m.id}</span>
+                      <span className="truncate font-mono text-xs">
+                        {m.name || m.id}
+                      </span>
                       {m.id === provider.defaultModel ? (
-                        <Badge variant="secondary" className="h-4 shrink-0 px-1 text-[.6rem]">default</Badge>
+                        <Badge
+                          variant="secondary"
+                          className="h-4 shrink-0 px-1 text-[.6rem]"
+                        >
+                          default
+                        </Badge>
                       ) : null}
                     </div>
                   </DropdownMenuRadioItem>
@@ -173,15 +205,25 @@ type FileTreeNode =
   | { type: "file"; name: string; path: string; status: string }
   | { type: "folder"; name: string; path: string; children: FileTreeNode[] };
 
-function buildFileTree(files: Array<{ status: string; path: string }>): FileTreeNode[] {
-  type FolderMap = Map<string, { node: Extract<FileTreeNode, { type: "folder" }>; childFolders: FolderMap }>;
+function buildFileTree(
+  files: Array<{ status: string; path: string }>,
+): FileTreeNode[] {
+  type FolderMap = Map<
+    string,
+    { node: Extract<FileTreeNode, { type: "folder" }>; childFolders: FolderMap }
+  >;
   const rootFolders: FolderMap = new Map();
   const rootFiles: Extract<FileTreeNode, { type: "file" }>[] = [];
 
   for (const file of files) {
     const parts = file.path.split("/").filter(Boolean);
     if (parts.length <= 1) {
-      rootFiles.push({ type: "file", name: file.path, path: file.path, status: file.status });
+      rootFiles.push({
+        type: "file",
+        name: file.path,
+        path: file.path,
+        status: file.status,
+      });
       continue;
     }
     let currentMap = rootFolders;
@@ -213,13 +255,18 @@ function buildFileTree(files: Array<{ status: string; path: string }>): FileTree
 
   const sortNodes = (nodes: FileTreeNode[]): FileTreeNode[] =>
     nodes
-      .map((n) => (n.type === "folder" ? { ...n, children: sortNodes(n.children) } : n))
+      .map((n) =>
+        n.type === "folder" ? { ...n, children: sortNodes(n.children) } : n,
+      )
       .sort((a, b) => {
         if (a.type !== b.type) return a.type === "folder" ? -1 : 1;
         return a.name.localeCompare(b.name);
       });
 
-  return sortNodes([...Array.from(rootFolders.values(), (e) => e.node), ...rootFiles]);
+  return sortNodes([
+    ...Array.from(rootFolders.values(), (e) => e.node),
+    ...rootFiles,
+  ]);
 }
 
 function FileTreeItem({
@@ -271,7 +318,8 @@ function FileTreeItem({
   const summary = findingCounts?.get(normalizedPath);
   const pillClass =
     summary && summary.open > 0
-      ? summary.highestSeverity === "critical" || summary.highestSeverity === "high"
+      ? summary.highestSeverity === "critical" ||
+        summary.highestSeverity === "high"
         ? "border-destructive/30 bg-destructive/12 text-destructive"
         : summary.highestSeverity === "medium"
           ? "border-warning/30 bg-warning/12 text-warning"
@@ -306,7 +354,10 @@ function FileTreeItem({
             {summary.open > 0 ? summary.open : "✓"}
           </span>
         ) : null}
-        <Badge variant="outline" className="h-4 shrink-0 px-1 font-mono text-[.6rem]">
+        <Badge
+          variant="outline"
+          className="h-4 shrink-0 px-1 font-mono text-[.6rem]"
+        >
           {node.status}
         </Badge>
       </span>
@@ -384,12 +435,17 @@ export function AiSourcesTrace({
   codeAvailable,
   defaultOpen = true,
 }: {
-  sources: Array<{ source: "context" | "code"; reference: string; revision: string }>;
+  sources: Array<{
+    source: "context" | "code";
+    reference: string;
+    revision: string;
+  }>;
   workspaceId: string;
   sessionId: string;
   codeAvailable: boolean;
   defaultOpen?: boolean;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   if (sources.length === 0) return null;
   return (
     <Trace>
@@ -400,7 +456,8 @@ export function AiSourcesTrace({
               <FileTextIcon />
             </TraceIcon>
             <TraceTitle>
-              Used {sources.length} {sources.length === 1 ? "source" : "sources"}
+              Used {sources.length}{" "}
+              {sources.length === 1 ? "source" : "sources"}
             </TraceTitle>
           </TraceLine>
         </TraceCollapsibleTrigger>
@@ -411,27 +468,40 @@ export function AiSourcesTrace({
               const disabledLink = item.source === "code" && !codeAvailable;
               if (disabledLink) {
                 return (
-                  <TraceLine key={`${item.source}-${item.reference}-${index}`} className="text-xs">
-                    <TraceIcon><Icon /></TraceIcon>
-                    <TraceTitle className="font-mono">{item.reference}</TraceTitle>
+                  <TraceLine
+                    key={`${item.source}-${item.reference}-${index}`}
+                    className="text-xs"
+                  >
+                    <TraceIcon>
+                      <Icon />
+                    </TraceIcon>
+                    <TraceTitle className="font-mono">
+                      {item.reference}
+                    </TraceTitle>
                   </TraceLine>
                 );
               }
               return (
                 <Link
                   key={`${item.source}-${item.reference}-${index}`}
-                  to="/workspaces/$workspaceId/sessions/$sessionId/evidence"
-                  params={{ workspaceId, sessionId }}
+                  to="/$workspaceSlug/sessions/$sessionNumber/evidence"
+                  params={{ workspaceSlug, sessionNumber: sessionId }}
                   search={{ source: item.source, reference: item.reference }}
                   className="no-underline"
                 >
                   <TraceLine className="text-xs">
-                    <TraceIcon><Icon /></TraceIcon>
+                    <TraceIcon>
+                      <Icon />
+                    </TraceIcon>
                     <TraceTitle className="font-mono">
                       {item.reference}
-                      <span className="ml-2 text-muted-foreground">({item.revision.slice(0, 7)})</span>
+                      <span className="ml-2 text-muted-foreground">
+                        ({item.revision.slice(0, 7)})
+                      </span>
                     </TraceTitle>
-                    <TraceIcon><ArrowUpRightIcon /></TraceIcon>
+                    <TraceIcon>
+                      <ArrowUpRightIcon />
+                    </TraceIcon>
                   </TraceLine>
                 </Link>
               );

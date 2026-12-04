@@ -15562,6 +15562,11 @@
                         "format": "uuid",
                         "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                       },
+                      "number": {
+                        "type": "integer",
+                        "exclusiveMinimum": 0,
+                        "maximum": 9007199254740991
+                      },
                       "title": {
                         "type": "string"
                       },
@@ -15698,6 +15703,7 @@
                     },
                     "required": [
                       "id",
+                      "number",
                       "title",
                       "branch",
                       "baseBranch",
@@ -15868,6 +15874,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "title": {
                       "type": "string"
                     },
@@ -15895,6 +15906,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "title",
                     "branch",
                     "baseBranch",
@@ -16204,6 +16216,11 @@
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
+                        "number": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
                         "title": {
                           "type": "string"
                         },
@@ -16340,6 +16357,7 @@
                       },
                       "required": [
                         "id",
+                        "number",
                         "title",
                         "branch",
                         "baseBranch",
@@ -18809,6 +18827,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "title": {
                       "type": "string"
                     },
@@ -18836,6 +18859,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "title",
                     "branch",
                     "baseBranch",
@@ -20197,6 +20221,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "title": {
                       "type": "string"
                     },
@@ -20224,6 +20253,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "title",
                     "branch",
                     "baseBranch",
@@ -20373,6 +20403,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "title": {
                       "type": "string"
                     },
@@ -20400,6 +20435,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "title",
                     "branch",
                     "baseBranch",
@@ -31720,10 +31756,6 @@
                     "minLength": 2,
                     "maxLength": 100
                   },
-                  "slug": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
-                  },
                   "capabilities": {
                     "type": "array",
                     "items": {
@@ -31735,12 +31767,16 @@
                         "delivery"
                       ]
                     }
+                  },
+                  "slug": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$"
                   }
                 },
                 "required": [
                   "name",
-                  "slug",
-                  "capabilities"
+                  "capabilities",
+                  "slug"
                 ]
               }
             }
@@ -38870,6 +38906,11 @@
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                           },
+                          "number": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
+                          },
                           "workspaceId": {
                             "type": "string",
                             "format": "uuid",
@@ -39331,6 +39372,7 @@
                         },
                         "required": [
                           "id",
+                          "number",
                           "workspaceId",
                           "path",
                           "baseRevision",
@@ -39556,6 +39598,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "workspaceId": {
                       "type": "string",
                       "format": "uuid",
@@ -40017,6 +40064,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "workspaceId",
                     "path",
                     "baseRevision",
@@ -40180,6 +40228,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "workspaceId": {
                       "type": "string",
                       "format": "uuid",
@@ -40641,6 +40694,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "workspaceId",
                     "path",
                     "baseRevision",
@@ -40815,6 +40869,11 @@
                             "type": "string",
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "number": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "workspaceId": {
                             "type": "string",
@@ -41277,6 +41336,7 @@
                         },
                         "required": [
                           "id",
+                          "number",
                           "workspaceId",
                           "path",
                           "baseRevision",
@@ -41549,6 +41609,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "workspaceId": {
                       "type": "string",
                       "format": "uuid",
@@ -42010,6 +42075,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "workspaceId",
                     "path",
                     "baseRevision",
@@ -42152,6 +42218,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "workspaceId": {
                       "type": "string",
                       "format": "uuid",
@@ -42613,6 +42684,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "workspaceId",
                     "path",
                     "baseRevision",
@@ -42861,6 +42933,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "workspaceId": {
                       "type": "string",
                       "format": "uuid",
@@ -43322,6 +43399,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "workspaceId",
                     "path",
                     "baseRevision",
@@ -43644,6 +43722,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "workspaceId": {
                       "type": "string",
                       "format": "uuid",
@@ -44105,6 +44188,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "workspaceId",
                     "path",
                     "baseRevision",
@@ -44247,6 +44331,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "workspaceId": {
                       "type": "string",
                       "format": "uuid",
@@ -44708,6 +44797,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "workspaceId",
                     "path",
                     "baseRevision",
@@ -44975,6 +45065,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "workspaceId": {
                       "type": "string",
                       "format": "uuid",
@@ -45436,6 +45531,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "workspaceId",
                     "path",
                     "baseRevision",
@@ -45578,6 +45674,11 @@
                       "format": "uuid",
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
+                    "number": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
                     "workspaceId": {
                       "type": "string",
                       "format": "uuid",
@@ -46039,6 +46140,7 @@
                   },
                   "required": [
                     "id",
+                    "number",
                     "workspaceId",
                     "path",
                     "baseRevision",
@@ -47090,6 +47192,11 @@
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
+                        "number": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
                         "workspaceId": {
                           "type": "string",
                           "format": "uuid",
@@ -47443,6 +47550,7 @@
                       },
                       "required": [
                         "id",
+                        "number",
                         "workspaceId",
                         "requestedByUserId",
                         "origin",
@@ -47586,6 +47694,11 @@
                             "type": "string",
                             "format": "uuid",
                             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          },
+                          "number": {
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991
                           },
                           "workspaceId": {
                             "type": "string",
@@ -47940,6 +48053,7 @@
                         },
                         "required": [
                           "id",
+                          "number",
                           "workspaceId",
                           "requestedByUserId",
                           "origin",
@@ -49065,6 +49179,11 @@
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
+                        "number": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
                         "workspaceId": {
                           "type": "string",
                           "format": "uuid",
@@ -49418,6 +49537,7 @@
                       },
                       "required": [
                         "id",
+                        "number",
                         "workspaceId",
                         "requestedByUserId",
                         "origin",
@@ -53269,6 +53389,11 @@
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
+                        "number": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
                         "workspaceId": {
                           "type": "string",
                           "format": "uuid",
@@ -53622,6 +53747,7 @@
                       },
                       "required": [
                         "id",
+                        "number",
                         "workspaceId",
                         "requestedByUserId",
                         "origin",
@@ -53786,6 +53912,11 @@
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
+                        "number": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
                         "workspaceId": {
                           "type": "string",
                           "format": "uuid",
@@ -54139,6 +54270,7 @@
                       },
                       "required": [
                         "id",
+                        "number",
                         "workspaceId",
                         "requestedByUserId",
                         "origin",
@@ -54327,6 +54459,11 @@
                           "format": "uuid",
                           "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                         },
+                        "number": {
+                          "type": "integer",
+                          "exclusiveMinimum": 0,
+                          "maximum": 9007199254740991
+                        },
                         "workspaceId": {
                           "type": "string",
                           "format": "uuid",
@@ -54680,6 +54817,7 @@
                       },
                       "required": [
                         "id",
+                        "number",
                         "workspaceId",
                         "requestedByUserId",
                         "origin",

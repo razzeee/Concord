@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/command";
 import { Kbd } from "@/components/ui/kbd";
 import { useCreateStoryDraft } from "@/lib/use-create-story-draft";
+import { encodeRepoPath } from "@/lib/workspace-route";
 
 const destinations: Array<{
   label: string;
@@ -26,13 +27,13 @@ const destinations: Array<{
   actions?: WorkspaceAction[];
 }> = [
   { label: "Overview", path: "" },
-  { label: "Stories", path: "/modules/product", capability: "product" },
-  { label: "Design", path: "/modules/design", capability: "design" },
+  { label: "Stories", path: "/product", capability: "product" },
+  { label: "Design", path: "/design", capability: "design" },
   { label: "Documents", path: "/artifacts" },
   { label: "Code", path: "/code" },
   { label: "Workbench", path: "/workbench" },
   { label: "Schedules", path: "/schedules" },
-  { label: "Delivery", path: "/modules/delivery", capability: "delivery" },
+  { label: "Delivery", path: "/delivery", capability: "delivery" },
   { label: "AgentsView", path: "/agentsview" },
   { label: "Sources", path: "/repositories", actions: ["workspace.setup"] },
   {
@@ -69,15 +70,16 @@ export function CommandPalette({
     onError: (msg) =>
       toast.add({ title: "Could not update theme", description: msg }),
   });
-  const { workspaceId } = useParams({ strict: false });
+  const { workspaceSlug } = useParams({ strict: false });
   const navigate = useNavigate();
-  const base = `/workspaces/${workspaceId}`;
   const workspaces = concord.useGetApiWorkspaces({
     query: {
-      enabled: open,
+      enabled: open || Boolean(workspaceSlug),
     },
   });
-  const workspace = workspaces.data?.find((w) => w.id === workspaceId);
+  const workspace = workspaces.data?.find((w) => w.slug === workspaceSlug);
+  const workspaceId = workspace?.id;
+  const base = workspace ? `/${workspace.slug}` : "";
   const canListStories = !!workspace?.capabilities.includes("product");
   const canCreateStory =
     canListStories && !!workspace?.actions.includes("product.use");
@@ -95,7 +97,7 @@ export function CommandPalette({
     undefined,
     {
       query: {
-        enabled: open && !!workspace,
+        enabled: open && Boolean(workspaceId),
       },
     },
   );
@@ -292,8 +294,8 @@ export function CommandPalette({
                     onSelect={() => {
                       setOpen(false);
                       void navigate({
-                        to: "/workspaces/$workspaceId/schedules",
-                        params: { workspaceId: workspace.id },
+                        to: "/$workspaceSlug/schedules",
+                        params: { workspaceSlug: workspace.slug },
                         search: { new: true },
                       });
                     }}
@@ -306,7 +308,7 @@ export function CommandPalette({
             {canEditDrafts && activeDrafts.length > 0 && (
               <CommandGroup heading="Active drafts">
                 {activeDrafts.map((draft) => {
-                  const href = `${base}/drafts/${draft.id}`;
+                  const href = `${base}/drafts/${draft.number}`;
                   const label = draft.artifact.title || draft.path;
                   return (
                     <CommandItem
@@ -331,7 +333,7 @@ export function CommandPalette({
                 {publishedStories.map((story) =>
                   item(
                     story.title ?? story.path,
-                    `${base}/artifact?path=${encodeURIComponent(story.path)}`,
+                    `${base}/artifacts/${encodeRepoPath(story.path)}`,
                   ),
                 )}
               </CommandGroup>
@@ -339,7 +341,7 @@ export function CommandPalette({
             {publishedDocuments.length > 0 && (
               <CommandGroup heading="Documents">
                 {publishedDocuments.map((doc) => {
-                  const href = `${base}/artifact?path=${encodeURIComponent(doc.path)}`;
+                  const href = `${base}/artifacts/${encodeRepoPath(doc.path)}`;
                   const label = doc.title ?? doc.path;
                   return (
                     <CommandItem
@@ -366,7 +368,7 @@ export function CommandPalette({
                 {threads.data
                   .filter((thread) => thread.status === "active")
                   .map((thread) =>
-                    item(thread.title, `${base}/workbench?thread=${thread.id}`),
+                    item(thread.title, `${base}/workbench/${thread.number}`),
                   )}
               </CommandGroup>
             )}

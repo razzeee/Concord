@@ -155,6 +155,21 @@ const capabilitiesSchema = z
   .refine((value) => new Set(value).size === value.length, {
     message: "Capabilities must be unique",
   });
+export const reservedWorkspaceSlugs = [
+  "login",
+  "admin",
+  "workspaces",
+  "api",
+  "health",
+  "assets",
+] as const;
+const reservedWorkspaceSlugSet = new Set<string>(reservedWorkspaceSlugs);
+export const workspaceSlugSchema = z
+  .string()
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  .refine((slug) => !reservedWorkspaceSlugSet.has(slug), {
+    message: "Workspace slug is reserved",
+  });
 export const workspaceSchema = z.object({
   id: idSchema,
   name: z.string().min(2).max(100),
@@ -166,11 +181,14 @@ export const workspaceSchema = z.object({
   archivedAt: z.string().datetime().nullable().default(null),
   createdAt: z.string().datetime(),
 });
-export const createWorkspaceSchema = workspaceSchema.pick({
-  name: true,
-  slug: true,
-  capabilities: true,
-});
+export const createWorkspaceSchema = workspaceSchema
+  .pick({
+    name: true,
+    capabilities: true,
+  })
+  .extend({
+    slug: workspaceSlugSchema,
+  });
 export const updateWorkspaceSchema = z
   .object({
     name: z.string().trim().min(2).max(100).optional(),
@@ -944,6 +962,7 @@ export const contextReviewSchema = z
 export const contextDraftSchema = z
   .object({
     id: idSchema,
+    number: z.number().int().positive(),
     workspaceId: idSchema,
     path: contextDraftPathSchema,
     baseRevision: runnerCheckoutSchema.shape.revision,
@@ -1380,6 +1399,7 @@ const analysisSessionCancellationSchema = z
 export const analysisSessionSchema = z
   .object({
     id: idSchema,
+    number: z.number().int().positive(),
     workspaceId: idSchema,
     requestedByUserId: idSchema,
     origin: analysisSessionOriginSchema,

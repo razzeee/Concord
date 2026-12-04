@@ -10,15 +10,25 @@ import {
   PaletteIcon,
   TerminalSquareIcon,
 } from "lucide-react";
-import { useGetApiWorkspacesWorkspaceIdAiUsage, useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUsage } from "@/api/generated/concord";
+import {
+  useGetApiWorkspacesWorkspaceIdAiUsage,
+  useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUsage,
+} from "@/api/generated/concord";
 import { RelativeTime } from "@/components/relative-time";
 import { buttonVariants } from "@/components/ui/button";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RequestErrorAlert } from "@/lib/page-primitives";
 import { cn } from "@/lib/utils";
 
-const kindMeta: Record<AiUsageKind, { label: string; Icon: typeof ActivityIcon }> = {
+const kindMeta: Record<
+  AiUsageKind,
+  { label: string; Icon: typeof ActivityIcon }
+> = {
   analysis: { label: "Analysis session", Icon: ActivityIcon },
   workbench: { label: "Workbench thread", Icon: TerminalSquareIcon },
   code_review: { label: "Code review", Icon: GitPullRequestIcon },
@@ -26,9 +36,24 @@ const kindMeta: Record<AiUsageKind, { label: string; Icon: typeof ActivityIcon }
   mockup: { label: "Design mockup", Icon: PaletteIcon },
 };
 
-const usdZero = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const usdStandard = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", minimumFractionDigits: 4, maximumFractionDigits: 4 });
-const usdMicro = new Intl.NumberFormat(undefined, { style: "currency", currency: "USD", minimumFractionDigits: 4, maximumFractionDigits: 6 });
+const usdZero = new Intl.NumberFormat(undefined, {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const usdStandard = new Intl.NumberFormat(undefined, {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 4,
+});
+const usdMicro = new Intl.NumberFormat(undefined, {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 6,
+});
 
 function formatUsd(value: number): string {
   if (value === 0) return usdZero.format(0);
@@ -47,7 +72,13 @@ function formatCompactTokens(value: number) {
   return value.toLocaleString();
 }
 
-function UnreportedNote({ missing, value }: { missing: number; value: number | null }) {
+function UnreportedNote({
+  missing,
+  value,
+}: {
+  missing: number;
+  value: number | null;
+}) {
   if (value === null || missing <= 0) return null;
   return (
     <span className="mt-1 block text-[11px] font-normal text-warning tabular-nums">
@@ -60,25 +91,36 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
   const input = totals.inputTokens ?? 0;
   const output = totals.outputTokens ?? 0;
   const knownTokens = input + output;
-  const inputShare = knownTokens > 0 ? Math.round((input / knownTokens) * 100) : 0;
+  const inputShare =
+    knownTokens > 0 ? Math.round((input / knownTokens) * 100) : 0;
   const outputShare = knownTokens > 0 ? 100 - inputShare : 0;
-  const avgTokensPerCall = knownTokens > 0 && totals.calls > 0 ? Math.round(knownTokens / totals.calls) : null;
+  const avgTokensPerCall =
+    knownTokens > 0 && totals.calls > 0
+      ? Math.round(knownTokens / totals.calls)
+      : null;
 
   return (
     <div className="grid grid-cols-1 divide-y divide-border/80 overflow-hidden rounded-lg border border-border/80 bg-card/80 md:grid-cols-[minmax(0,0.88fr)_minmax(0,1.45fr)] md:divide-x md:divide-y-0">
       {/* Spend & call count */}
       <div className="flex flex-col justify-between gap-4 p-5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-muted-foreground">Reported spend</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            Reported spend
+          </span>
           <span className="rounded-md bg-muted/80 px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
-            {totals.calls.toLocaleString()} {totals.calls === 1 ? "call" : "calls"}
+            {totals.calls.toLocaleString()}{" "}
+            {totals.calls === 1 ? "call" : "calls"}
           </span>
         </div>
         <div>
-          <p className={cn(
-            "font-mono text-2xl font-semibold tracking-tight tabular-nums sm:text-[1.85rem] sm:leading-none",
-            totals.costUsd === null ? "text-muted-foreground" : "text-foreground",
-          )}>
+          <p
+            className={cn(
+              "font-mono text-2xl font-semibold tracking-tight tabular-nums sm:text-[1.85rem] sm:leading-none",
+              totals.costUsd === null
+                ? "text-muted-foreground"
+                : "text-foreground",
+            )}
+          >
             {formatFigure(totals.costUsd, true)}
           </p>
           <UnreportedNote missing={totals.missingCost} value={totals.costUsd} />
@@ -88,22 +130,43 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
       {/* Token volume & input/output composition */}
       <div className="flex flex-col justify-between gap-4 p-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <span className="text-xs font-medium text-muted-foreground">Token volume</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            Token volume
+          </span>
           {knownTokens > 0 ? (
             <div className="flex items-baseline gap-3 font-mono text-xs text-muted-foreground tabular-nums">
-              <span className="font-medium text-foreground">{knownTokens.toLocaleString()} total</span>
-              {avgTokensPerCall !== null ? <span>{formatCompactTokens(avgTokensPerCall)} / call</span> : null}
+              <span className="font-medium text-foreground">
+                {knownTokens.toLocaleString()} total
+              </span>
+              {avgTokensPerCall !== null ? (
+                <span>{formatCompactTokens(avgTokensPerCall)} / call</span>
+              ) : null}
             </div>
           ) : (
-            <span className="text-xs text-muted-foreground">No token counts reported</span>
+            <span className="text-xs text-muted-foreground">
+              No token counts reported
+            </span>
           )}
         </div>
 
-        <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
+        <div
+          className="h-2 w-full overflow-hidden rounded-full bg-muted"
+          aria-hidden
+        >
           {knownTokens > 0 ? (
             <div className="flex h-full w-full gap-[2px]">
-              {input > 0 ? <div className="h-full bg-primary transition-[width]" style={{ width: `${inputShare}%` }} /> : null}
-              {output > 0 ? <div className="h-full bg-emerald-500/75 transition-[width] dark:bg-emerald-400/70" style={{ width: `${outputShare}%` }} /> : null}
+              {input > 0 ? (
+                <div
+                  className="h-full bg-primary transition-[width]"
+                  style={{ width: `${inputShare}%` }}
+                />
+              ) : null}
+              {output > 0 ? (
+                <div
+                  className="h-full bg-emerald-500/75 transition-[width] dark:bg-emerald-400/70"
+                  style={{ width: `${outputShare}%` }}
+                />
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -113,22 +176,39 @@ function UsageSummaryStrip({ totals }: { totals: AiUsageResponse["totals"] }) {
             <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <span aria-hidden className="size-2 rounded-full bg-primary" />
               <span>Input tokens</span>
-              {knownTokens > 0 ? <span className="font-mono text-[11px] tabular-nums">{inputShare}%</span> : null}
+              {knownTokens > 0 ? (
+                <span className="font-mono text-[11px] tabular-nums">
+                  {inputShare}%
+                </span>
+              ) : null}
             </dt>
             <dd className="mt-1 font-mono text-sm font-medium text-foreground tabular-nums">
               {formatFigure(totals.inputTokens)}
-              <UnreportedNote missing={totals.missingInput} value={totals.inputTokens} />
+              <UnreportedNote
+                missing={totals.missingInput}
+                value={totals.inputTokens}
+              />
             </dd>
           </div>
           <div>
             <dt className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <span aria-hidden className="size-2 rounded-full bg-emerald-500/75 dark:bg-emerald-400/70" />
+              <span
+                aria-hidden
+                className="size-2 rounded-full bg-emerald-500/75 dark:bg-emerald-400/70"
+              />
               <span>Output tokens</span>
-              {knownTokens > 0 ? <span className="font-mono text-[11px] tabular-nums">{outputShare}%</span> : null}
+              {knownTokens > 0 ? (
+                <span className="font-mono text-[11px] tabular-nums">
+                  {outputShare}%
+                </span>
+              ) : null}
             </dt>
             <dd className="mt-1 font-mono text-sm font-medium text-foreground tabular-nums">
               {formatFigure(totals.outputTokens)}
-              <UnreportedNote missing={totals.missingOutput} value={totals.outputTokens} />
+              <UnreportedNote
+                missing={totals.missingOutput}
+                value={totals.outputTokens}
+              />
             </dd>
           </div>
         </dl>
@@ -146,7 +226,14 @@ function BreakdownCard({
 }: {
   title: string;
   metricHeading: string;
-  items: Array<{ key: string; label: string; mono?: boolean; primary: number; primaryLabel: string; secondaryLabel?: string }>;
+  items: Array<{
+    key: string;
+    label: string;
+    mono?: boolean;
+    primary: number;
+    primaryLabel: string;
+    secondaryLabel?: string;
+  }>;
   activeKey?: string;
   onSelect?: (key: string) => void;
 }) {
@@ -155,7 +242,9 @@ function BreakdownCard({
     <div className="flex flex-col gap-3 rounded-lg border border-border/80 bg-card/60 p-4">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold text-foreground">{title}</h3>
-        <span className="text-[11px] text-muted-foreground">{metricHeading}</span>
+        <span className="text-[11px] text-muted-foreground">
+          {metricHeading}
+        </span>
       </div>
       <ul className="flex flex-col gap-1.5">
         {items.slice(0, 6).map((item) => {
@@ -164,17 +253,36 @@ function BreakdownCard({
           const content = (
             <>
               <div className="flex items-baseline justify-between gap-3 text-xs">
-                <span className={cn("min-w-0 truncate", selected ? "font-medium text-foreground" : "text-foreground/90", item.mono && "font-mono text-[11.5px]")} title={item.label}>
+                <span
+                  className={cn(
+                    "min-w-0 truncate",
+                    selected
+                      ? "font-medium text-foreground"
+                      : "text-foreground/90",
+                    item.mono && "font-mono text-[11.5px]",
+                  )}
+                  title={item.label}
+                >
                   {item.label}
                 </span>
                 <span className="flex shrink-0 items-baseline gap-2.5 font-mono text-[11px] text-muted-foreground tabular-nums">
-                  <span className="text-foreground/85">{item.primaryLabel}</span>
-                  {item.secondaryLabel ? <span>{item.secondaryLabel}</span> : null}
+                  <span className="text-foreground/85">
+                    {item.primaryLabel}
+                  </span>
+                  {item.secondaryLabel ? (
+                    <span>{item.secondaryLabel}</span>
+                  ) : null}
                 </span>
               </div>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
+              <div
+                className="h-1.5 w-full overflow-hidden rounded-full bg-muted"
+                aria-hidden
+              >
                 <div
-                  className={cn("h-full rounded-full transition-colors", selected ? "bg-primary" : "bg-primary/65")}
+                  className={cn(
+                    "h-full rounded-full transition-colors",
+                    selected ? "bg-primary" : "bg-primary/65",
+                  )}
                   style={{ width: `${pct}%` }}
                 />
               </div>
@@ -227,20 +335,41 @@ function UsageSkeleton() {
   );
 }
 
-export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = false, runId, active = false }: {
-  workspaceId: string; canViewWorkspace?: boolean; canReadSessions?: boolean; runId?: string; active?: boolean;
+export function AiUsagePanel({
+  workspaceId,
+  canViewWorkspace,
+  canReadSessions = false,
+  runId,
+  active = false,
+}: {
+  workspaceId: string;
+  canViewWorkspace?: boolean;
+  canReadSessions?: boolean;
+  runId?: string;
+  active?: boolean;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const [personal, setPersonal] = useState(false);
   const [kindFilter, setKindFilter] = useState<AiUsageKind | "all">("all");
   const canViewBotUsage = Boolean(runId) || canViewWorkspace;
   const scope = canViewBotUsage && !personal ? "workspace_bot" : "user_agent";
   const refetchInterval = active ? 5_000 : false;
-  const workspaceUsage = useGetApiWorkspacesWorkspaceIdAiUsage(workspaceId, { scope }, {
-    query: { enabled: !runId, refetchInterval },
-  });
-  const sessionUsage = useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUsage(workspaceId, runId ?? "", { scope }, {
-    query: { enabled: Boolean(runId), refetchInterval },
-  });
+  const workspaceUsage = useGetApiWorkspacesWorkspaceIdAiUsage(
+    workspaceId,
+    { scope },
+    {
+      query: { enabled: !runId, refetchInterval },
+    },
+  );
+  const sessionUsage =
+    useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdUsage(
+      workspaceId,
+      runId ?? "",
+      { scope },
+      {
+        query: { enabled: Boolean(runId), refetchInterval },
+      },
+    );
   const usage = runId ? sessionUsage : workspaceUsage;
   const runs = usage.data?.runs ?? [];
 
@@ -250,9 +379,15 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
     return Array.from(seen);
   }, [runs]);
 
-  const effectiveKindFilter = kindFilter !== "all" && availableKinds.includes(kindFilter) ? kindFilter : "all";
+  const effectiveKindFilter =
+    kindFilter !== "all" && availableKinds.includes(kindFilter)
+      ? kindFilter
+      : "all";
   const filteredRuns = useMemo(
-    () => effectiveKindFilter === "all" ? runs : runs.filter((r) => r.kind === effectiveKindFilter),
+    () =>
+      effectiveKindFilter === "all"
+        ? runs
+        : runs.filter((r) => r.kind === effectiveKindFilter),
     [runs, effectiveKindFilter],
   );
 
@@ -274,8 +409,14 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
         label: model,
         mono: true,
         primary: stats.tokens > 0 ? stats.tokens : stats.runs,
-        primaryLabel: stats.tokens > 0 ? `${formatCompactTokens(stats.tokens)} tok` : `${stats.runs} ${stats.runs === 1 ? "run" : "runs"}`,
-        secondaryLabel: stats.tokens > 0 ? `${stats.runs} ${stats.runs === 1 ? "run" : "runs"}` : undefined,
+        primaryLabel:
+          stats.tokens > 0
+            ? `${formatCompactTokens(stats.tokens)} tok`
+            : `${stats.runs} ${stats.runs === 1 ? "run" : "runs"}`,
+        secondaryLabel:
+          stats.tokens > 0
+            ? `${stats.runs} ${stats.runs === 1 ? "run" : "runs"}`
+            : undefined,
       }))
       .sort((a, b) => b.primary - a.primary);
   }, [runs]);
@@ -294,7 +435,10 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
         label: kindMeta[kind].label,
         primary: stats.calls,
         primaryLabel: `${stats.calls.toLocaleString()} ${stats.calls === 1 ? "call" : "calls"}`,
-        secondaryLabel: stats.tokens > 0 ? `${formatCompactTokens(stats.tokens)} tok` : undefined,
+        secondaryLabel:
+          stats.tokens > 0
+            ? `${formatCompactTokens(stats.tokens)} tok`
+            : undefined,
       }))
       .sort((a, b) => b.primary - a.primary);
   }, [runs]);
@@ -307,7 +451,9 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
             {runId ? "Session usage" : "AI usage"}
           </h2>
           <p className="mt-0.5 text-sm text-muted-foreground">
-            Provider-reported usage for {scope === "user_agent" ? "your personal agents" : "workspace bots"}.
+            Provider-reported usage for{" "}
+            {scope === "user_agent" ? "your personal agents" : "workspace bots"}
+            .
           </p>
         </div>
         {canViewBotUsage ? (
@@ -319,8 +465,12 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
               setKindFilter("all");
             }}
           >
-            <NativeSelectOption value="workspace_bot">Workspace bots</NativeSelectOption>
-            <NativeSelectOption value="user_agent">My personal agents</NativeSelectOption>
+            <NativeSelectOption value="workspace_bot">
+              Workspace bots
+            </NativeSelectOption>
+            <NativeSelectOption value="user_agent">
+              My personal agents
+            </NativeSelectOption>
           </NativeSelect>
         ) : null}
       </header>
@@ -339,15 +489,22 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
                 No provider calls recorded for this scope.
               </p>
               <p className="mt-0.5 max-w-[54ch] text-xs leading-5 text-muted-foreground">
-                Token counts and spend appear here after {scope === "user_agent" ? "one of your personal agents" : "a workspace bot"} completes an analysis session, workbench thread, or code review.
+                Token counts and spend appear here after{" "}
+                {scope === "user_agent"
+                  ? "one of your personal agents"
+                  : "a workspace bot"}{" "}
+                completes an analysis session, workbench thread, or code review.
               </p>
             </div>
           </div>
           {!runId ? (
             <Link
-              to="/workspaces/$workspaceId/workbench"
-              params={{ workspaceId }}
-              className={cn(buttonVariants({ size: "sm", variant: "outline" }), "shrink-0 self-start sm:self-center")}
+              to="/$workspaceSlug/workbench"
+              params={{ workspaceSlug }}
+              className={cn(
+                buttonVariants({ size: "sm", variant: "outline" }),
+                "shrink-0 self-start sm:self-center",
+              )}
             >
               Open workbench
             </Link>
@@ -359,20 +516,31 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
         <UsageSummaryStrip totals={usage.data.totals} />
       ) : null}
 
-      {!runId && runs.length > 0 && (modelBreakdown.length > 0 || workflowBreakdown.length > 0) ? (
+      {!runId &&
+      runs.length > 0 &&
+      (modelBreakdown.length > 0 || workflowBreakdown.length > 0) ? (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {modelBreakdown.length > 0 ? (
-            <BreakdownCard title="By model" metricHeading="Tokens / runs" items={modelBreakdown} />
+            <BreakdownCard
+              title="By model"
+              metricHeading="Tokens / runs"
+              items={modelBreakdown}
+            />
           ) : null}
           {workflowBreakdown.length > 0 ? (
             <BreakdownCard
               title="By workflow"
               metricHeading="Calls / tokens"
               items={workflowBreakdown}
-              activeKey={effectiveKindFilter === "all" ? undefined : effectiveKindFilter}
+              activeKey={
+                effectiveKindFilter === "all" ? undefined : effectiveKindFilter
+              }
               onSelect={
                 availableKinds.length > 1
-                  ? (key) => setKindFilter((current) => (current === key ? "all" : (key as AiUsageKind)))
+                  ? (key) =>
+                      setKindFilter((current) =>
+                        current === key ? "all" : (key as AiUsageKind),
+                      )
                   : undefined
               }
             />
@@ -384,13 +552,24 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold tracking-tight text-foreground">Recent runs</h3>
+              <h3 className="text-sm font-semibold tracking-tight text-foreground">
+                Recent runs
+              </h3>
               <p className="text-xs text-muted-foreground">
-                Showing {filteredRuns.length === runs.length ? `the latest ${runs.length}` : `${filteredRuns.length} of ${runs.length}`} {runs.length === 1 ? "run" : "runs"} with recorded provider calls.
+                Showing{" "}
+                {filteredRuns.length === runs.length
+                  ? `the latest ${runs.length}`
+                  : `${filteredRuns.length} of ${runs.length}`}{" "}
+                {runs.length === 1 ? "run" : "runs"} with recorded provider
+                calls.
               </p>
             </div>
             {availableKinds.length > 1 ? (
-              <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter runs by workflow">
+              <div
+                className="flex flex-wrap items-center gap-1"
+                role="group"
+                aria-label="Filter runs by workflow"
+              >
                 <button
                   type="button"
                   onClick={() => setKindFilter("all")}
@@ -451,8 +630,11 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
                           {run.kind === "analysis" && canReadSessions ? (
                             <Link
                               className="group inline-flex items-center gap-1 text-sm font-medium text-foreground hover:text-primary hover:underline hover:underline-offset-4"
-                              to="/workspaces/$workspaceId/sessions/$sessionId"
-                              params={{ workspaceId, sessionId: run.runId }}
+                              to="/$workspaceSlug/sessions/$sessionNumber"
+                              params={{
+                                workspaceSlug,
+                                sessionNumber: run.runId,
+                              }}
                             >
                               {label}
                               <ArrowUpRightIcon className="size-3 text-muted-foreground transition-colors group-hover:text-primary" />
@@ -460,19 +642,29 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
                           ) : run.kind === "workbench" ? (
                             <Link
                               className="group inline-flex items-center gap-1 text-sm font-medium text-foreground hover:text-primary hover:underline hover:underline-offset-4"
-                              to="/workspaces/$workspaceId/workbench"
-                              params={{ workspaceId }}
-                              search={{ thread: run.runId } as Record<string, string>}
+                              to="/$workspaceSlug/workbench/$threadNumber"
+                              params={{
+                                workspaceSlug,
+                                threadNumber: run.runId,
+                              }}
                             >
                               {label}
                               <ArrowUpRightIcon className="size-3 text-muted-foreground transition-colors group-hover:text-primary" />
                             </Link>
                           ) : (
-                            <span className="text-sm font-medium text-foreground">{label}</span>
+                            <span className="text-sm font-medium text-foreground">
+                              {label}
+                            </span>
                           )}
-                          <RelativeTime iso={run.lastCallAt} className="text-xs text-muted-foreground tabular-nums" />
+                          <RelativeTime
+                            iso={run.lastCallAt}
+                            className="text-xs text-muted-foreground tabular-nums"
+                          />
                         </div>
-                        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/75" title={run.runId}>
+                        <p
+                          className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground/75"
+                          title={run.runId}
+                        >
                           {run.runId.slice(0, 8)}
                         </p>
                       </div>
@@ -492,25 +684,55 @@ export function AiUsagePanel({ workspaceId, canViewWorkspace, canReadSessions = 
 
                     <div className="grid grid-cols-2 gap-x-4 gap-y-2 border-t border-border/50 pt-2 text-xs md:contents md:border-t-0 md:pt-0">
                       <div className="md:text-right">
-                        <span className="block text-[11px] text-muted-foreground md:hidden">Calls</span>
-                        <span className="font-mono text-foreground tabular-nums">{run.calls.toLocaleString()}</span>
+                        <span className="block text-[11px] text-muted-foreground md:hidden">
+                          Calls
+                        </span>
+                        <span className="font-mono text-foreground tabular-nums">
+                          {run.calls.toLocaleString()}
+                        </span>
                       </div>
                       <div className="md:text-right">
-                        <span className="block text-[11px] text-muted-foreground md:hidden">Input</span>
-                        <span className="font-mono text-foreground tabular-nums">{formatFigure(run.inputTokens)}</span>
-                        <UnreportedNote missing={run.missingInput} value={run.inputTokens} />
+                        <span className="block text-[11px] text-muted-foreground md:hidden">
+                          Input
+                        </span>
+                        <span className="font-mono text-foreground tabular-nums">
+                          {formatFigure(run.inputTokens)}
+                        </span>
+                        <UnreportedNote
+                          missing={run.missingInput}
+                          value={run.inputTokens}
+                        />
                       </div>
                       <div className="md:text-right">
-                        <span className="block text-[11px] text-muted-foreground md:hidden">Output</span>
-                        <span className="font-mono text-foreground tabular-nums">{formatFigure(run.outputTokens)}</span>
-                        <UnreportedNote missing={run.missingOutput} value={run.outputTokens} />
+                        <span className="block text-[11px] text-muted-foreground md:hidden">
+                          Output
+                        </span>
+                        <span className="font-mono text-foreground tabular-nums">
+                          {formatFigure(run.outputTokens)}
+                        </span>
+                        <UnreportedNote
+                          missing={run.missingOutput}
+                          value={run.outputTokens}
+                        />
                       </div>
                       <div className="md:text-right">
-                        <span className="block text-[11px] text-muted-foreground md:hidden">Cost</span>
-                        <span className={cn("font-mono font-medium tabular-nums", run.costUsd === null ? "font-normal text-muted-foreground" : "text-foreground")}>
+                        <span className="block text-[11px] text-muted-foreground md:hidden">
+                          Cost
+                        </span>
+                        <span
+                          className={cn(
+                            "font-mono font-medium tabular-nums",
+                            run.costUsd === null
+                              ? "font-normal text-muted-foreground"
+                              : "text-foreground",
+                          )}
+                        >
                           {formatFigure(run.costUsd, true)}
                         </span>
-                        <UnreportedNote missing={run.missingCost} value={run.costUsd} />
+                        <UnreportedNote
+                          missing={run.missingCost}
+                          value={run.costUsd}
+                        />
                       </div>
                     </div>
                   </li>

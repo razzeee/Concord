@@ -3,6 +3,7 @@ import { toast } from "@/components/ui/toast";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import {
   addPenpotSourceSchema,
   savePenpotConnectionSchema,
@@ -270,8 +271,8 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
               </a>
               {canManage ? (
                 <Link
-                  to="/workspaces/$workspaceId/repositories"
-                  params={{ workspaceId: workspace.id }}
+                  to="/$workspaceSlug/repositories"
+                  params={{ workspaceSlug: workspace.slug }}
                   className={buttonVariants({ size: "sm", variant: "outline" })}
                 >
                   Settings
@@ -322,8 +323,8 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
                   : "Connect built-in Penpot"}
               </Button>
               <Link
-                to="/workspaces/$workspaceId/repositories"
-                params={{ workspaceId: workspace.id }}
+                to="/$workspaceSlug/repositories"
+                params={{ workspaceSlug: workspace.slug }}
                 className={buttonVariants({ variant: "outline" })}
               >
                 Configure manually in Sources
@@ -351,8 +352,8 @@ export function PenpotArea({ workspace }: { workspace: Workspace }) {
           </div>
           {canManage && connected ? (
             <Link
-              to="/workspaces/$workspaceId/repositories"
-              params={{ workspaceId: workspace.id }}
+              to="/$workspaceSlug/repositories"
+              params={{ workspaceSlug: workspace.slug }}
               className="text-sm text-primary underline"
             >
               Add files or manage webhooks in Sources
@@ -1197,6 +1198,7 @@ function Source({
       toast.add({ title: `Removed ${source.name}` });
     },
   });
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const snapshots =
     concord.useGetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots(
       workspaceId,
@@ -1407,9 +1409,8 @@ function Source({
                         {backlinks.map((item) => (
                           <Link
                             key={`${item.path}:${item.source}`}
-                            to="/workspaces/$workspaceId/artifact"
-                            params={{ workspaceId }}
-                            search={{ path: item.path }}
+                            to="/$workspaceSlug/artifacts/$"
+                            params={{ workspaceSlug, _splat: item.path }}
                             className="inline-flex items-center gap-1 rounded-md border border-border bg-muted/40 px-2 py-0.5 text-xs text-foreground transition-colors hover:border-primary/40 hover:bg-primary/10 hover:text-primary"
                           >
                             <span className="text-[0.65rem] uppercase text-muted-foreground">

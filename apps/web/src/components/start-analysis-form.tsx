@@ -45,7 +45,7 @@ export function StartAnalysisForm({
   idPrefix: string;
   enabled?: boolean;
   compact?: boolean;
-  onCreated: (sessionId: string) => void;
+  onCreated: (sessionId: string, sessionNumber: number) => void;
   renderActions?: (submitButton: ReactNode) => ReactNode;
 }) {
   const client = useQueryClient();
@@ -109,7 +109,7 @@ export function StartAnalysisForm({
         setInstruction("");
         setReferenceError(null);
         setExcludedCapabilities([]);
-        onCreated(session.id);
+        onCreated(session.id, session.number);
       },
     },
   });

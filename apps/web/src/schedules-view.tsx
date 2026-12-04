@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ACTIVE_SCHEDULE_RUN_STATUSES } from "@concord/contracts";
 import { Link, useNavigate } from "@tanstack/react-router";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangleIcon,
@@ -447,6 +448,7 @@ export function SchedulesView({
 
   const isDrawerOpen = canManage && (drawerOpen || openNewOnMount);
 
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const listQuery = useGetApiWorkspacesWorkspaceIdSchedules(workspaceId, {
     query: { refetchInterval: 15_000 },
   });
@@ -584,8 +586,8 @@ export function SchedulesView({
     setDrawerOpen(nextOpen);
     if (!nextOpen && openNewOnMount) {
       void navigate({
-        to: "/workspaces/$workspaceId/schedules",
-        params: { workspaceId },
+        to: "/$workspaceSlug/schedules",
+        params: { workspaceSlug },
         search: activeSelectedId ? { scheduleId: activeSelectedId } : {},
         replace: true,
       });
@@ -596,8 +598,8 @@ export function SchedulesView({
     setSelectedId(id);
     setRunsLimit(20);
     void navigate({
-      to: "/workspaces/$workspaceId/schedules",
-      params: { workspaceId },
+      to: "/$workspaceSlug/schedules",
+      params: { workspaceSlug },
       search: { scheduleId: id },
       replace: true,
     });
@@ -606,8 +608,8 @@ export function SchedulesView({
   const clearSelectionMobile = () => {
     setSelectedId(null);
     void navigate({
-      to: "/workspaces/$workspaceId/schedules",
-      params: { workspaceId },
+      to: "/$workspaceSlug/schedules",
+      params: { workspaceSlug },
       search: {},
       replace: true,
     });
@@ -641,8 +643,8 @@ export function SchedulesView({
                 size="sm"
                 render={
                   <Link
-                    to="/workspaces/$workspaceId/repositories"
-                    params={{ workspaceId }}
+                    to="/$workspaceSlug/repositories"
+                    params={{ workspaceSlug }}
                   />
                 }
               >
@@ -1047,9 +1049,11 @@ export function SchedulesView({
                                       size="xs"
                                       render={
                                         <Link
-                                          to="/workspaces/$workspaceId/workbench"
-                                          params={{ workspaceId }}
-                                          search={{ thread: run.threadId }}
+                                          to="/$workspaceSlug/workbench/$threadNumber"
+                                          params={{
+                                            workspaceSlug,
+                                            threadNumber: run.threadId,
+                                          }}
                                         />
                                       }
                                     >
@@ -1069,9 +1073,11 @@ export function SchedulesView({
                                       variant="outline"
                                       render={
                                         <Link
-                                          to="/workspaces/$workspaceId/workbench"
-                                          params={{ workspaceId }}
-                                          search={{ thread: run.threadId }}
+                                          to="/$workspaceSlug/workbench/$threadNumber"
+                                          params={{
+                                            workspaceSlug,
+                                            threadNumber: run.threadId,
+                                          }}
                                         />
                                       }
                                     >
@@ -1172,6 +1178,7 @@ function LedgerGroup({
   onPause: (id: string) => void;
   onResume: (id: string) => void;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   return (
     <section className="space-y-1.5">
       <h2
@@ -1251,13 +1258,13 @@ function LedgerGroup({
                     variant="outline"
                     render={
                       <Link
-                        to="/workspaces/$workspaceId/workbench"
-                        params={{ workspaceId }}
-                        search={{
-                          thread:
+                        to="/$workspaceSlug/workbench/$threadNumber"
+                        params={{
+                          workspaceSlug,
+                          threadNumber:
                             item.attentionThreadId ??
                             item.latestRun?.threadId ??
-                            undefined,
+                            "",
                         }}
                       />
                     }
@@ -1361,6 +1368,7 @@ function ScheduleFormDrawer({
   primaryDefaultBranch: string;
   onSaved: (scheduleId: string) => Promise<void>;
 }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const browserTz = useMemo(() => getBrowserTimezone(), []);
   const initialTiming = useMemo(
     () => inferPresetFromSchedule(editing, browserTz),
@@ -1806,8 +1814,8 @@ function ScheduleFormDrawer({
                   No enabled workspace bot profiles found. Configure a shared
                   bot in{" "}
                   <Link
-                    to="/workspaces/$workspaceId/agents"
-                    params={{ workspaceId }}
+                    to="/$workspaceSlug/agents"
+                    params={{ workspaceSlug }}
                     className="text-primary underline"
                   >
                     Agents &amp; skills

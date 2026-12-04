@@ -1,6 +1,7 @@
 import { forgejoConnectionSchema } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { Link } from "@tanstack/react-router";
+import { useWorkspaceSlug } from "@/lib/workspace-route";
 import { lazy, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -172,6 +173,7 @@ function SettingsSection({
 }
 
 export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
+  const workspaceSlug = useWorkspaceSlug(workspaceId);
   const client = useQueryClient();
   const workspaces = concord.useGetApiWorkspaces();
   const workspace = workspaces.data?.find((item) => item.id === workspaceId);
@@ -333,8 +335,8 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
             </span>
             {(canManage || workspace?.actions.includes("product.use")) && (
               <Link
-                to="/workspaces/$workspaceId/import"
-                params={{ workspaceId }}
+                to="/$workspaceSlug/import"
+                params={{ workspaceSlug }}
                 className={buttonVariants({ size: "sm" })}
               >
                 <ImportIcon data-icon="inline-start" className="size-3.5" />
