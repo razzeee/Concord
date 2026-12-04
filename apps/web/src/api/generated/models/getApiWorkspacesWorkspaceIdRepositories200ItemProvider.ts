@@ -15,7 +15,7 @@ export type GetApiWorkspacesWorkspaceIdRepositories200ItemProvider = {
   /**
      * @minLength 3
      * @maxLength 512
-     * @pattern ^[^/\s]+\/[^/\s]+$
+     * @pattern ^[^/\s]+(?:\/[^/\s]+)+$
      */
   fullName: string;
   /**

@@ -170,7 +170,8 @@ import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
   ForgejoError,
-  verifyForgejoWebhook,
+  getGitForgeWebhookAdapter,
+  parseGitForgeType,
   type ForgejoProvider,
   type RepositoryDraftPreviewer,
   type RepositorySnapshotReader,
@@ -1756,23 +1757,18 @@ async function createOwnedApp(options: AppOptions) {
           "forgejo_webhook_not_found",
           "Forgejo webhook was not found",
         );
-      const deliveryHeader = request.headers["x-forgejo-delivery"];
-      const eventHeader = request.headers["x-forgejo-event"];
-      const deliveryId =
-        typeof deliveryHeader === "string" ? deliveryHeader.trim() : "";
-      const event = typeof eventHeader === "string" ? eventHeader.trim() : "";
-      if (
-        !deliveryId ||
-        deliveryId.length > 255 ||
-        !event ||
-        event.length > 255
-      ) {
+      const webhookAdapter = getGitForgeWebhookAdapter(
+        parseGitForgeType(connection.provider),
+      );
+      const webhookHeaders = webhookAdapter.extractHeaders(request.headers);
+      if (!webhookHeaders) {
         throw new HttpError(
           400,
           "invalid_forgejo_webhook_headers",
           "Forgejo delivery and event headers are required and must be at most 255 characters",
         );
       }
+      const { deliveryId, event, signature } = webhookHeaders;
       const rawBody = request.rawBody;
       if (!rawBody)
         throw new HttpError(
@@ -1784,13 +1780,7 @@ async function createOwnedApp(options: AppOptions) {
         connection.webhookSecretEncrypted,
         options.repositoryEncryptionKey,
       ).token;
-      if (
-        !verifyForgejoWebhook(
-          rawBody,
-          request.headers["x-forgejo-signature"] as string | undefined,
-          secret,
-        )
-      ) {
+      if (!webhookAdapter.verifySignature(rawBody, signature, secret)) {
         await db.transaction(async (tx) => {
           await tx
             .update(forgejoConnections)
@@ -1816,6 +1806,7 @@ async function createOwnedApp(options: AppOptions) {
           "Forgejo webhook signature is invalid",
         );
       }
+      const eventKind = webhookAdapter.classifyEvent(event);
       await db.transaction(async (tx) => {
         const [delivery] = await tx
           .insert(forgejoWebhookDeliveries)
@@ -1823,6 +1814,7 @@ async function createOwnedApp(options: AppOptions) {
             connectionId: connection.id,
             deliveryId,
             event,
+            eventKind,
             rawBody: rawBody.toString("utf8"),
             checksum: createHash("sha256").update(rawBody).digest("hex"),
           })

@@ -1,0 +1,267 @@
+import type { CommitStatus, GitForgeProviderType } from "@concord/contracts";
+
+export type { GitForgeProviderType };
+
+export interface GitForgeConnection {
+  id: number;
+  username: string;
+}
+
+export interface GitForgeRepository {
+  id: number;
+  fullName: string;
+  cloneUrl: string;
+  defaultBranch: string;
+  permissions: {
+    push: boolean;
+    admin: boolean;
+  };
+}
+
+export interface GitForgeWorkspaceRepositoryInput {
+  name: string;
+  marker: string;
+}
+
+export interface GitForgeWorkspaceRepository extends GitForgeRepository {
+  revision: string;
+  sourceTimestamp: string;
+}
+
+export interface GitForgeRepositoryWebhookInput {
+  fullName: string;
+  callbackUrl: string;
+  secret: string;
+}
+
+export interface GitForgeRepositoryWebhook {
+  id: number;
+}
+
+export interface GitForgePullRequestInput {
+  fullName: string;
+  title: string;
+  body: string;
+  head: string;
+  base: string;
+  operationId: string;
+}
+
+export interface GitForgePullRequest {
+  id: number;
+  number: number;
+  url: string;
+  state: "open" | "closed";
+  head: { ref: string; revision: string };
+  base: { ref: string; revision: string };
+  merged: boolean;
+  mergeRevision: string | null;
+}
+
+export interface GitForgePullRequestDetail {
+  number: number;
+  title: string;
+  body: string;
+  state: string;
+  merged: boolean;
+  mergeRevision: string | null;
+  headRef: string;
+  headSha: string | null;
+  baseRef: string;
+  baseSha: string | null;
+  url: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GitForgePullRequestFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+  patch: string;
+}
+
+export interface GitForgePullRequestDiffFile {
+  path: string;
+  status: string;
+  additions: number;
+  deletions: number;
+}
+
+export interface GitForgePullRequestDiff {
+  pullRequestNumber: number;
+  diff: string;
+  changedFiles: GitForgePullRequestDiffFile[];
+}
+
+export interface GitForgeFileContent {
+  sha: string;
+  content: string;
+}
+
+export interface GitForgeCreateBranchInput {
+  name: string;
+  fromRef: string;
+}
+
+export interface GitForgeWriteFileInput {
+  path: string;
+  branch: string;
+  content: string;
+  message: string;
+  sha?: string;
+}
+
+export interface GitForgeDeleteFileInput {
+  path: string;
+  branch: string;
+  message: string;
+  sha: string;
+}
+
+export interface GitForgeCreatePullRequestInput {
+  title: string;
+  body: string;
+  head: string;
+  base: string;
+}
+
+export interface GitForgeMergePullRequestInput {
+  strategy: "merge" | "squash" | "rebase";
+  deleteBranch?: boolean;
+  message?: string;
+}
+
+export interface GitForgeCoreProvider {
+  testConnection(): Promise<GitForgeConnection>;
+  listRepositories(): Promise<GitForgeRepository[]>;
+  ensureWorkspaceRepository(
+    input: GitForgeWorkspaceRepositoryInput,
+  ): Promise<GitForgeWorkspaceRepository>;
+  ensureRepositoryWebhook(
+    input: GitForgeRepositoryWebhookInput,
+  ): Promise<GitForgeRepositoryWebhook>;
+  ensurePullRequest(
+    input: GitForgePullRequestInput,
+  ): Promise<GitForgePullRequest>;
+}
+
+export interface GitForgeProvider extends GitForgeCoreProvider {
+  readonly type: GitForgeProviderType;
+  listPullRequests(
+    fullName: string,
+    options?: { state?: "open" | "closed" | "all"; limit?: number },
+  ): Promise<GitForgePullRequestDetail[]>;
+  getPullRequest(
+    fullName: string,
+    number: number,
+  ): Promise<GitForgePullRequestDetail | null>;
+  getPullRequestFiles(
+    fullName: string,
+    number: number,
+    options?: { limit?: number },
+  ): Promise<GitForgePullRequestFile[]>;
+  getPullRequestDiff(
+    fullName: string,
+    number: number,
+    options?: { maxBytes?: number; filesLimit?: number },
+  ): Promise<GitForgePullRequestDiff>;
+  getCommitStatus(fullName: string, sha: string | null): Promise<CommitStatus>;
+  createBranch(
+    fullName: string,
+    input: GitForgeCreateBranchInput,
+  ): Promise<void>;
+  getFileContent(
+    fullName: string,
+    path: string,
+    ref: string,
+  ): Promise<GitForgeFileContent | null>;
+  writeFileContent(
+    fullName: string,
+    input: GitForgeWriteFileInput,
+  ): Promise<void>;
+  deleteFileContent(
+    fullName: string,
+    input: GitForgeDeleteFileInput,
+  ): Promise<void>;
+  createPullRequest(
+    fullName: string,
+    input: GitForgeCreatePullRequestInput,
+  ): Promise<{ number: number; url: string }>;
+  mergePullRequest(
+    fullName: string,
+    number: number,
+    input: GitForgeMergePullRequestInput,
+  ): Promise<void>;
+}
+
+export class GitForgeRequestError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly bodySnippet: string = "",
+    message?: string,
+  ) {
+    super(message ?? `Git forge request failed (HTTP ${status})`);
+    this.name = "GitForgeRequestError";
+  }
+}
+
+export interface GitForgePullRequestEvent {
+  repositoryId: number;
+  action: "opened" | "reopened" | "synchronized" | "closed";
+  pullRequest: GitForgePullRequest;
+  sourceTimestamp: string;
+}
+
+export interface GitForgePullRequestReviewEvent {
+  repositoryId: number;
+  reviewer?: string;
+  action: "approved" | "rejected";
+  pullRequest: GitForgePullRequest;
+  sourceTimestamp: string;
+}
+
+export interface GitForgePushEvent {
+  repositoryId: number;
+  ref: string;
+  before: string;
+  after: string;
+  deleted: boolean;
+  sourceTimestamp: string;
+}
+
+export type GitForgeWebhookEventKind =
+  | "ping"
+  | "push"
+  | "branch_created"
+  | "branch_deleted"
+  | "pull_request"
+  | "pull_request_review"
+  | "unsupported";
+
+export interface GitForgeWebhookHeaders {
+  deliveryId: string;
+  event: string;
+  signature?: string;
+}
+
+export interface GitForgeWebhookAdapter {
+  readonly type: GitForgeProviderType;
+  extractHeaders(
+    headers: Record<string, string | string[] | undefined>,
+  ): GitForgeWebhookHeaders | null;
+  verifySignature(
+    rawBody: string | Uint8Array,
+    signature: string | null | undefined,
+    secret: string,
+  ): boolean;
+  classifyEvent(rawEvent: string): GitForgeWebhookEventKind;
+  normalizePushEvent(payload: unknown): GitForgePushEvent;
+  normalizeBranchEvent(payload: unknown, deleted: boolean): GitForgePushEvent;
+  normalizePullRequestEvent(payload: unknown): GitForgePullRequestEvent;
+  normalizePullRequestReviewEvent(
+    payload: unknown,
+    rawEvent: string,
+  ): GitForgePullRequestReviewEvent;
+}

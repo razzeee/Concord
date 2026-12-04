@@ -14,7 +14,7 @@ export type GetApiWorkspacesWorkspaceIdForgejoRepositories200Item = {
   /**
      * @minLength 3
      * @maxLength 512
-     * @pattern ^[^/\s]+\/[^/\s]+$
+     * @pattern ^[^/\s]+(?:\/[^/\s]+)+$
      */
   fullName: string;
   /**

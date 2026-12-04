@@ -146,8 +146,8 @@ export const publicContracts: Record<string, HttpContract> = {
   "POST /api/webhooks/forgejo/:webhookId": {
     ...response(202, object({ accepted: z.literal(true) }), z.unknown()),
     headers: z.looseObject({
-      "x-forgejo-delivery": string,
-      "x-forgejo-event": string,
+      "x-forgejo-delivery": optionalString,
+      "x-forgejo-event": optionalString,
       "x-forgejo-signature": optionalString,
     }),
   },

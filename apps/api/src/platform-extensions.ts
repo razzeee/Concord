@@ -146,8 +146,11 @@ import {
   type PiDurableTurn,
 } from "@concord/agents/pi-durable";
 import {
+  createGitForgeProvider,
   encryptRepositoryCredential,
   decryptRepositoryCredential,
+  GitForgeRequestError,
+  parseGitForgeType,
 } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
 import {
@@ -158,7 +161,7 @@ import {
   compareRequirement,
   requirementVersions,
 } from "./requirement-impact.js";
-import { DeliveryError, forgejoDelivery } from "./delivery.js";
+import { DeliveryError, forgeDelivery } from "./delivery.js";
 import { requirementImpactSelectionSchema } from "@concord/contracts";
 
 type Database = ReturnType<typeof createDatabase>["db"];
@@ -172,6 +175,41 @@ export type PlatformExtensionOptions = {
   ) => Promise<typeof analysisSessionSources.$inferInsert>;
   commandArtifacts?: CommandArtifactStore;
 };
+
+async function runForgeOp<T>(
+  code: string,
+  describe: (status: number) => string,
+  fn: () => Promise<T>,
+  includeSnippet = false,
+): Promise<T> {
+  try {
+    return await fn();
+  } catch (error) {
+    const status = error instanceof GitForgeRequestError ? error.status : 502;
+    const snippet =
+      includeSnippet &&
+      error instanceof GitForgeRequestError &&
+      error.bodySnippet
+        ? `: ${error.bodySnippet}`
+        : "";
+    throw new ExtensionHttpError(502, code, `${describe(status)}${snippet}`);
+  }
+}
+
+function forgeProviderFor(
+  forge: { provider: string; baseUrl: string; apiTokenEncrypted: string },
+  encryptionKey: string,
+) {
+  const token = decryptRepositoryCredential(
+    forge.apiTokenEncrypted,
+    encryptionKey,
+  ).token;
+  return createGitForgeProvider(
+    parseGitForgeType(forge.provider),
+    forge.baseUrl,
+    token,
+  );
+}
 
 class ExtensionHttpError extends Error {
   constructor(
@@ -2569,91 +2607,53 @@ export function registerPlatformExtensionRoutes(
             )
             .limit(1);
           if (forgejo) {
-            const forgejoToken = decryptRepositoryCredential(
-              forgejo.apiTokenEncrypted,
-              options.encryptionKey,
-            ).token;
-            const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-            const headers = {
-              Authorization: `token ${forgejoToken}`,
-              Accept: "application/json",
-            };
-            const [prRes, filesRes] = await Promise.all([
-              fetch(
-                `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${body.pullRequestNumber}`,
-                { headers, signal: AbortSignal.timeout(10_000) },
-              ),
-              fetch(
-                `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${body.pullRequestNumber}/files?limit=25`,
-                { headers, signal: AbortSignal.timeout(10_000) },
-              ),
+            const provider = forgeProviderFor(forgejo, options.encryptionKey);
+            const [prDetail, rawFiles] = await Promise.all([
+              provider
+                .getPullRequest(codeRepo.fullName, body.pullRequestNumber)
+                .catch(() => null),
+              provider
+                .getPullRequestFiles(
+                  codeRepo.fullName,
+                  body.pullRequestNumber,
+                  {
+                    limit: 25,
+                  },
+                )
+                .catch(() => null),
             ]);
-            if (prRes.ok) {
-              const prJson = (await prRes.json()) as {
-                number: number;
-                title: string;
-                body?: string;
-                head?: { ref?: string; sha?: string };
-                base?: { ref?: string; sha?: string };
-              };
-              if (prJson.head?.sha) headRevision = prJson.head.sha;
-              if (prJson.base?.sha) baseRevision = prJson.base.sha;
+            if (prDetail) {
+              if (prDetail.headSha) headRevision = prDetail.headSha;
+              if (prDetail.baseSha) baseRevision = prDetail.baseSha;
               pullRequestInfo = {
-                number: prJson.number,
-                title: prJson.title,
-                headRef: prJson.head?.ref ?? "",
-                baseRef: prJson.base?.ref ?? "main",
-                body: (prJson.body ?? "").slice(0, 2000),
+                number: prDetail.number,
+                title: prDetail.title,
+                headRef: prDetail.headRef,
+                baseRef: prDetail.baseRef,
+                body: prDetail.body.slice(0, 2000),
               };
             }
-            if (filesRes.ok) {
-              const rawFiles = (await filesRes.json()) as Array<{
-                filename?: string;
-                status?: string;
-                additions?: number;
-                deletions?: number;
-                patch?: string;
-              }>;
+            if (rawFiles) {
               prChangedFiles = rawFiles.slice(0, 15).map((f) => ({
-                path: f.filename ?? "unknown",
-                status: f.status ?? "modified",
-                additions: f.additions ?? 0,
-                deletions: f.deletions ?? 0,
-                patch: (f.patch ?? "").slice(0, 4000),
+                path: f.path,
+                status: f.status,
+                additions: f.additions,
+                deletions: f.deletions,
+                patch: f.patch.slice(0, 4000),
               }));
               // Fetch full contents of changed files on the PR head so the reviewer sees full context
               if (pullRequestInfo && prChangedFiles.length > 0) {
                 const fetched: Array<{ path: string; content: string }> = [];
                 for (const cf of prChangedFiles.slice(0, 10)) {
                   if (cf.status === "deleted") continue;
-                  const encoded = cf.path
-                    .split("/")
-                    .map(encodeURIComponent)
-                    .join("/");
-                  const contentRes = await fetch(
-                    `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encoded}?ref=${encodeURIComponent(headRevision)}`,
-                    {
-                      headers,
-                      signal: AbortSignal.timeout(8_000),
-                    },
-                  ).catch(() => null);
-                  if (contentRes?.ok) {
-                    const contentJson = (await contentRes.json()) as {
-                      content?: string;
-                      encoding?: string;
-                    };
-                    if (
-                      contentJson.content &&
-                      contentJson.encoding === "base64"
-                    ) {
-                      fetched.push({
-                        path: cf.path,
-                        content: Buffer.from(
-                          contentJson.content,
-                          "base64",
-                        ).toString("utf8"),
-                      });
-                    }
+                  const fileContent = await provider
+                    .getFileContent(codeRepo.fullName, cf.path, headRevision)
+                    .catch(() => null);
+                  if (fileContent?.content) {
+                    fetched.push({
+                      path: cf.path,
+                      content: fileContent.content,
+                    });
                   }
                 }
                 if (fetched.length > 0) codeFiles = fetched;
@@ -4007,12 +4007,11 @@ export function registerPlatformExtensionRoutes(
       });
 
       // 5. Create dedicated branch on Forgejo, apply file changes, and open a human-reviewed PR
-      const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-      const forgejoHeaders = {
-        Authorization: `token ${forgejoToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      };
+      const provider = createGitForgeProvider(
+        parseGitForgeType(forgejo.provider),
+        forgejo.baseUrl,
+        forgejoToken,
+      );
       const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
       const slug =
         (targetArtifact?.stableId ?? targetArtifact?.title ?? "task")
@@ -4022,89 +4021,52 @@ export function registerPlatformExtensionRoutes(
           .slice(0, 32) || "story";
       const branch = `concord/impl-${slug}-${randomBytes(3).toString("hex")}`;
 
-      const createBranchRes = await fetch(
-        `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/branches`,
-        {
-          method: "POST",
-          headers: forgejoHeaders,
-          body: JSON.stringify({
-            new_branch_name: branch,
-            old_ref_name: baseBranch,
+      await runForgeOp(
+        "forgejo_branch_failed",
+        (status) =>
+          `Could not create branch ${branch} from ${baseBranch} (HTTP ${status})`,
+        () =>
+          provider.createBranch(codeRepo.fullName!, {
+            name: branch,
+            fromRef: baseBranch,
           }),
-          signal: AbortSignal.timeout(15_000),
-        },
       );
-      if (!createBranchRes.ok) {
-        throw new ExtensionHttpError(
-          502,
-          "forgejo_branch_failed",
-          `Could not create branch ${branch} from ${baseBranch} (HTTP ${createBranchRes.status})`,
-        );
-      }
 
       const commitMessage =
         (typeof plan.commitMessage === "string" && plan.commitMessage.trim()) ||
         `Implement ${targetArtifact?.title ?? slug}`;
       for (const change of validatedChanges) {
-        const encodedPath = change.path
-          .split("/")
-          .map(encodeURIComponent)
-          .join("/");
-        const checkRes = await fetch(
-          `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`,
-          {
-            method: "GET",
-            headers: forgejoHeaders,
-            signal: AbortSignal.timeout(15_000),
-          },
-        );
-        const existingSha = checkRes.ok
-          ? ((await checkRes.json()) as { sha?: string }).sha
-          : undefined;
+        const existing = await provider
+          .getFileContent(codeRepo.fullName, change.path, branch)
+          .catch(() => null);
+        const existingSha = existing?.sha;
 
         if (change.action === "delete") {
           if (!existingSha) continue;
-          const delRes = await fetch(
-            `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}`,
-            {
-              method: "DELETE",
-              headers: forgejoHeaders,
-              body: JSON.stringify({
+          await runForgeOp(
+            "forgejo_commit_failed",
+            (status) => `Failed to delete ${change.path} (HTTP ${status})`,
+            () =>
+              provider.deleteFileContent(codeRepo.fullName!, {
+                path: change.path,
                 branch,
                 sha: existingSha,
                 message: commitMessage,
               }),
-              signal: AbortSignal.timeout(15_000),
-            },
           );
-          if (!delRes.ok)
-            throw new ExtensionHttpError(
-              502,
-              "forgejo_commit_failed",
-              `Failed to delete ${change.path} (HTTP ${delRes.status})`,
-            );
         } else {
-          const method = existingSha ? "PUT" : "POST";
-          const writeRes = await fetch(
-            `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/contents/${encodedPath}`,
-            {
-              method,
-              headers: forgejoHeaders,
-              body: JSON.stringify({
+          await runForgeOp(
+            "forgejo_commit_failed",
+            (status) => `Failed to write ${change.path} (HTTP ${status})`,
+            () =>
+              provider.writeFileContent(codeRepo.fullName!, {
+                path: change.path,
                 branch,
-                content: Buffer.from(change.content, "utf8").toString("base64"),
+                content: change.content,
                 message: commitMessage,
-                ...(existingSha ? { sha: existingSha } : {}),
+                sha: existingSha,
               }),
-              signal: AbortSignal.timeout(15_000),
-            },
           );
-          if (!writeRes.ok)
-            throw new ExtensionHttpError(
-              502,
-              "forgejo_commit_failed",
-              `Failed to write ${change.path} (HTTP ${writeRes.status})`,
-            );
         }
       }
 
@@ -4131,36 +4093,18 @@ export function registerPlatformExtensionRoutes(
         .filter((line): line is string => line !== null)
         .join("\n");
 
-      const prRes = await fetch(
-        `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls`,
-        {
-          method: "POST",
-          headers: forgejoHeaders,
-          body: JSON.stringify({
+      const prJson = await runForgeOp(
+        "forgejo_pr_failed",
+        (status) => `Could not open Forgejo pull request (HTTP ${status})`,
+        () =>
+          provider.createPullRequest(codeRepo.fullName!, {
             title: prTitle,
             body: prBody,
             head: branch,
             base: baseBranch,
           }),
-          signal: AbortSignal.timeout(15_000),
-        },
       );
-      if (!prRes.ok) {
-        throw new ExtensionHttpError(
-          502,
-          "forgejo_pr_failed",
-          `Could not open Forgejo pull request (HTTP ${prRes.status})`,
-        );
-      }
-      const prJson = (await prRes.json()) as {
-        number: number;
-        html_url?: string;
-        url?: string;
-      };
-      const pullRequestUrl =
-        prJson.html_url ||
-        prJson.url ||
-        `${forgejoBase}/${codeRepo.fullName}/pulls/${prJson.number}`;
+      const pullRequestUrl = prJson.url;
 
       await db.transaction(async (tx) => {
         await recordAudit(tx, {
@@ -4285,65 +4229,37 @@ export function registerPlatformExtensionRoutes(
           "Forgejo credential is missing",
         );
 
-      const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-      const branch = contextRepo.ref || contextRepo.defaultBranch || "main";
-      const encodedPath = safePath.split("/").map(encodeURIComponent).join("/");
-      const headers = {
-        Authorization: `token ${forgejoToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      };
-
-      const getRes = await fetch(
-        `${forgejoBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(branch)}`,
-        {
-          method: "GET",
-          headers,
-          signal: AbortSignal.timeout(15_000),
-        },
+      const provider = createGitForgeProvider(
+        parseGitForgeType(forgejo.provider),
+        forgejo.baseUrl,
+        forgejoToken,
       );
-      if (getRes.status === 404) {
+      const branch = contextRepo.ref || contextRepo.defaultBranch || "main";
+
+      const fileInfo = await runForgeOp(
+        "forgejo_lookup_failed",
+        (status) => `Could not inspect story in Forgejo (HTTP ${status})`,
+        () => provider.getFileContent(contextRepo.fullName!, safePath, branch),
+      );
+      if (!fileInfo) {
         throw new ExtensionHttpError(
           404,
           "story_not_found",
           "Story file was not found in the context repository",
         );
       }
-      if (!getRes.ok) {
-        throw new ExtensionHttpError(
-          502,
-          "forgejo_lookup_failed",
-          `Could not inspect story in Forgejo (HTTP ${getRes.status})`,
-        );
-      }
-      const fileInfo = (await getRes.json()) as { sha?: string };
-      if (!fileInfo.sha)
-        throw new ExtensionHttpError(
-          502,
-          "forgejo_lookup_failed",
-          "Forgejo did not return a file SHA",
-        );
 
-      const delRes = await fetch(
-        `${forgejoBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}`,
-        {
-          method: "DELETE",
-          headers,
-          body: JSON.stringify({
+      await runForgeOp(
+        "forgejo_delete_failed",
+        (status) => `Could not delete story in Forgejo (HTTP ${status})`,
+        () =>
+          provider.deleteFileContent(contextRepo.fullName!, {
+            path: safePath,
             branch,
             sha: fileInfo.sha,
             message: `Delete story ${safePath.split("/").pop()}`,
           }),
-          signal: AbortSignal.timeout(15_000),
-        },
       );
-      if (!delRes.ok) {
-        throw new ExtensionHttpError(
-          502,
-          "forgejo_delete_failed",
-          `Could not delete story in Forgejo (HTTP ${delRes.status})`,
-        );
-      }
 
       const ctxRun = await latestContextRun(ctx.workspaceId);
       await db.transaction(async (tx) => {
@@ -4436,7 +4352,8 @@ export function registerPlatformExtensionRoutes(
       const { forge, fullName } = repository;
       const repositoryUrl = `${forge.baseUrl.replace(/\/+$/, "")}/${fullName}`;
       try {
-        const client = forgejoDelivery(
+        const client = forgeDelivery(
+          forge.provider,
           forge.baseUrl,
           fullName,
           decryptRepositoryCredential(
@@ -4444,21 +4361,7 @@ export function registerPlatformExtensionRoutes(
             options.encryptionKey,
           ).token,
         );
-        const res = await client.get("pulls?state=all&limit=30");
-        if (!res.ok) throw new Error();
-        const raw = (await res.json()) as Array<{
-          number: number;
-          title: string;
-          body?: string;
-          state: string;
-          merged?: boolean;
-          merge_commit_sha?: string;
-          html_url?: string;
-          head?: { ref?: string; sha?: string };
-          base?: { ref?: string };
-          created_at?: string;
-          updated_at?: string;
-        }>;
+        const raw = await client.listPullRequests({ state: "all", limit: 30 });
         return {
           delivery,
           repositoryFullName: fullName,
@@ -4467,23 +4370,22 @@ export function registerPlatformExtensionRoutes(
             raw.slice(0, 30).map(async (pr) => ({
               number: pr.number,
               title: pr.title,
-              body: pr.body ?? "",
+              body: pr.body,
               state: pr.merged ? "merged" : pr.state,
-              headRef: pr.head?.ref ?? "",
-              headSha: pr.head?.sha ?? null,
-              baseRef: pr.base?.ref ?? "main",
-              url: pr.html_url || `${repositoryUrl}/pulls/${pr.number}`,
+              headRef: pr.headRef,
+              headSha: pr.headSha,
+              baseRef: pr.baseRef,
+              url: pr.url,
               ...(detailed && {
-                commitStatus: await client.commitStatus(pr.head?.sha ?? null),
+                commitStatus: await client.commitStatus(pr.headSha),
                 mergeSha:
                   pr.merged &&
-                  commitShaSchema.safeParse(pr.merge_commit_sha).success
-                    ? pr.merge_commit_sha
+                  commitShaSchema.safeParse(pr.mergeRevision).success
+                    ? pr.mergeRevision
                     : null,
               }),
-              createdAt: pr.created_at ?? new Date().toISOString(),
-              updatedAt:
-                pr.updated_at ?? pr.created_at ?? new Date().toISOString(),
+              createdAt: pr.createdAt,
+              updatedAt: pr.updatedAt,
             })),
           ),
         };
@@ -4531,9 +4433,12 @@ export function registerPlatformExtensionRoutes(
         forge.apiTokenEncrypted,
         options.encryptionKey,
       ).token;
-      return forgejoDelivery(forge.baseUrl, fullName, token).pullRequestDiff(
-        prNumber,
-      );
+      return forgeDelivery(
+        forge.provider,
+        forge.baseUrl,
+        fullName,
+        token,
+      ).pullRequestDiff(prNumber);
     },
   );
 
@@ -5080,81 +4985,42 @@ export function registerPlatformExtensionRoutes(
           "Forgejo connection not found",
         );
       }
-      const forgejoToken = decryptRepositoryCredential(
-        forgejo.apiTokenEncrypted,
-        options.encryptionKey,
-      ).token;
-      const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-      const headers = {
-        Authorization: `token ${forgejoToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      };
+      const provider = forgeProviderFor(forgejo, options.encryptionKey);
 
       // 1. Read PR details first to find linked story & branch
-      const prRes = await fetch(
-        `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}`,
-        {
-          headers,
-          signal: AbortSignal.timeout(10_000),
-        },
-      );
-      if (!prRes.ok) {
+      const prDetail = await provider
+        .getPullRequest(codeRepo.fullName, prNumber)
+        .catch(() => null);
+      if (!prDetail) {
         throw new ExtensionHttpError(
           404,
           "pr_not_found",
           `Pull request #${prNumber} not found in Forgejo`,
         );
       }
-      const prJson = (await prRes.json()) as {
-        number: number;
-        title: string;
-        body?: string;
-        merged?: boolean;
-        merge_commit_sha?: string;
-        head?: { ref?: string; sha?: string };
-      };
 
-      // 2. Merge the application PR in Forgejo
-      if (!prJson.merged) {
-        const mergeRes = await fetch(
-          `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}/merge`,
-          {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
-              Do: strategy,
-              delete_branch_after_merge: deleteBranch,
-              merge_message_field: `Merged via Concord (#${prNumber})`,
+      if (!prDetail.merged) {
+        await runForgeOp(
+          "forgejo_merge_failed",
+          (status) =>
+            `Could not merge PR #${prNumber} in Forgejo (HTTP ${status})`,
+          () =>
+            provider.mergePullRequest(codeRepo.fullName!, prNumber, {
+              strategy,
+              deleteBranch,
+              message: `Merged via Concord (#${prNumber})`,
             }),
-            signal: AbortSignal.timeout(15_000),
-          },
+          true,
         );
-        if (!mergeRes.ok) {
-          const errText = await mergeRes.text().catch(() => "");
-          throw new ExtensionHttpError(
-            502,
-            "forgejo_merge_failed",
-            `Could not merge PR #${prNumber} in Forgejo (HTTP ${mergeRes.status})${errText ? `: ${errText.slice(0, 200)}` : ""}`,
-          );
-        }
       }
 
-      // Re-read PR to get merge_commit_sha
-      const mergedPrRes = await fetch(
-        `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls/${prNumber}`,
-        {
-          headers,
-          signal: AbortSignal.timeout(10_000),
-        },
-      ).catch(() => null);
-      const mergedPrJson = mergedPrRes?.ok
-        ? ((await mergedPrRes.json()) as { merge_commit_sha?: string })
-        : null;
+      const mergedPrDetail = await provider
+        .getPullRequest(codeRepo.fullName, prNumber)
+        .catch(() => null);
       const mergeCommitSha =
-        mergedPrJson?.merge_commit_sha ??
-        prJson.merge_commit_sha ??
-        prJson.head?.sha ??
+        mergedPrDetail?.mergeRevision ??
+        prDetail.mergeRevision ??
+        prDetail.headSha ??
         null;
 
       // 3. In tandem: locate linked story (explicit storyPath, interactive_threads, or `Story: \`...\`` in PR body)
@@ -5168,7 +5034,7 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .limit(1);
-      const bodyStoryMatch = /Story:\s*`([^`]+)`/.exec(prJson.body ?? "");
+      const bodyStoryMatch = /Story:\s*`([^`]+)`/.exec(prDetail.body);
       const linkedStoryPath =
         body.storyPath ||
         matchingThread?.storyPath ||
@@ -5200,75 +5066,43 @@ export function registerPlatformExtensionRoutes(
             )
             .limit(1);
           if (ctxForgejo) {
-            const ctxToken = decryptRepositoryCredential(
-              ctxForgejo.apiTokenEncrypted,
+            const ctxProvider = forgeProviderFor(
+              ctxForgejo,
               options.encryptionKey,
-            ).token;
-            const ctxBase = ctxForgejo.baseUrl.replace(/\/+$/, "");
-            const ctxHeaders = {
-              Authorization: `token ${ctxToken}`,
-              "Content-Type": "application/json",
-              Accept: "application/json",
-            };
+            );
             const ctxBranch =
               contextRepo.ref || contextRepo.defaultBranch || "main";
-            const encodedPath = linkedStoryPath
-              .split("/")
-              .map(encodeURIComponent)
-              .join("/");
-            const fileRes = await fetch(
-              `${ctxBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}?ref=${encodeURIComponent(ctxBranch)}`,
-              {
-                headers: ctxHeaders,
-                signal: AbortSignal.timeout(10_000),
-              },
-            ).catch(() => null);
-            if (fileRes?.ok) {
-              const fileJson = (await fileRes.json()) as {
-                sha?: string;
-                content?: string;
-                encoding?: string;
-              };
-              if (
-                fileJson.sha &&
-                fileJson.content &&
-                fileJson.encoding === "base64"
-              ) {
-                const original = Buffer.from(
-                  fileJson.content,
-                  "base64",
-                ).toString("utf8");
-                let updated = original.replace(
-                  /^status:\s*proposed\s*$/m,
-                  "status: active",
-                );
-                const deliveryLine = `- Merged PR #${prNumber}${mergeCommitSha ? ` (\`${mergeCommitSha.slice(0, 8)}\`)` : ""} on ${new Date().toISOString().slice(0, 10)}`;
-                if (!updated.includes(`PR #${prNumber}`)) {
-                  updated = updated.includes("## Delivery")
-                    ? `${updated.trimEnd()}\n${deliveryLine}\n`
-                    : `${updated.trimEnd()}\n\n## Delivery\n${deliveryLine}\n`;
-                }
-                if (updated !== original) {
-                  const putRes = await fetch(
-                    `${ctxBase}/api/v1/repos/${contextRepo.fullName}/contents/${encodedPath}`,
-                    {
-                      method: "PUT",
-                      headers: ctxHeaders,
-                      body: JSON.stringify({
-                        branch: ctxBranch,
-                        sha: fileJson.sha,
-                        content: Buffer.from(updated, "utf8").toString(
-                          "base64",
-                        ),
-                        message: `Mark story active after merging PR #${prNumber}`,
-                      }),
-                      signal: AbortSignal.timeout(15_000),
-                    },
-                  ).catch(() => null);
-                  if (putRes?.ok) {
-                    contextUpdated = true;
-                    updatedStoryPath = linkedStoryPath;
-                  }
+            const fileInfo = await ctxProvider
+              .getFileContent(contextRepo.fullName, linkedStoryPath, ctxBranch)
+              .catch(() => null);
+            if (fileInfo?.sha && fileInfo.content) {
+              const original = fileInfo.content;
+              let updated = original.replace(
+                /^status:\s*proposed\s*$/m,
+                "status: active",
+              );
+              const deliveryLine = `- Merged PR #${prNumber}${mergeCommitSha ? ` (\`${mergeCommitSha.slice(0, 8)}\`)` : ""} on ${new Date().toISOString().slice(0, 10)}`;
+              if (!updated.includes(`PR #${prNumber}`)) {
+                updated = updated.includes("## Delivery")
+                  ? `${updated.trimEnd()}\n${deliveryLine}\n`
+                  : `${updated.trimEnd()}\n\n## Delivery\n${deliveryLine}\n`;
+              }
+              if (updated !== original) {
+                const written = await ctxProvider
+                  .writeFileContent(contextRepo.fullName, {
+                    path: linkedStoryPath,
+                    branch: ctxBranch,
+                    sha: fileInfo.sha,
+                    content: updated,
+                    message: `Mark story active after merging PR #${prNumber}`,
+                  })
+                  .then(
+                    () => true,
+                    () => false,
+                  );
+                if (written) {
+                  contextUpdated = true;
+                  updatedStoryPath = linkedStoryPath;
                 }
               }
             }
@@ -6922,12 +6756,11 @@ export function registerPlatformExtensionRoutes(
         forgejo.apiTokenEncrypted,
         options.encryptionKey,
       ).token;
-      const forgejoBase = forgejo.baseUrl.replace(/\/+$/, "");
-      const headers = {
-        Authorization: `token ${forgejoToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json",
-      };
+      const provider = createGitForgeProvider(
+        parseGitForgeType(forgejo.provider),
+        forgejo.baseUrl,
+        forgejoToken,
+      );
 
       const commitMessage =
         body.commitMessage?.trim() || `Implement ${thread.title}`;
@@ -6954,36 +6787,20 @@ export function registerPlatformExtensionRoutes(
           .filter((l): l is string => l !== null)
           .join("\n");
 
-        const prRes = await fetch(
-          `${forgejoBase}/api/v1/repos/${codeRepo.fullName}/pulls`,
-          {
-            method: "POST",
-            headers,
-            body: JSON.stringify({
+        const created = await runForgeOp(
+          "forgejo_pr_failed",
+          (status) => `Could not open PR in Forgejo (HTTP ${status})`,
+          () =>
+            provider.createPullRequest(codeRepo.fullName!, {
               title: prTitle,
               body: prBody,
               head: thread.branch,
               base: thread.baseBranch,
             }),
-            signal: AbortSignal.timeout(15_000),
-          },
+          true,
         );
-        if (!prRes.ok) {
-          const errText = await prRes.text().catch(() => "");
-          throw new ExtensionHttpError(
-            502,
-            "forgejo_pr_failed",
-            `Could not open PR in Forgejo (HTTP ${prRes.status})${errText ? `: ${errText.slice(0, 200)}` : ""}`,
-          );
-        }
-        const prJson = (await prRes.json()) as {
-          number: number;
-          html_url?: string;
-        };
-        prNumber = prJson.number;
-        prUrl =
-          prJson.html_url ||
-          `${forgejoBase}/${codeRepo.fullName}/pulls/${prJson.number}`;
+        prNumber = created.number;
+        prUrl = created.url;
         await db
           .update(interactiveThreads)
           .set({
