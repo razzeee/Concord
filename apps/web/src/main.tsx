@@ -215,6 +215,7 @@ import {
   ChevronRightIcon,
   MoreHorizontalIcon,
   PencilIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   TerminalSquareIcon,
   Trash2Icon,
@@ -258,6 +259,16 @@ const UnifiedDiffViewer = lazy(
 );
 const LoginPageView = lazy(() =>
   import("@/pages/login-page").then((m) => ({ default: m.LoginPage })),
+);
+const AdminUsersPageView = lazy(() =>
+  import("@/pages/admin-users-page").then((m) => ({
+    default: m.AdminUsersPage,
+  })),
+);
+const AdminAuthPageView = lazy(() =>
+  import("@/pages/admin-auth-page").then((m) => ({
+    default: m.AdminAuthPage,
+  })),
 );
 const MembersPageView = lazy(() =>
   import("@/pages/members-page").then((m) => ({ default: m.MembersPage })),
@@ -402,6 +413,16 @@ const workspacesRoute = createRoute({
   loader: () =>
     void queryClient.prefetchQuery(concord.getGetApiWorkspacesQueryOptions()),
   component: WorkspacesPage,
+});
+const adminUsersRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/admin/users",
+  component: AdminUsersPage,
+});
+const adminAuthRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/admin/auth",
+  component: AdminAuthPage,
 });
 const workspaceLayoutRoute = createRoute({
   getParentRoute: () => appRoute,
@@ -732,6 +753,8 @@ const routeTree = rootRoute.addChildren([
   loginRoute,
   appRoute.addChildren([
     workspacesRoute,
+    adminUsersRoute,
+    adminAuthRoute,
     workspaceLayoutRoute.addChildren([
       workspaceRoute,
       membersRoute,
@@ -773,6 +796,22 @@ function LoginPage() {
   );
 }
 
+function AdminUsersPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <AdminUsersPageView />
+    </Suspense>
+  );
+}
+
+function AdminAuthPage() {
+  return (
+    <Suspense fallback={<PageSkeleton />}>
+      <AdminAuthPageView />
+    </Suspense>
+  );
+}
+
 function AppLayout() {
   const { data } = concord.useGetApiSession(sessionOptions);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -802,7 +841,10 @@ function AppLayout() {
         <div className="flex items-center gap-2 text-sm">
           {data ? (
             <>
-              <CommandPalette openSettings={() => setSettingsOpen(true)} />
+              <CommandPalette
+                openSettings={() => setSettingsOpen(true)}
+                isAdministrator={data.user.isAdministrator}
+              />
               <DropdownMenu>
                 <DropdownMenuTrigger
                   render={
@@ -837,6 +879,30 @@ function AppLayout() {
                       Account settings
                     </DropdownMenuItem>
                   </DropdownMenuGroup>
+                  {data.user.isAdministrator ? (
+                    <>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuGroup>
+                        <DropdownMenuLabel>Admin</DropdownMenuLabel>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            void router.navigate({ to: "/admin/users" })
+                          }
+                        >
+                          <UsersIcon />
+                          Users
+                        </DropdownMenuItem>
+                        <DropdownMenuItem
+                          onClick={() =>
+                            void router.navigate({ to: "/admin/auth" })
+                          }
+                        >
+                          <ShieldCheckIcon />
+                          Authentication
+                        </DropdownMenuItem>
+                      </DropdownMenuGroup>
+                    </>
+                  ) : null}
                   <DropdownMenuSeparator />
                   <DropdownMenuGroup>
                     <DropdownMenuItem

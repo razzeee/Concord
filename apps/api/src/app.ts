@@ -49,6 +49,7 @@ import {
   registerOidcRoutes,
   type OidcOptions,
 } from "./oidc.js";
+import { registerAdminRoutes } from "./admin.js";
 import {
   and,
   arrayContained,
@@ -2025,6 +2026,8 @@ async function createOwnedApp(options: AppOptions) {
         createdAt: workspace.createdAt.toISOString(),
       });
     });
+
+    registerAdminRoutes(app, db, options);
 
     app.post(
       "/api/system/workspaces/:workspaceId/worktrees/cleanup",

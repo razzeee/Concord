@@ -159,6 +159,29 @@ export const users = pgTable(
   (table) => [uniqueIndex("users_email_unique").on(sql`lower(${table.email})`)],
 );
 
+export const oidcProviders = pgTable(
+  "oidc_providers",
+  {
+    singleton: integer("singleton").primaryKey().default(1),
+    enabled: boolean("enabled").notNull().default(true),
+    issuer: text("issuer").notNull(),
+    clientId: text("client_id").notNull(),
+    clientSecretEncrypted: text("client_secret_encrypted").notNull(),
+    autoProvisionUsers: boolean("auto_provision_users").notNull().default(true),
+    allowedEmailDomains: text("allowed_email_domains")
+      .array()
+      .notNull()
+      .default(sql`ARRAY[]::text[]`),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [check("oidc_provider_singleton", sql`${table.singleton} = 1`)],
+);
+
 export const oidcIdentities = pgTable(
   "oidc_identities",
   {

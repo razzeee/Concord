@@ -58,16 +58,16 @@ For Sentry or GlitchTip, see the optional settings in [`.env.example`](.env.exam
 
 Register Concord with your OpenID Connect provider as a confidential client using authorization code flow, S256 PKCE, `client_secret_basic`, and RS256 ID tokens. Set the redirect URI to `https://<concord-host>/api/auth/oidc/callback`.
 
-Set `WEB_ORIGIN` to the public HTTPS origin, `COOKIE_SECURE=true`, and `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` on the API. Apply migrations and restart the API. Exclude callback query strings from reverse proxy logs.
+Set `WEB_ORIGIN` to the public HTTPS origin and `COOKIE_SECURE=true`. You can configure your OpenID Connect provider in **Admin → Authentication** (`/admin/auth`) — including optional just-in-time (JIT) user creation with verified emails and allowed email domains — or via `OIDC_ISSUER`, `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET` environment variables on the API. Apply migrations and restart the API if using environment variables. Exclude callback query strings from reverse proxy logs.
 
-In `psql`, link the provider's exact issuer and client-specific subject to an existing Concord user UUID:
+When JIT user creation is disabled (or when using environment-variable configuration), link the provider's exact issuer and client-specific subject to an existing Concord user from **Admin → Users** (`/admin/users`), or in `psql`:
 
 ```sql
 INSERT INTO oidc_identities (issuer, subject, user_id)
 VALUES ('https://identity.example.org', 'provider-subject', '00000000-0000-4000-8000-000000000001');
 ```
 
-Email matches never create links. Delete the link to prevent future OIDC sign-ins. Password login stays available. Signing out ends only the Concord session.
+With JIT disabled, email matches never create links. With JIT enabled, Concord requires `email_verified: true` from the configured provider and only auto-provisions brand-new non-admin users (with zero workspace access until added by a workspace owner); email matches never auto-link to existing local accounts. Delete a user's link to prevent future OIDC sign-ins. Password login stays available. Signing out ends only the Concord session.
 
 ## Automatic workspace sources
 
