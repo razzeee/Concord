@@ -159,7 +159,7 @@ You may use one of these, you may use several, it is unlikely you will use all o
 
 Concrete evidence that the change works. Show a before and after.
 
-Screenshots are S-tier - when the environment is set up for it and the change is visual.
+Screenshots are S-tier when the change is visual. Start the local dev server with `pnpm dev` or the Compose stack, open the changed flow in Playwright or the Browser panel, and capture desktop and narrow viewports. Upload the local PNG or recording files to a secret GitHub Gist with `node scripts/upload-pr-evidence.mjs <files...>` and paste the printed Markdown into the PR body. Never commit PR-only assets. If you cannot capture screenshots, explain why under **Not shown**.
 
 Execution-based evidence is A-tier. Test results, console output. Show the exact test that now fails and passes, using pseudocode.
 
