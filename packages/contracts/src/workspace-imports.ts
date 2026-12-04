@@ -133,7 +133,7 @@ export const workspaceImportSummarySchema = z
     repository: z.string().max(500).optional(),
     projectKey: z.string().max(200).optional(),
     project: z.string().max(500).optional(),
-    publicationMode: z.enum(["direct", "forgejo_review"]).optional(),
+    publicationMode: z.enum(["direct", "forge_review"]).optional(),
     importedFeatureCount: z.number().int().nonnegative().optional(),
     importedStoryCount: z.number().int().nonnegative().optional(),
     skippedExistingCount: z.number().int().nonnegative().optional(),

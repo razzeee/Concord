@@ -1,0 +1,430 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  createGitForgeProvider,
+  createGitLabProvider,
+  getGitForgeWebhookAdapter,
+  gitHttpUsername,
+  gitLabWebhookAdapter,
+  parseGitForgeType,
+  verifyGitLabWebhook,
+} from "./index.js";
+
+function jsonResponse(
+  body: unknown,
+  init: { status?: number; headers?: Record<string, string> } = {},
+) {
+  return new Response(JSON.stringify(body), {
+    status: init.status ?? 200,
+    headers: {
+      "content-type": "application/json",
+      ...init.headers,
+    },
+  });
+}
+
+describe("GitLab provider registry and HTTP auth helpers", () => {
+  it("registers gitlab alongside forgejo and resolves oauth2 HTTP username", () => {
+    expect(parseGitForgeType("gitlab")).toBe("gitlab");
+    expect(parseGitForgeType("forgejo")).toBe("forgejo");
+    expect(gitHttpUsername("gitlab", "alice")).toBe("oauth2");
+    expect(gitHttpUsername("forgejo", "alice")).toBe("alice");
+    expect(getGitForgeWebhookAdapter("gitlab").type).toBe("gitlab");
+  });
+});
+
+describe("createGitLabProvider", () => {
+  it("supports sub-path self-hosted base URLs, nested subgroups, and origin-aligned clone URLs", async () => {
+    const calls: Array<{ url: string; headers: Headers; method: string }> = [];
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      calls.push({
+        url,
+        method: init?.method ?? "GET",
+        headers: new Headers(init?.headers),
+      });
+      if (url.endsWith("/gitlab/api/v4/user")) {
+        return jsonResponse({ id: 77, username: "gitlab-bot" });
+      }
+      if (url.includes("/gitlab/api/v4/projects?membership=true")) {
+        return jsonResponse([
+          {
+            id: 501,
+            path_with_namespace: "org/platform/sub/context",
+            http_url_to_repo:
+              "https://external.gitlab.example/org/platform/sub/context.git",
+            default_branch: "main",
+            permissions: {
+              project_access: { access_level: 40 },
+              group_access: null,
+            },
+          },
+          {
+            id: 502,
+            path_with_namespace: "org/app",
+            http_url_to_repo: "https://git.internal.test/gitlab/org/app.git",
+            default_branch: "develop",
+            permissions: {
+              project_access: null,
+              group_access: { access_level: 30 },
+            },
+          },
+        ]);
+      }
+      return jsonResponse({ message: "not found" }, { status: 404 });
+    });
+
+    const provider = createGitForgeProvider(
+      "gitlab",
+      "https://git.internal.test/gitlab/",
+      "glpat-secret",
+      fetchMock,
+    );
+
+    const account = await provider.testConnection();
+    expect(account).toEqual({ id: 77, username: "gitlab-bot" });
+    expect(calls[0]?.url).toBe("https://git.internal.test/gitlab/api/v4/user");
+    expect(calls[0]?.headers.get("private-token")).toBe("glpat-secret");
+
+    const repos = await provider.listRepositories();
+    expect(repos).toEqual([
+      {
+        id: 501,
+        fullName: "org/platform/sub/context",
+        cloneUrl:
+          "https://git.internal.test/gitlab/org/platform/sub/context.git",
+        defaultBranch: "main",
+        permissions: { push: true, admin: true },
+      },
+      {
+        id: 502,
+        fullName: "org/app",
+        cloneUrl: "https://git.internal.test/gitlab/org/app.git",
+        defaultBranch: "develop",
+        permissions: { push: true, admin: false },
+      },
+    ]);
+  });
+
+  it("maps 401, 403, 429, and local-network webhook 422 errors cleanly", async () => {
+    const provider401 = createGitLabProvider(
+      "https://gitlab.example",
+      "bad",
+      vi.fn(async () => jsonResponse({ message: "401" }, { status: 401 })),
+    );
+    await expect(provider401.testConnection()).rejects.toMatchObject({
+      code: "git_forge_credential_revoked",
+    });
+
+    const provider403 = createGitLabProvider(
+      "https://gitlab.example",
+      "dev-token",
+      vi.fn(async () =>
+        jsonResponse({ message: "403 Forbidden" }, { status: 403 }),
+      ),
+    );
+    await expect(
+      provider403.ensureRepositoryWebhook({
+        fullName: "org/sub/repo",
+        callbackUrl: "https://concord.example/api/webhooks/git-forge/123",
+        secret: "hook-secret",
+      }),
+    ).rejects.toMatchObject({
+      code: "git_forge_permission_denied",
+      message: expect.stringMatching(/Maintainer/i),
+    });
+
+    const provider429 = createGitLabProvider(
+      "https://gitlab.example",
+      "token",
+      vi.fn(async () =>
+        jsonResponse(
+          { message: "rate limited" },
+          { status: 429, headers: { "retry-after": "30" } },
+        ),
+      ),
+    );
+    await expect(provider429.testConnection()).rejects.toMatchObject({
+      code: "git_forge_rate_limited",
+    });
+
+    const providerBlocked = createGitLabProvider(
+      "https://gitlab.example",
+      "token",
+      vi.fn(async (_url, init) => {
+        if ((init?.method ?? "GET") === "GET") return jsonResponse([]);
+        return jsonResponse(
+          {
+            message:
+              "Invalid url given: Requests to the local network are not allowed",
+          },
+          { status: 422 },
+        );
+      }),
+    );
+    await expect(
+      providerBlocked.ensureRepositoryWebhook({
+        fullName: "org/sub/repo",
+        callbackUrl: "http://127.0.0.1:4100/api/webhooks/git-forge/123",
+        secret: "hook-secret",
+      }),
+    ).rejects.toMatchObject({ code: "git_forge_webhook_blocked" });
+  });
+
+  it("registers and deduplicates project webhooks, creates MRs idempotently, and reads diffs & CI status", async () => {
+    const sha = "a".repeat(40);
+    const baseSha = "b".repeat(40);
+    const createdHooks: unknown[] = [];
+    const createdMrs: unknown[] = [];
+    const fetchMock: typeof fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input.toString();
+      const method = init?.method ?? "GET";
+      if (
+        url.includes("/projects/org%2Fsub%2Frepo/hooks") &&
+        method === "GET"
+      ) {
+        return jsonResponse([]);
+      }
+      if (
+        url.endsWith("/projects/org%2Fsub%2Frepo/hooks") &&
+        method === "POST"
+      ) {
+        createdHooks.push(JSON.parse(String(init?.body)));
+        return jsonResponse({ id: 91 }, { status: 201 });
+      }
+      if (
+        url.includes("/projects/org%2Fsub%2Frepo/merge_requests?state=all") &&
+        method === "GET"
+      ) {
+        return jsonResponse([]);
+      }
+      if (
+        url.endsWith("/projects/org%2Fsub%2Frepo/merge_requests") &&
+        method === "POST"
+      ) {
+        createdMrs.push(JSON.parse(String(init?.body)));
+        return jsonResponse(
+          {
+            id: 9001,
+            iid: 12,
+            web_url: "https://gitlab.example/org/sub/repo/-/merge_requests/12",
+            state: "opened",
+            source_branch: "concord/draft-1",
+            target_branch: "main",
+            diff_refs: { head_sha: sha, base_sha: baseSha },
+            merge_commit_sha: null,
+          },
+          { status: 201 },
+        );
+      }
+      if (url.includes("/projects/org%2Fsub%2Frepo/merge_requests/12/diffs")) {
+        return jsonResponse([
+          {
+            old_path: "README.md",
+            new_path: "README.md",
+            new_file: false,
+            deleted_file: false,
+            renamed_file: false,
+            diff: "@@ -1,1 +1,2 @@\n hello\n+world\n",
+          },
+        ]);
+      }
+      if (url.includes(`/projects/org%2Fsub%2Frepo/pipelines?sha=${sha}`)) {
+        return jsonResponse([{ id: 100, status: "running" }]);
+      }
+      if (url.includes(`/projects/org%2Fsub%2Frepo/pipelines?sha=${baseSha}`)) {
+        return jsonResponse([]);
+      }
+      if (
+        url.includes(
+          `/projects/org%2Fsub%2Frepo/repository/commits/${baseSha}/statuses`,
+        )
+      ) {
+        return jsonResponse([{ status: "success" }]);
+      }
+      return jsonResponse({}, { status: 404 });
+    });
+
+    const provider = createGitLabProvider(
+      "https://gitlab.example",
+      "token",
+      fetchMock,
+    );
+
+    const hook = await provider.ensureRepositoryWebhook({
+      fullName: "org/sub/repo",
+      callbackUrl: "https://concord.example/api/webhooks/git-forge/abc",
+      secret: "wh-secret",
+    });
+    expect(hook).toEqual({ id: 91 });
+    expect(createdHooks).toEqual([
+      {
+        url: "https://concord.example/api/webhooks/git-forge/abc",
+        token: "wh-secret",
+        push_events: true,
+        merge_requests_events: true,
+        enable_ssl_verification: true,
+      },
+    ]);
+
+    const pr = await provider.ensurePullRequest({
+      fullName: "org/sub/repo",
+      title: "Update context",
+      body: "Summary",
+      head: "concord/draft-1",
+      base: "main",
+      operationId: "op-1",
+    });
+    expect(pr).toMatchObject({
+      id: 9001,
+      number: 12,
+      state: "open",
+      merged: false,
+      url: "https://gitlab.example/org/sub/repo/-/merge_requests/12",
+    });
+    expect(createdMrs[0]).toMatchObject({
+      source_branch: "concord/draft-1",
+      target_branch: "main",
+      title: "Update context",
+    });
+
+    const diff = await provider.getPullRequestDiff("org/sub/repo", 12);
+    expect(diff.changedFiles).toEqual([
+      { path: "README.md", status: "M", additions: 1, deletions: 0 },
+    ]);
+    expect(diff.diff).toContain("+world");
+
+    expect(await provider.getCommitStatus("org/sub/repo", sha)).toBe("pending");
+    expect(await provider.getCommitStatus("org/sub/repo", baseSha)).toBe(
+      "success",
+    );
+  });
+});
+
+describe("gitLabWebhookAdapter", () => {
+  it("verifies X-Gitlab-Token in constant time and falls back to body hash when UUID header is absent", () => {
+    expect(verifyGitLabWebhook("{}", "secret-123", "secret-123")).toBe(true);
+    expect(verifyGitLabWebhook("{}", "wrong", "secret-123")).toBe(false);
+    expect(verifyGitLabWebhook("{}", undefined, "secret-123")).toBe(false);
+
+    const withUuid = gitLabWebhookAdapter.extractHeaders({
+      "x-gitlab-event": "Push Hook",
+      "x-gitlab-event-uuid": "uuid-1",
+      "x-gitlab-token": "secret-123",
+    });
+    expect(withUuid).toEqual({
+      deliveryId: "uuid-1",
+      event: "Push Hook",
+      signature: "secret-123",
+    });
+
+    const withoutUuid = gitLabWebhookAdapter.extractHeaders(
+      {
+        "x-gitlab-event": "Push Hook",
+        "x-gitlab-token": "secret-123",
+      },
+      '{"after":"abc"}',
+    );
+    expect(withoutUuid?.deliveryId).toMatch(/^gl-[0-9a-f]{32}$/);
+  });
+
+  it("classifies and normalizes Push Hook and Merge Request Hook (lifecycle + approvals)", () => {
+    const pushPayload = {
+      project: { id: 42 },
+      ref: "refs/heads/main",
+      before: "a".repeat(40),
+      after: "b".repeat(40),
+      commits: [{ timestamp: "2026-12-04T10:00:00Z" }],
+    };
+    expect(gitLabWebhookAdapter.classifyEvent("Push Hook", pushPayload)).toBe(
+      "push",
+    );
+    expect(gitLabWebhookAdapter.normalizePushEvent(pushPayload)).toEqual({
+      repositoryId: 42,
+      ref: "refs/heads/main",
+      before: "a".repeat(40),
+      after: "b".repeat(40),
+      deleted: false,
+      sourceTimestamp: "2026-12-04T10:00:00.000Z",
+    });
+
+    const approvedPayload = {
+      user: { username: "reviewer1" },
+      project: { id: 42 },
+      object_attributes: {
+        id: 1001,
+        iid: 7,
+        action: "approved",
+        state: "opened",
+        url: "https://gitlab.example/team/repo/-/merge_requests/7",
+        source_branch: "concord/draft",
+        target_branch: "main",
+        last_commit: { id: "c".repeat(40) },
+        updated_at: "2026-12-04T10:05:00Z",
+      },
+    };
+    expect(
+      gitLabWebhookAdapter.classifyEvent("Merge Request Hook", approvedPayload),
+    ).toBe("pull_request_review");
+    expect(
+      gitLabWebhookAdapter.normalizePullRequestReviewEvent(
+        approvedPayload,
+        "Merge Request Hook",
+      ),
+    ).toMatchObject({
+      repositoryId: 42,
+      reviewer: "reviewer1",
+      action: "approved",
+      pullRequest: { id: 1001, number: 7, state: "open", merged: false },
+    });
+
+    const mergedPayload = {
+      ...approvedPayload,
+      object_attributes: {
+        ...approvedPayload.object_attributes,
+        action: "merge",
+        state: "merged",
+        merge_commit_sha: "d".repeat(40),
+      },
+    };
+    expect(
+      gitLabWebhookAdapter.classifyEvent("Merge Request Hook", mergedPayload),
+    ).toBe("pull_request");
+    expect(
+      gitLabWebhookAdapter.normalizePullRequestEvent(mergedPayload),
+    ).toMatchObject({
+      repositoryId: 42,
+      action: "closed",
+      pullRequest: {
+        id: 1001,
+        number: 7,
+        state: "closed",
+        merged: true,
+        mergeRevision: "d".repeat(40),
+      },
+    });
+
+    const squashMergedPayload = {
+      ...approvedPayload,
+      object_attributes: {
+        ...approvedPayload.object_attributes,
+        action: "merge",
+        state: "merged",
+        merge_commit_sha: null,
+        squash_commit_sha: "e".repeat(40),
+      },
+    };
+    expect(
+      gitLabWebhookAdapter.normalizePullRequestEvent(squashMergedPayload),
+    ).toMatchObject({
+      repositoryId: 42,
+      action: "closed",
+      pullRequest: {
+        id: 1001,
+        number: 7,
+        state: "closed",
+        merged: true,
+        mergeRevision: "e".repeat(40),
+      },
+    });
+  });
+});

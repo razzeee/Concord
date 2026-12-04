@@ -22,6 +22,7 @@ import {
 } from "@concord/contracts";
 
 import { createForgejoProvider, forgejoWebhookAdapter } from "./forgejo.js";
+import { createGitLabProvider, gitLabWebhookAdapter } from "./gitlab.js";
 import type {
   GitForgeProvider,
   GitForgeProviderType,
@@ -31,6 +32,7 @@ import type {
 export * from "./forge.js";
 export * from "./forgejo.js";
 export * from "./import-security.js";
+export * from "./gitlab.js";
 
 const gitForgeRegistry: Record<
   GitForgeProviderType,
@@ -46,6 +48,10 @@ const gitForgeRegistry: Record<
   forgejo: {
     createProvider: createForgejoProvider,
     webhookAdapter: forgejoWebhookAdapter,
+  },
+  gitlab: {
+    createProvider: createGitLabProvider,
+    webhookAdapter: gitLabWebhookAdapter,
   },
 };
 

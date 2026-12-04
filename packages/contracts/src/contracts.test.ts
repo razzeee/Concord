@@ -22,23 +22,23 @@ import {
   createAdminUserSchema,
   createWorkspaceSchema,
   fileSearchResultSchema,
-  forgejoConnectionSchema,
-  forgejoConnectionStatusSchema,
-  forgejoErrorCodeSchema,
-  forgejoRepositorySelectionSchema,
-  forgejoRepositorySummarySchema,
-  forgejoWebhookDeliveryDedupeKey,
-  forgejoWebhookDeliveryKeySchema,
-  forgejoWebhookDeliveryStatusSchema,
-  forgejoWebhookJobSchema,
+  gitForgeConnectionSchema,
+  gitForgeConnectionStatusSchema,
+  gitForgeErrorCodeSchema,
+  gitForgeRepositorySelectionSchema,
+  gitForgeRepositorySummarySchema,
+  gitForgeWebhookDeliveryDedupeKey,
+  gitForgeWebhookDeliveryKeySchema,
+  gitForgeWebhookDeliveryStatusSchema,
+  gitForgeWebhookJobSchema,
   linkOidcIdentitySchema,
   repositoryConnectionSchema,
   repositorySynchronizationJobSchema,
   resolveContextDraftSchema,
   saveAdminOidcProviderSchema,
-  saveForgejoConnectionSchema,
+  saveGitForgeConnectionSchema,
   sessionSchema,
-  testForgejoConnectionSchema,
+  testGitForgeConnectionSchema,
   themePreferenceSchema,
   updateAdminUserSchema,
   updateThemePreferenceSchema,
@@ -167,11 +167,11 @@ describe("workspace contract", () => {
   it("publishes workspace context directly unless review mode is explicitly selected", () => {
     expect(contextPublicationModeSchema.options).toEqual([
       "direct",
-      "forgejo_review",
+      "forge_review",
     ]);
     expect(
-      updateWorkspaceSchema.parse({ contextPublicationMode: "forgejo_review" }),
-    ).toEqual({ contextPublicationMode: "forgejo_review" });
+      updateWorkspaceSchema.parse({ contextPublicationMode: "forge_review" }),
+    ).toEqual({ contextPublicationMode: "forge_review" });
     expect(
       updateWorkspaceSchema.parse({
         name: "Renamed",
@@ -189,7 +189,7 @@ describe("workspace contract", () => {
     ).toBe(false);
     expect(
       updateWorkspaceSchema.safeParse({
-        contextPublicationMode: "forgejo_review",
+        contextPublicationMode: "forge_review",
         slug: "cannot-change-slug",
       }).success,
     ).toBe(false);
@@ -286,32 +286,32 @@ describe("workspace contract", () => {
   it("defines strict accessible repository summaries and context/application selections", () => {
     const repository = {
       externalRepositoryId: 84,
-      fullName: "team/context",
+      fullName: "team/subgroup/context",
       defaultBranch: "main",
     };
-    expect(forgejoRepositorySummarySchema.parse(repository)).toEqual(
+    expect(gitForgeRepositorySummarySchema.parse(repository)).toEqual(
       repository,
     );
     expect(
-      forgejoRepositorySummarySchema.safeParse({
+      gitForgeRepositorySummarySchema.safeParse({
         ...repository,
         token: "secret-token",
       }).success,
     ).toBe(false);
     expect(
-      forgejoRepositorySelectionSchema.parse({
+      gitForgeRepositorySelectionSchema.parse({
         kind: "context",
         externalRepositoryId: 84,
       }),
     ).toEqual({ kind: "context", externalRepositoryId: 84 });
     expect(
-      forgejoRepositorySelectionSchema.parse({
+      gitForgeRepositorySelectionSchema.parse({
         kind: "primary_application",
         externalRepositoryId: 85,
       }),
     ).toEqual({ kind: "primary_application", externalRepositoryId: 85 });
     expect(
-      forgejoRepositorySelectionSchema.safeParse({
+      gitForgeRepositorySelectionSchema.safeParse({
         kind: "other",
         externalRepositoryId: 84,
       }).success,
@@ -733,35 +733,48 @@ describe("application code index contracts", () => {
   });
 });
 
-describe("Forgejo connection contract", () => {
+describe("Git forge connection contract", () => {
   it("normalizes strict save and test input", () => {
     const input = {
-      baseUrl: " https://forge.example.test/git/// ",
+      provider: "gitlab" as const,
+      baseUrl: " https://git.example.test/gitlab/// ",
       token: "secret-token",
     };
 
-    expect(saveForgejoConnectionSchema.parse(input)).toEqual({
-      baseUrl: "https://forge.example.test/git",
+    expect(saveGitForgeConnectionSchema.parse(input)).toEqual({
+      provider: "gitlab",
+      baseUrl: "https://git.example.test/gitlab",
       token: "secret-token",
     });
-    expect(testForgejoConnectionSchema.parse(input)).toEqual({
-      baseUrl: "https://forge.example.test/git",
+    expect(testGitForgeConnectionSchema.parse(input)).toEqual({
+      provider: "gitlab",
+      baseUrl: "https://git.example.test/gitlab",
       token: "secret-token",
     });
     expect(
-      saveForgejoConnectionSchema.safeParse({
+      saveGitForgeConnectionSchema.parse({
+        baseUrl: "https://forge.example.test/",
+        token: "secret-token",
+      }),
+    ).toEqual({
+      provider: "forgejo",
+      baseUrl: "https://forge.example.test",
+      token: "secret-token",
+    });
+    expect(
+      saveGitForgeConnectionSchema.safeParse({
         ...input,
         webhookSecret: "must-be-generated-server-side",
       }).success,
     ).toBe(false);
     expect(
-      saveForgejoConnectionSchema.safeParse({
+      saveGitForgeConnectionSchema.safeParse({
         baseUrl: "https://user:password@forge.example.test",
         token: "secret-token",
       }).success,
     ).toBe(false);
     expect(
-      saveForgejoConnectionSchema.safeParse({
+      saveGitForgeConnectionSchema.safeParse({
         baseUrl: "https://forge.example.test?token=secret",
         token: "secret-token",
       }).success,
@@ -772,7 +785,8 @@ describe("Forgejo connection contract", () => {
     const connection = {
       id: crypto.randomUUID(),
       workspaceId: crypto.randomUUID(),
-      baseUrl: "https://forge.example.test",
+      provider: "gitlab" as const,
+      baseUrl: "https://git.example.test/gitlab",
       account: { id: 42, username: "octo" },
       status: "current",
       errorCode: null,
@@ -782,27 +796,27 @@ describe("Forgejo connection contract", () => {
       updatedAt: "2026-09-03T12:00:00.000Z",
     };
 
-    expect(forgejoConnectionSchema.parse(connection)).toEqual(connection);
+    expect(gitForgeConnectionSchema.parse(connection)).toEqual(connection);
     expect(
-      forgejoConnectionSchema.safeParse({
+      gitForgeConnectionSchema.safeParse({
         ...connection,
         token: "secret-token",
       }).success,
     ).toBe(false);
     expect(
-      forgejoConnectionSchema.safeParse({
+      gitForgeConnectionSchema.safeParse({
         ...connection,
         webhookSecret: "webhook-secret",
       }).success,
     ).toBe(false);
     expect(
-      forgejoConnectionSchema.safeParse({
+      gitForgeConnectionSchema.safeParse({
         ...connection,
         apiTokenEncrypted: "ciphertext",
       }).success,
     ).toBe(false);
     expect(
-      forgejoConnectionSchema.safeParse({
+      gitForgeConnectionSchema.safeParse({
         ...connection,
         webhookSecretEncrypted: "ciphertext",
       }).success,
@@ -810,18 +824,20 @@ describe("Forgejo connection contract", () => {
   });
 
   it("defines stable provider status and error values", () => {
-    expect(forgejoConnectionStatusSchema.options).toEqual([
+    expect(gitForgeConnectionStatusSchema.options).toEqual([
       "current",
       "unavailable",
     ]);
-    expect(forgejoErrorCodeSchema.options).toEqual([
-      "forgejo_credential_revoked",
-      "forgejo_rate_limited",
-      "forgejo_unavailable",
-      "forgejo_invalid_webhook_signature",
-      "forgejo_invalid_webhook_payload",
+    expect(gitForgeErrorCodeSchema.options).toEqual([
+      "git_forge_credential_revoked",
+      "git_forge_rate_limited",
+      "git_forge_unavailable",
+      "git_forge_invalid_webhook_signature",
+      "git_forge_invalid_webhook_payload",
+      "git_forge_permission_denied",
+      "git_forge_webhook_blocked",
     ]);
-    expect(forgejoWebhookDeliveryStatusSchema.options).toEqual([
+    expect(gitForgeWebhookDeliveryStatusSchema.options).toEqual([
       "pending",
       "processed",
       "ignored",
@@ -833,37 +849,37 @@ describe("Forgejo connection contract", () => {
     const connectionId = crypto.randomUUID();
     const delivery = { connectionId, deliveryId: "delivery-123" };
 
-    expect(forgejoWebhookDeliveryKeySchema.parse(delivery)).toEqual(delivery);
-    expect(forgejoWebhookDeliveryDedupeKey(delivery)).toBe(
+    expect(gitForgeWebhookDeliveryKeySchema.parse(delivery)).toEqual(delivery);
+    expect(gitForgeWebhookDeliveryDedupeKey(delivery)).toBe(
       `${connectionId}:delivery-123`,
     );
     expect(
-      forgejoWebhookDeliveryDedupeKey({
+      gitForgeWebhookDeliveryDedupeKey({
         ...delivery,
         connectionId: crypto.randomUUID(),
       }),
-    ).not.toBe(forgejoWebhookDeliveryDedupeKey(delivery));
+    ).not.toBe(gitForgeWebhookDeliveryDedupeKey(delivery));
     expect(
-      forgejoWebhookDeliveryDedupeKey({
+      gitForgeWebhookDeliveryDedupeKey({
         ...delivery,
         deliveryId: "delivery-124",
       }),
-    ).not.toBe(forgejoWebhookDeliveryDedupeKey(delivery));
-    expect(forgejoWebhookJobSchema.parse(delivery)).toEqual(delivery);
+    ).not.toBe(gitForgeWebhookDeliveryDedupeKey(delivery));
+    expect(gitForgeWebhookJobSchema.parse(delivery)).toEqual(delivery);
     expect(
-      forgejoWebhookJobSchema.safeParse({
+      gitForgeWebhookJobSchema.safeParse({
         ...delivery,
         rawBody: '{"token":"secret"}',
       }).success,
     ).toBe(false);
     expect(
-      forgejoWebhookJobSchema.safeParse({
+      gitForgeWebhookJobSchema.safeParse({
         ...delivery,
         checksum: "a".repeat(64),
       }).success,
     ).toBe(false);
     expect(
-      forgejoWebhookJobSchema.safeParse({ deliveryId: delivery.deliveryId })
+      gitForgeWebhookJobSchema.safeParse({ deliveryId: delivery.deliveryId })
         .success,
     ).toBe(false);
   });

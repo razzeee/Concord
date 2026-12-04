@@ -258,9 +258,9 @@ describe("createForgejoProvider", () => {
   });
 
   it.each([
-    [401, "forgejo_credential_revoked"],
-    [403, "forgejo_credential_revoked"],
-    [503, "forgejo_unavailable"],
+    [401, "git_forge_credential_revoked"],
+    [403, "git_forge_credential_revoked"],
+    [503, "git_forge_unavailable"],
   ] as const)(
     "classifies HTTP %i without exposing secrets",
     async (status, code) => {
@@ -303,7 +303,7 @@ describe("createForgejoProvider", () => {
     expect(error).toBeInstanceOf(ForgejoError);
     if (!(error instanceof ForgejoError))
       throw new Error("Expected ForgejoError");
-    expect(error).toMatchObject({ code: "forgejo_rate_limited" });
+    expect(error).toMatchObject({ code: "git_forge_rate_limited" });
     expect(error.retryAt).toEqual(new Date("2026-09-03T12:30:00.000Z"));
   });
 
@@ -321,7 +321,7 @@ describe("createForgejoProvider", () => {
       .catch((caught: unknown) => caught);
 
     expect(error).toBeInstanceOf(ForgejoError);
-    expect(error).toMatchObject({ code: "forgejo_unavailable" });
+    expect(error).toMatchObject({ code: "git_forge_unavailable" });
     expect(String(error)).not.toContain("secret-token");
   });
 
@@ -670,9 +670,9 @@ describe("createForgejoProvider", () => {
   );
 
   it.each([
-    [403, "forgejo_credential_revoked"],
-    [429, "forgejo_rate_limited"],
-    [500, "forgejo_unavailable"],
+    [403, "git_forge_credential_revoked"],
+    [429, "git_forge_rate_limited"],
+    [500, "git_forge_unavailable"],
   ] as const)(
     "classifies repository webhook HTTP %i without exposing the response",
     async (status, code) => {

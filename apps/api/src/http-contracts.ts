@@ -150,12 +150,16 @@ export const publicContracts: Record<string, HttpContract> = {
   "GET /health/ready": {
     response: { 200: c.healthSchema, 503: c.healthSchema },
   },
-  "POST /api/webhooks/forgejo/:webhookId": {
+  "POST /api/webhooks/git-forge/:webhookId": {
     ...response(202, object({ accepted: z.literal(true) }), z.unknown()),
     headers: z.looseObject({
       "x-forgejo-delivery": optionalString,
       "x-forgejo-event": optionalString,
       "x-forgejo-signature": optionalString,
+      "x-gitlab-event": optionalString,
+      "x-gitlab-event-uuid": optionalString,
+      "x-gitlab-webhook-uuid": optionalString,
+      "x-gitlab-token": optionalString,
     }),
   },
   "POST /api/webhooks/penpot/:webhookId/:secret": {
@@ -300,29 +304,31 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "DELETE /members/:memberId": noContent,
   "GET /modules/:module": read(c.workspaceModuleResponseSchema),
   "GET /events": stream,
-  "POST /forgejo/test": response(
+  "POST /git-forge/test": response(
     200,
-    c.forgejoAccountSchema,
-    c.testForgejoConnectionSchema,
+    c.gitForgeAccountSchema,
+    c.testGitForgeConnectionSchema,
   ),
-  "PUT /forgejo": response(
+  "PUT /git-forge": response(
     200,
-    c.forgejoConnectionSchema,
-    c.saveForgejoConnectionSchema,
+    c.gitForgeConnectionSchema,
+    c.saveGitForgeConnectionSchema,
   ),
-  "GET /forgejo": read(c.forgejoConnectionSchema),
-  "DELETE /forgejo": noContent,
+  "GET /git-forge": read(c.gitForgeConnectionSchema),
+  "DELETE /git-forge": noContent,
   "GET /command-access-policy": read(c.commandAccessPolicySchema),
   "PUT /command-access-policy": response(
     200,
     c.commandAccessPolicySchema,
     c.commandAccessPolicySchema,
   ),
-  "GET /forgejo/repositories": read(z.array(c.forgejoRepositorySummarySchema)),
-  "POST /forgejo/repositories": response(
+  "GET /git-forge/repositories": read(
+    z.array(c.gitForgeRepositorySummarySchema),
+  ),
+  "POST /git-forge/repositories": response(
     202,
     c.repositoryConnectionSchema,
-    c.forgejoRepositorySelectionSchema,
+    c.gitForgeRepositorySelectionSchema,
   ),
   "GET /repositories": read(z.array(c.repositoryConnectionSchema)),
   "GET /requirements/:stableId/revisions": read(

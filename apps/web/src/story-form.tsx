@@ -10,6 +10,7 @@ import type {
   ArtifactCollection,
   ContextDraft,
   ContextDraftPreview,
+  ContextPublicationMode,
   DraftArtifactInput,
 } from "@concord/contracts";
 import { artifactStatusSchema } from "@concord/contracts";
@@ -135,7 +136,7 @@ export function StoryForm({
     dirty: boolean,
     focusPassage: (section: StorySectionKey, quote: string) => void,
   ) => React.ReactNode;
-  publicationMode?: "direct" | "forgejo_review";
+  publicationMode?: ContextPublicationMode;
   provider?: string | null;
   draft: ContextDraft;
   initialArtifact?: DraftArtifactInput;
@@ -230,7 +231,7 @@ export function StoryForm({
   }
 
   const projection = projectStoryMarkdown(artifact.markdown);
-  const review = publicationMode === "forgejo_review";
+  const review = publicationMode === "forge_review";
   const providerName = gitForgeDisplayName(provider);
   const ready = !dirty && Boolean(preview && !preview.errors.length);
   const hasErrors = !dirty && Boolean(preview && preview.errors.length > 0);

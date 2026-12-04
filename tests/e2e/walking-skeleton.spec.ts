@@ -700,7 +700,7 @@ test("owner publishes a context draft through Forgejo review", async ({
   await expect(
     page
       .getByLabel("How drafts are published")
-      .locator('option[value="forgejo_review"]'),
+      .locator('option[value="forge_review"]'),
   ).toBeDisabled();
   const contextSource = page
     .locator(".repository-card")
@@ -763,7 +763,7 @@ test("owner publishes a context draft through Forgejo review", async ({
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page
     .getByLabel("How drafts are published")
-    .selectOption("forgejo_review");
+    .selectOption("forge_review");
   await page.getByRole("button", { name: "Save policy" }).click();
   await expect(
     page.getByText("Forgejo review required", { exact: true }),

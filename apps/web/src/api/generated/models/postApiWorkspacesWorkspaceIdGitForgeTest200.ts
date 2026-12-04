@@ -5,7 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 
-export type PutApiWorkspacesWorkspaceIdForgejo200Account = {
+export type PostApiWorkspacesWorkspaceIdGitForgeTest200 = {
   /**
      * @maximum 9007199254740991
      * @exclusiveMinimum 0

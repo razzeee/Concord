@@ -10,4 +10,5 @@ export type PutApiWorkspacesWorkspaceIdRepositoriesKind202ProviderType = typeof 
 
 export const PutApiWorkspacesWorkspaceIdRepositoriesKind202ProviderType = {
   forgejo: 'forgejo',
+  gitlab: 'gitlab',
 } as const;

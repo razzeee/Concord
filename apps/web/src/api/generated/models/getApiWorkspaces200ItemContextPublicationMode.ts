@@ -10,5 +10,5 @@ export type GetApiWorkspaces200ItemContextPublicationMode = typeof GetApiWorkspa
 
 export const GetApiWorkspaces200ItemContextPublicationMode = {
   direct: 'direct',
-  forgejo_review: 'forgejo_review',
+  forge_review: 'forge_review',
 } as const;

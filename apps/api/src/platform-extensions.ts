@@ -81,7 +81,7 @@ import {
   recordProfileUsage,
   contextIndexRuns,
   createDatabase,
-  forgejoConnections,
+  gitForgeConnections,
   indexedApplicationFiles,
   indexedApplicationSymbols,
   indexedContextArtifacts,
@@ -161,6 +161,7 @@ import {
   createGitForgeProvider,
   encryptRepositoryCredential,
   decryptRepositoryCredential,
+  gitHttpUsername,
   GitForgeRequestError,
   parseGitForgeType,
 } from "@concord/git";
@@ -2648,14 +2649,14 @@ export function registerPlatformExtensionRoutes(
             ),
           )
           .limit(1);
-        if (codeRepo?.forgejoConnectionId && codeRepo.fullName) {
+        if (codeRepo?.gitForgeConnectionId && codeRepo.fullName) {
           const [forgejo] = await db
             .select()
-            .from(forgejoConnections)
+            .from(gitForgeConnections)
             .where(
               and(
-                eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
-                eq(forgejoConnections.workspaceId, ctx.workspaceId),
+                eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
+                eq(gitForgeConnections.workspaceId, ctx.workspaceId),
               ),
             )
             .limit(1);
@@ -3781,28 +3782,28 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .limit(1);
-      if (!codeRepo || !codeRepo.forgejoConnectionId || !codeRepo.fullName) {
+      if (!codeRepo || !codeRepo.gitForgeConnectionId || !codeRepo.fullName) {
         throw new ExtensionHttpError(
           400,
-          "forgejo_code_repo_required",
-          "Connect a Forgejo-backed application code repository in Connected sources before generating implementation PRs.",
+          "git_forge_code_repo_required",
+          "Connect a Git forge application code repository in Connected sources before generating implementation review requests.",
         );
       }
       const [forgejo] = await db
         .select()
-        .from(forgejoConnections)
+        .from(gitForgeConnections)
         .where(
           and(
-            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
-            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+            eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
+            eq(gitForgeConnections.workspaceId, ctx.workspaceId),
           ),
         )
         .limit(1);
       if (!forgejo) {
         throw new ExtensionHttpError(
           400,
-          "forgejo_connection_missing",
-          "Forgejo connection for the application repository was not found",
+          "git_forge_connection_missing",
+          "Git forge connection for the application repository was not found",
         );
       }
       const forgejoToken = decryptRepositoryCredential(
@@ -3812,8 +3813,8 @@ export function registerPlatformExtensionRoutes(
       if (!forgejoToken) {
         throw new ExtensionHttpError(
           400,
-          "forgejo_token_missing",
-          "Forgejo credential is missing",
+          "git_forge_token_missing",
+          "Git forge credential is missing",
         );
       }
 
@@ -4077,7 +4078,7 @@ export function registerPlatformExtensionRoutes(
       const branch = `concord/impl-${slug}-${randomBytes(3).toString("hex")}`;
 
       await runForgeOp(
-        "forgejo_branch_failed",
+        "git_forge_branch_failed",
         (status) =>
           `Could not create branch ${branch} from ${baseBranch} (HTTP ${status})`,
         () =>
@@ -4099,7 +4100,7 @@ export function registerPlatformExtensionRoutes(
         if (change.action === "delete") {
           if (!existingSha) continue;
           await runForgeOp(
-            "forgejo_commit_failed",
+            "git_forge_commit_failed",
             (status) => `Failed to delete ${change.path} (HTTP ${status})`,
             () =>
               provider.deleteFileContent(codeRepo.fullName!, {
@@ -4111,7 +4112,7 @@ export function registerPlatformExtensionRoutes(
           );
         } else {
           await runForgeOp(
-            "forgejo_commit_failed",
+            "git_forge_commit_failed",
             (status) => `Failed to write ${change.path} (HTTP ${status})`,
             () =>
               provider.writeFileContent(codeRepo.fullName!, {
@@ -4149,8 +4150,9 @@ export function registerPlatformExtensionRoutes(
         .join("\n");
 
       const prJson = await runForgeOp(
-        "forgejo_pr_failed",
-        (status) => `Could not open Forgejo pull request (HTTP ${status})`,
+        "git_forge_pr_failed",
+        (status) =>
+          `Could not open review request in the Git forge (HTTP ${status})`,
         () =>
           provider.createPullRequest(codeRepo.fullName!, {
             title: prTitle,
@@ -4248,30 +4250,30 @@ export function registerPlatformExtensionRoutes(
         .limit(1);
       if (
         !contextRepo ||
-        !contextRepo.forgejoConnectionId ||
+        !contextRepo.gitForgeConnectionId ||
         !contextRepo.fullName
       ) {
         throw new ExtensionHttpError(
           400,
-          "forgejo_context_repo_required",
-          "A Forgejo-backed context repository is required to delete published stories",
+          "git_forge_context_repo_required",
+          "A Git forge context repository is required to delete published stories",
         );
       }
       const [forgejo] = await db
         .select()
-        .from(forgejoConnections)
+        .from(gitForgeConnections)
         .where(
           and(
-            eq(forgejoConnections.id, contextRepo.forgejoConnectionId),
-            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+            eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId),
+            eq(gitForgeConnections.workspaceId, ctx.workspaceId),
           ),
         )
         .limit(1);
       if (!forgejo) {
         throw new ExtensionHttpError(
           400,
-          "forgejo_connection_missing",
-          "Forgejo connection for the context repository was not found",
+          "git_forge_connection_missing",
+          "Git forge connection for the context repository was not found",
         );
       }
       const forgejoToken = decryptRepositoryCredential(
@@ -4281,8 +4283,8 @@ export function registerPlatformExtensionRoutes(
       if (!forgejoToken)
         throw new ExtensionHttpError(
           400,
-          "forgejo_token_missing",
-          "Forgejo credential is missing",
+          "git_forge_token_missing",
+          "Git forge credential is missing",
         );
 
       const provider = createGitForgeProvider(
@@ -4293,8 +4295,8 @@ export function registerPlatformExtensionRoutes(
       const branch = contextRepo.ref || contextRepo.defaultBranch || "main";
 
       const fileInfo = await runForgeOp(
-        "forgejo_lookup_failed",
-        (status) => `Could not inspect story in Forgejo (HTTP ${status})`,
+        "git_forge_lookup_failed",
+        (status) => `Could not inspect story in the Git forge (HTTP ${status})`,
         () => provider.getFileContent(contextRepo.fullName!, safePath, branch),
       );
       if (!fileInfo) {
@@ -4306,8 +4308,8 @@ export function registerPlatformExtensionRoutes(
       }
 
       await runForgeOp(
-        "forgejo_delete_failed",
-        (status) => `Could not delete story in Forgejo (HTTP ${status})`,
+        "git_forge_delete_failed",
+        (status) => `Could not delete story in the Git forge (HTTP ${status})`,
         () =>
           provider.deleteFileContent(contextRepo.fullName!, {
             path: safePath,
@@ -4360,13 +4362,16 @@ export function registerPlatformExtensionRoutes(
 
   async function deliveryRepository(workspaceId: string) {
     const [row] = await db
-      .select({ repo: repositoryConnections, forge: forgejoConnections })
+      .select({ repo: repositoryConnections, forge: gitForgeConnections })
       .from(repositoryConnections)
       .leftJoin(
-        forgejoConnections,
+        gitForgeConnections,
         and(
-          eq(forgejoConnections.id, repositoryConnections.forgejoConnectionId),
-          eq(forgejoConnections.workspaceId, workspaceId),
+          eq(
+            gitForgeConnections.id,
+            repositoryConnections.gitForgeConnectionId,
+          ),
+          eq(gitForgeConnections.workspaceId, workspaceId),
         ),
       )
       .where(
@@ -4518,7 +4523,7 @@ export function registerPlatformExtensionRoutes(
         throw new DeliveryError(
           404,
           "repository_not_connected",
-          "No Forgejo application repository is connected.",
+          "No Git forge application repository is connected.",
         );
       }
       const { forge, fullName } = repository;
@@ -5075,28 +5080,28 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .limit(1);
-      if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+      if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
         throw new ExtensionHttpError(
           400,
           "repository_not_configured",
-          "Primary application repository is not connected via Forgejo",
+          "Primary application repository is not connected via a Git forge",
         );
       }
       const [forgejo] = await db
         .select()
-        .from(forgejoConnections)
+        .from(gitForgeConnections)
         .where(
           and(
-            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
-            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+            eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
+            eq(gitForgeConnections.workspaceId, ctx.workspaceId),
           ),
         )
         .limit(1);
       if (!forgejo) {
         throw new ExtensionHttpError(
           400,
-          "forgejo_connection_missing",
-          "Forgejo connection not found",
+          "git_forge_connection_missing",
+          "Git forge connection not found",
         );
       }
       const provider = forgeProviderFor(forgejo, options.encryptionKey);
@@ -5109,15 +5114,15 @@ export function registerPlatformExtensionRoutes(
         throw new ExtensionHttpError(
           404,
           "pr_not_found",
-          `Pull request #${prNumber} not found in Forgejo`,
+          `Review request #${prNumber} not found in the Git forge`,
         );
       }
 
       if (!prDetail.merged) {
         await runForgeOp(
-          "forgejo_merge_failed",
+          "git_forge_merge_failed",
           (status) =>
-            `Could not merge PR #${prNumber} in Forgejo (HTTP ${status})`,
+            `Could not merge #${prNumber} in the Git forge (HTTP ${status})`,
           () =>
             provider.mergePullRequest(codeRepo.fullName!, prNumber, {
               strategy,
@@ -5168,14 +5173,14 @@ export function registerPlatformExtensionRoutes(
             ),
           )
           .limit(1);
-        if (contextRepo?.forgejoConnectionId && contextRepo.fullName) {
+        if (contextRepo?.gitForgeConnectionId && contextRepo.fullName) {
           const [ctxForgejo] = await db
             .select()
-            .from(forgejoConnections)
+            .from(gitForgeConnections)
             .where(
               and(
-                eq(forgejoConnections.id, contextRepo.forgejoConnectionId),
-                eq(forgejoConnections.workspaceId, ctx.workspaceId),
+                eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId),
+                eq(gitForgeConnections.workspaceId, ctx.workspaceId),
               ),
             )
             .limit(1);
@@ -5806,9 +5811,9 @@ export function registerPlatformExtensionRoutes(
     "penpot.webhook_received",
     "penpot.webhook_processed",
     "penpot.synchronized",
-    "forgejo.webhook_received",
-    "forgejo.webhook_processed",
-    "forgejo.webhook_rejected",
+    "git_forge.webhook_received",
+    "git_forge.webhook_processed",
+    "git_forge.webhook_rejected",
     "repository.synchronized",
     "repository.poll_requested",
     "context_index.completed",
@@ -5915,28 +5920,28 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .limit(1);
-      if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+      if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
         throw new ExtensionHttpError(
           400,
           "repository_not_configured",
-          "Connect a Forgejo primary application repository first",
+          "Connect a Git forge primary application repository first",
         );
       }
       const [forgejo] = await db
         .select()
-        .from(forgejoConnections)
+        .from(gitForgeConnections)
         .where(
           and(
-            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
-            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+            eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
+            eq(gitForgeConnections.workspaceId, ctx.workspaceId),
           ),
         )
         .limit(1);
       if (!forgejo) {
         throw new ExtensionHttpError(
           400,
-          "forgejo_connection_missing",
-          "Forgejo connection not found",
+          "git_forge_connection_missing",
+          "Git forge connection not found",
         );
       }
 
@@ -5997,7 +6002,10 @@ export function registerPlatformExtensionRoutes(
           pinnedRevision: codeRepo.currentRevision,
           baseBranch,
           branch,
-          username: forgejo.accountUsername || "concord-provider",
+          username: gitHttpUsername(
+            parseGitForgeType(forgejo.provider),
+            forgejo.accountUsername || "concord-provider",
+          ),
           token: forgejoToken,
         });
 
@@ -6999,28 +7007,28 @@ export function registerPlatformExtensionRoutes(
       ]);
 
       const codeRepo = codeRepoRows[0];
-      if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+      if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
         throw new ExtensionHttpError(
           400,
           "repository_not_configured",
-          "Connect a Forgejo primary application repository first",
+          "Connect a Git forge primary application repository first",
         );
       }
       const [forgejo] = await db
         .select()
-        .from(forgejoConnections)
+        .from(gitForgeConnections)
         .where(
           and(
-            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
-            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+            eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
+            eq(gitForgeConnections.workspaceId, ctx.workspaceId),
           ),
         )
         .limit(1);
       if (!forgejo)
         throw new ExtensionHttpError(
           400,
-          "forgejo_connection_missing",
-          "Forgejo connection not found",
+          "git_forge_connection_missing",
+          "Git forge connection not found",
         );
 
       const profile = body.agentProfileId
@@ -7084,7 +7092,10 @@ export function registerPlatformExtensionRoutes(
           pinnedRevision: source.revision,
           baseBranch,
           branch,
-          username: forgejo.accountUsername || "concord-provider",
+          username: gitHttpUsername(
+            parseGitForgeType(forgejo.provider),
+            forgejo.accountUsername || "concord-provider",
+          ),
           token: forgejoToken,
         });
 
@@ -7250,28 +7261,28 @@ export function registerPlatformExtensionRoutes(
           ),
         )
         .limit(1);
-      if (!codeRepo?.forgejoConnectionId || !codeRepo.fullName) {
+      if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
         throw new ExtensionHttpError(
           400,
           "repository_not_configured",
-          "Primary application repository is not connected via Forgejo",
+          "Primary application repository is not connected via a Git forge",
         );
       }
       const [forgejo] = await db
         .select()
-        .from(forgejoConnections)
+        .from(gitForgeConnections)
         .where(
           and(
-            eq(forgejoConnections.id, codeRepo.forgejoConnectionId),
-            eq(forgejoConnections.workspaceId, ctx.workspaceId),
+            eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
+            eq(gitForgeConnections.workspaceId, ctx.workspaceId),
           ),
         )
         .limit(1);
       if (!forgejo)
         throw new ExtensionHttpError(
           400,
-          "forgejo_connection_missing",
-          "Forgejo connection not found",
+          "git_forge_connection_missing",
+          "Git forge connection not found",
         );
 
       const forgejoToken = decryptRepositoryCredential(
@@ -7296,7 +7307,10 @@ export function registerPlatformExtensionRoutes(
               diff: (await captureThread(thread)).diff,
             }
           : undefined,
-        username: forgejo.accountUsername || "concord-provider",
+        username: gitHttpUsername(
+          parseGitForgeType(forgejo.provider),
+          forgejo.accountUsername || "concord-provider",
+        ),
         token: forgejoToken,
       });
 
@@ -7316,8 +7330,9 @@ export function registerPlatformExtensionRoutes(
           .join("\n");
 
         const created = await runForgeOp(
-          "forgejo_pr_failed",
-          (status) => `Could not open PR in Forgejo (HTTP ${status})`,
+          "git_forge_pr_failed",
+          (status) =>
+            `Could not open review request in the Git forge (HTTP ${status})`,
           () =>
             provider.createPullRequest(codeRepo.fullName!, {
               title: prTitle,

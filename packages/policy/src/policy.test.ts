@@ -108,9 +108,9 @@ describe("workspace policy", () => {
     ]);
   });
 
-  test("routes context publication through Forgejo review when workspace policy requires it", () => {
+  test("routes context publication through Git forge review when workspace policy requires it", () => {
     expect(decideContextPublication("direct")).toEqual({ outcome: "allow" });
-    expect(decideContextPublication("forgejo_review")).toEqual({
+    expect(decideContextPublication("forge_review")).toEqual({
       outcome: "approval_required",
     });
   });

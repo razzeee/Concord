@@ -4,24 +4,24 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { PostApiWorkspacesWorkspaceIdForgejoRepositories202Kind } from './postApiWorkspacesWorkspaceIdForgejoRepositories202Kind';
-import type { PostApiWorkspacesWorkspaceIdForgejoRepositories202Provider } from './postApiWorkspacesWorkspaceIdForgejoRepositories202Provider';
-import type { PostApiWorkspacesWorkspaceIdForgejoRepositories202Status } from './postApiWorkspacesWorkspaceIdForgejoRepositories202Status';
+import type { PostApiWorkspacesWorkspaceIdGitForgeRepositories202Kind } from './postApiWorkspacesWorkspaceIdGitForgeRepositories202Kind';
+import type { PostApiWorkspacesWorkspaceIdGitForgeRepositories202Provider } from './postApiWorkspacesWorkspaceIdGitForgeRepositories202Provider';
+import type { PostApiWorkspacesWorkspaceIdGitForgeRepositories202Status } from './postApiWorkspacesWorkspaceIdGitForgeRepositories202Status';
 
-export type PostApiWorkspacesWorkspaceIdForgejoRepositories202 = {
+export type PostApiWorkspacesWorkspaceIdGitForgeRepositories202 = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   workspaceId: string;
-  kind: PostApiWorkspacesWorkspaceIdForgejoRepositories202Kind;
+  kind: PostApiWorkspacesWorkspaceIdGitForgeRepositories202Kind;
   url: string;
   ref: string;
-  status: PostApiWorkspacesWorkspaceIdForgejoRepositories202Status;
+  status: PostApiWorkspacesWorkspaceIdGitForgeRepositories202Status;
   /** @nullable */
   revision: string | null;
   sourceTimestamp: string | null;
   synchronizedAt: string | null;
   /** @nullable */
   errorCode: string | null;
-  provider: PostApiWorkspacesWorkspaceIdForgejoRepositories202Provider;
+  provider: PostApiWorkspacesWorkspaceIdGitForgeRepositories202Provider;
 };

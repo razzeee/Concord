@@ -10,5 +10,5 @@ export type PatchApiWorkspacesWorkspaceId200ContextPublicationMode = typeof Patc
 
 export const PatchApiWorkspacesWorkspaceId200ContextPublicationMode = {
   direct: 'direct',
-  forgejo_review: 'forgejo_review',
+  forge_review: 'forge_review',
 } as const;

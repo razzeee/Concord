@@ -16,6 +16,11 @@
         "in": "header",
         "name": "X-Forgejo-Signature"
       },
+      "gitlabToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Gitlab-Token"
+      },
       "runnerBearer": {
         "type": "http",
         "scheme": "bearer"
@@ -3308,7 +3313,7 @@
                                     "type": "string",
                                     "enum": [
                                       "direct",
-                                      "forgejo_review"
+                                      "forge_review"
                                     ]
                                   },
                                   "importedFeatureCount": {
@@ -4122,7 +4127,7 @@
                               "type": "string",
                               "enum": [
                                 "direct",
-                                "forgejo_review"
+                                "forge_review"
                               ]
                             },
                             "importedFeatureCount": {
@@ -4812,7 +4817,7 @@
                               "type": "string",
                               "enum": [
                                 "direct",
-                                "forgejo_review"
+                                "forge_review"
                               ]
                             },
                             "importedFeatureCount": {
@@ -5390,7 +5395,7 @@
                               "type": "string",
                               "enum": [
                                 "direct",
-                                "forgejo_review"
+                                "forge_review"
                               ]
                             },
                             "importedFeatureCount": {
@@ -14078,7 +14083,8 @@
                         {
                           "type": "string",
                           "enum": [
-                            "forgejo"
+                            "forgejo",
+                            "gitlab"
                           ]
                         },
                         {
@@ -27632,7 +27638,7 @@
         }
       }
     },
-    "/api/webhooks/forgejo/{webhookId}": {
+    "/api/webhooks/git-forge/{webhookId}": {
       "post": {
         "requestBody": {
           "required": true,
@@ -27674,11 +27680,46 @@
             "in": "header",
             "name": "x-forgejo-signature",
             "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-gitlab-event",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-gitlab-event-uuid",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-gitlab-webhook-uuid",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "header",
+            "name": "x-gitlab-token",
+            "required": false
           }
         ],
         "security": [
           {
             "forgejoSignature": []
+          },
+          {
+            "gitlabToken": []
           }
         ],
         "responses": {
@@ -31788,7 +31829,7 @@
                         "type": "string",
                         "enum": [
                           "direct",
-                          "forgejo_review"
+                          "forge_review"
                         ]
                       },
                       "archivedAt": {
@@ -32000,7 +32041,7 @@
                       "type": "string",
                       "enum": [
                         "direct",
-                        "forgejo_review"
+                        "forge_review"
                       ]
                     },
                     "archivedAt": {
@@ -33966,7 +34007,7 @@
                     "type": "string",
                     "enum": [
                       "direct",
-                      "forgejo_review"
+                      "forge_review"
                     ]
                   },
                   "archived": {
@@ -34060,7 +34101,7 @@
                       "type": "string",
                       "enum": [
                         "direct",
-                        "forgejo_review"
+                        "forge_review"
                       ]
                     },
                     "archivedAt": {
@@ -34975,7 +35016,7 @@
         }
       }
     },
-    "/api/workspaces/{workspaceId}/forgejo/test": {
+    "/api/workspaces/{workspaceId}/git-forge/test": {
       "post": {
         "requestBody": {
           "required": true,
@@ -34984,6 +35025,14 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "provider": {
+                    "default": "forgejo",
+                    "type": "string",
+                    "enum": [
+                      "forgejo",
+                      "gitlab"
+                    ]
+                  },
                   "baseUrl": {
                     "type": "string",
                     "maxLength": 2048
@@ -35129,7 +35178,109 @@
         }
       }
     },
-    "/api/workspaces/{workspaceId}/forgejo": {
+    "/api/workspaces/{workspaceId}/git-forge": {
+      "delete": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "workspaceId",
+            "required": true
+          }
+        ],
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Default Response"
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      },
       "put": {
         "requestBody": {
           "required": true,
@@ -35138,6 +35289,14 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "provider": {
+                    "default": "forgejo",
+                    "type": "string",
+                    "enum": [
+                      "forgejo",
+                      "gitlab"
+                    ]
+                  },
                   "baseUrl": {
                     "type": "string",
                     "maxLength": 2048
@@ -35193,7 +35352,8 @@
                     "provider": {
                       "type": "string",
                       "enum": [
-                        "forgejo"
+                        "forgejo",
+                        "gitlab"
                       ]
                     },
                     "baseUrl": {},
@@ -35229,11 +35389,13 @@
                         {
                           "type": "string",
                           "enum": [
-                            "forgejo_credential_revoked",
-                            "forgejo_rate_limited",
-                            "forgejo_unavailable",
-                            "forgejo_invalid_webhook_signature",
-                            "forgejo_invalid_webhook_payload"
+                            "git_forge_credential_revoked",
+                            "git_forge_rate_limited",
+                            "git_forge_unavailable",
+                            "git_forge_invalid_webhook_signature",
+                            "git_forge_invalid_webhook_payload",
+                            "git_forge_permission_denied",
+                            "git_forge_webhook_blocked"
                           ]
                         },
                         {
@@ -35263,6 +35425,7 @@
                   "required": [
                     "id",
                     "workspaceId",
+                    "provider",
                     "baseUrl",
                     "account",
                     "status",
@@ -35396,7 +35559,8 @@
                     "provider": {
                       "type": "string",
                       "enum": [
-                        "forgejo"
+                        "forgejo",
+                        "gitlab"
                       ]
                     },
                     "baseUrl": {},
@@ -35432,11 +35596,13 @@
                         {
                           "type": "string",
                           "enum": [
-                            "forgejo_credential_revoked",
-                            "forgejo_rate_limited",
-                            "forgejo_unavailable",
-                            "forgejo_invalid_webhook_signature",
-                            "forgejo_invalid_webhook_payload"
+                            "git_forge_credential_revoked",
+                            "git_forge_rate_limited",
+                            "git_forge_unavailable",
+                            "git_forge_invalid_webhook_signature",
+                            "git_forge_invalid_webhook_payload",
+                            "git_forge_permission_denied",
+                            "git_forge_webhook_blocked"
                           ]
                         },
                         {
@@ -35466,6 +35632,7 @@
                   "required": [
                     "id",
                     "workspaceId",
+                    "provider",
                     "baseUrl",
                     "account",
                     "status",
@@ -35561,111 +35728,9 @@
             }
           }
         }
-      },
-      "delete": {
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "in": "path",
-            "name": "workspaceId",
-            "required": true
-          }
-        ],
-        "security": [
-          {
-            "session": []
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Default Response"
-          },
-          "400": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "4XX": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          },
-          "5XX": {
-            "description": "Default Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
       }
     },
-    "/api/workspaces/{workspaceId}/forgejo/repositories": {
+    "/api/workspaces/{workspaceId}/git-forge/repositories": {
       "get": {
         "parameters": [
           {
@@ -35947,7 +36012,8 @@
                             "type": {
                               "type": "string",
                               "enum": [
-                                "forgejo"
+                                "forgejo",
+                                "gitlab"
                               ]
                             },
                             "connectionId": {
@@ -36191,7 +36257,8 @@
                               "type": {
                                 "type": "string",
                                 "enum": [
-                                  "forgejo"
+                                  "forgejo",
+                                  "gitlab"
                                 ]
                               },
                               "connectionId": {
@@ -46565,7 +46632,8 @@
                             "type": {
                               "type": "string",
                               "enum": [
-                                "forgejo"
+                                "forgejo",
+                                "gitlab"
                               ]
                             },
                             "connectionId": {
@@ -47089,7 +47157,8 @@
                             "type": {
                               "type": "string",
                               "enum": [
-                                "forgejo"
+                                "forgejo",
+                                "gitlab"
                               ]
                             },
                             "connectionId": {

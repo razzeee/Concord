@@ -1,4 +1,8 @@
-import type { CommitStatus, GitForgeProviderType } from "@concord/contracts";
+import type {
+  CommitStatus,
+  GitForgeErrorCode as ContractGitForgeErrorCode,
+  GitForgeProviderType,
+} from "@concord/contracts";
 
 export type { GitForgeProviderType };
 
@@ -208,6 +212,29 @@ export interface GitForgeProvider extends GitForgeCoreProvider {
   ): Promise<void>;
 }
 
+export type GitForgeErrorCode = Exclude<
+  ContractGitForgeErrorCode,
+  "git_forge_invalid_webhook_signature" | "git_forge_invalid_webhook_payload"
+>;
+
+export class GitForgeError extends Error {
+  constructor(
+    public readonly code: GitForgeErrorCode,
+    public readonly retryAt?: Date,
+    message?: string,
+  ) {
+    super(message ?? code);
+    this.name = "GitForgeError";
+  }
+}
+
+export function gitHttpUsername(
+  provider: GitForgeProviderType,
+  accountUsername: string,
+): string {
+  return provider === "gitlab" ? "oauth2" : accountUsername;
+}
+
 export class GitForgeRequestError extends Error {
   constructor(
     public readonly status: number,
@@ -262,13 +289,14 @@ export interface GitForgeWebhookAdapter {
   readonly type: GitForgeProviderType;
   extractHeaders(
     headers: Record<string, string | string[] | undefined>,
+    rawBody?: string | Uint8Array,
   ): GitForgeWebhookHeaders | null;
   verifySignature(
     rawBody: string | Uint8Array,
     signature: string | null | undefined,
     secret: string,
   ): boolean;
-  classifyEvent(rawEvent: string): GitForgeWebhookEventKind;
+  classifyEvent(rawEvent: string, payload?: unknown): GitForgeWebhookEventKind;
   normalizePushEvent(payload: unknown): GitForgePushEvent;
   normalizeBranchEvent(payload: unknown, deleted: boolean): GitForgePushEvent;
   normalizePullRequestEvent(payload: unknown): GitForgePullRequestEvent;

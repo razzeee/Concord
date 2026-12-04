@@ -27,7 +27,7 @@ export function forgeDelivery(
   if (!repositoryFullNameSchema.safeParse(fullName).success) {
     throw new DeliveryError(
       502,
-      "forgejo_unavailable",
+      "git_forge_unavailable",
       "Invalid repository full name",
     );
   }
@@ -55,8 +55,8 @@ export function forgeDelivery(
         }
         throw new DeliveryError(
           502,
-          "forgejo_unavailable",
-          "Could not load pull request diff from Forgejo.",
+          "git_forge_unavailable",
+          "Could not load pull request diff from the Git forge.",
         );
       }
     },

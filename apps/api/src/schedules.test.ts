@@ -10,7 +10,7 @@ import {
   auditEvents,
   commandRequests,
   createDatabase,
-  forgejoConnections,
+  gitForgeConnections,
   interactiveThreads,
   migrateDatabase,
   repositoryConnections,
@@ -21,7 +21,7 @@ import {
   workspaces,
 } from "@concord/database";
 import {
-  createForgejoProvider,
+  createGitForgeProvider,
   encryptRepositoryCredential,
 } from "@concord/git";
 import {
@@ -198,7 +198,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     ]);
 
     const [forgejo] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         provider: "forgejo",
@@ -220,7 +220,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
     await database.db.insert(repositoryConnections).values({
       workspaceId,
       kind: "primary_application",
-      forgejoConnectionId: forgejo!.id,
+      gitForgeConnectionId: forgejo!.id,
       externalRepositoryId: 101,
       fullName: "acme/app",
       url: "http://127.0.0.1:1/acme/app.git",
@@ -300,7 +300,7 @@ describe.skipIf(!url)("Workspace Schedules API integration", () => {
       publicApiUrl: "http://localhost:4100",
       cookieSecure: false,
       repositoryEncryptionKey: encryptionKey,
-      forgejoProviderFactory: createForgejoProvider,
+      gitForgeProviderFactory: createGitForgeProvider,
       runnerVerificationToken: internalToken,
       logger: false,
     });
