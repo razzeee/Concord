@@ -29,15 +29,15 @@ import {
   aiUsageQuerySchema,
   agentSkillSchema,
   agentSkillUseCaseSchema,
-  agentsViewAnalyticsSchema,
-  agentsViewSearchHitSchema,
+  codeReviewFindingSchema,
+  codeReviewSchema,
   createAgentProfileSchema,
   createAgentSkillSchema,
   commitShaSchema,
+  createCodeReviewSchema,
   createdMcpTokenSchema,
   createMcpTokenSchema,
-  createRevEngineReviewSchema,
-  decideRevEngineFindingSchema,
+  decideCodeReviewFindingSchema,
   discoverAgentModelsSchema,
   discoveredAgentModelsSchema,
   draftAiReviewRequestSchema,
@@ -48,8 +48,8 @@ import {
   importAgentSkillSchema,
   mcpTokenSchema,
   patchWorkbenchThreadSchema,
-  revEngineFindingSchema,
-  revEngineReviewSchema,
+  sessionAnalyticsSchema,
+  sessionAnalyticsSearchHitSchema,
   syncSkillsLockSchema,
   updateAgentProfileSchema,
   updateAgentSkillSchema,
@@ -70,6 +70,8 @@ import {
   analysisSessions,
   applicationIndexRuns,
   auditEvents,
+  codeReviewFindings,
+  codeReviews,
   commandPolicyDecisions,
   commandRequests,
   commandReviews,
@@ -91,8 +93,6 @@ import {
   penpotSnapshots,
   penpotSources,
   repositoryConnections,
-  revEngineFindings,
-  revEngineReviews,
   storyDesignLinks,
   users,
   workspaceAgentProfiles,
@@ -251,8 +251,8 @@ function publicAgentProfile(row: typeof workspaceAgentProfiles.$inferSelect) {
   });
 }
 
-function publicRevEngineFinding(row: typeof revEngineFindings.$inferSelect) {
-  return revEngineFindingSchema.parse({
+function publicCodeReviewFinding(row: typeof codeReviewFindings.$inferSelect) {
+  return codeReviewFindingSchema.parse({
     id: row.id,
     reviewId: row.reviewId,
     filePath: row.filePath,
@@ -542,7 +542,7 @@ function isSameFinding(
   );
 }
 
-async function autoCloseResolvedRevEngineFindings(
+async function autoCloseResolvedCodeReviewFindings(
   tx: Parameters<Parameters<Database["transaction"]>[0]>[0],
   input: {
     workspaceId: string;
@@ -560,23 +560,20 @@ async function autoCloseResolvedRevEngineFindings(
 ): Promise<number> {
   const openPrior = await tx
     .select({
-      id: revEngineFindings.id,
-      filePath: revEngineFindings.filePath,
-      startLine: revEngineFindings.startLine,
-      endLine: revEngineFindings.endLine,
-      title: revEngineFindings.title,
-      headRevision: revEngineReviews.headRevision,
+      id: codeReviewFindings.id,
+      filePath: codeReviewFindings.filePath,
+      startLine: codeReviewFindings.startLine,
+      endLine: codeReviewFindings.endLine,
+      title: codeReviewFindings.title,
+      headRevision: codeReviews.headRevision,
     })
-    .from(revEngineFindings)
-    .innerJoin(
-      revEngineReviews,
-      eq(revEngineFindings.reviewId, revEngineReviews.id),
-    )
+    .from(codeReviewFindings)
+    .innerJoin(codeReviews, eq(codeReviewFindings.reviewId, codeReviews.id))
     .where(
       and(
-        eq(revEngineFindings.workspaceId, input.workspaceId),
-        eq(revEngineFindings.decision, "open"),
-        ne(revEngineFindings.reviewId, input.newReviewId),
+        eq(codeReviewFindings.workspaceId, input.workspaceId),
+        eq(codeReviewFindings.decision, "open"),
+        ne(codeReviewFindings.reviewId, input.newReviewId),
       ),
     );
 
@@ -588,23 +585,23 @@ async function autoCloseResolvedRevEngineFindings(
   if (toClose.length === 0) return 0;
 
   const now = new Date();
-  const note = `Auto-closed: not reproduced in RevEngine review on ${input.newHeadRevision.slice(0, 8)}`;
+  const note = `Auto-closed: not reproduced in code review on ${input.newHeadRevision.slice(0, 8)}`;
   for (const item of toClose) {
     await tx
-      .update(revEngineFindings)
+      .update(codeReviewFindings)
       .set({
         decision: "fixed",
         decisionNote: note,
         decidedByUserId: input.actorId,
         decidedAt: now,
       })
-      .where(eq(revEngineFindings.id, item.id));
+      .where(eq(codeReviewFindings.id, item.id));
   }
   await recordAudit(tx, {
     workspaceId: input.workspaceId,
     actorId: input.actorId,
-    action: "rev_engine.findings_auto_closed",
-    targetType: "rev_engine_review",
+    action: "code_review.findings_auto_closed",
+    targetType: "code_review",
     targetId: input.newReviewId,
     requestId: input.requestId,
     outcome: "succeeded",
@@ -2248,10 +2245,10 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  // ==================== 2. REVENGINE CODE REVIEWS & INLINE COMMENTS (ISSUE 29) ====================
+  // ==================== 2. AUTOMATED CODE REVIEWS & INLINE COMMENTS ====================
 
   app.get(
-    "/api/workspaces/:workspaceId/rev-engine/reviews",
+    "/api/workspaces/:workspaceId/code-reviews",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
@@ -2261,28 +2258,28 @@ export function registerPlatformExtensionRoutes(
         : undefined;
       const reviews = await db
         .select()
-        .from(revEngineReviews)
+        .from(codeReviews)
         .where(
           sessionId
             ? and(
-                eq(revEngineReviews.workspaceId, ctx.workspaceId),
-                eq(revEngineReviews.analysisSessionId, sessionId),
+                eq(codeReviews.workspaceId, ctx.workspaceId),
+                eq(codeReviews.analysisSessionId, sessionId),
               )
-            : eq(revEngineReviews.workspaceId, ctx.workspaceId),
+            : eq(codeReviews.workspaceId, ctx.workspaceId),
         )
-        .orderBy(desc(revEngineReviews.createdAt))
+        .orderBy(desc(codeReviews.createdAt))
         .limit(50);
       const findings = await db
         .select()
-        .from(revEngineFindings)
-        .where(eq(revEngineFindings.workspaceId, ctx.workspaceId))
+        .from(codeReviewFindings)
+        .where(eq(codeReviewFindings.workspaceId, ctx.workspaceId))
         .orderBy(
-          asc(revEngineFindings.filePath),
-          asc(revEngineFindings.startLine),
+          asc(codeReviewFindings.filePath),
+          asc(codeReviewFindings.startLine),
         );
       const findingsByReview = new Map<
         string,
-        (typeof revEngineFindings.$inferSelect)[]
+        (typeof codeReviewFindings.$inferSelect)[]
       >();
       for (const finding of findings) {
         const list = findingsByReview.get(finding.reviewId) ?? [];
@@ -2290,7 +2287,7 @@ export function registerPlatformExtensionRoutes(
         findingsByReview.set(finding.reviewId, list);
       }
       return reviews.map((review) =>
-        revEngineReviewSchema.parse({
+        codeReviewSchema.parse({
           id: review.id,
           workspaceId: review.workspaceId,
           analysisSessionId: review.analysisSessionId,
@@ -2304,7 +2301,7 @@ export function registerPlatformExtensionRoutes(
           verifierModel: review.verifierModel,
           status: review.status,
           findings: (findingsByReview.get(review.id) ?? []).map(
-            publicRevEngineFinding,
+            publicCodeReviewFinding,
           ),
           createdAt: review.createdAt.toISOString(),
         }),
@@ -2313,7 +2310,7 @@ export function registerPlatformExtensionRoutes(
   );
 
   app.post(
-    "/api/workspaces/:workspaceId/rev-engine/reviews",
+    "/api/workspaces/:workspaceId/code-reviews",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
@@ -2334,9 +2331,9 @@ export function registerPlatformExtensionRoutes(
         throw new ExtensionHttpError(
           403,
           "role_forbidden",
-          "Your workspace role cannot record RevEngine reviews",
+          "Your workspace role cannot record code reviews",
         );
-      const input = createRevEngineReviewSchema.parse(request.body);
+      const input = createCodeReviewSchema.parse(request.body);
       if (input.analysisSessionId) {
         const [session] = await db
           .select({ id: analysisSessions.id })
@@ -2357,7 +2354,7 @@ export function registerPlatformExtensionRoutes(
       }
       const created = await db.transaction(async (tx) => {
         const [review] = await tx
-          .insert(revEngineReviews)
+          .insert(codeReviews)
           .values({
             workspaceId: ctx.workspaceId,
             analysisSessionId: input.analysisSessionId ?? null,
@@ -2375,7 +2372,7 @@ export function registerPlatformExtensionRoutes(
           .returning();
         const insertedFindings = input.findings.length
           ? await tx
-              .insert(revEngineFindings)
+              .insert(codeReviewFindings)
               .values(
                 input.findings.map((item) => ({
                   workspaceId: ctx.workspaceId,
@@ -2391,7 +2388,7 @@ export function registerPlatformExtensionRoutes(
               )
               .returning()
           : [];
-        const autoClosedCount = await autoCloseResolvedRevEngineFindings(tx, {
+        const autoClosedCount = await autoCloseResolvedCodeReviewFindings(tx, {
           workspaceId: ctx.workspaceId,
           newReviewId: review!.id,
           newHeadRevision: review!.headRevision,
@@ -2402,8 +2399,8 @@ export function registerPlatformExtensionRoutes(
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,
-          action: "rev_engine.review_recorded",
-          targetType: "rev_engine_review",
+          action: "code_review.recorded",
+          targetType: "code_review",
           targetId: review!.id,
           requestId: request.id,
           outcome: "succeeded",
@@ -2417,7 +2414,7 @@ export function registerPlatformExtensionRoutes(
         return { review: review!, findings: insertedFindings };
       });
       return reply.code(201).send(
-        revEngineReviewSchema.parse({
+        codeReviewSchema.parse({
           id: created.review.id,
           workspaceId: created.review.workspaceId,
           analysisSessionId: created.review.analysisSessionId,
@@ -2430,7 +2427,7 @@ export function registerPlatformExtensionRoutes(
           model: created.review.model,
           verifierModel: created.review.verifierModel,
           status: created.review.status,
-          findings: created.findings.map(publicRevEngineFinding),
+          findings: created.findings.map(publicCodeReviewFinding),
           createdAt: created.review.createdAt.toISOString(),
         }),
       );
@@ -2438,7 +2435,7 @@ export function registerPlatformExtensionRoutes(
   );
 
   app.post(
-    "/api/workspaces/:workspaceId/rev-engine/findings/:findingId/decision",
+    "/api/workspaces/:workspaceId/code-reviews/findings/:findingId/decision",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
@@ -2459,19 +2456,19 @@ export function registerPlatformExtensionRoutes(
         throw new ExtensionHttpError(
           403,
           "role_forbidden",
-          "Your workspace role cannot decide RevEngine findings",
+          "Your workspace role cannot decide code review findings",
         );
       const findingId = idSchema.parse(
         (request.params as { findingId: string }).findingId,
       );
-      const input = decideRevEngineFindingSchema.parse(request.body);
+      const input = decideCodeReviewFindingSchema.parse(request.body);
       const [existing] = await db
         .select()
-        .from(revEngineFindings)
+        .from(codeReviewFindings)
         .where(
           and(
-            eq(revEngineFindings.id, findingId),
-            eq(revEngineFindings.workspaceId, ctx.workspaceId),
+            eq(codeReviewFindings.id, findingId),
+            eq(codeReviewFindings.workspaceId, ctx.workspaceId),
           ),
         )
         .limit(1);
@@ -2479,24 +2476,24 @@ export function registerPlatformExtensionRoutes(
         throw new ExtensionHttpError(
           404,
           "not_found",
-          "RevEngine finding was not found",
+          "Code review finding was not found",
         );
       const updated = await db.transaction(async (tx) => {
         const [row] = await tx
-          .update(revEngineFindings)
+          .update(codeReviewFindings)
           .set({
             decision: input.decision,
             decisionNote: input.note ?? null,
             decidedByUserId: input.decision === "open" ? null : ctx.user.id,
             decidedAt: input.decision === "open" ? null : new Date(),
           })
-          .where(eq(revEngineFindings.id, existing.id))
+          .where(eq(codeReviewFindings.id, existing.id))
           .returning();
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,
-          action: "rev_engine.finding_decided",
-          targetType: "rev_engine_finding",
+          action: "code_review.finding_decided",
+          targetType: "code_review_finding",
           targetId: row!.id,
           requestId: request.id,
           outcome: "succeeded",
@@ -2504,12 +2501,12 @@ export function registerPlatformExtensionRoutes(
         });
         return row!;
       });
-      return publicRevEngineFinding(updated);
+      return publicCodeReviewFinding(updated);
     },
   );
 
   app.post(
-    "/api/workspaces/:workspaceId/rev-engine/run",
+    "/api/workspaces/:workspaceId/code-reviews/run",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
@@ -2530,7 +2527,7 @@ export function registerPlatformExtensionRoutes(
         throw new ExtensionHttpError(
           403,
           "role_forbidden",
-          "Your workspace role cannot run RevEngine reviews",
+          "Your workspace role cannot run code reviews",
         );
 
       const body = (request.body ?? {}) as {
@@ -2576,7 +2573,7 @@ export function registerPlatformExtensionRoutes(
         throw new ExtensionHttpError(
           400,
           "agent_profile_required",
-          "Configure and enable a workspace bot or personal agent in Agents & MCP before running RevEngine.",
+          "Configure and enable a workspace bot or personal agent in Agents & MCP before running a code review.",
         );
       }
 
@@ -2585,8 +2582,8 @@ export function registerPlatformExtensionRoutes(
         latestContextRun(ctx.workspaceId),
         db
           .select()
-          .from(revEngineFindings)
-          .where(eq(revEngineFindings.workspaceId, ctx.workspaceId))
+          .from(codeReviewFindings)
+          .where(eq(codeReviewFindings.workspaceId, ctx.workspaceId))
           .limit(50),
         loadWorkspaceDesignContext(db, ctx.workspaceId),
       ]);
@@ -2786,7 +2783,7 @@ export function registerPlatformExtensionRoutes(
       ]);
       const reviewSkills = formatSkillsBlock(reviewSkillsList);
       const instruction = [
-        `You are RevEngine running in ${mode} mode (read-only multi-pass code review).`,
+        `You are an automated code reviewer running in ${mode} mode (read-only multi-pass code review).`,
         ...(reviewSkills ? [reviewSkills] : []),
         ...(designContext.promptBlock ? [designContext.promptBlock] : []),
         codeReviewPrompt,
@@ -2802,7 +2799,7 @@ export function registerPlatformExtensionRoutes(
         directory: "/workspace",
         providerID: profile.provider,
         modelID: effectiveModel,
-        agent: "rev-engine",
+        agent: "code-review",
         instruction,
         inputHash: createHash("sha256").update(promptPayload).digest("hex"),
         permissions: [{ permission: "*", pattern: "*", action: "deny" }],
@@ -2811,15 +2808,15 @@ export function registerPlatformExtensionRoutes(
       if (result.phase !== "completed" || !result.output?.text) {
         throw new ExtensionHttpError(
           502,
-          "rev_engine_failed",
-          `RevEngine could not complete (${result.errorCode ?? result.phase})`,
+          "code_review_failed",
+          `Code review could not complete (${result.errorCode ?? result.phase})`,
         );
       }
       const rawJson = result.output.text
         .trim()
         .replace(/^```(?:json)?\s*/i, "")
         .replace(/\s*```$/, "");
-      const parsedOut = createRevEngineReviewSchema.parse({
+      const parsedOut = createCodeReviewSchema.parse({
         ...(JSON.parse(rawJson) as Record<string, unknown>),
         analysisSessionId: sessionId,
         mode,
@@ -2832,7 +2829,7 @@ export function registerPlatformExtensionRoutes(
 
       const created = await db.transaction(async (tx) => {
         const [review] = await tx
-          .insert(revEngineReviews)
+          .insert(codeReviews)
           .values({
             workspaceId: ctx.workspaceId,
             analysisSessionId: parsedOut.analysisSessionId ?? null,
@@ -2851,7 +2848,7 @@ export function registerPlatformExtensionRoutes(
           .returning();
         const insertedFindings = parsedOut.findings.length
           ? await tx
-              .insert(revEngineFindings)
+              .insert(codeReviewFindings)
               .values(
                 parsedOut.findings.map((item) => ({
                   workspaceId: ctx.workspaceId,
@@ -2867,7 +2864,7 @@ export function registerPlatformExtensionRoutes(
               )
               .returning()
           : [];
-        const autoClosedCount = await autoCloseResolvedRevEngineFindings(tx, {
+        const autoClosedCount = await autoCloseResolvedCodeReviewFindings(tx, {
           workspaceId: ctx.workspaceId,
           newReviewId: review!.id,
           newHeadRevision: review!.headRevision,
@@ -2878,8 +2875,8 @@ export function registerPlatformExtensionRoutes(
         await recordAudit(tx, {
           workspaceId: ctx.workspaceId,
           actorId: ctx.user.id,
-          action: "rev_engine.review_executed",
-          targetType: "rev_engine_review",
+          action: "code_review.executed",
+          targetType: "code_review",
           targetId: review!.id,
           requestId: request.id,
           outcome: "succeeded",
@@ -2894,7 +2891,7 @@ export function registerPlatformExtensionRoutes(
       });
 
       return reply.code(201).send(
-        revEngineReviewSchema.parse({
+        codeReviewSchema.parse({
           id: created.review.id,
           workspaceId: created.review.workspaceId,
           analysisSessionId: created.review.analysisSessionId,
@@ -2907,7 +2904,7 @@ export function registerPlatformExtensionRoutes(
           model: created.review.model,
           verifierModel: created.review.verifierModel,
           status: created.review.status,
-          findings: created.findings.map(publicRevEngineFinding),
+          findings: created.findings.map(publicCodeReviewFinding),
           createdAt: created.review.createdAt.toISOString(),
         }),
       );
@@ -7357,14 +7354,14 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  // ==================== 3. AGENTSVIEW SESSION INTELLIGENCE (ISSUE 30) ====================
+  // ==================== 3. SESSION ANALYTICS & ARCHIVE EXPORT ====================
 
   app.get(
-    "/api/workspaces/:workspaceId/agentsview/analytics",
+    "/api/workspaces/:workspaceId/session-analytics",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const [sessions, findings, reviews, revReviews, revFindings] =
+      const [sessions, findings, reviews, reviewRows, reviewFindings] =
         await Promise.all([
           db
             .select()
@@ -7387,15 +7384,15 @@ export function registerPlatformExtensionRoutes(
             .where(eq(commandRequests.workspaceId, ctx.workspaceId)),
           db
             .select({
-              id: revEngineReviews.id,
-              sessionId: revEngineReviews.analysisSessionId,
+              id: codeReviews.id,
+              sessionId: codeReviews.analysisSessionId,
             })
-            .from(revEngineReviews)
-            .where(eq(revEngineReviews.workspaceId, ctx.workspaceId)),
+            .from(codeReviews)
+            .where(eq(codeReviews.workspaceId, ctx.workspaceId)),
           db
             .select()
-            .from(revEngineFindings)
-            .where(eq(revEngineFindings.workspaceId, ctx.workspaceId)),
+            .from(codeReviewFindings)
+            .where(eq(codeReviewFindings.workspaceId, ctx.workspaceId)),
         ]);
 
       const byModelMap = new Map<
@@ -7436,11 +7433,11 @@ export function registerPlatformExtensionRoutes(
         ),
       ];
       const reviewSessionMap = new Map(
-        revReviews.map((r) => [r.id, r.sessionId]),
+        reviewRows.map((r) => [r.id, r.sessionId]),
       );
-      const highRevSessionIds = [
+      const highReviewSessionIds = [
         ...new Set(
-          revFindings
+          reviewFindings
             .filter(
               (f) =>
                 (f.severity === "high" || f.severity === "critical") &&
@@ -7452,7 +7449,7 @@ export function registerPlatformExtensionRoutes(
       ];
 
       const hotspots: Array<{
-        kind: "session_failure" | "command_denied" | "rev_engine_high";
+        kind: "session_failure" | "command_denied" | "code_review_high";
         label: string;
         count: number;
         sessionIds: string[];
@@ -7473,16 +7470,16 @@ export function registerPlatformExtensionRoutes(
           sessionIds: deniedSessionIds.slice(0, 20),
         });
       }
-      if (highRevSessionIds.length > 0) {
+      if (highReviewSessionIds.length > 0) {
         hotspots.push({
-          kind: "rev_engine_high",
-          label: "Open high/critical RevEngine findings",
-          count: highRevSessionIds.length,
-          sessionIds: highRevSessionIds.slice(0, 20),
+          kind: "code_review_high",
+          label: "Open high/critical code review findings",
+          count: highReviewSessionIds.length,
+          sessionIds: highReviewSessionIds.slice(0, 20),
         });
       }
 
-      return agentsViewAnalyticsSchema.parse({
+      return sessionAnalyticsSchema.parse({
         workspaceId: ctx.workspaceId,
         generatedAt: new Date().toISOString(),
         totals: {
@@ -7497,14 +7494,14 @@ export function registerPlatformExtensionRoutes(
           commandsApproved: reviews.filter((r) => r.outcome === "approved")
             .length,
           commandsDenied: reviews.filter((r) => r.outcome === "denied").length,
-          revEngineReviews: revReviews.length,
-          revEngineOpenFindings: revFindings.filter(
+          codeReviews: reviewRows.length,
+          codeReviewOpenFindings: reviewFindings.filter(
             (f) => f.decision === "open",
           ).length,
-          revEngineFixedFindings: revFindings.filter(
+          codeReviewFixedFindings: reviewFindings.filter(
             (f) => f.decision === "fixed",
           ).length,
-          revEngineDismissedFindings: revFindings.filter(
+          codeReviewDismissedFindings: reviewFindings.filter(
             (f) => f.decision === "dismissed",
           ).length,
         },
@@ -7515,11 +7512,11 @@ export function registerPlatformExtensionRoutes(
   );
 
   app.get(
-    "/api/workspaces/:workspaceId/agentsview/export",
+    "/api/workspaces/:workspaceId/session-analytics/export",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
-      const [sessions, events, findings, revReviews] = await Promise.all([
+      const [sessions, events, findings, reviewRows] = await Promise.all([
         db
           .select()
           .from(analysisSessions)
@@ -7538,12 +7535,12 @@ export function registerPlatformExtensionRoutes(
           .orderBy(asc(analysisSessionFindings.ordinal)),
         db
           .select()
-          .from(revEngineReviews)
-          .where(eq(revEngineReviews.workspaceId, ctx.workspaceId))
-          .orderBy(desc(revEngineReviews.createdAt)),
+          .from(codeReviews)
+          .where(eq(codeReviews.workspaceId, ctx.workspaceId))
+          .orderBy(desc(codeReviews.createdAt)),
       ]);
       return {
-        format: "concord-agentsview-v1",
+        format: "concord-session-archive-v1",
         workspaceId: ctx.workspaceId,
         exportedAt: new Date().toISOString(),
         sessions: sessions.map((session) => ({
@@ -7572,7 +7569,7 @@ export function registerPlatformExtensionRoutes(
               uncertainty: f.uncertainty,
               evidenceCoverage: f.evidenceCoverage,
             })),
-          revEngineReviews: revReviews
+          codeReviews: reviewRows
             .filter((r) => r.analysisSessionId === session.id)
             .map((r) => ({
               id: r.id,
@@ -7588,7 +7585,7 @@ export function registerPlatformExtensionRoutes(
   );
 
   app.get(
-    "/api/workspaces/:workspaceId/agentsview/search",
+    "/api/workspaces/:workspaceId/session-analytics/search",
     async (request, reply) => {
       const ctx = await requireWorkspaceMember(request, reply);
       if (!ctx) return;
@@ -7617,13 +7614,14 @@ export function registerPlatformExtensionRoutes(
           .limit(200),
       ]);
       const sessionById = new Map(sessions.map((s) => [s.id, s]));
-      const hits: Array<ReturnType<typeof agentsViewSearchHitSchema.parse>> =
-        [];
+      const hits: Array<
+        ReturnType<typeof sessionAnalyticsSearchHitSchema.parse>
+      > = [];
 
       for (const s of sessions) {
         if (s.instruction.toLowerCase().includes(rawQ)) {
           hits.push(
-            agentsViewSearchHitSchema.parse({
+            sessionAnalyticsSearchHitSchema.parse({
               sessionId: s.id,
               status: s.status,
               source: "instruction",
@@ -7641,7 +7639,7 @@ export function registerPlatformExtensionRoutes(
         const s = sessionById.get(f.analysisSessionId);
         if (s && text.toLowerCase().includes(rawQ)) {
           hits.push(
-            agentsViewSearchHitSchema.parse({
+            sessionAnalyticsSearchHitSchema.parse({
               sessionId: s.id,
               status: s.status,
               source: "finding",
@@ -7663,7 +7661,7 @@ export function registerPlatformExtensionRoutes(
               ? e.payload.message
               : serialized;
           hits.push(
-            agentsViewSearchHitSchema.parse({
+            sessionAnalyticsSearchHitSchema.parse({
               sessionId: s.id,
               status: s.status,
               source: "event",
@@ -7851,9 +7849,9 @@ export function registerPlatformExtensionRoutes(
       },
     },
     {
-      name: "list_rev_engine_reviews",
+      name: "list_code_reviews",
       description:
-        "List RevEngine automated code reviews, merge advice, and findings for this workspace.",
+        "List automated code reviews, merge advice, and findings for this workspace.",
       inputSchema: {
         type: "object",
         properties: {
@@ -7879,9 +7877,9 @@ export function registerPlatformExtensionRoutes(
       },
     },
     {
-      name: "record_rev_engine_review",
+      name: "record_code_review",
       description:
-        "Record a structured RevEngine code review with merge advice, summary, and line-anchored findings.",
+        "Record a structured code review with merge advice, summary, and line-anchored findings.",
       inputSchema: {
         type: "object",
         properties: {
@@ -7920,9 +7918,9 @@ export function registerPlatformExtensionRoutes(
       },
     },
     {
-      name: "decide_rev_engine_finding",
+      name: "decide_code_review_finding",
       description:
-        "Mark a RevEngine finding as open, fixed, or dismissed with an optional note.",
+        "Mark a code review finding as open, fixed, or dismissed with an optional note.",
       inputSchema: {
         type: "object",
         properties: {
@@ -8304,28 +8302,28 @@ export function registerPlatformExtensionRoutes(
       });
     }
 
-    if (toolName === "list_rev_engine_reviews") {
+    if (toolName === "list_code_reviews") {
       const sessionId =
         typeof args.sessionId === "string"
           ? idSchema.parse(args.sessionId)
           : undefined;
       const reviews = await db
         .select()
-        .from(revEngineReviews)
+        .from(codeReviews)
         .where(
           sessionId
             ? and(
-                eq(revEngineReviews.workspaceId, ctx.workspaceId),
-                eq(revEngineReviews.analysisSessionId, sessionId),
+                eq(codeReviews.workspaceId, ctx.workspaceId),
+                eq(codeReviews.analysisSessionId, sessionId),
               )
-            : eq(revEngineReviews.workspaceId, ctx.workspaceId),
+            : eq(codeReviews.workspaceId, ctx.workspaceId),
         )
-        .orderBy(desc(revEngineReviews.createdAt))
+        .orderBy(desc(codeReviews.createdAt))
         .limit(20);
       const findings = await db
         .select()
-        .from(revEngineFindings)
-        .where(eq(revEngineFindings.workspaceId, ctx.workspaceId));
+        .from(codeReviewFindings)
+        .where(eq(codeReviewFindings.workspaceId, ctx.workspaceId));
       return respond({
         reviews: reviews.map((r) => ({
           id: r.id,
@@ -8337,7 +8335,7 @@ export function registerPlatformExtensionRoutes(
           headRevision: r.headRevision,
           findings: findings
             .filter((f) => f.reviewId === r.id)
-            .map(publicRevEngineFinding),
+            .map(publicCodeReviewFinding),
         })),
       });
     }
@@ -8509,7 +8507,7 @@ export function registerPlatformExtensionRoutes(
       });
     }
 
-    if (toolName === "record_rev_engine_review") {
+    if (toolName === "record_code_review") {
       const canRecord =
         decideWorkspaceAction(
           ctx.access.role,
@@ -8529,13 +8527,13 @@ export function registerPlatformExtensionRoutes(
           id,
           error: {
             code: -32001,
-            message: "Insufficient role to record RevEngine reviews",
+            message: "Insufficient role to record code reviews",
           },
         };
-      const input = createRevEngineReviewSchema.parse(args);
+      const input = createCodeReviewSchema.parse(args);
       const created = await db.transaction(async (tx) => {
         const [review] = await tx
-          .insert(revEngineReviews)
+          .insert(codeReviews)
           .values({
             workspaceId: ctx.workspaceId,
             analysisSessionId: input.analysisSessionId ?? null,
@@ -8553,7 +8551,7 @@ export function registerPlatformExtensionRoutes(
           .returning();
         const findings = input.findings.length
           ? await tx
-              .insert(revEngineFindings)
+              .insert(codeReviewFindings)
               .values(
                 input.findings.map((item) => ({
                   workspaceId: ctx.workspaceId,
@@ -8598,7 +8596,7 @@ export function registerPlatformExtensionRoutes(
       return respond({ skills: filtered.map(publicAgentSkill) });
     }
 
-    if (toolName === "decide_rev_engine_finding") {
+    if (toolName === "decide_code_review_finding") {
       const canDecide =
         decideWorkspaceAction(
           ctx.access.role,
@@ -8618,21 +8616,21 @@ export function registerPlatformExtensionRoutes(
           id,
           error: {
             code: -32001,
-            message: "Insufficient role to decide RevEngine findings",
+            message: "Insufficient role to decide code review findings",
           },
         };
       const findingId = idSchema.parse(args.findingId);
-      const input = decideRevEngineFindingSchema.parse({
+      const input = decideCodeReviewFindingSchema.parse({
         decision: args.decision,
         note: args.note,
       });
       const [existing] = await db
         .select()
-        .from(revEngineFindings)
+        .from(codeReviewFindings)
         .where(
           and(
-            eq(revEngineFindings.id, findingId),
-            eq(revEngineFindings.workspaceId, ctx.workspaceId),
+            eq(codeReviewFindings.id, findingId),
+            eq(codeReviewFindings.workspaceId, ctx.workspaceId),
           ),
         )
         .limit(1);
@@ -8640,19 +8638,19 @@ export function registerPlatformExtensionRoutes(
         return {
           jsonrpc: "2.0",
           id,
-          error: { code: -32004, message: "RevEngine finding not found" },
+          error: { code: -32004, message: "Code review finding not found" },
         };
       const [updated] = await db
-        .update(revEngineFindings)
+        .update(codeReviewFindings)
         .set({
           decision: input.decision,
           decisionNote: input.note ?? null,
           decidedByUserId: input.decision === "open" ? null : ctx.user.id,
           decidedAt: input.decision === "open" ? null : new Date(),
         })
-        .where(eq(revEngineFindings.id, existing.id))
+        .where(eq(codeReviewFindings.id, existing.id))
         .returning();
-      return respond(publicRevEngineFinding(updated!));
+      return respond(publicCodeReviewFinding(updated!));
     }
 
     if (toolName === "list_penpot_designs") {

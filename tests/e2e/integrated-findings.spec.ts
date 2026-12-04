@@ -157,7 +157,7 @@ for (const theme of ["light", "dark"] as const) {
       const path = url.pathname;
       const method = route.request().method();
 
-      const decisionMatch = /\/rev-engine\/findings\/([^/]+)\/decision$/.exec(
+      const decisionMatch = /\/code-reviews\/findings\/([^/]+)\/decision$/.exec(
         path,
       );
       if (decisionMatch && method === "POST") {
@@ -263,7 +263,7 @@ for (const theme of ["light", "dark"] as const) {
           },
           commands: [],
         },
-        [`/api/workspaces/${WORKSPACE_ID}/rev-engine/reviews`]: [review],
+        [`/api/workspaces/${WORKSPACE_ID}/code-reviews`]: [review],
         [`/api/workspaces/${WORKSPACE_ID}/pull-requests`]: {
           repositoryFullName: "acme/billing",
           repositoryUrl: "http://localhost:3000/acme/billing",

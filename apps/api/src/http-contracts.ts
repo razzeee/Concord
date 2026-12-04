@@ -634,18 +634,18 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.updateAgentProfileSchema,
   ),
   "DELETE /agents/:agentId": noContent,
-  "GET /rev-engine/reviews": read(
-    z.array(c.revEngineReviewSchema),
+  "GET /code-reviews": read(
+    z.array(c.codeReviewSchema),
     object({ sessionId: optionalString }),
   ),
-  "POST /rev-engine/reviews": response(
+  "POST /code-reviews": response(
     201,
-    c.revEngineReviewSchema,
-    c.createRevEngineReviewSchema,
+    c.codeReviewSchema,
+    c.createCodeReviewSchema,
   ),
-  "POST /rev-engine/run": response(
+  "POST /code-reviews/run": response(
     201,
-    c.revEngineReviewSchema,
+    c.codeReviewSchema,
     object({
       analysisSessionId: optionalString,
       mode: z.enum(["human", "agent"]).optional(),
@@ -654,10 +654,10 @@ export const workspaceContracts: Record<string, HttpContract> = {
       pullRequestNumber: number.optional(),
     }).optional(),
   ),
-  "POST /rev-engine/findings/:findingId/decision": response(
+  "POST /code-reviews/findings/:findingId/decision": response(
     200,
-    c.revEngineFindingSchema,
-    c.decideRevEngineFindingSchema,
+    c.codeReviewFindingSchema,
+    c.decideCodeReviewFindingSchema,
   ),
   "POST /stories/implement": response(
     201,
@@ -933,8 +933,8 @@ export const workspaceContracts: Record<string, HttpContract> = {
     }).optional(),
   ),
   "POST /agentsview/sync": read(object({ synced: number })),
-  "GET /agentsview/analytics": read(c.agentsViewAnalyticsSchema),
-  "GET /agentsview/export": read(
+  "GET /session-analytics": read(c.sessionAnalyticsSchema),
+  "GET /session-analytics/export": read(
     object({
       format: string,
       workspaceId: string,
@@ -944,13 +944,13 @@ export const workspaceContracts: Record<string, HttpContract> = {
           id: string,
           events: z.array(jsonObject),
           findings: z.array(jsonObject),
-          revEngineReviews: z.array(jsonObject),
+          codeReviews: z.array(jsonObject),
         }),
       ),
     }),
   ),
-  "GET /agentsview/search": read(
-    z.array(c.agentsViewSearchHitSchema),
+  "GET /session-analytics/search": read(
+    z.array(c.sessionAnalyticsSearchHitSchema),
     object({ q: optionalString }),
   ),
   "GET /mcp/tokens": read(z.array(c.mcpTokenSchema)),

@@ -99,11 +99,11 @@ const MCP_TOOLS = [
   "get_artifact",
   "search_code",
   "list_sessions",
-  "list_rev_engine_reviews",
+  "list_code_reviews",
   "list_skills",
   "start_analysis_session",
-  "record_rev_engine_review",
-  "decide_rev_engine_finding",
+  "record_code_review",
+  "decide_code_review_finding",
 ] as const;
 
 function errorToast(title: string) {

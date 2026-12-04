@@ -2499,10 +2499,10 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                     "analysis_session.created": "started an analysis session",
                     "pull_request.merged_in_tandem":
                       "merged a PR and updated the story",
-                    "rev_engine.review_executed": "ran an AI code review",
-                    "rev_engine.review_recorded": "recorded a code review",
-                    "rev_engine.finding_decided": "updated a review finding",
-                    "rev_engine.findings_auto_closed":
+                    "code_review.executed": "ran an AI code review",
+                    "code_review.recorded": "recorded a code review",
+                    "code_review.finding_decided": "updated a review finding",
+                    "code_review.findings_auto_closed":
                       "auto-closed fixed review findings",
                     "command.approved": "approved a command",
                     "command.denied": "denied a command",

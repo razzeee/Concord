@@ -1,5 +1,5 @@
 {
-  "id": "7d03a1a2-4224-40f1-9c32-a1661b68a9b9",
+  "id": "5fdd69f6-0723-4736-9e4b-0d3e3629fb81",
   "prevId": "417edcdd-1265-4b32-8c3d-b2c62e62fe42",
   "version": "7",
   "dialect": "postgresql",
@@ -1577,6 +1577,360 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.code_review_findings": {
+      "name": "code_review_findings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "review_id": {
+          "name": "review_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "file_path": {
+          "name": "file_path",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "start_line": {
+          "name": "start_line",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "end_line": {
+          "name": "end_line",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "severity": {
+          "name": "severity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verifiers_confirmed": {
+          "name": "verifiers_confirmed",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decision": {
+          "name": "decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'open'"
+        },
+        "decision_note": {
+          "name": "decision_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_by_user_id": {
+          "name": "decided_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "code_review_finding_review_idx": {
+          "name": "code_review_finding_review_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "review_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "code_review_findings_workspace_id_workspaces_id_fk": {
+          "name": "code_review_findings_workspace_id_workspaces_id_fk",
+          "tableFrom": "code_review_findings",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "code_review_findings_review_id_code_reviews_id_fk": {
+          "name": "code_review_findings_review_id_code_reviews_id_fk",
+          "tableFrom": "code_review_findings",
+          "tableTo": "code_reviews",
+          "columnsFrom": [
+            "review_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "code_review_findings_decided_by_user_id_users_id_fk": {
+          "name": "code_review_findings_decided_by_user_id_users_id_fk",
+          "tableFrom": "code_review_findings",
+          "tableTo": "users",
+          "columnsFrom": [
+            "decided_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "code_review_finding_lines_valid": {
+          "name": "code_review_finding_lines_valid",
+          "value": "\"code_review_findings\".\"start_line\" > 0 and \"code_review_findings\".\"end_line\" >= \"code_review_findings\".\"start_line\" and \"code_review_findings\".\"verifiers_confirmed\" >= 0"
+        },
+        "code_review_finding_severity_decision_valid": {
+          "name": "code_review_finding_severity_decision_valid",
+          "value": "\"code_review_findings\".\"severity\" in ('low', 'medium', 'high', 'critical') and \"code_review_findings\".\"decision\" in ('open', 'fixed', 'dismissed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.code_reviews": {
+      "name": "code_reviews",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "analysis_session_id": {
+          "name": "analysis_session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'human'"
+        },
+        "base_revision": {
+          "name": "base_revision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "head_revision": {
+          "name": "head_revision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pull_request_number": {
+          "name": "pull_request_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "merge_advice": {
+          "name": "merge_advice",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "summary": {
+          "name": "summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model": {
+          "name": "model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "verifier_model": {
+          "name": "verifier_model",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'completed'"
+        },
+        "created_by_user_id": {
+          "name": "created_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "code_review_workspace_session_idx": {
+          "name": "code_review_workspace_session_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "analysis_session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "code_reviews_workspace_id_workspaces_id_fk": {
+          "name": "code_reviews_workspace_id_workspaces_id_fk",
+          "tableFrom": "code_reviews",
+          "tableTo": "workspaces",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "code_reviews_created_by_user_id_users_id_fk": {
+          "name": "code_reviews_created_by_user_id_users_id_fk",
+          "tableFrom": "code_reviews",
+          "tableTo": "users",
+          "columnsFrom": [
+            "created_by_user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "code_review_session_workspace_fk": {
+          "name": "code_review_session_workspace_fk",
+          "tableFrom": "code_reviews",
+          "tableTo": "analysis_sessions",
+          "columnsFrom": [
+            "workspace_id",
+            "analysis_session_id"
+          ],
+          "columnsTo": [
+            "workspace_id",
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "code_review_mode_valid": {
+          "name": "code_review_mode_valid",
+          "value": "\"code_reviews\".\"mode\" in ('human', 'agent') and \"code_reviews\".\"status\" in ('completed', 'failed')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.command_access_policies": {
@@ -4999,12 +5353,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "guest": {
-          "name": "guest",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
         "storage_path": {
           "name": "storage_path",
           "type": "text",
@@ -6294,37 +6642,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.pi_runner_installations": {
-      "name": "pi_runner_installations",
-      "schema": "",
-      "columns": {
-        "singleton": {
-          "name": "singleton",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "default": 1
-        },
-        "activation_id": {
-          "name": "activation_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "pi_runner_singleton": {
-          "name": "pi_runner_singleton",
-          "value": "\"pi_runner_installations\".\"singleton\" = 1"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.pilot_fixture_receipts": {
       "name": "pilot_fixture_receipts",
       "schema": "",
@@ -7017,360 +7334,6 @@
         "repository_revision_source_generation_positive": {
           "name": "repository_revision_source_generation_positive",
           "value": "\"repository_revisions\".\"source_generation\" > 0"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.rev_engine_findings": {
-      "name": "rev_engine_findings",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "review_id": {
-          "name": "review_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "file_path": {
-          "name": "file_path",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "start_line": {
-          "name": "start_line",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "end_line": {
-          "name": "end_line",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "severity": {
-          "name": "severity",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "verifiers_confirmed": {
-          "name": "verifiers_confirmed",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "body": {
-          "name": "body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "decision": {
-          "name": "decision",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'open'"
-        },
-        "decision_note": {
-          "name": "decision_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_by_user_id": {
-          "name": "decided_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_at": {
-          "name": "decided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "rev_engine_finding_review_idx": {
-          "name": "rev_engine_finding_review_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "review_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "rev_engine_findings_workspace_id_workspaces_id_fk": {
-          "name": "rev_engine_findings_workspace_id_workspaces_id_fk",
-          "tableFrom": "rev_engine_findings",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "rev_engine_findings_review_id_rev_engine_reviews_id_fk": {
-          "name": "rev_engine_findings_review_id_rev_engine_reviews_id_fk",
-          "tableFrom": "rev_engine_findings",
-          "tableTo": "rev_engine_reviews",
-          "columnsFrom": [
-            "review_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "rev_engine_findings_decided_by_user_id_users_id_fk": {
-          "name": "rev_engine_findings_decided_by_user_id_users_id_fk",
-          "tableFrom": "rev_engine_findings",
-          "tableTo": "users",
-          "columnsFrom": [
-            "decided_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "rev_engine_finding_lines_valid": {
-          "name": "rev_engine_finding_lines_valid",
-          "value": "\"rev_engine_findings\".\"start_line\" > 0 and \"rev_engine_findings\".\"end_line\" >= \"rev_engine_findings\".\"start_line\" and \"rev_engine_findings\".\"verifiers_confirmed\" >= 0"
-        },
-        "rev_engine_finding_severity_decision_valid": {
-          "name": "rev_engine_finding_severity_decision_valid",
-          "value": "\"rev_engine_findings\".\"severity\" in ('low', 'medium', 'high', 'critical') and \"rev_engine_findings\".\"decision\" in ('open', 'fixed', 'dismissed')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.rev_engine_reviews": {
-      "name": "rev_engine_reviews",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "workspace_id": {
-          "name": "workspace_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "analysis_session_id": {
-          "name": "analysis_session_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "mode": {
-          "name": "mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'human'"
-        },
-        "base_revision": {
-          "name": "base_revision",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "head_revision": {
-          "name": "head_revision",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "pull_request_number": {
-          "name": "pull_request_number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "merge_advice": {
-          "name": "merge_advice",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "summary": {
-          "name": "summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "verifier_model": {
-          "name": "verifier_model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'completed'"
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "rev_engine_review_workspace_session_idx": {
-          "name": "rev_engine_review_workspace_session_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "analysis_session_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "rev_engine_reviews_workspace_id_workspaces_id_fk": {
-          "name": "rev_engine_reviews_workspace_id_workspaces_id_fk",
-          "tableFrom": "rev_engine_reviews",
-          "tableTo": "workspaces",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "rev_engine_reviews_created_by_user_id_users_id_fk": {
-          "name": "rev_engine_reviews_created_by_user_id_users_id_fk",
-          "tableFrom": "rev_engine_reviews",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "rev_engine_review_session_workspace_fk": {
-          "name": "rev_engine_review_session_workspace_fk",
-          "tableFrom": "rev_engine_reviews",
-          "tableTo": "analysis_sessions",
-          "columnsFrom": [
-            "workspace_id",
-            "analysis_session_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "rev_engine_review_mode_valid": {
-          "name": "rev_engine_review_mode_valid",
-          "value": "\"rev_engine_reviews\".\"mode\" in ('human', 'agent') and \"rev_engine_reviews\".\"status\" in ('completed', 'failed')"
         }
       },
       "isRLSEnabled": false
