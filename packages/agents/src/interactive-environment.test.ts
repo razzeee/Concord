@@ -554,3 +554,255 @@ test("submit primes @file and @symbol mentions alongside $skill references and s
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("exposes Concord MCP tools to interactive sessions with submitting actor attribution", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-mcp-bridge-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("start_workbench_thread", {
+        title: "Parallel worker",
+        prompt: "Audit the API routes",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(fauxToolCall("failing_mcp_tool", {}), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("Spawned the worker thread."),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const alice = {
+    id: crypto.randomUUID(),
+    name: "Alice Rivera",
+    email: "alice@example.com",
+  };
+  const callTool = vi.fn(async (name: string) => {
+    if (name === "failing_mcp_tool") {
+      return {
+        content: [{ type: "text" as const, text: "Permission denied" }],
+        isError: true,
+      };
+    }
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify({ id: "thread-child-1", status: "active" }),
+        },
+      ],
+    };
+  });
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      mcp: {
+        tools: [
+          {
+            name: "start_workbench_thread",
+            description: "Spawn a new Workbench thread.",
+            replay: "unsafe",
+            inputSchema: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                prompt: { type: "string" },
+              },
+              required: ["prompt"],
+              additionalProperties: false,
+            },
+          },
+          {
+            name: "failing_mcp_tool",
+            description: "Always fails.",
+            replay: "safe",
+            inputSchema: {
+              type: "object",
+              properties: {},
+              additionalProperties: false,
+            },
+          },
+        ],
+        callTool,
+      },
+    });
+    await session.submit(
+      "Spawn a thread to audit API routes",
+      "follow-up",
+      alice,
+    );
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(callTool).toHaveBeenNthCalledWith(
+      1,
+      "start_workbench_thread",
+      { title: "Parallel worker", prompt: "Audit the API routes" },
+      { kind: "user", userId: alice.id },
+    );
+    expect(callTool).toHaveBeenNthCalledWith(
+      2,
+      "failing_mcp_tool",
+      {},
+      { kind: "user", userId: alice.id },
+    );
+
+    const snap = await session.snapshot();
+    const results = snap.items.filter((item) => item.kind === "tool_result");
+    expect(results).toEqual([
+      expect.objectContaining({
+        toolName: "start_workbench_thread",
+        isError: false,
+        text: expect.stringContaining("thread-child-1"),
+      }),
+      expect.objectContaining({
+        toolName: "failing_mcp_tool",
+        isError: true,
+        text: "Permission denied",
+      }),
+    ]);
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("exposes Concord MCP tools to interactive sessions with submitting actor attribution", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-mcp-bridge-"));
+  const config = {
+    storageDir,
+    worktreeDir: storageDir,
+    model: "fixture",
+    provider: "fixture",
+  };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(
+      fauxToolCall("start_workbench_thread", {
+        title: "Parallel worker",
+        prompt: "Audit the API routes",
+      }),
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage(fauxToolCall("failing_mcp_tool", {}), {
+      stopReason: "toolUse",
+    }),
+    fauxAssistantMessage("Spawned the worker thread."),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const alice = {
+    id: crypto.randomUUID(),
+    name: "Alice Rivera",
+    email: "alice@example.com",
+  };
+  const callTool = vi.fn(async (name: string) => {
+    if (name === "failing_mcp_tool") {
+      return {
+        content: [{ type: "text" as const, text: "Permission denied" }],
+        isError: true,
+      };
+    }
+    return {
+      content: [
+        {
+          type: "text" as const,
+          text: JSON.stringify({ id: "thread-child-1", status: "active" }),
+        },
+      ],
+    };
+  });
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      mcp: {
+        tools: [
+          {
+            name: "start_workbench_thread",
+            description: "Spawn a new Workbench thread.",
+            replay: "unsafe",
+            inputSchema: {
+              type: "object",
+              properties: {
+                title: { type: "string" },
+                prompt: { type: "string" },
+              },
+              required: ["prompt"],
+              additionalProperties: false,
+            },
+          },
+          {
+            name: "failing_mcp_tool",
+            description: "Always fails.",
+            replay: "safe",
+            inputSchema: {
+              type: "object",
+              properties: {},
+              additionalProperties: false,
+            },
+          },
+        ],
+        callTool,
+      },
+    });
+    await session.submit(
+      "Spawn a thread to audit API routes",
+      "follow-up",
+      alice,
+    );
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(callTool).toHaveBeenNthCalledWith(
+      1,
+      "start_workbench_thread",
+      { title: "Parallel worker", prompt: "Audit the API routes" },
+      { kind: "user", userId: alice.id },
+    );
+    expect(callTool).toHaveBeenNthCalledWith(
+      2,
+      "failing_mcp_tool",
+      {},
+      { kind: "user", userId: alice.id },
+    );
+
+    const snap = await session.snapshot();
+    const results = snap.items.filter((item) => item.kind === "tool_result");
+    expect(results).toEqual([
+      expect.objectContaining({
+        toolName: "start_workbench_thread",
+        isError: false,
+        text: expect.stringContaining("thread-child-1"),
+      }),
+      expect.objectContaining({
+        toolName: "failing_mcp_tool",
+        isError: true,
+        text: "Permission denied",
+      }),
+    ]);
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+  }
+});

@@ -147,11 +147,15 @@ import {
   commandRequestSchema,
   type CommandReceipt,
 } from "@concord/contracts";
+import { z, ZodError } from "zod";
 import {
   createWorktreeExecutionEnv,
   isRepoSkillPath,
   listWorktreeSkills,
   WorkbenchImageError,
+  type InteractiveMcpActor,
+  type InteractiveMcpTool,
+  type InteractiveThreadView,
 } from "@concord/agents/interactive";
 import {
   createConfiguredModels,
@@ -5396,6 +5400,7 @@ export function registerPlatformExtensionRoutes(
       workspaceContextSummary = summary;
     }
     const systemContext = [
+      `Current Workbench thread ID: ${thread.id}`,
       `Branch: ${thread.branch} (base: ${thread.baseBranch})`,
       "Worktree note: This Git worktree contains the primary application repository only. Do not attempt to read `context/` paths or Penpot snapshot JSON files from this worktree. Use the read-only `workspace_context` tool to search or read indexed canonical context artifacts (features, stories, requirements, decisions, glossary) and Penpot design briefs on demand.",
       storySection,
@@ -5609,6 +5614,67 @@ export function registerPlatformExtensionRoutes(
         latestContextRun,
         defaultStoryArtifactId: thread.storyArtifactId,
       }),
+      mcp: {
+        tools: mcpTools,
+        callTool: async (
+          toolName: string,
+          args: Record<string, unknown>,
+          actor?: InteractiveMcpActor,
+        ) => {
+          const mcpError = (text: string) => ({
+            content: [{ type: "text" as const, text }],
+            isError: true,
+          });
+          if (actor?.kind === "ambiguous") {
+            return mcpError(
+              "Cannot attribute this MCP tool call to a single user because multiple members have pending messages in this turn.",
+            );
+          }
+          if (
+            actor?.kind === "user" &&
+            !idSchema.safeParse(actor.userId).success
+          ) {
+            return mcpError("Invalid acting user for Concord MCP tool call.");
+          }
+          const requesterId =
+            actor?.kind === "user" ? actor.userId : thread.createdByUserId;
+          const [[actorUser], access] = await Promise.all([
+            db
+              .select({
+                id: users.id,
+                email: users.email,
+                name: users.name,
+              })
+              .from(users)
+              .where(eq(users.id, requesterId))
+              .limit(1),
+            loadWorkspaceAccess(db, requesterId, workspaceId),
+          ]);
+          if (!actorUser || !access) {
+            return mcpError(
+              "Workspace membership is required to call Concord MCP tools.",
+            );
+          }
+          const result = await executeMcpTool(
+            { user: actorUser, workspaceId, access },
+            toolName,
+            args,
+            `workbench:${thread.id}`,
+            { kind: "workbench", threadId: thread.id },
+          );
+          if (!result.ok) {
+            return mcpError(result.message);
+          }
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: JSON.stringify(result.data, null, 2),
+              },
+            ],
+          };
+        },
+      },
     };
 
     if (requestCommand) {
@@ -5793,6 +5859,7 @@ export function registerPlatformExtensionRoutes(
           scheduleId: r.scheduleId ?? null,
           scheduleName: scheduleName ?? null,
           scheduleRunId: r.scheduleRunId ?? null,
+          parentThreadId: r.parentThreadId ?? null,
           title: r.title,
           storyArtifactId: r.storyArtifactId,
           storyPath: r.storyPath,
@@ -5878,155 +5945,257 @@ export function registerPlatformExtensionRoutes(
     }));
   });
 
-  app.post(
-    "/api/workspaces/:workspaceId/workbench/threads",
-    async (request, reply) => {
-      const ctx = await requireWorkspaceMember(request, reply);
-      if (!ctx) return;
-      if (
-        decideWorkspaceAction(
-          ctx.access.role,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome !== "allow"
-      ) {
-        throw new ExtensionHttpError(
-          403,
-          "role_forbidden",
-          "Your workspace role cannot start interactive implementation threads",
-        );
-      }
+  type WorkspaceActorContext = {
+    user: { id: string; email: string; name: string };
+    workspaceId: string;
+    access: NonNullable<Awaited<ReturnType<typeof loadWorkspaceAccess>>>;
+  };
 
-      const body = (request.body ?? {}) as {
-        title?: string;
-        prompt?: string;
-        storyArtifactId?: string;
-        storyPath?: string;
-        agentProfileId?: string;
-        model?: string;
-        branch?: string;
-        permissionMode?: unknown;
-      };
-      const prompt =
-        typeof body.prompt === "string" && body.prompt.trim()
-          ? body.prompt.trim()
-          : null;
-      if (!prompt)
-        throw new ExtensionHttpError(
-          400,
-          "invalid_request",
-          "Initial prompt is required",
-        );
-      const permissionMode = await resolveThreadPermissionMode(
-        ctx.workspaceId,
-        body.permissionMode,
-      );
-      const modelOverride =
-        typeof body.model === "string" && body.model.trim()
-          ? body.model.trim().slice(0, 160)
-          : null;
+  function workbenchThreadUrl(
+    workspaceId: string,
+    threadNumber: number,
+  ): string {
+    return `/workspaces/${workspaceId}/workbench/${threadNumber}`;
+  }
 
-      const [codeRepo] = await db
-        .select()
-        .from(repositoryConnections)
-        .where(
-          and(
-            eq(repositoryConnections.workspaceId, ctx.workspaceId),
-            eq(repositoryConnections.kind, "primary_application"),
-          ),
-        )
-        .limit(1);
-      if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
-        throw new ExtensionHttpError(
-          400,
-          "repository_not_configured",
-          "Connect a Git forge primary application repository first",
-        );
-      }
-      const [forgejo] = await db
-        .select()
-        .from(gitForgeConnections)
-        .where(
-          and(
-            eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
-            eq(gitForgeConnections.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!forgejo) {
-        throw new ExtensionHttpError(
-          400,
-          "git_forge_connection_missing",
-          "Git forge connection not found",
-        );
-      }
-
-      const profiles = await db
-        .select()
-        .from(workspaceAgentProfiles)
-        .where(
-          and(
-            eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-            eq(workspaceAgentProfiles.enabled, true),
-            or(
-              eq(workspaceAgentProfiles.scope, "workspace_bot"),
-              and(
-                eq(workspaceAgentProfiles.scope, "user_agent"),
-                eq(workspaceAgentProfiles.ownerUserId, ctx.user.id),
-              ),
+  async function loadEnabledAgentProfiles(workspaceId: string, userId: string) {
+    return db
+      .select()
+      .from(workspaceAgentProfiles)
+      .where(
+        and(
+          eq(workspaceAgentProfiles.workspaceId, workspaceId),
+          eq(workspaceAgentProfiles.enabled, true),
+          or(
+            eq(workspaceAgentProfiles.scope, "workspace_bot"),
+            and(
+              eq(workspaceAgentProfiles.scope, "user_agent"),
+              eq(workspaceAgentProfiles.ownerUserId, userId),
             ),
           ),
-        );
-      const profile = body.agentProfileId
-        ? profiles.find((p) => p.id === body.agentProfileId)
-        : profiles[0];
-      if (!profile) {
-        throw new ExtensionHttpError(
-          400,
-          "agent_profile_required",
-          "Configure and enable a workspace bot or personal agent in Agents & MCP first.",
-        );
-      }
+        ),
+      )
+      .orderBy(asc(workspaceAgentProfiles.name));
+  }
 
-      const threadId = crypto.randomUUID();
-      const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
-      const title = (
-        body.title?.trim() ||
-        prompt.split(/\r?\n/)[0] ||
-        "Interactive implementation"
-      ).slice(0, 120);
-      const slug =
-        title
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "")
-          .slice(0, 36) || "task";
-      const branch =
-        body.branch?.trim() || `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+  async function loadWorkspaceWorkbenchThread(
+    workspaceId: string,
+    threadId: string,
+  ) {
+    const [thread] = await db
+      .select()
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.id, threadId),
+          eq(interactiveThreads.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    return thread ?? null;
+  }
 
-      const forgejoToken = decryptRepositoryCredential(
-        forgejo.apiTokenEncrypted,
-        options.encryptionKey,
-      ).token;
-      const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+  function formatStartedWorkbenchThread(
+    workspaceId: string,
+    row: typeof interactiveThreads.$inferSelect,
+    deduplicated: boolean,
+  ) {
+    return {
+      id: row.id,
+      number: row.number,
+      title: row.title,
+      branch: row.branch,
+      baseBranch: row.baseBranch,
+      storyArtifactId: row.storyArtifactId,
+      storyPath: row.storyPath,
+      parentThreadId: row.parentThreadId,
+      status: row.status,
+      permissionMode: row.permissionMode,
+      url: workbenchThreadUrl(workspaceId, row.number),
+      deduplicated,
+    };
+  }
 
-      const { worktreePath, storagePath, baseRevision } =
-        await createSessionWorktree({
-          workspaceId: ctx.workspaceId,
-          threadId,
-          repoCloneUrl: cloneUrl,
-          pinnedRevision: codeRepo.currentRevision,
-          baseBranch,
-          branch,
-          username: gitHttpUsername(
-            parseGitForgeType(forgejo.provider),
-            forgejo.accountUsername || "concord-provider",
-          ),
-          token: forgejoToken,
-        });
+  async function findDeduplicatedWorkbenchThread(
+    workspaceId: string,
+    clientRequestId: string,
+  ) {
+    const [existing] = await db
+      .select()
+      .from(interactiveThreads)
+      .where(
+        and(
+          eq(interactiveThreads.workspaceId, workspaceId),
+          eq(interactiveThreads.clientRequestId, clientRequestId),
+        ),
+      )
+      .limit(1);
+    return existing
+      ? formatStartedWorkbenchThread(workspaceId, existing, true)
+      : null;
+  }
 
-      const [created] = await db
+  async function startWorkbenchThread(
+    ctx: WorkspaceActorContext,
+    body: {
+      title?: string;
+      prompt?: string;
+      storyArtifactId?: string;
+      storyPath?: string;
+      agentProfileId?: string;
+      model?: string;
+      branch?: string;
+      permissionMode?: unknown;
+      clientRequestId?: string;
+      parentThreadId?: string;
+      inheritedAgentProfileId?: string;
+      inheritedModelOverride?: string | null;
+    },
+    requestId: string,
+  ) {
+    if (
+      decideWorkspaceAction(
+        ctx.access.role,
+        ctx.access.capabilities,
+        "engineering.use",
+        ctx.access.archived,
+      ).outcome !== "allow"
+    ) {
+      throw new ExtensionHttpError(
+        403,
+        "role_forbidden",
+        "Your workspace role cannot start interactive implementation threads",
+      );
+    }
+
+    const prompt =
+      typeof body.prompt === "string" && body.prompt.trim()
+        ? body.prompt.trim()
+        : null;
+    if (!prompt)
+      throw new ExtensionHttpError(
+        400,
+        "invalid_request",
+        "Initial prompt is required",
+      );
+    const permissionMode = await resolveThreadPermissionMode(
+      ctx.workspaceId,
+      body.permissionMode,
+    );
+
+    const clientRequestId =
+      typeof body.clientRequestId === "string" && body.clientRequestId.trim()
+        ? body.clientRequestId.trim().slice(0, 128)
+        : null;
+    if (clientRequestId) {
+      const existing = await findDeduplicatedWorkbenchThread(
+        ctx.workspaceId,
+        clientRequestId,
+      );
+      if (existing) return existing;
+    }
+
+    const [codeRepo] = await db
+      .select()
+      .from(repositoryConnections)
+      .where(
+        and(
+          eq(repositoryConnections.workspaceId, ctx.workspaceId),
+          eq(repositoryConnections.kind, "primary_application"),
+        ),
+      )
+      .limit(1);
+    if (!codeRepo?.gitForgeConnectionId || !codeRepo.fullName) {
+      throw new ExtensionHttpError(
+        400,
+        "repository_not_configured",
+        "Connect a Git forge primary application repository first",
+      );
+    }
+    const [forgejo] = await db
+      .select()
+      .from(gitForgeConnections)
+      .where(
+        and(
+          eq(gitForgeConnections.id, codeRepo.gitForgeConnectionId),
+          eq(gitForgeConnections.workspaceId, ctx.workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!forgejo) {
+      throw new ExtensionHttpError(
+        400,
+        "git_forge_connection_missing",
+        "Git forge connection not found",
+      );
+    }
+
+    const profiles = await loadEnabledAgentProfiles(
+      ctx.workspaceId,
+      ctx.user.id,
+    );
+    const inheritedProfile =
+      !body.agentProfileId && body.inheritedAgentProfileId
+        ? profiles.find((p) => p.id === body.inheritedAgentProfileId)
+        : undefined;
+    const profile = body.agentProfileId
+      ? profiles.find((p) => p.id === body.agentProfileId)
+      : (inheritedProfile ?? profiles[0]);
+    if (!profile) {
+      throw new ExtensionHttpError(
+        400,
+        "agent_profile_required",
+        "Configure and enable a workspace bot or personal agent in Agents & MCP first.",
+      );
+    }
+    const explicitModelOverride =
+      typeof body.model === "string" && body.model.trim()
+        ? body.model.trim().slice(0, 160)
+        : null;
+    const modelOverride =
+      explicitModelOverride ??
+      (inheritedProfile ? (body.inheritedModelOverride ?? null) : null);
+
+    const threadId = crypto.randomUUID();
+    const baseBranch = codeRepo.ref || codeRepo.defaultBranch || "main";
+    const title = (
+      body.title?.trim() ||
+      prompt.split(/\r?\n/)[0] ||
+      "Interactive implementation"
+    ).slice(0, 120);
+    const slug =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 36) || "task";
+    const branch =
+      body.branch?.trim() || `concord/impl-${slug}-${threadId.slice(0, 6)}`;
+
+    const forgejoToken = decryptRepositoryCredential(
+      forgejo.apiTokenEncrypted,
+      options.encryptionKey,
+    ).token;
+    const cloneUrl = `${forgejo.baseUrl.replace(/\/+$/, "")}/${codeRepo.fullName}.git`;
+
+    const { worktreePath, storagePath, baseRevision } =
+      await createSessionWorktree({
+        workspaceId: ctx.workspaceId,
+        threadId,
+        repoCloneUrl: cloneUrl,
+        pinnedRevision: codeRepo.currentRevision,
+        baseBranch,
+        branch,
+        username: gitHttpUsername(
+          parseGitForgeType(forgejo.provider),
+          forgejo.accountUsername || "concord-provider",
+        ),
+        token: forgejoToken,
+      });
+
+    let created: typeof interactiveThreads.$inferSelect | undefined;
+    try {
+      [created] = await db
         .insert(interactiveThreads)
         .values({
           id: threadId,
@@ -6034,6 +6203,8 @@ export function registerPlatformExtensionRoutes(
           createdByUserId: ctx.user.id,
           agentProfileId: profile.id,
           modelOverride,
+          parentThreadId: body.parentThreadId ?? null,
+          clientRequestId,
           title,
           storyArtifactId: body.storyArtifactId ?? null,
           storyPath: body.storyPath ?? null,
@@ -6046,39 +6217,80 @@ export function registerPlatformExtensionRoutes(
           permissionMode,
         })
         .returning();
-
-      const handle = await getOrOpenInteractiveSession(created!.id, () =>
-        resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!),
+    } catch (error) {
+      await removeSessionWorktree(ctx.workspaceId, worktreePath, branch).catch(
+        () => undefined,
       );
-      await handle.submit(prompt, "follow-up", actorFromUser(ctx.user));
-      await db.transaction(async (tx) => {
-        await recordAudit(tx, {
-          workspaceId: ctx.workspaceId,
-          actorId: ctx.user.id,
-          action: "workbench.thread_started",
-          targetType: "interactive_thread",
-          targetId: created!.id,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: {
-            title: created!.title,
-            branch: created!.branch,
-            permissionMode: created!.permissionMode,
-            ...(created!.storyPath ? { storyPath: created!.storyPath } : {}),
-          },
-        });
-      });
+      removeSessionStorage(storagePath);
+      const pgCode =
+        typeof error === "object" && error !== null
+          ? ((error as { code?: string; cause?: { code?: string } }).code ??
+            (error as { cause?: { code?: string } }).cause?.code)
+          : undefined;
+      if (clientRequestId && pgCode === "23505") {
+        const winner = await findDeduplicatedWorkbenchThread(
+          ctx.workspaceId,
+          clientRequestId,
+        );
+        if (winner) return winner;
+      }
+      throw error;
+    }
 
+    const handle = await getOrOpenInteractiveSession(created!.id, () =>
+      resolveInteractiveContext(ctx.workspaceId, ctx.user.id, created!),
+    );
+    await handle.submit(prompt, "follow-up", actorFromUser(ctx.user));
+    await db.transaction(async (tx) => {
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "workbench.thread_started",
+        targetType: "interactive_thread",
+        targetId: created!.id,
+        requestId,
+        outcome: "succeeded",
+        metadata: {
+          title: created!.title,
+          branch: created!.branch,
+          permissionMode: created!.permissionMode,
+          ...(created!.storyPath ? { storyPath: created!.storyPath } : {}),
+          ...(created!.parentThreadId
+            ? { parentThreadId: created!.parentThreadId }
+            : {}),
+        },
+      });
+    });
+
+    return formatStartedWorkbenchThread(ctx.workspaceId, created!, false);
+  }
+
+  app.post(
+    "/api/workspaces/:workspaceId/workbench/threads",
+    async (request, reply) => {
+      const ctx = await requireWorkspaceMember(request, reply);
+      if (!ctx) return;
+      const body = (request.body ?? {}) as {
+        title?: string;
+        prompt?: string;
+        storyArtifactId?: string;
+        storyPath?: string;
+        agentProfileId?: string;
+        model?: string;
+        branch?: string;
+        permissionMode?: unknown;
+      };
+      const created = await startWorkbenchThread(ctx, body, request.id);
       return reply.code(201).send({
-        id: created!.id,
-        number: created!.number,
-        title: created!.title,
-        branch: created!.branch,
-        baseBranch: created!.baseBranch,
-        storyArtifactId: created!.storyArtifactId,
-        storyPath: created!.storyPath,
-        status: created!.status,
-        permissionMode: created!.permissionMode,
+        id: created.id,
+        number: created.number,
+        title: created.title,
+        branch: created.branch,
+        baseBranch: created.baseBranch,
+        storyArtifactId: created.storyArtifactId,
+        storyPath: created.storyPath,
+        status: created.status,
+        permissionMode: created.permissionMode,
       });
     },
   );
@@ -6198,6 +6410,7 @@ export function registerPlatformExtensionRoutes(
           scheduleId: thread.scheduleId ?? null,
           scheduleName,
           scheduleRunId: thread.scheduleRunId ?? null,
+          parentThreadId: thread.parentThreadId ?? null,
           title: thread.title,
           storyArtifactId: thread.storyArtifactId,
           storyPath: thread.storyPath,
@@ -7843,11 +8056,12 @@ export function registerPlatformExtensionRoutes(
     },
   );
 
-  const mcpTools = [
+  const mcpTools: readonly InteractiveMcpTool[] = [
     {
       name: "workspace_overview",
       description:
         "Return workspace capabilities, pinned Git source revisions, and optional Penpot design sources.",
+      replay: "safe",
       inputSchema: {
         type: "object",
         properties: {},
@@ -7858,6 +8072,7 @@ export function registerPlatformExtensionRoutes(
       name: "search_artifacts",
       description:
         "Search authoritative canonical product context artifacts (features, stories, requirements).",
+      replay: "safe",
       inputSchema: {
         type: "object",
         properties: {
@@ -7877,6 +8092,7 @@ export function registerPlatformExtensionRoutes(
       name: "get_artifact",
       description:
         "Read a canonical artifact by stable ID or path, including outgoing relationships and source revision.",
+      replay: "safe",
       inputSchema: {
         type: "object",
         properties: {
@@ -7890,6 +8106,7 @@ export function registerPlatformExtensionRoutes(
       name: "search_code",
       description:
         "Search indexed application repository file paths with exact pinned code revision.",
+      replay: "safe",
       inputSchema: {
         type: "object",
         properties: {
@@ -7902,6 +8119,7 @@ export function registerPlatformExtensionRoutes(
       name: "list_sessions",
       description:
         "List recent analysis sessions, statuses, and execution provenance for this workspace.",
+      replay: "safe",
       inputSchema: {
         type: "object",
         properties: {},
@@ -7912,6 +8130,7 @@ export function registerPlatformExtensionRoutes(
       name: "list_code_reviews",
       description:
         "List automated code reviews, merge advice, and findings for this workspace.",
+      replay: "safe",
       inputSchema: {
         type: "object",
         properties: {
@@ -7924,6 +8143,7 @@ export function registerPlatformExtensionRoutes(
       name: "start_analysis_session",
       description:
         "Queue a new analysis session against pinned workspace context and code revisions using an optional workspace bot or personal agent profile.",
+      replay: "unsafe",
       inputSchema: {
         type: "object",
         properties: {
@@ -7940,6 +8160,7 @@ export function registerPlatformExtensionRoutes(
       name: "record_code_review",
       description:
         "Record a structured code review with merge advice, summary, and line-anchored findings.",
+      replay: "unsafe",
       inputSchema: {
         type: "object",
         properties: {
@@ -7966,6 +8187,7 @@ export function registerPlatformExtensionRoutes(
       name: "list_skills",
       description:
         "List enabled workspace agent skills, optionally filtered by useCase (po, implementation, review, analysis, design).",
+      replay: "safe",
       inputSchema: {
         type: "object",
         properties: {
@@ -7981,6 +8203,7 @@ export function registerPlatformExtensionRoutes(
       name: "decide_code_review_finding",
       description:
         "Mark a code review finding as open, fixed, or dismissed with an optional note.",
+      replay: "unsafe",
       inputSchema: {
         type: "object",
         properties: {
@@ -7996,6 +8219,7 @@ export function registerPlatformExtensionRoutes(
       name: "list_penpot_designs",
       description:
         "List synced Penpot design files, boards, elements, and optional story design links in this workspace.",
+      replay: "safe",
       inputSchema: {
         type: "object",
         properties: {
@@ -8012,6 +8236,7 @@ export function registerPlatformExtensionRoutes(
       name: "create_penpot_mockup",
       description:
         "Create or iterate on an editable Penpot mockup board for a story, sync the snapshot, and link the board to the story. Provide either an explicit `board` spec or an `instruction` to generate one from the story.",
+      replay: "unsafe",
       inputSchema: {
         type: "object",
         properties: {
@@ -8042,6 +8267,133 @@ export function registerPlatformExtensionRoutes(
           },
         },
         required: ["storyArtifactId"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "list_agent_profiles",
+      description:
+        "List enabled workspace bot and personal agent profiles available to the caller (provider, model, scope, id).",
+      replay: "safe",
+      inputSchema: {
+        type: "object",
+        properties: {},
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "list_workbench_threads",
+      description:
+        "List Workbench threads in this workspace with status, branch, parent thread, clickable URL, live busy state, and pending question count.",
+      replay: "safe",
+      inputSchema: {
+        type: "object",
+        properties: {
+          includeArchived: {
+            type: "boolean",
+            description: "Include archived Workbench threads (default false).",
+          },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "get_workbench_thread",
+      description:
+        "Get details, clickable URL, live status, changed files, and recent transcript items for a Workbench thread.",
+      replay: "safe",
+      inputSchema: {
+        type: "object",
+        properties: {
+          threadId: { type: "string" },
+          maxItems: {
+            type: "number",
+            description:
+              "Maximum number of recent transcript items to return (default 20, max 100).",
+          },
+        },
+        required: ["threadId"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "start_workbench_thread",
+      description:
+        "Spawn a new Workbench thread in its own isolated Git worktree and submit an initial prompt. When called from a Workbench thread, inherits the caller's agent profile and model unless overridden. Pass clientRequestId to deduplicate retries.",
+      replay: "unsafe",
+      inputSchema: {
+        type: "object",
+        properties: {
+          prompt: {
+            type: "string",
+            description:
+              "Initial prompt to submit to the new Workbench thread.",
+          },
+          title: { type: "string" },
+          storyArtifactId: { type: "string" },
+          storyPath: { type: "string" },
+          agentProfileId: { type: "string" },
+          model: { type: "string" },
+          branch: { type: "string" },
+          clientRequestId: {
+            type: "string",
+            description:
+              "Optional idempotency key; retrying with the same key returns the existing thread instead of spawning a duplicate.",
+          },
+        },
+        required: ["prompt"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "send_workbench_message",
+      description:
+        "Send a follow-up or steering message to an active Workbench thread.",
+      replay: "unsafe",
+      inputSchema: {
+        type: "object",
+        properties: {
+          threadId: { type: "string" },
+          content: { type: "string" },
+          mode: {
+            type: "string",
+            enum: ["follow-up", "steer"],
+          },
+        },
+        required: ["threadId", "content"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "wait_for_workbench_thread",
+      description:
+        "Wait for a Workbench thread to finish its current turn, pause on a user question, fail, or reach timeoutMs. Returns immediately if already idle.",
+      replay: "safe",
+      inputSchema: {
+        type: "object",
+        properties: {
+          threadId: { type: "string" },
+          timeoutMs: {
+            type: "number",
+            description:
+              "Maximum time to wait in milliseconds (default 60000, min 1000, max 300000).",
+          },
+        },
+        required: ["threadId"],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: "abort_workbench_thread",
+      description:
+        "Abort the currently running turn in another Workbench thread.",
+      replay: "unsafe",
+      inputSchema: {
+        type: "object",
+        properties: {
+          threadId: { type: "string" },
+        },
+        required: ["threadId"],
         additionalProperties: false,
       },
     },
@@ -8105,6 +8457,1002 @@ export function registerPlatformExtensionRoutes(
     return fallback;
   }
 
+  type McpToolResult =
+    { ok: true; data: unknown } | { ok: false; code: number; message: string };
+
+  type McpExecutionSource =
+    { kind: "http" } | { kind: "workbench"; threadId: string };
+
+  const listWorkbenchThreadsArgsSchema = z
+    .object({
+      includeArchived: z.boolean().optional(),
+    })
+    .strict();
+  const getWorkbenchThreadArgsSchema = z
+    .object({
+      threadId: idSchema,
+      maxItems: z.number().finite().optional(),
+    })
+    .strict();
+  const startWorkbenchThreadArgsSchema = z
+    .object({
+      prompt: z.string(),
+      title: z.string().optional(),
+      storyArtifactId: z.string().optional(),
+      storyPath: z.string().optional(),
+      agentProfileId: z.string().optional(),
+      model: z.string().optional(),
+      branch: z.string().optional(),
+      clientRequestId: z.string().optional(),
+    })
+    .strict();
+  const sendWorkbenchMessageArgsSchema = z
+    .object({
+      threadId: idSchema,
+      content: z.string().trim().min(1, "content is required"),
+      mode: z.enum(["follow-up", "steer"]).optional(),
+    })
+    .strict();
+  const waitForWorkbenchThreadArgsSchema = z
+    .object({
+      threadId: idSchema,
+      timeoutMs: z.number().finite().optional(),
+    })
+    .strict();
+  const abortWorkbenchThreadArgsSchema = z
+    .object({
+      threadId: idSchema,
+    })
+    .strict();
+
+  async function executeMcpTool(
+    ctx: WorkspaceActorContext,
+    toolName: string,
+    args: Record<string, unknown>,
+    requestId: string,
+    source: McpExecutionSource = {
+      kind: "http",
+    },
+  ): Promise<McpToolResult> {
+    await db.transaction(async (tx) => {
+      await recordAudit(tx, {
+        workspaceId: ctx.workspaceId,
+        actorId: ctx.user.id,
+        action: "mcp.tool_called",
+        targetType: "workspace",
+        targetId: ctx.workspaceId,
+        requestId,
+        outcome: "succeeded",
+        metadata:
+          source.kind === "workbench"
+            ? { tool: toolName, source: "workbench", threadId: source.threadId }
+            : { tool: toolName },
+      });
+    });
+
+    const respond = (data: unknown): McpToolResult => ({ ok: true, data });
+    const fail = (code: number, message: string): McpToolResult => ({
+      ok: false,
+      code,
+      message,
+    });
+
+    try {
+      if (toolName === "workspace_overview") {
+        const [repos, designSources] = await Promise.all([
+          db
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.workspaceId, ctx.workspaceId)),
+          ctx.access.capabilities.includes("design")
+            ? db
+                .select({
+                  fileId: penpotSources.fileId,
+                  name: penpotSources.name,
+                  status: penpotSources.status,
+                  currentSnapshotId: penpotSources.currentSnapshotId,
+                })
+                .from(penpotSources)
+                .innerJoin(
+                  penpotConnections,
+                  eq(penpotSources.connectionId, penpotConnections.id),
+                )
+                .where(eq(penpotConnections.workspaceId, ctx.workspaceId))
+            : Promise.resolve([]),
+        ]);
+        return respond({
+          workspaceId: ctx.workspaceId,
+          capabilities: ctx.access.capabilities,
+          repositories: repos.map((r) => ({
+            kind: r.kind,
+            ref: r.ref,
+            status: r.status,
+            revision: r.currentRevision,
+            synchronizedAt: r.synchronizedAt?.toISOString() ?? null,
+          })),
+          designSources,
+        });
+      }
+
+      if (toolName === "search_artifacts") {
+        const run = await latestContextRun(ctx.workspaceId);
+        if (!run) return respond({ revision: null, artifacts: [] });
+        const q = typeof args.query === "string" ? args.query.trim() : "";
+        const typeFilter =
+          typeof args.type === "string" ? args.type : undefined;
+        const conditions = [
+          eq(indexedContextArtifacts.runId, run.id),
+          eq(indexedContextArtifacts.authoritative, true),
+          arrayContained(
+            indexedContextArtifacts.capabilities,
+            ctx.access.capabilities,
+          ),
+        ];
+        if (q)
+          conditions.push(
+            or(
+              ilike(indexedContextArtifacts.title, `%${q}%`),
+              ilike(indexedContextArtifacts.path, `%${q}%`),
+            )!,
+          );
+        const rows = await db
+          .select()
+          .from(indexedContextArtifacts)
+          .where(and(...conditions))
+          .limit(50);
+        const filtered = typeFilter
+          ? rows.filter((r) => r.type === typeFilter)
+          : rows;
+        return respond({
+          revision: run.revision,
+          artifacts: filtered.map((a) => ({
+            id: a.stableId,
+            type: a.type,
+            title: a.title,
+            status: a.status,
+            path: a.path,
+            revision: run.revision,
+          })),
+        });
+      }
+
+      if (toolName === "get_artifact") {
+        const idOrPath =
+          typeof args.idOrPath === "string" ? args.idOrPath.trim() : "";
+        if (!idOrPath) return fail(-32602, "idOrPath is required");
+        const run = await latestContextRun(ctx.workspaceId);
+        if (!run) return respond({ found: false, revision: null, idOrPath });
+        const [artifact] = await db
+          .select()
+          .from(indexedContextArtifacts)
+          .where(
+            and(
+              eq(indexedContextArtifacts.runId, run.id),
+              eq(indexedContextArtifacts.authoritative, true),
+              arrayContained(
+                indexedContextArtifacts.capabilities,
+                ctx.access.capabilities,
+              ),
+              or(
+                eq(indexedContextArtifacts.stableId, idOrPath),
+                eq(indexedContextArtifacts.path, idOrPath),
+              ),
+            ),
+          )
+          .limit(1);
+        if (!artifact)
+          return respond({ found: false, revision: run.revision, idOrPath });
+        const rels = await db
+          .select()
+          .from(indexedContextRelationships)
+          .where(
+            and(
+              eq(indexedContextRelationships.runId, run.id),
+              eq(indexedContextRelationships.sourceArtifactId, artifact.id),
+            ),
+          );
+        return respond({
+          found: true,
+          revision: run.revision,
+          artifact: {
+            id: artifact.stableId,
+            type: artifact.type,
+            title: artifact.title,
+            status: artifact.status,
+            path: artifact.path,
+            owners: artifact.owners,
+            markdown: artifact.markdown,
+          },
+          relationships: rels.map((r) => ({
+            type: r.type,
+            target: r.target,
+            targetPath: r.targetPath,
+          })),
+        });
+      }
+
+      if (toolName === "search_code") {
+        const run = await latestApplicationRun(ctx.workspaceId);
+        if (!run) return respond({ revision: null, files: [] });
+        const q = typeof args.query === "string" ? args.query.trim() : "";
+        const conditions = [eq(indexedApplicationFiles.runId, run.id)];
+        if (q) conditions.push(ilike(indexedApplicationFiles.path, `%${q}%`));
+        const files = await db
+          .select()
+          .from(indexedApplicationFiles)
+          .where(and(...conditions))
+          .limit(50);
+        return respond({
+          revision: run.revision,
+          files: files.map((f) => ({
+            path: f.path,
+            language: f.language,
+            byteCount: f.byteCount,
+            revision: run.revision,
+          })),
+        });
+      }
+
+      if (toolName === "list_sessions") {
+        const sessions = await db
+          .select()
+          .from(analysisSessions)
+          .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
+          .orderBy(desc(analysisSessions.createdAt))
+          .limit(30);
+        return respond({
+          sessions: sessions.map((s) => ({
+            id: s.id,
+            status: s.status,
+            origin: s.origin,
+            instruction: s.instruction,
+            executionProvenance: s.executionProvenance,
+            createdAt: s.createdAt.toISOString(),
+          })),
+        });
+      }
+
+      if (toolName === "list_code_reviews") {
+        const sessionId =
+          typeof args.sessionId === "string"
+            ? idSchema.parse(args.sessionId)
+            : undefined;
+        const reviews = await db
+          .select()
+          .from(codeReviews)
+          .where(
+            sessionId
+              ? and(
+                  eq(codeReviews.workspaceId, ctx.workspaceId),
+                  eq(codeReviews.analysisSessionId, sessionId),
+                )
+              : eq(codeReviews.workspaceId, ctx.workspaceId),
+          )
+          .orderBy(desc(codeReviews.createdAt))
+          .limit(20);
+        const findings = await db
+          .select()
+          .from(codeReviewFindings)
+          .where(eq(codeReviewFindings.workspaceId, ctx.workspaceId));
+        return respond({
+          reviews: reviews.map((r) => ({
+            id: r.id,
+            analysisSessionId: r.analysisSessionId,
+            mode: r.mode,
+            mergeAdvice: r.mergeAdvice,
+            summary: r.summary,
+            baseRevision: r.baseRevision,
+            headRevision: r.headRevision,
+            findings: findings
+              .filter((f) => f.reviewId === r.id)
+              .map(publicCodeReviewFinding),
+          })),
+        });
+      }
+
+      if (toolName === "start_analysis_session") {
+        if (
+          decideWorkspaceAction(
+            ctx.access.role,
+            ctx.access.capabilities,
+            "engineering.use",
+            ctx.access.archived,
+          ).outcome !== "allow"
+        ) {
+          return fail(-32001, "engineering.use permission required");
+        }
+        const originKind = args.originKind === "artifact" ? "artifact" : "task";
+        const reference =
+          typeof args.reference === "string" ? args.reference.trim() : "";
+        const instruction =
+          typeof args.instruction === "string" ? args.instruction.trim() : "";
+        if (!reference || !instruction)
+          return fail(-32602, "reference and instruction are required");
+        const profileId =
+          typeof args.agentProfileId === "string"
+            ? idSchema.parse(args.agentProfileId)
+            : undefined;
+        const created = await db.transaction(async (tx) => {
+          let executionProvenance = {
+            agent: "concord-analysis-agent",
+            adapter: "deterministic-fake-v1",
+            provider: "concord",
+            model: "deterministic-fake",
+          };
+          let resolvedProfileId: string | undefined;
+          if (profileId) {
+            const [profile] = await tx
+              .select()
+              .from(workspaceAgentProfiles)
+              .where(
+                and(
+                  eq(workspaceAgentProfiles.id, profileId),
+                  eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
+                ),
+              )
+              .limit(1);
+            if (
+              !profile ||
+              !profile.enabled ||
+              (profile.scope === "user_agent" &&
+                profile.ownerUserId !== ctx.user.id)
+            ) {
+              throw new ExtensionHttpError(
+                404,
+                "agent_profile_not_found",
+                "Selected agent profile is unavailable",
+              );
+            }
+            resolvedProfileId = profile.id;
+            executionProvenance = {
+              agent: "pi-durable",
+              adapter: "pi-durable-1.6.1",
+              provider: profile.provider,
+              model: profile.model,
+            };
+          }
+          const operationId = crypto.randomUUID();
+          const origin =
+            originKind === "task"
+              ? { kind: "task" as const, taskId: reference }
+              : { kind: "artifact" as const, artifactId: reference };
+          const [session] = await tx
+            .insert(analysisSessions)
+            .values({
+              workspaceId: ctx.workspaceId,
+              requestedByUserId: ctx.user.id,
+              operationId,
+              origin,
+              instruction,
+              capabilities: ctx.access.capabilities,
+              attemptCount: 1,
+              executionProvenance,
+            })
+            .returning();
+          const repos = await tx
+            .select()
+            .from(repositoryConnections)
+            .where(eq(repositoryConnections.workspaceId, ctx.workspaceId));
+          for (const kind of ["context", "code"] as const) {
+            const repoKind =
+              kind === "code" ? "primary_application" : "context";
+            const repo = repos.find(
+              (r) => r.kind === repoKind && r.currentRevision,
+            );
+            await tx.insert(analysisSessionSources).values(
+              repo
+                ? {
+                    workspaceId: ctx.workspaceId,
+                    analysisSessionId: session!.id,
+                    kind,
+                    availability: "available",
+                    connectionId: repo.id,
+                    sourceGeneration: repo.sourceGeneration,
+                    revision: repo.currentRevision,
+                  }
+                : {
+                    workspaceId: ctx.workspaceId,
+                    analysisSessionId: session!.id,
+                    kind,
+                    availability: "unavailable",
+                    unavailableReason: `No synchronized ${kind} repository`,
+                  },
+            );
+          }
+          const [attempt] = await tx
+            .insert(analysisSessionAttempts)
+            .values({
+              workspaceId: ctx.workspaceId,
+              analysisSessionId: session!.id,
+              attemptNumber: 1,
+              operationId,
+            })
+            .returning();
+          await tx.insert(analysisSessionEvents).values({
+            workspaceId: ctx.workspaceId,
+            analysisSessionId: session!.id,
+            attemptId: attempt!.id,
+            sequence: 1,
+            type: "lifecycle",
+            idempotencyKey: `${operationId}:queued`,
+            payload: {
+              type: "lifecycle",
+              status: "queued",
+              message: "Analysis queued via MCP",
+            },
+          });
+          await tx.insert(jobOutbox).values({
+            id: operationId,
+            queue: "analysis-session",
+            payload: {
+              workspaceId: ctx.workspaceId,
+              analysisSessionId: session!.id,
+              attemptId: attempt!.id,
+              attemptNumber: 1,
+              operationId,
+              requestedByUserId: ctx.user.id,
+              action: "engineering.use",
+              ...(resolvedProfileId
+                ? { agentProfileId: resolvedProfileId }
+                : {}),
+            },
+          });
+          return session!;
+        });
+        return respond({
+          sessionId: created.id,
+          status: created.status,
+          executionProvenance: created.executionProvenance,
+        });
+      }
+
+      if (toolName === "record_code_review") {
+        const canRecord =
+          decideWorkspaceAction(
+            ctx.access.role,
+            ctx.access.capabilities,
+            "engineering.use",
+            ctx.access.archived,
+          ).outcome === "allow" ||
+          decideWorkspaceAction(
+            ctx.access.role,
+            ctx.access.capabilities,
+            "reviews.manage",
+            ctx.access.archived,
+          ).outcome === "allow";
+        if (!canRecord)
+          return fail(-32001, "Insufficient role to record code reviews");
+        const input = createCodeReviewSchema.parse(args);
+        const created = await db.transaction(async (tx) => {
+          const [review] = await tx
+            .insert(codeReviews)
+            .values({
+              workspaceId: ctx.workspaceId,
+              analysisSessionId: input.analysisSessionId ?? null,
+              mode: input.mode,
+              baseRevision: input.baseRevision,
+              headRevision: input.headRevision,
+              pullRequestNumber: input.pullRequestNumber ?? null,
+              mergeAdvice: input.mergeAdvice,
+              summary: input.summary,
+              model: input.model,
+              verifierModel: input.verifierModel ?? null,
+              status: "completed",
+              createdByUserId: ctx.user.id,
+            })
+            .returning();
+          const findings = input.findings.length
+            ? await tx
+                .insert(codeReviewFindings)
+                .values(
+                  input.findings.map((item) => ({
+                    workspaceId: ctx.workspaceId,
+                    reviewId: review!.id,
+                    filePath: item.filePath,
+                    startLine: item.startLine,
+                    endLine: Math.max(item.endLine, item.startLine),
+                    severity: item.severity,
+                    verifiersConfirmed: item.verifiersConfirmed,
+                    title: item.title,
+                    body: item.body,
+                  })),
+                )
+                .returning()
+            : [];
+          return { review: review!, findings };
+        });
+        return respond({
+          reviewId: created.review.id,
+          findingsCount: created.findings.length,
+        });
+      }
+
+      if (toolName === "list_skills") {
+        const rawUseCase =
+          typeof args.useCase === "string"
+            ? agentSkillUseCaseSchema.parse(args.useCase)
+            : undefined;
+        const rows = await db
+          .select()
+          .from(workspaceAgentSkills)
+          .where(
+            and(
+              eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
+              eq(workspaceAgentSkills.enabled, true),
+            ),
+          )
+          .orderBy(asc(workspaceAgentSkills.name));
+        const filtered = rawUseCase
+          ? rows.filter((r) => r.useCases.includes(rawUseCase))
+          : rows;
+        return respond({ skills: filtered.map(publicAgentSkill) });
+      }
+
+      if (toolName === "decide_code_review_finding") {
+        const canDecide =
+          decideWorkspaceAction(
+            ctx.access.role,
+            ctx.access.capabilities,
+            "reviews.manage",
+            ctx.access.archived,
+          ).outcome === "allow" ||
+          decideWorkspaceAction(
+            ctx.access.role,
+            ctx.access.capabilities,
+            "engineering.use",
+            ctx.access.archived,
+          ).outcome === "allow";
+        if (!canDecide)
+          return fail(
+            -32001,
+            "Insufficient role to decide code review findings",
+          );
+        const findingId = idSchema.parse(args.findingId);
+        const input = decideCodeReviewFindingSchema.parse({
+          decision: args.decision,
+          note: args.note,
+        });
+        const [existing] = await db
+          .select()
+          .from(codeReviewFindings)
+          .where(
+            and(
+              eq(codeReviewFindings.id, findingId),
+              eq(codeReviewFindings.workspaceId, ctx.workspaceId),
+            ),
+          )
+          .limit(1);
+        if (!existing) return fail(-32004, "Code review finding not found");
+        const [updated] = await db
+          .update(codeReviewFindings)
+          .set({
+            decision: input.decision,
+            decisionNote: input.note ?? null,
+            decidedByUserId: input.decision === "open" ? null : ctx.user.id,
+            decidedAt: input.decision === "open" ? null : new Date(),
+          })
+          .where(eq(codeReviewFindings.id, existing.id))
+          .returning();
+        return respond(publicCodeReviewFinding(updated!));
+      }
+
+      if (toolName === "list_penpot_designs") {
+        if (!ctx.access.capabilities.includes("design")) {
+          return fail(-32001, "Workspace design capability is required");
+        }
+        const storyArtifactId =
+          typeof args.storyArtifactId === "string" &&
+          args.storyArtifactId.trim()
+            ? args.storyArtifactId.trim()
+            : undefined;
+        const [designContext, links] = await Promise.all([
+          loadWorkspaceDesignContext(db, ctx.workspaceId),
+          storyArtifactId
+            ? db
+                .select()
+                .from(storyDesignLinks)
+                .where(
+                  and(
+                    eq(storyDesignLinks.workspaceId, ctx.workspaceId),
+                    eq(storyDesignLinks.storyArtifactId, storyArtifactId),
+                  ),
+                )
+            : Promise.resolve([]),
+        ]);
+        return respond({
+          briefs: designContext.briefs,
+          gaps: designContext.gaps,
+          storyLinks: links.map((l) => ({
+            id: l.id,
+            storyArtifactId: l.storyArtifactId,
+            penpotSourceId: l.penpotSourceId,
+            penpotObjectId: l.penpotObjectId,
+            objectKind: l.objectKind,
+            objectName: l.objectName,
+            sourceUrl: l.sourceUrl,
+            pinnedSnapshotId: l.pinnedSnapshotId,
+          })),
+        });
+      }
+
+      if (toolName === "create_penpot_mockup") {
+        try {
+          authorizeDesignMapping(ctx.access, true);
+        } catch {
+          return fail(
+            -32001,
+            "Insufficient role or design capability to create Penpot mockups",
+          );
+        }
+        const storyArtifactId =
+          typeof args.storyArtifactId === "string"
+            ? args.storyArtifactId.trim()
+            : "";
+        if (!storyArtifactId)
+          return fail(-32602, "storyArtifactId is required");
+        const result = await createOrIterateStoryPenpotMockup(db, {
+          workspaceId: ctx.workspaceId,
+          user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
+          requestId,
+          storyArtifactId,
+          instruction:
+            typeof args.instruction === "string" ? args.instruction : undefined,
+          replaceBoardId:
+            typeof args.replaceBoardId === "string" && args.replaceBoardId
+              ? args.replaceBoardId
+              : undefined,
+          sourceId:
+            typeof args.sourceId === "string" && args.sourceId
+              ? args.sourceId
+              : undefined,
+          board:
+            args.board && typeof args.board === "object"
+              ? (args.board as DesignBoard)
+              : undefined,
+          encryptionKey: options.encryptionKey,
+          penpotBaseUrl: process.env.PENPOT_BASE_URL,
+        });
+        return respond(result);
+      }
+
+      if (toolName === "list_agent_profiles") {
+        const rows = await loadEnabledAgentProfiles(
+          ctx.workspaceId,
+          ctx.user.id,
+        );
+        return respond({
+          profiles: rows.map((p) => ({
+            id: p.id,
+            name: p.name,
+            scope: p.scope,
+            provider: p.provider,
+            model: p.model,
+          })),
+        });
+      }
+
+      if (toolName === "list_workbench_threads") {
+        const input = listWorkbenchThreadsArgsSchema.parse(args);
+        const includeArchived = input.includeArchived === true;
+        const rows = await db
+          .select()
+          .from(interactiveThreads)
+          .where(
+            includeArchived
+              ? eq(interactiveThreads.workspaceId, ctx.workspaceId)
+              : and(
+                  eq(interactiveThreads.workspaceId, ctx.workspaceId),
+                  ne(interactiveThreads.status, "archived"),
+                ),
+          )
+          .orderBy(desc(interactiveThreads.updatedAt))
+          .limit(50);
+        const threads = await Promise.all(
+          rows.map(async (t) => {
+            const live = await readThreadLiveStatus(t.id, t.storagePath);
+            return {
+              id: t.id,
+              number: t.number,
+              title: t.title,
+              status: t.status,
+              branch: t.branch,
+              baseBranch: t.baseBranch,
+              parentThreadId: t.parentThreadId,
+              storyArtifactId: t.storyArtifactId,
+              storyPath: t.storyPath,
+              pullRequestNumber: t.pullRequestNumber,
+              pullRequestUrl: t.pullRequestUrl,
+              url: workbenchThreadUrl(ctx.workspaceId, t.number),
+              busy: live.busy,
+              pendingQuestionCount: live.pendingQuestionCount,
+              createdAt: t.createdAt.toISOString(),
+              updatedAt: t.updatedAt.toISOString(),
+            };
+          }),
+        );
+        return respond({ threads });
+      }
+
+      if (toolName === "get_workbench_thread") {
+        const input = getWorkbenchThreadArgsSchema.parse(args);
+        const maxItems = Math.min(
+          100,
+          Math.max(1, Math.floor(input.maxItems ?? 20)),
+        );
+        const thread = await loadWorkspaceWorkbenchThread(
+          ctx.workspaceId,
+          input.threadId,
+        );
+        if (!thread) return fail(-32004, "Workbench thread not found");
+        const handle = await getOrOpenInteractiveSession(thread.id, () =>
+          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+        );
+        const [view, diff] = await Promise.all([
+          handle.snapshot(),
+          readWorktreeDiff(
+            thread.worktreePath,
+            thread.baseBranch,
+            thread.baseRevision,
+          ),
+        ]);
+        return respond({
+          thread: {
+            id: thread.id,
+            number: thread.number,
+            title: thread.title,
+            status: thread.status,
+            branch: thread.branch,
+            baseBranch: thread.baseBranch,
+            parentThreadId: thread.parentThreadId,
+            storyArtifactId: thread.storyArtifactId,
+            storyPath: thread.storyPath,
+            pullRequestNumber: thread.pullRequestNumber,
+            pullRequestUrl: thread.pullRequestUrl,
+            url: workbenchThreadUrl(ctx.workspaceId, thread.number),
+            createdAt: thread.createdAt.toISOString(),
+            updatedAt: thread.updatedAt.toISOString(),
+          },
+          busy: view.busy,
+          pendingQuestions: view.pendingQuestions,
+          runFailure: view.runFailure ?? null,
+          changedFiles: diff.changedFiles,
+          totalItems: view.items.length,
+          items: view.items.slice(-maxItems),
+        });
+      }
+
+      if (toolName === "start_workbench_thread") {
+        const input = startWorkbenchThreadArgsSchema.parse(args);
+        const parentThread =
+          source.kind === "workbench"
+            ? await loadWorkspaceWorkbenchThread(
+                ctx.workspaceId,
+                source.threadId,
+              )
+            : null;
+        const created = await startWorkbenchThread(
+          ctx,
+          {
+            ...input,
+            ...(source.kind === "workbench"
+              ? {
+                  parentThreadId: source.threadId,
+                  ...(parentThread
+                    ? {
+                        inheritedAgentProfileId: parentThread.agentProfileId,
+                        inheritedModelOverride: parentThread.modelOverride,
+                      }
+                    : {}),
+                }
+              : {}),
+          },
+          requestId,
+        );
+        return respond(created);
+      }
+
+      if (toolName === "send_workbench_message") {
+        if (
+          decideWorkspaceAction(
+            ctx.access.role,
+            ctx.access.capabilities,
+            "engineering.use",
+            ctx.access.archived,
+          ).outcome !== "allow"
+        ) {
+          return fail(-32001, "engineering.use permission required");
+        }
+        const input = sendWorkbenchMessageArgsSchema.parse(args);
+        const mode = input.mode ?? "follow-up";
+        const thread = await loadWorkspaceWorkbenchThread(
+          ctx.workspaceId,
+          input.threadId,
+        );
+        if (!thread) return fail(-32004, "Workbench thread not found");
+        if (thread.status !== "active") {
+          return fail(-32000, `Workbench thread is ${thread.status}`);
+        }
+        const handle = await getOrOpenInteractiveSession(thread.id, () =>
+          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+        );
+        const submitted = await handle.submit(
+          input.content,
+          mode,
+          actorFromUser(ctx.user),
+        );
+        await db
+          .update(interactiveThreads)
+          .set({ updatedAt: new Date() })
+          .where(eq(interactiveThreads.id, thread.id));
+        return respond({
+          threadId: thread.id,
+          number: thread.number,
+          url: workbenchThreadUrl(ctx.workspaceId, thread.number),
+          submissionId: submitted.submissionId,
+          mode,
+        });
+      }
+
+      if (toolName === "wait_for_workbench_thread") {
+        const input = waitForWorkbenchThreadArgsSchema.parse(args);
+        if (source.kind === "workbench" && source.threadId === input.threadId) {
+          return fail(-32602, "A Workbench thread cannot wait for itself");
+        }
+        const timeoutMs = Math.min(
+          300_000,
+          Math.max(1_000, Math.floor(input.timeoutMs ?? 60_000)),
+        );
+        const thread = await loadWorkspaceWorkbenchThread(
+          ctx.workspaceId,
+          input.threadId,
+        );
+        if (!thread) return fail(-32004, "Workbench thread not found");
+        const handle = await getOrOpenInteractiveSession(thread.id, () =>
+          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+        );
+        const waited = await new Promise<{
+          view: InteractiveThreadView;
+          timedOut: boolean;
+        }>((resolve, reject) => {
+          let settled = false;
+          let unsubscribe: (() => Promise<void>) | undefined;
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          let latestView: InteractiveThreadView | undefined;
+          const finish = (view: InteractiveThreadView, timedOut: boolean) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            void unsubscribe?.();
+            resolve({ view, timedOut });
+          };
+          handle
+            .subscribe((view) => {
+              latestView = view;
+              if (
+                view.pendingQuestions.length > 0 ||
+                (view.queuedInputs === 0 &&
+                  (!view.busy || Boolean(view.runFailure)))
+              ) {
+                finish(view, false);
+              }
+            })
+            .then((unsub) => {
+              unsubscribe = unsub;
+              if (settled) {
+                void unsub();
+                return;
+              }
+              timer = setTimeout(async () => {
+                const snap =
+                  latestView ?? (await handle.snapshot().catch(() => null));
+                if (snap) {
+                  finish(snap, true);
+                } else {
+                  settled = true;
+                  void unsubscribe?.();
+                  reject(new Error("Timed out waiting for Workbench thread"));
+                }
+              }, timeoutMs);
+            })
+            .catch((err) => {
+              if (settled) return;
+              settled = true;
+              if (timer) clearTimeout(timer);
+              reject(err);
+            });
+        });
+        const [latestThread, diff] = await Promise.all([
+          loadWorkspaceWorkbenchThread(ctx.workspaceId, thread.id),
+          readWorktreeDiff(
+            thread.worktreePath,
+            thread.baseBranch,
+            thread.baseRevision,
+          ),
+        ]);
+        const currentThread = latestThread ?? thread;
+        const lastAssistant = [...waited.view.items]
+          .reverse()
+          .find((item) => item.kind === "assistant");
+        return respond({
+          thread: {
+            id: currentThread.id,
+            number: currentThread.number,
+            title: currentThread.title,
+            status: currentThread.status,
+            branch: currentThread.branch,
+            baseBranch: currentThread.baseBranch,
+            parentThreadId: currentThread.parentThreadId,
+            url: workbenchThreadUrl(ctx.workspaceId, currentThread.number),
+          },
+          timedOut: waited.timedOut,
+          busy: waited.view.busy,
+          waitingForQuestion: waited.view.pendingQuestions.length > 0,
+          pendingQuestions: waited.view.pendingQuestions,
+          runFailure: waited.view.runFailure ?? null,
+          lastAssistantMessage: lastAssistant?.text ?? null,
+          changedFiles: diff.changedFiles,
+        });
+      }
+
+      if (toolName === "abort_workbench_thread") {
+        if (
+          decideWorkspaceAction(
+            ctx.access.role,
+            ctx.access.capabilities,
+            "engineering.use",
+            ctx.access.archived,
+          ).outcome !== "allow"
+        ) {
+          return fail(-32001, "engineering.use permission required");
+        }
+        const input = abortWorkbenchThreadArgsSchema.parse(args);
+        if (source.kind === "workbench" && source.threadId === input.threadId) {
+          return fail(-32602, "A Workbench thread cannot abort itself");
+        }
+        const thread = await loadWorkspaceWorkbenchThread(
+          ctx.workspaceId,
+          input.threadId,
+        );
+        if (!thread) return fail(-32004, "Workbench thread not found");
+        const handle = await getOrOpenInteractiveSession(thread.id, () =>
+          resolveInteractiveContext(ctx.workspaceId, ctx.user.id, thread),
+        );
+        await handle.abort();
+        return respond({
+          threadId: thread.id,
+          number: thread.number,
+          url: workbenchThreadUrl(ctx.workspaceId, thread.number),
+          aborted: true,
+        });
+      }
+
+      return fail(-32602, `Unknown tool: ${toolName}`);
+    } catch (error) {
+      if (error instanceof ExtensionHttpError) {
+        const code =
+          error.statusCode === 403
+            ? -32001
+            : error.statusCode === 404
+              ? -32004
+              : error.statusCode === 400
+                ? -32602
+                : -32000;
+        return fail(code, error.message);
+      }
+      if (error instanceof ZodError) {
+        return fail(
+          -32602,
+          error.issues.map((issue) => issue.message).join("; ") ||
+            "Invalid tool arguments",
+        );
+      }
+      return fail(
+        -32000,
+        error instanceof Error ? error.message : "MCP tool execution failed",
+      );
+    }
+  }
+
   app.post("/api/workspaces/:workspaceId/mcp", async (request, reply) => {
     const ctx = await requireWorkspaceMember(request, reply, true);
     if (!ctx) return;
@@ -8146,7 +9494,13 @@ export function registerPlatformExtensionRoutes(
       return reply.code(202).send();
     }
     if (rpc.method === "tools/list") {
-      return { jsonrpc: "2.0", id, result: { tools: mcpTools } };
+      return {
+        jsonrpc: "2.0",
+        id,
+        result: {
+          tools: mcpTools.map(({ replay: _replay, ...tool }) => tool),
+        },
+      };
     }
     if (rpc.method !== "tools/call") {
       return {
@@ -8163,669 +9517,22 @@ export function registerPlatformExtensionRoutes(
         : {}
     ) as Record<string, unknown>;
 
-    await db.transaction(async (tx) => {
-      await recordAudit(tx, {
-        workspaceId: ctx.workspaceId,
-        actorId: ctx.user.id,
-        action: "mcp.tool_called",
-        targetType: "workspace",
-        targetId: ctx.workspaceId,
-        requestId: request.id,
-        outcome: "succeeded",
-        metadata: { tool: toolName },
-      });
+    const result = await executeMcpTool(ctx, toolName, args, request.id, {
+      kind: "http",
     });
-
-    const respond = (data: unknown) => ({
-      jsonrpc: "2.0",
-      id,
-      result: {
-        content: [{ type: "text", text: JSON.stringify(data, null, 2) }],
-      },
-    });
-
-    if (toolName === "workspace_overview") {
-      const [repos, designSources] = await Promise.all([
-        db
-          .select()
-          .from(repositoryConnections)
-          .where(eq(repositoryConnections.workspaceId, ctx.workspaceId)),
-        ctx.access.capabilities.includes("design")
-          ? db
-              .select({
-                fileId: penpotSources.fileId,
-                name: penpotSources.name,
-                status: penpotSources.status,
-                currentSnapshotId: penpotSources.currentSnapshotId,
-              })
-              .from(penpotSources)
-              .innerJoin(
-                penpotConnections,
-                eq(penpotSources.connectionId, penpotConnections.id),
-              )
-              .where(eq(penpotConnections.workspaceId, ctx.workspaceId))
-          : Promise.resolve([]),
-      ]);
-      return respond({
-        workspaceId: ctx.workspaceId,
-        capabilities: ctx.access.capabilities,
-        repositories: repos.map((r) => ({
-          kind: r.kind,
-          ref: r.ref,
-          status: r.status,
-          revision: r.currentRevision,
-          synchronizedAt: r.synchronizedAt?.toISOString() ?? null,
-        })),
-        designSources,
-      });
+    if (!result.ok) {
+      return {
+        jsonrpc: "2.0",
+        id,
+        error: { code: result.code, message: result.message },
+      };
     }
-
-    if (toolName === "search_artifacts") {
-      const run = await latestContextRun(ctx.workspaceId);
-      if (!run) return respond({ revision: null, artifacts: [] });
-      const q = typeof args.query === "string" ? args.query.trim() : "";
-      const typeFilter = typeof args.type === "string" ? args.type : undefined;
-      const conditions = [
-        eq(indexedContextArtifacts.runId, run.id),
-        eq(indexedContextArtifacts.authoritative, true),
-        arrayContained(
-          indexedContextArtifacts.capabilities,
-          ctx.access.capabilities,
-        ),
-      ];
-      if (q)
-        conditions.push(
-          or(
-            ilike(indexedContextArtifacts.title, `%${q}%`),
-            ilike(indexedContextArtifacts.path, `%${q}%`),
-          )!,
-        );
-      const rows = await db
-        .select()
-        .from(indexedContextArtifacts)
-        .where(and(...conditions))
-        .limit(50);
-      const filtered = typeFilter
-        ? rows.filter((r) => r.type === typeFilter)
-        : rows;
-      return respond({
-        revision: run.revision,
-        artifacts: filtered.map((a) => ({
-          id: a.stableId,
-          type: a.type,
-          title: a.title,
-          status: a.status,
-          path: a.path,
-          revision: run.revision,
-        })),
-      });
-    }
-
-    if (toolName === "get_artifact") {
-      const idOrPath =
-        typeof args.idOrPath === "string" ? args.idOrPath.trim() : "";
-      if (!idOrPath)
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: { code: -32602, message: "idOrPath is required" },
-        };
-      const run = await latestContextRun(ctx.workspaceId);
-      if (!run) return respond({ found: false, revision: null, idOrPath });
-      const [artifact] = await db
-        .select()
-        .from(indexedContextArtifacts)
-        .where(
-          and(
-            eq(indexedContextArtifacts.runId, run.id),
-            eq(indexedContextArtifacts.authoritative, true),
-            arrayContained(
-              indexedContextArtifacts.capabilities,
-              ctx.access.capabilities,
-            ),
-            or(
-              eq(indexedContextArtifacts.stableId, idOrPath),
-              eq(indexedContextArtifacts.path, idOrPath),
-            ),
-          ),
-        )
-        .limit(1);
-      if (!artifact)
-        return respond({ found: false, revision: run.revision, idOrPath });
-      const rels = await db
-        .select()
-        .from(indexedContextRelationships)
-        .where(
-          and(
-            eq(indexedContextRelationships.runId, run.id),
-            eq(indexedContextRelationships.sourceArtifactId, artifact.id),
-          ),
-        );
-      return respond({
-        found: true,
-        revision: run.revision,
-        artifact: {
-          id: artifact.stableId,
-          type: artifact.type,
-          title: artifact.title,
-          status: artifact.status,
-          path: artifact.path,
-          owners: artifact.owners,
-          markdown: artifact.markdown,
-        },
-        relationships: rels.map((r) => ({
-          type: r.type,
-          target: r.target,
-          targetPath: r.targetPath,
-        })),
-      });
-    }
-
-    if (toolName === "search_code") {
-      const run = await latestApplicationRun(ctx.workspaceId);
-      if (!run) return respond({ revision: null, files: [] });
-      const q = typeof args.query === "string" ? args.query.trim() : "";
-      const conditions = [eq(indexedApplicationFiles.runId, run.id)];
-      if (q) conditions.push(ilike(indexedApplicationFiles.path, `%${q}%`));
-      const files = await db
-        .select()
-        .from(indexedApplicationFiles)
-        .where(and(...conditions))
-        .limit(50);
-      return respond({
-        revision: run.revision,
-        files: files.map((f) => ({
-          path: f.path,
-          language: f.language,
-          byteCount: f.byteCount,
-          revision: run.revision,
-        })),
-      });
-    }
-
-    if (toolName === "list_sessions") {
-      const sessions = await db
-        .select()
-        .from(analysisSessions)
-        .where(eq(analysisSessions.workspaceId, ctx.workspaceId))
-        .orderBy(desc(analysisSessions.createdAt))
-        .limit(30);
-      return respond({
-        sessions: sessions.map((s) => ({
-          id: s.id,
-          status: s.status,
-          origin: s.origin,
-          instruction: s.instruction,
-          executionProvenance: s.executionProvenance,
-          createdAt: s.createdAt.toISOString(),
-        })),
-      });
-    }
-
-    if (toolName === "list_code_reviews") {
-      const sessionId =
-        typeof args.sessionId === "string"
-          ? idSchema.parse(args.sessionId)
-          : undefined;
-      const reviews = await db
-        .select()
-        .from(codeReviews)
-        .where(
-          sessionId
-            ? and(
-                eq(codeReviews.workspaceId, ctx.workspaceId),
-                eq(codeReviews.analysisSessionId, sessionId),
-              )
-            : eq(codeReviews.workspaceId, ctx.workspaceId),
-        )
-        .orderBy(desc(codeReviews.createdAt))
-        .limit(20);
-      const findings = await db
-        .select()
-        .from(codeReviewFindings)
-        .where(eq(codeReviewFindings.workspaceId, ctx.workspaceId));
-      return respond({
-        reviews: reviews.map((r) => ({
-          id: r.id,
-          analysisSessionId: r.analysisSessionId,
-          mode: r.mode,
-          mergeAdvice: r.mergeAdvice,
-          summary: r.summary,
-          baseRevision: r.baseRevision,
-          headRevision: r.headRevision,
-          findings: findings
-            .filter((f) => f.reviewId === r.id)
-            .map(publicCodeReviewFinding),
-        })),
-      });
-    }
-
-    if (toolName === "start_analysis_session") {
-      if (
-        decideWorkspaceAction(
-          ctx.access.role,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome !== "allow"
-      ) {
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: -32001,
-            message: "engineering.use permission required",
-          },
-        };
-      }
-      const originKind = args.originKind === "artifact" ? "artifact" : "task";
-      const reference =
-        typeof args.reference === "string" ? args.reference.trim() : "";
-      const instruction =
-        typeof args.instruction === "string" ? args.instruction.trim() : "";
-      if (!reference || !instruction)
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: -32602,
-            message: "reference and instruction are required",
-          },
-        };
-      const profileId =
-        typeof args.agentProfileId === "string"
-          ? idSchema.parse(args.agentProfileId)
-          : undefined;
-      const created = await db.transaction(async (tx) => {
-        let executionProvenance = {
-          agent: "concord-analysis-agent",
-          adapter: "deterministic-fake-v1",
-          provider: "concord",
-          model: "deterministic-fake",
-        };
-        let resolvedProfileId: string | undefined;
-        if (profileId) {
-          const [profile] = await tx
-            .select()
-            .from(workspaceAgentProfiles)
-            .where(
-              and(
-                eq(workspaceAgentProfiles.id, profileId),
-                eq(workspaceAgentProfiles.workspaceId, ctx.workspaceId),
-              ),
-            )
-            .limit(1);
-          if (
-            !profile ||
-            !profile.enabled ||
-            (profile.scope === "user_agent" &&
-              profile.ownerUserId !== ctx.user.id)
-          ) {
-            throw new ExtensionHttpError(
-              404,
-              "agent_profile_not_found",
-              "Selected agent profile is unavailable",
-            );
-          }
-          resolvedProfileId = profile.id;
-          executionProvenance = {
-            agent: "pi-durable",
-            adapter: "pi-durable-1.6.1",
-            provider: profile.provider,
-            model: profile.model,
-          };
-        }
-        const operationId = crypto.randomUUID();
-        const origin =
-          originKind === "task"
-            ? { kind: "task" as const, taskId: reference }
-            : { kind: "artifact" as const, artifactId: reference };
-        const [session] = await tx
-          .insert(analysisSessions)
-          .values({
-            workspaceId: ctx.workspaceId,
-            requestedByUserId: ctx.user.id,
-            operationId,
-            origin,
-            instruction,
-            capabilities: ctx.access.capabilities,
-            attemptCount: 1,
-            executionProvenance,
-          })
-          .returning();
-        const repos = await tx
-          .select()
-          .from(repositoryConnections)
-          .where(eq(repositoryConnections.workspaceId, ctx.workspaceId));
-        for (const kind of ["context", "code"] as const) {
-          const repoKind = kind === "code" ? "primary_application" : "context";
-          const repo = repos.find(
-            (r) => r.kind === repoKind && r.currentRevision,
-          );
-          await tx.insert(analysisSessionSources).values(
-            repo
-              ? {
-                  workspaceId: ctx.workspaceId,
-                  analysisSessionId: session!.id,
-                  kind,
-                  availability: "available",
-                  connectionId: repo.id,
-                  sourceGeneration: repo.sourceGeneration,
-                  revision: repo.currentRevision,
-                }
-              : {
-                  workspaceId: ctx.workspaceId,
-                  analysisSessionId: session!.id,
-                  kind,
-                  availability: "unavailable",
-                  unavailableReason: `No synchronized ${kind} repository`,
-                },
-          );
-        }
-        const [attempt] = await tx
-          .insert(analysisSessionAttempts)
-          .values({
-            workspaceId: ctx.workspaceId,
-            analysisSessionId: session!.id,
-            attemptNumber: 1,
-            operationId,
-          })
-          .returning();
-        await tx.insert(analysisSessionEvents).values({
-          workspaceId: ctx.workspaceId,
-          analysisSessionId: session!.id,
-          attemptId: attempt!.id,
-          sequence: 1,
-          type: "lifecycle",
-          idempotencyKey: `${operationId}:queued`,
-          payload: {
-            type: "lifecycle",
-            status: "queued",
-            message: "Analysis queued via MCP",
-          },
-        });
-        await tx.insert(jobOutbox).values({
-          id: operationId,
-          queue: "analysis-session",
-          payload: {
-            workspaceId: ctx.workspaceId,
-            analysisSessionId: session!.id,
-            attemptId: attempt!.id,
-            attemptNumber: 1,
-            operationId,
-            requestedByUserId: ctx.user.id,
-            action: "engineering.use",
-            ...(resolvedProfileId ? { agentProfileId: resolvedProfileId } : {}),
-          },
-        });
-        return session!;
-      });
-      return respond({
-        sessionId: created.id,
-        status: created.status,
-        executionProvenance: created.executionProvenance,
-      });
-    }
-
-    if (toolName === "record_code_review") {
-      const canRecord =
-        decideWorkspaceAction(
-          ctx.access.role,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome === "allow" ||
-        decideWorkspaceAction(
-          ctx.access.role,
-          ctx.access.capabilities,
-          "reviews.manage",
-          ctx.access.archived,
-        ).outcome === "allow";
-      if (!canRecord)
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: -32001,
-            message: "Insufficient role to record code reviews",
-          },
-        };
-      const input = createCodeReviewSchema.parse(args);
-      const created = await db.transaction(async (tx) => {
-        const [review] = await tx
-          .insert(codeReviews)
-          .values({
-            workspaceId: ctx.workspaceId,
-            analysisSessionId: input.analysisSessionId ?? null,
-            mode: input.mode,
-            baseRevision: input.baseRevision,
-            headRevision: input.headRevision,
-            pullRequestNumber: input.pullRequestNumber ?? null,
-            mergeAdvice: input.mergeAdvice,
-            summary: input.summary,
-            model: input.model,
-            verifierModel: input.verifierModel ?? null,
-            status: "completed",
-            createdByUserId: ctx.user.id,
-          })
-          .returning();
-        const findings = input.findings.length
-          ? await tx
-              .insert(codeReviewFindings)
-              .values(
-                input.findings.map((item) => ({
-                  workspaceId: ctx.workspaceId,
-                  reviewId: review!.id,
-                  filePath: item.filePath,
-                  startLine: item.startLine,
-                  endLine: Math.max(item.endLine, item.startLine),
-                  severity: item.severity,
-                  verifiersConfirmed: item.verifiersConfirmed,
-                  title: item.title,
-                  body: item.body,
-                })),
-              )
-              .returning()
-          : [];
-        return { review: review!, findings };
-      });
-      return respond({
-        reviewId: created.review.id,
-        findingsCount: created.findings.length,
-      });
-    }
-
-    if (toolName === "list_skills") {
-      const rawUseCase =
-        typeof args.useCase === "string"
-          ? agentSkillUseCaseSchema.parse(args.useCase)
-          : undefined;
-      const rows = await db
-        .select()
-        .from(workspaceAgentSkills)
-        .where(
-          and(
-            eq(workspaceAgentSkills.workspaceId, ctx.workspaceId),
-            eq(workspaceAgentSkills.enabled, true),
-          ),
-        )
-        .orderBy(asc(workspaceAgentSkills.name));
-      const filtered = rawUseCase
-        ? rows.filter((r) => r.useCases.includes(rawUseCase))
-        : rows;
-      return respond({ skills: filtered.map(publicAgentSkill) });
-    }
-
-    if (toolName === "decide_code_review_finding") {
-      const canDecide =
-        decideWorkspaceAction(
-          ctx.access.role,
-          ctx.access.capabilities,
-          "reviews.manage",
-          ctx.access.archived,
-        ).outcome === "allow" ||
-        decideWorkspaceAction(
-          ctx.access.role,
-          ctx.access.capabilities,
-          "engineering.use",
-          ctx.access.archived,
-        ).outcome === "allow";
-      if (!canDecide)
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: -32001,
-            message: "Insufficient role to decide code review findings",
-          },
-        };
-      const findingId = idSchema.parse(args.findingId);
-      const input = decideCodeReviewFindingSchema.parse({
-        decision: args.decision,
-        note: args.note,
-      });
-      const [existing] = await db
-        .select()
-        .from(codeReviewFindings)
-        .where(
-          and(
-            eq(codeReviewFindings.id, findingId),
-            eq(codeReviewFindings.workspaceId, ctx.workspaceId),
-          ),
-        )
-        .limit(1);
-      if (!existing)
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: { code: -32004, message: "Code review finding not found" },
-        };
-      const [updated] = await db
-        .update(codeReviewFindings)
-        .set({
-          decision: input.decision,
-          decisionNote: input.note ?? null,
-          decidedByUserId: input.decision === "open" ? null : ctx.user.id,
-          decidedAt: input.decision === "open" ? null : new Date(),
-        })
-        .where(eq(codeReviewFindings.id, existing.id))
-        .returning();
-      return respond(publicCodeReviewFinding(updated!));
-    }
-
-    if (toolName === "list_penpot_designs") {
-      if (!ctx.access.capabilities.includes("design")) {
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: -32001,
-            message: "Workspace design capability is required",
-          },
-        };
-      }
-      const storyArtifactId =
-        typeof args.storyArtifactId === "string" && args.storyArtifactId.trim()
-          ? args.storyArtifactId.trim()
-          : undefined;
-      const [designContext, links] = await Promise.all([
-        loadWorkspaceDesignContext(db, ctx.workspaceId),
-        storyArtifactId
-          ? db
-              .select()
-              .from(storyDesignLinks)
-              .where(
-                and(
-                  eq(storyDesignLinks.workspaceId, ctx.workspaceId),
-                  eq(storyDesignLinks.storyArtifactId, storyArtifactId),
-                ),
-              )
-          : Promise.resolve([]),
-      ]);
-      return respond({
-        briefs: designContext.briefs,
-        gaps: designContext.gaps,
-        storyLinks: links.map((l) => ({
-          id: l.id,
-          storyArtifactId: l.storyArtifactId,
-          penpotSourceId: l.penpotSourceId,
-          penpotObjectId: l.penpotObjectId,
-          objectKind: l.objectKind,
-          objectName: l.objectName,
-          sourceUrl: l.sourceUrl,
-          pinnedSnapshotId: l.pinnedSnapshotId,
-        })),
-      });
-    }
-
-    if (toolName === "create_penpot_mockup") {
-      try {
-        authorizeDesignMapping(ctx.access, true);
-      } catch {
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: -32001,
-            message:
-              "Insufficient role or design capability to create Penpot mockups",
-          },
-        };
-      }
-      const storyArtifactId =
-        typeof args.storyArtifactId === "string"
-          ? args.storyArtifactId.trim()
-          : "";
-      if (!storyArtifactId) {
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: { code: -32602, message: "storyArtifactId is required" },
-        };
-      }
-      try {
-        const result = await createOrIterateStoryPenpotMockup(db, {
-          workspaceId: ctx.workspaceId,
-          user: { id: ctx.user.id, email: ctx.user.email, name: ctx.user.name },
-          requestId: request.id,
-          storyArtifactId,
-          instruction:
-            typeof args.instruction === "string" ? args.instruction : undefined,
-          replaceBoardId:
-            typeof args.replaceBoardId === "string" && args.replaceBoardId
-              ? args.replaceBoardId
-              : undefined,
-          sourceId:
-            typeof args.sourceId === "string" && args.sourceId
-              ? args.sourceId
-              : undefined,
-          board:
-            args.board && typeof args.board === "object"
-              ? (args.board as DesignBoard)
-              : undefined,
-          encryptionKey: options.encryptionKey,
-          penpotBaseUrl: process.env.PENPOT_BASE_URL,
-        });
-        return respond(result);
-      } catch (error) {
-        return {
-          jsonrpc: "2.0",
-          id,
-          error: {
-            code: -32000,
-            message:
-              error instanceof Error
-                ? error.message
-                : "Could not create Penpot mockup",
-          },
-        };
-      }
-    }
-
     return {
       jsonrpc: "2.0",
       id,
-      error: { code: -32602, message: `Unknown tool: ${toolName}` },
+      result: {
+        content: [{ type: "text", text: JSON.stringify(result.data, null, 2) }],
+      },
     };
   });
 

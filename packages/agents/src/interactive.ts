@@ -934,6 +934,84 @@ export {
   createLsTool,
 } from "./search-tools.js";
 
+export type InteractiveMcpActor =
+  { kind: "user"; userId: string } | { kind: "ambiguous" } | { kind: "none" };
+
+export interface InteractiveMcpTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  replay?: "safe" | "unsafe";
+}
+
+export interface InteractiveMcpBridge {
+  tools: readonly InteractiveMcpTool[];
+  callTool(
+    name: string,
+    args: Record<string, unknown>,
+    actor?: InteractiveMcpActor,
+  ): Promise<{
+    content: Array<{ type: "text"; text: string }>;
+    isError?: boolean;
+  }>;
+}
+
+export function createConcordMcpExtension(
+  mcp: InteractiveMcpBridge,
+  resolveActor?: () => Promise<InteractiveMcpActor>,
+): Extension {
+  return defineExtension({
+    name: "concord-mcp",
+    namespace: {
+      name: "concord",
+      description:
+        "Concord workspace MCP tools for product context, code index, reviews, designs, analysis sessions, and Workbench threads.",
+    },
+    sections: [
+      section(
+        "concord-mcp",
+        () =>
+          "Concord workspace MCP tools are available directly and in `codemode` under the `concord` namespace. Use them to inspect workspace context, artifacts, reviews, designs, agent profiles, and sessions, or to spawn (`start_workbench_thread`), wait for (`wait_for_workbench_thread`), inspect (`get_workbench_thread`), message (`send_workbench_message`), or abort (`abort_workbench_thread`) additional Workbench threads. When mentioning a Workbench thread in your reply, include its returned `url`.",
+      ),
+    ],
+    tools: mcp.tools.map((tool) =>
+      defineTool({
+        name: tool.name,
+        description: tool.description,
+        parameters: tool.inputSchema,
+        replay: tool.replay ?? "unsafe",
+        execute: async (args) => {
+          try {
+            const actor = await resolveActor?.();
+            const result = await mcp.callTool(
+              tool.name,
+              (args && typeof args === "object" ? args : {}) as Record<
+                string,
+                unknown
+              >,
+              actor,
+            );
+            return {
+              output: result.content,
+              ...(result.isError ? { isError: true } : {}),
+            };
+          } catch (error) {
+            return {
+              output: [
+                {
+                  type: "text",
+                  text: error instanceof Error ? error.message : String(error),
+                },
+              ],
+              isError: true,
+            };
+          }
+        },
+      }),
+    ),
+  });
+}
+
 export async function openInteractivePiSession(
   config: ConfiguredModel & {
     storageDir: string;
@@ -941,6 +1019,7 @@ export async function openInteractivePiSession(
     systemContext?: string;
     loadWorkspaceSkills?: () => Promise<WorkspaceSkillInput[]>;
     lookupWorkspaceContext?: WorkspaceContextLookup;
+    mcp?: InteractiveMcpBridge;
   } & (
       | {
           env: ExecutionEnv;
@@ -960,6 +1039,22 @@ export async function openInteractivePiSession(
   const imageProcessor = await getImageProcessor();
   const sandbox = new CodemodeSandbox({ memoryLimitBytes: 256 * 1024 * 1024 });
   const registry = createRegistry();
+  const resolveActiveActor = async (): Promise<InteractiveMcpActor> => {
+    const placed = await storage.scanSubmissions(
+      { conversationId: conversation.id, status: "placed" },
+      128,
+      undefined,
+      BACKGROUND_CONTEXT,
+    );
+    if (placed.next) return { kind: "ambiguous" };
+    if (placed.items.length === 0) return { kind: "none" };
+    const actors = new Set(
+      placed.items.map((input) => input.requestId?.split(":")[0] ?? ""),
+    );
+    if (actors.size > 1) return { kind: "ambiguous" };
+    const [only] = actors;
+    return only ? { kind: "user", userId: only } : { kind: "none" };
+  };
   const requestCommand = config.requestCommand;
   if (requestCommand) {
     registry.install(
@@ -983,17 +1078,8 @@ export async function openInteractivePiSession(
             }),
             replay: "unsafe",
             execute: async (args, api) => {
-              const placed = await storage.scanSubmissions(
-                { conversationId: conversation.id, status: "placed" },
-                128,
-                undefined,
-                BACKGROUND_CONTEXT,
-              );
-              const actors = new Set(
-                placed.items.map((input) => input.requestId?.split(":")[0]),
-              );
-              const actorId =
-                !placed.next && actors.size === 1 ? [...actors][0] : undefined;
+              const actor = await resolveActiveActor();
+              const actorId = actor.kind === "user" ? actor.userId : undefined;
               const receipt = await requestCommand(
                 commandSchema.parse(args),
                 String(api.taskId),
@@ -1020,6 +1106,9 @@ export async function openInteractivePiSession(
   registry.install(createConcordGuardExtension());
   registry.install(questionExtension);
   registry.install(createConcordSubagentExtension());
+  if (config.mcp && config.mcp.tools.length > 0) {
+    registry.install(createConcordMcpExtension(config.mcp, resolveActiveActor));
+  }
   registry.install(
     createConcordSkillsExtension({
       reviewedCommands: Boolean(requestCommand),

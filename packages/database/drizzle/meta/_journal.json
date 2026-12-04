@@ -414,6 +414,13 @@
       "when": 1796400820476,
       "tag": "0060_workbench_permission_modes",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1796400820477,
+      "tag": "0061_workbench_thread_mcp_metadata",
+      "breakpoints": true
     }
   ]
 }

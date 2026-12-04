@@ -101,9 +101,18 @@ const MCP_TOOLS = [
   "list_sessions",
   "list_code_reviews",
   "list_skills",
+  "list_agent_profiles",
   "start_analysis_session",
   "record_code_review",
   "decide_code_review_finding",
+  "list_penpot_designs",
+  "create_penpot_mockup",
+  "list_workbench_threads",
+  "get_workbench_thread",
+  "start_workbench_thread",
+  "send_workbench_message",
+  "wait_for_workbench_thread",
+  "abort_workbench_thread",
 ] as const;
 
 function errorToast(title: string) {
@@ -2919,8 +2928,9 @@ function McpServerTab({
             Workspace MCP server
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            Expose this workspace&apos;s documents, code index, sessions, and
-            reviews to external coding agents.
+            Expose this workspace&apos;s documents, code index, sessions,
+            reviews, and Workbench threads to external coding agents and
+            Concord&apos;s own Workbench.
           </p>
         </div>
 

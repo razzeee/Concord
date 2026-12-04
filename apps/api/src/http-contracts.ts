@@ -29,6 +29,7 @@ const threadDetail = thread.extend({
   scheduleId: c.idSchema.nullable().optional(),
   scheduleName: nullableString.optional(),
   scheduleRunId: c.idSchema.nullable().optional(),
+  parentThreadId: c.idSchema.nullable().optional(),
   createdBy: actor.optional(),
   pullRequestNumber: number.nullable(),
   pullRequestUrl: nullableString,
