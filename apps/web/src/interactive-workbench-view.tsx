@@ -381,13 +381,6 @@ export function InteractiveWorkbenchPanel({
   const [diffOpen, setDiffOpen] = useState(false);
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
 
-  const mentions = useComposerMentions({
-    workspaceId,
-    value: composer,
-    onChange: setComposer,
-    enabled: canEdit,
-  });
-
   const storiesQuery = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     { type: "story" },
@@ -440,6 +433,13 @@ export function InteractiveWorkbenchPanel({
     effectiveSelection?.kind === "thread" ? effectiveSelection.id : null;
   const activeAnalysisId =
     effectiveSelection?.kind === "analysis" ? effectiveSelection.id : null;
+
+  const mentions = useComposerMentions({
+    workspaceId,
+    value: composer,
+    onChange: setComposer,
+    enabled: canEdit && Boolean(activeAnalysisId),
+  });
 
   const detailKey =
     concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
@@ -1966,6 +1966,7 @@ export function InteractiveWorkbenchPanel({
                 );
                 const messageComposer = showComposer ? (
                   <WorkbenchSkillComposer
+                    key={activeId ?? "workbench"}
                     workspaceId={workspaceId}
                     value={composer}
                     onChange={setComposer}
@@ -2221,6 +2222,7 @@ export function InteractiveWorkbenchPanel({
                                 }
                                 onKeyUp={mentions.handleKeyUp}
                                 onKeyDown={(e) => {
+                                  if (e.nativeEvent.isComposing) return;
                                   if (mentions.handleKeyDown(e)) return;
                                   if (
                                     e.key === "Enter" &&

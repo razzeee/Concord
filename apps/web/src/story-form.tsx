@@ -1,15 +1,40 @@
 import * as concord from "@/api/generated/concord";
 import { useMemo, useRef, useState } from "react";
-import { ChevronDownIcon, FileCode2Icon, LayoutListIcon, Trash2Icon } from "lucide-react";
-import type { ArtifactCollection, ContextDraft, ContextDraftPreview, DraftArtifactInput } from "@concord/contracts";
+import {
+  ChevronDownIcon,
+  FileCode2Icon,
+  LayoutListIcon,
+  Trash2Icon,
+} from "lucide-react";
+import type {
+  ArtifactCollection,
+  ContextDraft,
+  ContextDraftPreview,
+  DraftArtifactInput,
+} from "@concord/contracts";
 import { artifactStatusSchema } from "@concord/contracts";
-import { createContextTargetResolver, projectStoryMarkdown, updateStoryMarkdown } from "@concord/context/story";
+import {
+  createContextTargetResolver,
+  projectStoryMarkdown,
+  updateStoryMarkdown,
+} from "@concord/context/story";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel, FieldLegend, FieldSet } from "@/components/ui/field";
+import {
+  Field,
+  FieldDescription,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+  FieldLegend,
+  FieldSet,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { RichCombobox } from "@/components/rich-combobox";
 import {
@@ -19,7 +44,11 @@ import {
   type StoryInlineFinding,
   type StorySectionKey,
 } from "@/lib/story-annotations";
-import { featureToRichOption, OwnerPicker, RelationshipPicker } from "@/pages/documents-pages";
+import {
+  featureToRichOption,
+  OwnerPicker,
+  RelationshipPicker,
+} from "@/components/document-pickers";
 
 function SectionFindingPills({
   findings,
@@ -38,7 +67,8 @@ function SectionFindingPills({
       {findings.map((finding) => {
         const isActive = activeFindingId === finding.id;
         const tone =
-          finding.category === "requirement_conflict" || finding.category === "design_conflict"
+          finding.category === "requirement_conflict" ||
+          finding.category === "design_conflict"
             ? "border-destructive/30 bg-destructive/10 text-destructive hover:bg-destructive/15"
             : finding.category === "risk"
               ? "border-warning/35 bg-warning/10 text-warning hover:bg-warning/15"
@@ -65,7 +95,9 @@ function SectionFindingPills({
             className={`inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 text-[0.68rem] font-medium transition-colors ${tone} ${isActive ? "ring-1 ring-current" : ""}`}
           >
             {ordinal !== undefined ? (
-              <span className="font-mono font-semibold tabular-nums">{ordinal}</span>
+              <span className="font-mono font-semibold tabular-nums">
+                {ordinal}
+              </span>
             ) : null}
             <span>{shortLabel}</span>
           </button>
@@ -117,17 +149,30 @@ export function StoryForm({
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const criteriaRef = useRef<HTMLTextAreaElement>(null);
   const [artifact, setArtifact] = useState(draft.artifact);
-  const [bodyFields, setBodyFields] = useState(() => projectStoryMarkdown(draft.artifact.markdown));
+  const [bodyFields, setBodyFields] = useState(() =>
+    projectStoryMarkdown(draft.artifact.markdown),
+  );
   const [dirty, setDirty] = useState(false);
   const [repair, setRepair] = useState(false);
   const [showMeta, setShowMeta] = useState(false);
   const [localError, setLocalError] = useState<string>();
 
-  const aiReview = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(workspaceId, draft.id, {
-    query: { staleTime: 10_000 },
-  });
-  const descriptionBlocks = useMemo(() => parseStoryBlocks(bodyFields.description, "description"), [bodyFields.description]);
-  const criteriaBlocks = useMemo(() => parseStoryBlocks(bodyFields.acceptanceCriteria, "acceptance_criteria"), [bodyFields.acceptanceCriteria]);
+  const aiReview = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
+    workspaceId,
+    draft.id,
+    {
+      query: { staleTime: 10_000 },
+    },
+  );
+  const descriptionBlocks = useMemo(
+    () => parseStoryBlocks(bodyFields.description, "description"),
+    [bodyFields.description],
+  );
+  const criteriaBlocks = useMemo(
+    () =>
+      parseStoryBlocks(bodyFields.acceptanceCriteria, "acceptance_criteria"),
+    [bodyFields.acceptanceCriteria],
+  );
   const inlineFindings = useMemo(() => {
     const report = aiReview.data?.report;
     if (!report) return [];
@@ -143,14 +188,17 @@ export function StoryForm({
     [inlineFindings],
   );
   const criteriaFindings = useMemo(
-    () => inlineFindings.filter((f) => f.targetSection === "acceptance_criteria"),
+    () =>
+      inlineFindings.filter((f) => f.targetSection === "acceptance_criteria"),
     [inlineFindings],
   );
 
   function focusPassage(section: StorySectionKey, quote: string) {
     const isDescription = section === "description";
     const targetRef = isDescription ? descriptionRef : criteriaRef;
-    const text = isDescription ? bodyFields.description : bodyFields.acceptanceCriteria;
+    const text = isDescription
+      ? bodyFields.description
+      : bodyFields.acceptanceCriteria;
     const range = findQuoteInText(text, quote);
     const applyFocus = () => {
       const el = targetRef.current;
@@ -173,12 +221,27 @@ export function StoryForm({
   const review = publicationMode === "forgejo_review";
   const ready = !dirty && Boolean(preview && !preview.errors.length);
   const hasErrors = !dirty && Boolean(preview && preview.errors.length > 0);
-  const feature = artifact.relationships.find((item) => item.type === "part-of")?.target ?? "";
-  const extraRelationships = artifact.relationships.filter((item) => item.type !== "part-of");
-  const featureCurrent = features?.indexedRevision === draft.baseRevision && features.indexStatus === "current";
-  const featureOptions = featureCurrent ? features.artifacts.filter((item) => item.type === "feature" && item.authoritative && item.id) : [];
-  const resolveTarget = useMemo(() => createContextTargetResolver(features?.artifacts ?? []), [features?.artifacts]);
-  const selectedOption = featureOptions.find((item) => item.path === resolveTarget(draft.path, feature));
+  const feature =
+    artifact.relationships.find((item) => item.type === "part-of")?.target ??
+    "";
+  const extraRelationships = artifact.relationships.filter(
+    (item) => item.type !== "part-of",
+  );
+  const featureCurrent =
+    features?.indexedRevision === draft.baseRevision &&
+    features.indexStatus === "current";
+  const featureOptions = featureCurrent
+    ? features.artifacts.filter(
+        (item) => item.type === "feature" && item.authoritative && item.id,
+      )
+    : [];
+  const resolveTarget = useMemo(
+    () => createContextTargetResolver(features?.artifacts ?? []),
+    [features?.artifacts],
+  );
+  const selectedOption = featureOptions.find(
+    (item) => item.path === resolveTarget(draft.path, feature),
+  );
   const displayedFeature = selectedOption?.id ?? feature;
 
   const change = (patch: Partial<DraftArtifactInput>) => {
@@ -193,15 +256,26 @@ export function StoryForm({
 
   const errors = (field: string) =>
     preview?.errors.filter(
-      (item) => item.field === `${draft.path}:${field}` || (field === "relationships" && item.field?.startsWith(`${draft.path}:relationships`)),
+      (item) =>
+        item.field === `${draft.path}:${field}` ||
+        (field === "relationships" &&
+          item.field?.startsWith(`${draft.path}:relationships`)),
     ) ?? [];
 
-  const markdownChange = (field: "description" | "acceptanceCriteria", value: string) => {
+  const markdownChange = (
+    field: "description" | "acceptanceCriteria",
+    value: string,
+  ) => {
     setBodyFields((current) => ({ ...current, [field]: value }));
     setDirty(true);
     onChange();
     try {
-      change({ markdown: updateStoryMarkdown(artifact.markdown, { ...bodyFields, [field]: value }) });
+      change({
+        markdown: updateStoryMarkdown(artifact.markdown, {
+          ...bodyFields,
+          [field]: value,
+        }),
+      });
       setLocalError(undefined);
     } catch (error) {
       setLocalError((error as Error).message);
@@ -211,14 +285,24 @@ export function StoryForm({
   const stateBadge = dirty
     ? { label: "Unsaved changes", variant: "secondary" as const }
     : hasErrors
-      ? { label: `${preview!.errors.length} ${preview!.errors.length === 1 ? "issue" : "issues"}`, variant: "destructive" as const }
+      ? {
+          label: `${preview!.errors.length} ${preview!.errors.length === 1 ? "issue" : "issues"}`,
+          variant: "destructive" as const,
+        }
       : ready
-        ? { label: review ? "Ready for review" : "Ready to publish", variant: "default" as const }
+        ? {
+            label: review ? "Ready for review" : "Ready to publish",
+            variant: "default" as const,
+          }
         : { label: "Draft saved", variant: "outline" as const };
 
   function addFinding(area: string, text: string) {
-    const field = area === "acceptance_criteria" ? "acceptanceCriteria" : "description";
-    markdownChange(field, [bodyFields[field].trimEnd(), text].filter(Boolean).join("\n\n"));
+    const field =
+      area === "acceptance_criteria" ? "acceptanceCriteria" : "description";
+    markdownChange(
+      field,
+      [bodyFields[field].trimEnd(), text].filter(Boolean).join("\n\n"),
+    );
   }
 
   return (
@@ -284,7 +368,11 @@ export function StoryForm({
                 <NativeSelect
                   id="story-status"
                   value={artifact.status}
-                  onChange={(event) => change({ status: artifactStatusSchema.parse(event.target.value) })}
+                  onChange={(event) =>
+                    change({
+                      status: artifactStatusSchema.parse(event.target.value),
+                    })
+                  }
                 >
                   {artifactStatusSchema.options.map((status) => (
                     <NativeSelectOption key={status} value={status}>
@@ -318,18 +406,23 @@ export function StoryForm({
                   change({
                     relationships: [
                       ...extraRelationships,
-                      ...(next ? [{ type: "part-of" as const, target: next }] : []),
+                      ...(next
+                        ? [{ type: "part-of" as const, target: next }]
+                        : []),
                     ],
                   })
                 }
                 options={[
                   { value: "", label: "Unlinked" },
-                  ...(feature && !featureOptions.some((item) => item.id === displayedFeature)
-                    ? [{
-                        value: feature,
-                        label: `${feature} (no longer available) in this snapshot`,
-                        badge: "missing",
-                      }]
+                  ...(feature &&
+                  !featureOptions.some((item) => item.id === displayedFeature)
+                    ? [
+                        {
+                          value: feature,
+                          label: `${feature} (no longer available) in this snapshot`,
+                          badge: "missing",
+                        },
+                      ]
                     : []),
                   ...featureOptions.map(featureToRichOption),
                 ]}
@@ -362,7 +455,9 @@ export function StoryForm({
                 onChange={(next) =>
                   change({
                     relationships: [
-                      ...(feature ? [{ type: "part-of" as const, target: feature }] : []),
+                      ...(feature
+                        ? [{ type: "part-of" as const, target: feature }]
+                        : []),
                       ...next.filter((item) => item.type !== "part-of"),
                     ],
                   })
@@ -373,7 +468,9 @@ export function StoryForm({
             {/* Story Content with Markdown mode toggle */}
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-4">
-                <span className="text-xs font-medium text-muted-foreground">Story content</span>
+                <span className="text-xs font-medium text-muted-foreground">
+                  Story content
+                </span>
                 <Button
                   type="button"
                   variant="ghost"
@@ -381,7 +478,13 @@ export function StoryForm({
                   className="h-7 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
                   onClick={() => {
                     if (localError && !repair) {
-                      change({ markdown: updateStoryMarkdown(artifact.markdown, bodyFields, { allowSectionBreaks: true }) });
+                      change({
+                        markdown: updateStoryMarkdown(
+                          artifact.markdown,
+                          bodyFields,
+                          { allowSectionBreaks: true },
+                        ),
+                      });
                       setLocalError(undefined);
                     } else {
                       setBodyFields(projectStoryMarkdown(artifact.markdown));
@@ -389,7 +492,11 @@ export function StoryForm({
                     setRepair(!repair);
                   }}
                 >
-                  {repair ? <LayoutListIcon className="size-3.5" /> : <FileCode2Icon className="size-3.5" />}
+                  {repair ? (
+                    <LayoutListIcon className="size-3.5" />
+                  ) : (
+                    <FileCode2Icon className="size-3.5" />
+                  )}
                   {repair ? "Return to story fields" : "Edit full Markdown"}
                 </Button>
               </div>
@@ -397,27 +504,42 @@ export function StoryForm({
               {projection.errors.length ? (
                 <Alert variant="destructive">
                   <AlertTitle>Repair story sections</AlertTitle>
-                  <AlertDescription>{projection.errors.map((item) => item.message).join(" ")}</AlertDescription>
+                  <AlertDescription>
+                    {projection.errors.map((item) => item.message).join(" ")}
+                  </AlertDescription>
                 </Alert>
               ) : null}
 
               {repair ? (
                 <Field>
-                  <FieldLabel htmlFor="story-markdown">Markdown body</FieldLabel>
+                  <FieldLabel htmlFor="story-markdown">
+                    Markdown body
+                  </FieldLabel>
                   <Textarea
                     id="story-markdown"
                     className="min-h-72 font-mono text-sm"
                     value={artifact.markdown}
-                    onChange={(event) => change({ markdown: event.target.value })}
+                    onChange={(event) =>
+                      change({ markdown: event.target.value })
+                    }
                   />
-                  <FieldDescription>Fix these headings. Other sections are left as they are.</FieldDescription>
+                  <FieldDescription>
+                    Fix these headings. Other sections are left as they are.
+                  </FieldDescription>
                 </Field>
               ) : (
                 <>
                   <Field data-invalid={errors("description").length > 0}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <FieldLabel htmlFor="story-description">Description</FieldLabel>
-                      <SectionFindingPills findings={descriptionFindings} ordinalById={ordinalById} activeFindingId={activeFindingId} onSelectFinding={onSelectFinding} />
+                      <FieldLabel htmlFor="story-description">
+                        Description
+                      </FieldLabel>
+                      <SectionFindingPills
+                        findings={descriptionFindings}
+                        ordinalById={ordinalById}
+                        activeFindingId={activeFindingId}
+                        onSelectFinding={onSelectFinding}
+                      />
                     </div>
                     <Textarea
                       ref={descriptionRef}
@@ -426,7 +548,9 @@ export function StoryForm({
                       placeholder="Describe the user problem, context, and intended outcome..."
                       disabled={projection.errors.length > 0}
                       value={bodyFields.description}
-                      onChange={(event) => markdownChange("description", event.target.value)}
+                      onChange={(event) =>
+                        markdownChange("description", event.target.value)
+                      }
                       aria-invalid={errors("description").length > 0}
                     />
                     <FieldDescription>Markdown is supported.</FieldDescription>
@@ -434,8 +558,15 @@ export function StoryForm({
                   </Field>
                   <Field data-invalid={errors("acceptanceCriteria").length > 0}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <FieldLabel htmlFor="story-criteria">Acceptance criteria</FieldLabel>
-                      <SectionFindingPills findings={criteriaFindings} ordinalById={ordinalById} activeFindingId={activeFindingId} onSelectFinding={onSelectFinding} />
+                      <FieldLabel htmlFor="story-criteria">
+                        Acceptance criteria
+                      </FieldLabel>
+                      <SectionFindingPills
+                        findings={criteriaFindings}
+                        ordinalById={ordinalById}
+                        activeFindingId={activeFindingId}
+                        onSelectFinding={onSelectFinding}
+                      />
                     </div>
                     <Textarea
                       ref={criteriaRef}
@@ -444,10 +575,14 @@ export function StoryForm({
                       placeholder="- Given ... when ... then ..."
                       disabled={projection.errors.length > 0}
                       value={bodyFields.acceptanceCriteria}
-                      onChange={(event) => markdownChange("acceptanceCriteria", event.target.value)}
+                      onChange={(event) =>
+                        markdownChange("acceptanceCriteria", event.target.value)
+                      }
                       aria-invalid={errors("acceptanceCriteria").length > 0}
                     />
-                    <FieldDescription>What must be true when this is done. Markdown lists work.</FieldDescription>
+                    <FieldDescription>
+                      What must be true when this is done. Markdown lists work.
+                    </FieldDescription>
                     <FieldError errors={errors("acceptanceCriteria")} />
                   </Field>
                 </>
@@ -462,29 +597,44 @@ export function StoryForm({
                 className="flex w-full items-center justify-between gap-2 text-left text-xs font-medium text-muted-foreground hover:text-foreground"
               >
                 <span className="min-w-0 truncate">
-                  Git metadata: <code className="font-mono text-foreground">{draft.path}</code>
+                  Git metadata:{" "}
+                  <code className="font-mono text-foreground">
+                    {draft.path}
+                  </code>
                   {artifact.id ? (
                     <>
                       {" "}
-                      (ID <code className="font-mono text-foreground">{artifact.id}</code>)
+                      (ID{" "}
+                      <code className="font-mono text-foreground">
+                        {artifact.id}
+                      </code>
+                      )
                     </>
                   ) : null}
                 </span>
-                <ChevronDownIcon className={`size-4 shrink-0 transition-transform ${showMeta ? "rotate-180" : ""}`} />
+                <ChevronDownIcon
+                  className={`size-4 shrink-0 transition-transform ${showMeta ? "rotate-180" : ""}`}
+                />
               </button>
               {showMeta ? (
                 <dl className="mt-3 grid grid-cols-1 gap-3 border-t pt-3 text-xs sm:grid-cols-3">
                   <div className="min-w-0">
                     <dt className="text-muted-foreground">Repository path</dt>
-                    <dd className="mt-0.5 break-all font-mono text-foreground">{draft.path}</dd>
+                    <dd className="mt-0.5 break-all font-mono text-foreground">
+                      {draft.path}
+                    </dd>
                   </div>
                   <div className="min-w-0">
                     <dt className="text-muted-foreground">Stable ID</dt>
-                    <dd className="mt-0.5 break-all font-mono text-foreground">{artifact.id ?? "Assigned automatically"}</dd>
+                    <dd className="mt-0.5 break-all font-mono text-foreground">
+                      {artifact.id ?? "Assigned automatically"}
+                    </dd>
                   </div>
                   <div className="min-w-0">
                     <dt className="text-muted-foreground">Base revision</dt>
-                    <dd className="mt-0.5 font-mono text-pin">{draft.baseRevision.slice(0, 7)}</dd>
+                    <dd className="mt-0.5 font-mono text-pin">
+                      {draft.baseRevision.slice(0, 7)}
+                    </dd>
                   </div>
                 </dl>
               ) : null}
@@ -499,14 +649,31 @@ export function StoryForm({
           </Alert>
         ) : null}
 
-        <div id="story-actions" className="flex scroll-mt-6 flex-wrap items-center gap-3 border-t border-border pt-5">
-          <Button type="submit" variant={dirty ? "default" : "outline"} disabled={pending || Boolean(localError)}>
+        <div
+          id="story-actions"
+          className="flex scroll-mt-6 flex-wrap items-center gap-3 border-t border-border pt-5"
+        >
+          <Button
+            type="submit"
+            variant={dirty ? "default" : "outline"}
+            disabled={pending || Boolean(localError)}
+          >
             Save draft
           </Button>
-          <Button type="button" variant={!dirty && !ready ? "default" : "outline"} disabled={dirty || pending} onClick={onPreview}>
+          <Button
+            type="button"
+            variant={!dirty && !ready ? "default" : "outline"}
+            disabled={dirty || pending}
+            onClick={onPreview}
+          >
             Check changes
           </Button>
-          <Button type="button" variant={ready ? "default" : "outline"} disabled={!ready || pending || !publicationMode} onClick={onPublish}>
+          <Button
+            type="button"
+            variant={ready ? "default" : "outline"}
+            disabled={!ready || pending || !publicationMode}
+            onClick={onPublish}
+          >
             {review ? "Request review" : "Publish story"}
           </Button>
           {preview ? (
@@ -533,7 +700,13 @@ export function StoryForm({
           </p>
         </div>
       </form>
-      {renderSidebar(pending || repair || localError || projection.errors.length ? undefined : addFinding, dirty, focusPassage)}
+      {renderSidebar(
+        pending || repair || localError || projection.errors.length
+          ? undefined
+          : addFinding,
+        dirty,
+        focusPassage,
+      )}
     </>
   );
 }

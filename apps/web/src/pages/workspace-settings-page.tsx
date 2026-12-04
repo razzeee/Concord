@@ -269,7 +269,7 @@ export function WorkspaceSettingsPage({
               </form>
             ) : (
               <p className="text-xs text-muted-foreground">
-                Only a workspace owner can rename this workspace.
+                Only a workspace admin can rename this workspace.
               </p>
             )}
           </div>
@@ -389,7 +389,7 @@ export function WorkspaceSettingsPage({
               </form>
             ) : (
               <p className="text-xs text-muted-foreground">
-                Only a workspace owner can change workspace capabilities.
+                Only a workspace admin can change workspace capabilities.
               </p>
             )}
           </div>
@@ -471,7 +471,7 @@ export function WorkspaceSettingsPage({
                           Archiving makes this workspace read-only for all
                           members. Draft publication, repository syncs, coding
                           threads, and member changes will be blocked until an
-                          owner restores it.
+                          admin restores it.
                         </DialogDescription>
                       </DialogHeader>
                       {lifecycleMutation.isError ? (
@@ -508,7 +508,7 @@ export function WorkspaceSettingsPage({
               )
             ) : (
               <p className="text-xs text-muted-foreground">
-                Only a workspace owner can archive or restore this workspace.
+                Only a workspace admin can archive or restore this workspace.
               </p>
             )}
             {lifecycleMutation.isError && !archiveOpen ? (

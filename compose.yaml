@@ -68,7 +68,13 @@ services:
       runner:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:4100/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:4100/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -99,7 +105,13 @@ services:
       runner:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:4101/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:4101/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -129,7 +141,13 @@ services:
       - runner-cache:/var/lib/concord-runner
       - artifact-data:/var/lib/concord-artifacts
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:4102/health',{headers:{authorization:'Bearer ${RUNNER_TOKEN}'}}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://localhost:4102/health',{headers:{authorization:'Bearer ${RUNNER_TOKEN}'}}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))",
+        ]
       interval: 3s
       timeout: 3s
       retries: 20
@@ -150,14 +168,25 @@ services:
       agentsview:
         condition: service_started
     healthcheck:
-      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/live"]
+      test:
+        ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8080/health/live"]
       interval: 3s
       timeout: 3s
       retries: 20
 
   agentsview:
     image: ghcr.io/kenn-io/agentsview:0.49.1@sha256:43960ee6b477dcc006e60a6cc38e4342d8820926c4ab86601743abdfd6fc0113
-    command: ["serve", "--host", "0.0.0.0", "--port", "8080", "--no-browser", "--public-url", "http://localhost:${AGENTSVIEW_PORT:-8090}"]
+    command:
+      [
+        "serve",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        "8080",
+        "--no-browser",
+        "--public-url",
+        "http://localhost:${AGENTSVIEW_PORT:-8090}",
+      ]
     environment:
       AGENTSVIEW_DATA_DIR: /data
       AGENTSVIEW_AUTH_TOKEN: ${AGENTSVIEW_AUTH_TOKEN:-concord-agentsview-local}

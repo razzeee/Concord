@@ -1,5 +1,5 @@
 import * as concord from "@/api/generated/concord";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { CodeMentionItem } from "@concord/contracts";
 import { Code2Icon, FileTextIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -15,14 +15,26 @@ export function useComposerMentions({
   value,
   onChange,
   enabled,
+  cursor: controlledCursor,
+  onCursorChange,
 }: {
   workspaceId: string;
   value: string;
   onChange: (next: string) => void;
   enabled: boolean;
+  cursor?: number;
+  onCursorChange?: (cursor: number) => void;
 }) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const [cursor, setCursor] = useState(0);
+  const [uncontrolledCursor, setUncontrolledCursor] = useState(0);
+  const cursor = controlledCursor ?? uncontrolledCursor;
+  const setCursor = (next: number) => {
+    if (onCursorChange) {
+      onCursorChange(next);
+    } else {
+      setUncontrolledCursor(next);
+    }
+  };
   const [dismissedStart, setDismissedStart] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
 
@@ -63,9 +75,13 @@ export function useComposerMentions({
   }
 
   function handleChange(nextValue: string, selectionStart: number | null) {
+    const nextCursor = selectionStart ?? nextValue.length;
     onChange(nextValue);
-    setCursor(selectionStart ?? nextValue.length);
-    setDismissedStart(null);
+    setCursor(nextCursor);
+    const nextMention = findActiveMention(nextValue, nextCursor);
+    if (dismissedStart !== null && nextMention?.start !== dismissedStart) {
+      setDismissedStart(null);
+    }
     setActiveIndex(0);
   }
 
@@ -87,7 +103,7 @@ export function useComposerMentions({
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
-    if (!activeMention) return false;
+    if (!activeMention || event.nativeEvent.isComposing) return false;
     if (event.key === "ArrowDown" && items.length > 0) {
       event.preventDefault();
       setActiveIndex((i) => (i + 1) % items.length);
@@ -98,13 +114,11 @@ export function useComposerMentions({
       setActiveIndex((i) => (i - 1 + items.length) % items.length);
       return true;
     }
-    if (
-      (event.key === "Enter" || event.key === "Tab") &&
-      !event.shiftKey &&
-      items.length > 0
-    ) {
+    if ((event.key === "Enter" || event.key === "Tab") && !event.shiftKey) {
       event.preventDefault();
-      select(items[clampedIndex]!);
+      if (items.length > 0) {
+        select(items[clampedIndex]!);
+      }
       return true;
     }
     if (event.key === "Escape") {
@@ -145,8 +159,18 @@ export function ComposerMentionMenu({
   onHover: (index: number) => void;
   onSelect: (item: CodeMentionItem) => void;
 }) {
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const active = listRef.current?.querySelector<HTMLElement>(
+      "[data-highlighted='true']",
+    );
+    active?.scrollIntoView({ block: "nearest" });
+  }, [activeIndex]);
+
   return (
     <div
+      ref={listRef}
       role="listbox"
       aria-label="Files and symbols"
       className="absolute right-0 bottom-full left-0 z-30 mb-1.5 max-h-64 overflow-y-auto rounded-lg border bg-popover p-1 text-popover-foreground shadow-md"
@@ -160,6 +184,7 @@ export function ComposerMentionMenu({
               type="button"
               role="option"
               aria-selected={selected}
+              data-highlighted={selected ? "true" : undefined}
               onMouseEnter={() => onHover(index)}
               onMouseDown={(event) => {
                 event.preventDefault();

@@ -82,15 +82,13 @@ export function registerAdminRoutes(
   ) {
     const user = await getSessionUser(db, request.cookies[sessionCookieName]);
     if (!user) {
-      await reply
-        .code(401)
-        .send({
-          error: {
-            code: "unauthorized",
-            message: "Sign in to continue",
-            requestId: request.id,
-          },
-        });
+      await reply.code(401).send({
+        error: {
+          code: "unauthorized",
+          message: "Sign in to continue",
+          requestId: request.id,
+        },
+      });
       return null;
     }
     const decision = decideSystemAction(user.isAdministrator, "system.operate");
@@ -573,14 +571,12 @@ export function registerAdminRoutes(
         }
         throw error;
       }
-      return reply
-        .code(201)
-        .send(
-          adminUserOidcIdentitySchema.parse({
-            issuer: input.issuer,
-            subject: input.subject,
-          }),
-        );
+      return reply.code(201).send(
+        adminUserOidcIdentitySchema.parse({
+          issuer: input.issuer,
+          subject: input.subject,
+        }),
+      );
     },
   );
 

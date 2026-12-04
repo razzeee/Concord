@@ -553,6 +553,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
           <CommandAccessPolicySection
             key={workspaceId}
             workspaceId={workspaceId}
+            isArchived={Boolean(workspace.archivedAt)}
           />
         ) : null}
 
@@ -852,7 +853,9 @@ function PublicationPolicySection({
     Boolean(contextRepository.revision) &&
     contextRepository.provider?.connectionId === forgejo.id;
   const currentMode = workspace?.contextPublicationMode ?? "direct";
-  const canChange = workspace?.actions.includes("workspace.setup") ?? false;
+  const canChange =
+    Boolean(workspace?.actions.includes("workspace.setup")) &&
+    !workspace?.archivedAt;
 
   return (
     <SettingsSection
@@ -947,7 +950,13 @@ function PublicationPolicySection({
   );
 }
 
-function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
+function CommandAccessPolicySection({
+  workspaceId,
+  isArchived,
+}: {
+  workspaceId: string;
+  isArchived: boolean;
+}) {
   const client = useQueryClient();
   const key =
     concord.getGetApiWorkspacesWorkspaceIdCommandAccessPolicyQueryKey(
@@ -1010,6 +1019,7 @@ function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
                     id="command-destinations"
                     name="destinations"
                     rows={4}
+                    disabled={isArchived}
                     defaultValue={policy.data.destinations.join("\n")}
                     placeholder="https://packages.example.org"
                     className="font-mono text-xs"
@@ -1023,6 +1033,7 @@ function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
                     id="command-secrets"
                     name="secretNames"
                     rows={4}
+                    disabled={isArchived}
                     defaultValue={policy.data.secretNames.join("\n")}
                     placeholder="PACKAGE_READ_TOKEN"
                     className="font-mono text-xs"
@@ -1031,9 +1042,15 @@ function CommandAccessPolicySection({ workspaceId }: { workspaceId: string }) {
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <p className="text-xs text-muted-foreground">
-                  Leave a list empty to disallow all requests of that kind.
+                  {isArchived
+                    ? "Restore this workspace in Settings to edit command access policy."
+                    : "Leave a list empty to disallow all requests of that kind."}
                 </p>
-                <Button type="submit" size="sm" disabled={save.isPending}>
+                <Button
+                  type="submit"
+                  size="sm"
+                  disabled={isArchived || save.isPending}
+                >
                   {save.isPending ? "Saving..." : "Save command access policy"}
                 </Button>
               </div>

@@ -140,7 +140,7 @@ import {
   OwnerChips,
   OwnerPicker,
   RelationshipPicker,
-} from "@/pages/documents-pages";
+} from "@/components/document-pickers";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -1945,8 +1945,8 @@ function WorkspaceOverview({ workspaceId }: { workspaceId: string }) {
                       "updated workspace capabilities",
                     "workspace.archived": "archived this workspace",
                     "workspace.restored": "restored this workspace",
-                    "context_draft.created": "started a story draft",
-                    "context_draft.published": "published a story",
+                    "context_draft.created": "started a draft",
+                    "context_draft.published": "published a draft",
                     "story.deleted": "deleted a story",
                     "story.ai_reviewed": "ran an AI review on a story draft",
                     "story.implementation_pr_opened":
@@ -2072,11 +2072,11 @@ function activeWorkspaceTab(
     return "artifacts";
   if (section === "artifact")
     return search.product === true ? "product" : "artifacts";
-  if (section === "drafts") return "product";
+  if (section === "drafts")
+    return segments[3] === "new" ? "artifacts" : "product";
   if (section === "design-evidence") return "design";
   if (section === "code") return "code";
-  if (section === "workbench") return "workbench";
-  if (section === "sessions") return "sessions";
+  if (section === "workbench" || section === "sessions") return "workbench";
   if (section === "agentsview") return "agentsview";
   if (section === "repositories") return "repositories";
   if (section === "agents") return "agents";

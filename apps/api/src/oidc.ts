@@ -2,14 +2,24 @@ import { randomBytes } from "node:crypto";
 import { recordAudit } from "@concord/audit";
 import { hashPassword, hashToken } from "@concord/auth";
 import { normalizedEmailSchema, oidcIssuerSchema } from "@concord/contracts";
-import { oidcIdentities, oidcLoginAttempts, oidcProviders, users, type createDatabase } from "@concord/database";
+import {
+  oidcIdentities,
+  oidcLoginAttempts,
+  oidcProviders,
+  users,
+  type createDatabase,
+} from "@concord/database";
 import { decryptRepositoryCredential } from "@concord/git";
 import { and, eq, gt, lte, or, sql } from "drizzle-orm";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import * as client from "openid-client";
 
 type Database = ReturnType<typeof createDatabase>["db"];
-export type OidcOptions = { issuer: string; clientId: string; clientSecret: string };
+export type OidcOptions = {
+  issuer: string;
+  clientId: string;
+  clientSecret: string;
+};
 type ActiveOidcProvider = OidcOptions & {
   autoProvisionUsers: boolean;
   allowedEmailDomains: string[];
@@ -17,12 +27,21 @@ type ActiveOidcProvider = OidcOptions & {
 
 const callbackPath = "/api/auth/oidc/callback";
 const attemptCookie = "__Host-concord_oidc";
-const cookieOptions = { httpOnly: true, secure: true, sameSite: "lax", path: "/" } as const;
+const cookieOptions = {
+  httpOnly: true,
+  secure: true,
+  sameSite: "lax",
+  path: "/",
+} as const;
 const lifetimeSeconds = 600;
 const failureLocation = "/login?oidc=failed";
 
-export function isOidcHttpsReady(options: { webOrigin: string; cookieSecure: boolean }): boolean {
-  if (!options.cookieSecure || !options.webOrigin.startsWith("https://")) return false;
+export function isOidcHttpsReady(options: {
+  webOrigin: string;
+  cookieSecure: boolean;
+}): boolean {
+  if (!options.cookieSecure || !options.webOrigin.startsWith("https://"))
+    return false;
   const parsed = URL.parse(options.webOrigin);
   return Boolean(parsed && parsed.origin === options.webOrigin);
 }
@@ -31,11 +50,19 @@ export function oidcCallbackUrl(webOrigin: string): string {
   return new URL(callbackPath, webOrigin).href;
 }
 
-export function readOidcOptions(env: NodeJS.ProcessEnv): OidcOptions | undefined {
-  const { OIDC_ISSUER: issuer, OIDC_CLIENT_ID: clientId, OIDC_CLIENT_SECRET: clientSecret } = env;
+export function readOidcOptions(
+  env: NodeJS.ProcessEnv,
+): OidcOptions | undefined {
+  const {
+    OIDC_ISSUER: issuer,
+    OIDC_CLIENT_ID: clientId,
+    OIDC_CLIENT_SECRET: clientSecret,
+  } = env;
   if (!issuer && !clientId && !clientSecret) return undefined;
   if (!issuer || !clientId?.trim() || !clientSecret?.trim()) {
-    throw new Error("OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET must be set together");
+    throw new Error(
+      "OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET must be set together",
+    );
   }
   if (!oidcIssuerSchema.safeParse(issuer).success) {
     throw new Error("OIDC_ISSUER must be an HTTPS issuer URL");
@@ -43,9 +70,20 @@ export function readOidcOptions(env: NodeJS.ProcessEnv): OidcOptions | undefined
   return { issuer, clientId, clientSecret };
 }
 
-export function registerOidcRoutes(app: FastifyInstance, db: Database,
-  options: { oidc?: OidcOptions; webOrigin: string; cookieSecure: boolean; repositoryEncryptionKey: string },
-  signIn: (request: FastifyRequest, reply: FastifyReply, userId: string) => Promise<void>,
+export function registerOidcRoutes(
+  app: FastifyInstance,
+  db: Database,
+  options: {
+    oidc?: OidcOptions;
+    webOrigin: string;
+    cookieSecure: boolean;
+    repositoryEncryptionKey: string;
+  },
+  signIn: (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    userId: string,
+  ) => Promise<void>,
 ) {
   const { oidc } = options;
   if (oidc && !isOidcHttpsReady(options)) {
@@ -61,9 +99,16 @@ export function registerOidcRoutes(app: FastifyInstance, db: Database,
     }
     if (!isOidcHttpsReady(options)) return null;
     try {
-      const [row] = await db.select().from(oidcProviders).where(eq(oidcProviders.singleton, 1)).limit(1);
+      const [row] = await db
+        .select()
+        .from(oidcProviders)
+        .where(eq(oidcProviders.singleton, 1))
+        .limit(1);
       if (!row || !row.enabled) return null;
-      const { token: clientSecret } = decryptRepositoryCredential(row.clientSecretEncrypted, options.repositoryEncryptionKey);
+      const { token: clientSecret } = decryptRepositoryCredential(
+        row.clientSecretEncrypted,
+        options.repositoryEncryptionKey,
+      );
       return {
         issuer: row.issuer,
         clientId: row.clientId,
@@ -82,12 +127,23 @@ export function registerOidcRoutes(app: FastifyInstance, db: Database,
       cachedConfigKey = key;
       configuration = undefined;
     }
-    configuration ??= client.discovery(new URL(provider.issuer), provider.clientId, provider.clientSecret,
-      client.ClientSecretBasic(provider.clientSecret), { execute: [client.enableNonRepudiationChecks], timeout: 10 })
-      .then(config => {
-        if (config.serverMetadata().issuer !== provider.issuer) throw new Error("OIDC discovery returned a different issuer");
+    configuration ??= client
+      .discovery(
+        new URL(provider.issuer),
+        provider.clientId,
+        provider.clientSecret,
+        client.ClientSecretBasic(provider.clientSecret),
+        { execute: [client.enableNonRepudiationChecks], timeout: 10 },
+      )
+      .then((config) => {
+        if (config.serverMetadata().issuer !== provider.issuer)
+          throw new Error("OIDC discovery returned a different issuer");
         return config;
-      }).catch(error => { configuration = undefined; throw error; });
+      })
+      .catch((error) => {
+        configuration = undefined;
+        throw error;
+      });
     return configuration;
   }
 
@@ -98,39 +154,57 @@ export function registerOidcRoutes(app: FastifyInstance, db: Database,
     subject: string,
     claims: Record<string, unknown>,
   ): Promise<string | null> {
-    if (claims.email_verified !== true || typeof claims.email !== "string") return null;
+    if (claims.email_verified !== true || typeof claims.email !== "string")
+      return null;
     const parsedEmail = normalizedEmailSchema.safeParse(claims.email);
     if (!parsedEmail.success) return null;
     const email = parsedEmail.data;
     if (provider.allowedEmailDomains.length > 0) {
       const domain = email.split("@")[1]?.toLowerCase();
-      if (!domain || !provider.allowedEmailDomains.includes(domain)) return null;
+      if (!domain || !provider.allowedEmailDomains.includes(domain))
+        return null;
     }
-    const rawName = typeof claims.name === "string" && claims.name.trim()
-      ? claims.name.trim()
-      : typeof claims.preferred_username === "string" && claims.preferred_username.trim()
-        ? claims.preferred_username.trim()
-        : (email.split("@")[0] ?? email);
+    const rawName =
+      typeof claims.name === "string" && claims.name.trim()
+        ? claims.name.trim()
+        : typeof claims.preferred_username === "string" &&
+            claims.preferred_username.trim()
+          ? claims.preferred_username.trim()
+          : (email.split("@")[0] ?? email);
     const displayName = rawName.slice(0, 120);
-    const randomPasswordHash = await hashPassword(randomBytes(32).toString("base64url"));
+    const randomPasswordHash = await hashPassword(
+      randomBytes(32).toString("base64url"),
+    );
 
     return db.transaction(async (tx) => {
-      const [concurrentIdentity] = await tx.select({ userId: oidcIdentities.userId }).from(oidcIdentities)
-        .where(and(eq(oidcIdentities.issuer, issuer), eq(oidcIdentities.subject, subject)))
+      const [concurrentIdentity] = await tx
+        .select({ userId: oidcIdentities.userId })
+        .from(oidcIdentities)
+        .where(
+          and(
+            eq(oidcIdentities.issuer, issuer),
+            eq(oidcIdentities.subject, subject),
+          ),
+        )
         .limit(1);
       if (concurrentIdentity) return concurrentIdentity.userId;
 
-      const [existingUser] = await tx.select({ id: users.id }).from(users)
+      const [existingUser] = await tx
+        .select({ id: users.id })
+        .from(users)
         .where(eq(sql`lower(${users.email})`, email))
         .limit(1);
       if (existingUser) return null;
 
-      const [created] = await tx.insert(users).values({
-        name: displayName,
-        email,
-        passwordHash: randomPasswordHash,
-        isAdministrator: false,
-      }).returning({ id: users.id });
+      const [created] = await tx
+        .insert(users)
+        .values({
+          name: displayName,
+          email,
+          passwordHash: randomPasswordHash,
+          isAdministrator: false,
+        })
+        .returning({ id: users.id });
       const userId = created!.id;
       await tx.insert(oidcIdentities).values({ issuer, subject, userId });
       await recordAudit(tx, {
@@ -147,8 +221,13 @@ export function registerOidcRoutes(app: FastifyInstance, db: Database,
     });
   }
 
-  app.get("/api/auth/options", async () => ({ oidcEnabled: Boolean(await resolveActiveProvider()) }));
-  const navigation = { exposeHeadRoute: false, config: { rateLimit: { max: 30 } } };
+  app.get("/api/auth/options", async () => ({
+    oidcEnabled: Boolean(await resolveActiveProvider()),
+  }));
+  const navigation = {
+    exposeHeadRoute: false,
+    config: { rateLimit: { max: 30 } },
+  };
   app.get("/api/auth/oidc/start", navigation, async (request, reply) => {
     reply.header("Cache-Control", "no-store");
     const active = await resolveActiveProvider();
@@ -169,13 +248,29 @@ export function registerOidcRoutes(app: FastifyInstance, db: Database,
       });
       const cookie = randomBytes(32).toString("base64url");
       const previous = request.cookies[attemptCookie];
-      await db.transaction(async tx => {
-        await tx.delete(oidcLoginAttempts).where(or(lte(oidcLoginAttempts.expiresAt, new Date()),
-          previous ? eq(oidcLoginAttempts.cookieHash, hashToken(previous)) : undefined));
-        await tx.insert(oidcLoginAttempts).values({ cookieHash: hashToken(cookie), verifier, nonce, state,
-          expiresAt: new Date(Date.now() + lifetimeSeconds * 1000) });
+      await db.transaction(async (tx) => {
+        await tx
+          .delete(oidcLoginAttempts)
+          .where(
+            or(
+              lte(oidcLoginAttempts.expiresAt, new Date()),
+              previous
+                ? eq(oidcLoginAttempts.cookieHash, hashToken(previous))
+                : undefined,
+            ),
+          );
+        await tx.insert(oidcLoginAttempts).values({
+          cookieHash: hashToken(cookie),
+          verifier,
+          nonce,
+          state,
+          expiresAt: new Date(Date.now() + lifetimeSeconds * 1000),
+        });
       });
-      reply.setCookie(attemptCookie, cookie, { ...cookieOptions, maxAge: lifetimeSeconds });
+      reply.setCookie(attemptCookie, cookie, {
+        ...cookieOptions,
+        maxAge: lifetimeSeconds,
+      });
       return reply.redirect(redirect.href);
     } catch {
       request.log.warn("Could not start OIDC sign-in");
@@ -184,27 +279,57 @@ export function registerOidcRoutes(app: FastifyInstance, db: Database,
   });
 
   app.get(callbackPath, navigation, async (request, reply) => {
-    reply.header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer");
+    reply
+      .header("Cache-Control", "no-store")
+      .header("Referrer-Policy", "no-referrer");
     reply.clearCookie(attemptCookie, cookieOptions);
     const cookie = request.cookies[attemptCookie];
     const active = await resolveActiveProvider();
     if (!active || !cookie) return reply.redirect(failureLocation);
     try {
-      const [attempt] = await db.delete(oidcLoginAttempts).where(and(eq(oidcLoginAttempts.cookieHash, hashToken(cookie)),
-        gt(oidcLoginAttempts.expiresAt, new Date()))).returning();
+      const [attempt] = await db
+        .delete(oidcLoginAttempts)
+        .where(
+          and(
+            eq(oidcLoginAttempts.cookieHash, hashToken(cookie)),
+            gt(oidcLoginAttempts.expiresAt, new Date()),
+          ),
+        )
+        .returning();
       if (!attempt) return reply.redirect(failureLocation);
       const url = new URL(callbackUrl);
       url.search = new URL(request.url, callbackUrl).search;
-      const tokens = await client.authorizationCodeGrant(await discover(active), url, {
-        expectedState: attempt.state, expectedNonce: attempt.nonce, pkceCodeVerifier: attempt.verifier, idTokenExpected: true,
-      });
+      const tokens = await client.authorizationCodeGrant(
+        await discover(active),
+        url,
+        {
+          expectedState: attempt.state,
+          expectedNonce: attempt.nonce,
+          pkceCodeVerifier: attempt.verifier,
+          idTokenExpected: true,
+        },
+      );
       const claims = tokens.claims();
-      if (!claims || claims.iss !== active.issuer) return reply.redirect(failureLocation);
-      const [identity] = await db.select({ userId: oidcIdentities.userId }).from(oidcIdentities)
-        .where(and(eq(oidcIdentities.issuer, claims.iss), eq(oidcIdentities.subject, claims.sub)));
+      if (!claims || claims.iss !== active.issuer)
+        return reply.redirect(failureLocation);
+      const [identity] = await db
+        .select({ userId: oidcIdentities.userId })
+        .from(oidcIdentities)
+        .where(
+          and(
+            eq(oidcIdentities.issuer, claims.iss),
+            eq(oidcIdentities.subject, claims.sub),
+          ),
+        );
       let userId = identity?.userId ?? null;
       if (!userId && active.autoProvisionUsers) {
-        userId = await provisionNewUserByVerifiedEmail(request, active, claims.iss, claims.sub, claims as Record<string, unknown>);
+        userId = await provisionNewUserByVerifiedEmail(
+          request,
+          active,
+          claims.iss,
+          claims.sub,
+          claims as Record<string, unknown>,
+        );
       }
       if (!userId) return reply.redirect(failureLocation);
       await signIn(request, reply, userId);
@@ -216,10 +341,16 @@ export function registerOidcRoutes(app: FastifyInstance, db: Database,
   });
 }
 
-export async function cancelOidcLogin(db: Database, request: FastifyRequest, reply: FastifyReply) {
+export async function cancelOidcLogin(
+  db: Database,
+  request: FastifyRequest,
+  reply: FastifyReply,
+) {
   const cookie = request.cookies[attemptCookie];
   if (cookie) {
-    await db.delete(oidcLoginAttempts).where(eq(oidcLoginAttempts.cookieHash, hashToken(cookie)));
+    await db
+      .delete(oidcLoginAttempts)
+      .where(eq(oidcLoginAttempts.cookieHash, hashToken(cookie)));
     reply.clearCookie(attemptCookie, cookieOptions);
   }
 }

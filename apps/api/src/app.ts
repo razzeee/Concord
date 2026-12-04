@@ -273,6 +273,7 @@ async function authorizeWorkspace(
   userId: string,
   workspaceId: string,
   action: WorkspaceAction,
+  options: { allowArchived?: boolean } = {},
 ) {
   if (!idSchema.safeParse(workspaceId).success)
     throw new HttpError(400, "invalid_workspace_id", "Workspace ID is invalid");
@@ -282,7 +283,7 @@ async function authorizeWorkspace(
     access.role,
     access.capabilities,
     action,
-    access.archived,
+    options.allowArchived ? false : access.archived,
   );
   if (decision.outcome !== "allow")
     throw new HttpError(
@@ -1177,6 +1178,7 @@ async function createOwnedApp(options: AppOptions) {
       workspaceId: string,
       draftId: string,
       executor: SqlExecutor = db,
+      options: { allowArchived?: boolean } = {},
     ) {
       await authorizeWorkspace(executor, userId, workspaceId, "workspace.view");
       if (!idSchema.safeParse(draftId).success)
@@ -1202,9 +1204,16 @@ async function createOwnedApp(options: AppOptions) {
         userId,
         workspaceId,
         draftAction(draft.path),
+        options,
       );
       if (draft.artifact.type === "story")
-        await authorizeWorkspace(executor, userId, workspaceId, "product.use");
+        await authorizeWorkspace(
+          executor,
+          userId,
+          workspaceId,
+          "product.use",
+          options,
+        );
       return draft;
     }
 
@@ -2417,7 +2426,9 @@ async function createOwnedApp(options: AppOptions) {
       const user = await requireUser(request, reply);
       if (!user) return;
       const { workspaceId } = request.params as { workspaceId: string };
-      await authorizeWorkspace(db, user.id, workspaceId, "members.manage");
+      await authorizeWorkspace(db, user.id, workspaceId, "members.manage", {
+        allowArchived: true,
+      });
       return db
         .select({
           id: users.id,
@@ -2665,7 +2676,9 @@ async function createOwnedApp(options: AppOptions) {
         };
         const parsedModule = workspaceModuleSchema.parse(module);
         const action = `${parsedModule}.use` as WorkspaceAction;
-        await authorizeWorkspace(db, user.id, workspaceId, action);
+        await authorizeWorkspace(db, user.id, workspaceId, action, {
+          allowArchived: true,
+        });
         return { module: parsedModule, status: "available" };
       },
     );
@@ -3343,6 +3356,7 @@ async function createOwnedApp(options: AppOptions) {
                   ...(q
                     ? [
                         sql`case when lower(${indexedApplicationSymbols.name}) = lower(${q}) then 0 when ${indexedApplicationSymbols.name} ilike ${prefixQuery} escape E'\\\\' then 1 else 2 end`,
+                        sql`lower(${indexedApplicationSymbols.name})`,
                         asc(indexedApplicationSymbols.name),
                         asc(indexedApplicationFiles.path),
                         asc(indexedApplicationSymbols.startLine),
@@ -3981,7 +3995,9 @@ async function createOwnedApp(options: AppOptions) {
         const user = await requireUser(request, reply);
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
-        await authorizeWorkspace(db, user.id, workspaceId, "product.use");
+        await authorizeWorkspace(db, user.id, workspaceId, "product.use", {
+          allowArchived: true,
+        });
         const rows = await db
           .select()
           .from(contextDrafts)
@@ -4529,7 +4545,9 @@ async function createOwnedApp(options: AppOptions) {
           workspaceId: string;
           draftId: string;
         };
-        let draft = await loadDraft(user.id, workspaceId, draftId);
+        let draft = await loadDraft(user.id, workspaceId, draftId, db, {
+          allowArchived: true,
+        });
         if (draft.status === "draft") {
           const [connection] = await db
             .select()

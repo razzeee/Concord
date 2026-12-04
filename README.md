@@ -36,7 +36,7 @@ docker compose run --rm \
   api node packages/auth/dist/bootstrap.js
 ```
 
-Open `http://localhost:4180` once the stack is healthy. Set `WEB_PORT` and a matching `WEB_ORIGIN` to use another host port. To include the bundled Penpot 2.17.2 services, add `--profile penpot` to `docker compose up`.
+Open `http://localhost:4180` once the stack is healthy. Set `WEB_PORT` and a matching `WEB_ORIGIN` to use another host port. To include the bundled Penpot 2.19.5 services, add `--profile penpot` to `docker compose up`.
 
 For Sentry or GlitchTip, see the optional settings in [`.env.example`](.env.example). To resolve browser stack traces, upload the JavaScript and source maps from `apps/web/dist/assets` to `~/assets` in the matching release. Compose uses `SENTRY_RELEASE` for the web build. When building with Vite directly, set `VITE_SENTRY_RELEASE` to the same value.
 
@@ -67,7 +67,7 @@ INSERT INTO oidc_identities (issuer, subject, user_id)
 VALUES ('https://identity.example.org', 'provider-subject', '00000000-0000-4000-8000-000000000001');
 ```
 
-With JIT disabled, email matches never create links. With JIT enabled, Concord requires `email_verified: true` from the configured provider and only auto-provisions brand-new non-admin users (with zero workspace access until added by a workspace owner); email matches never auto-link to existing local accounts. Delete a user's link to prevent future OIDC sign-ins. Password login stays available. Signing out ends only the Concord session.
+With JIT disabled, email matches never create links. With JIT enabled, Concord requires `email_verified: true` from the configured provider and only auto-provisions brand-new non-admin users (with zero workspace access until added by a workspace admin); email matches never auto-link to existing local accounts. Delete a user's link to prevent future OIDC sign-ins. Password login stays available. Signing out ends only the Concord session.
 
 ## Automatic workspace sources
 
@@ -83,9 +83,9 @@ Platform-provisioned repositories stay platform-owned if you replace or remove a
 
 ## Penpot
 
-Enable the design capability on a workspace, then open Design. Compose bundles Penpot 2.17.2 behind the `penpot` profile and sets `PENPOT_BASE_URL` to `http://penpot-frontend:8080`. You can use that bundled instance, which auto-provisions a project and starter file, or connect an external Penpot instance with a personal access token and file UUIDs.
+Enable the design capability on a workspace, then open Design. Compose bundles Penpot 2.19.5 behind the `penpot` profile and sets `PENPOT_BASE_URL` to `http://penpot-frontend:8080`. You can use that bundled instance, which auto-provisions a project and starter file, or connect an external Penpot instance with a personal access token and file UUIDs.
 
-Concord imports files, boards, flows, local components, and saved versions from Penpot 2.17.2. It links boards to stories and can generate or iterate on story mockups. It does not render PNG or SVG previews or resolve linked libraries.
+Concord imports files, boards, flows, local components, and saved versions from Penpot 2.19.5. It links boards to stories and can generate or iterate on story mockups. It does not render PNG or SVG previews or resolve linked libraries.
 
 Snapshot documents live on local disk under `CONCORD_ARTIFACT_DIR`, which Compose mounts at `/var/lib/concord-artifacts` using the `artifact-data` volume. PostgreSQL stores revisions, provenance, checksums, and object references.
 
@@ -93,7 +93,7 @@ To receive push updates, generate a callback URL in Design and add it as an acti
 
 Concord's API and bundled Nginx redact callback paths from access logs, and Nginx suppresses error logs on callback locations so secret URLs do not leak. Configure any external proxy or log collector the same way, and use HTTPS outside a local network.
 
-Run `pnpm test:penpot` after `pnpm build` to qualify a fresh disposable Penpot 2.17.2 deployment. See [docs/penpot.md](docs/penpot.md) for scope and protocol details.
+Run `pnpm test:penpot` after `pnpm build` to qualify a fresh disposable Penpot 2.19.5 deployment. See [docs/penpot.md](docs/penpot.md) for scope and protocol details.
 
 ## Isolated command runner
 
@@ -139,7 +139,7 @@ TEST_DATABASE_URL=postgres://concord:concord@localhost:5432/concord pnpm test:in
 
 `pnpm test:e2e` runs the Playwright desktop and narrow-screen suites against the Compose stack. Install Chromium once with `pnpm exec playwright install chromium`. The suite reads `BOOTSTRAP_EMAIL`, `BOOTSTRAP_PASSWORD`, and `PLAYWRIGHT_BASE_URL` when set.
 
-`pnpm test:penpot` runs the disposable live Penpot 2.17.2 acceptance suite.
+`pnpm test:penpot` runs the disposable live Penpot 2.19.5 acceptance suite.
 
 `pnpm test:acceptance` runs `scripts/acceptance.sh` against an isolated `concord-acceptance` Compose project. It runs rootless runner isolation tests, browser suites, and PostgreSQL and Forgejo integration tests, and expects a configured runner host.
 
