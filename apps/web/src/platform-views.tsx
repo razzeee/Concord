@@ -29,6 +29,7 @@ import {
   ReviewFindingsBar,
   type ReviewFindingFilter,
 } from "@/components/review-findings-bar";
+import type { WorkbenchRouteSearch } from "@/interactive-workbench-view";
 const InteractiveWorkbenchPanel = lazy(() =>
   import("@/interactive-workbench-view").then((m) => ({
     default: m.InteractiveWorkbenchPanel,
@@ -39,6 +40,7 @@ const UnifiedDiffViewer = lazy(
 );
 import {
   compareSeverity,
+  formatFindingFixPrompt,
   normalizeDiffPath,
   summarizeFindingsByFile,
   type DiffReviewFinding,
@@ -455,21 +457,27 @@ function severityVariant(severity: RevEngineFinding["severity"]) {
 export function AgentWorkbenchView({
   workspace,
   workspaceId,
-  initialThreadId = null,
-  initialSessionId = null,
+  search,
+  onSelect,
+  onClearDraft,
 }: {
   workspace: Workspace | undefined;
   workspaceId: string;
-  initialThreadId?: string | null;
-  initialSessionId?: string | null;
+  search: WorkbenchRouteSearch;
+  onSelect: (
+    selection: { kind: "thread" | "analysis"; id: string } | null,
+    opts?: { replace?: boolean },
+  ) => void;
+  onClearDraft: () => void;
 }) {
   return (
     <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden sm:rounded-lg">
       <h1 className="sr-only">Workbench</h1>
       <InteractiveWorkbenchPanel
         workspaceId={workspaceId}
-        initialThreadId={initialThreadId}
-        initialSessionId={initialSessionId}
+        search={search}
+        onSelect={onSelect}
+        onClearDraft={onClearDraft}
         canEdit={Boolean(workspace?.actions.includes("engineering.use"))}
       />
     </section>
@@ -2351,6 +2359,7 @@ function DeliveryPrDiffPanel({
   canEdit,
   decisionPending,
   onDecideFinding,
+  onAskAgent,
 }: {
   workspaceId: string;
   prNumber: number;
@@ -2358,6 +2367,7 @@ function DeliveryPrDiffPanel({
   canEdit: boolean;
   decisionPending: boolean;
   onDecideFinding: (findingId: string, decision: ReviewFindingDecision) => void;
+  onAskAgent?: (finding: DiffReviewFinding) => void;
 }) {
   const [split, setSplit] = useState(false);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
@@ -2561,6 +2571,7 @@ function DeliveryPrDiffPanel({
                   deciding={decisionPending}
                   onDecideFinding={onDecideFinding}
                   onSelectFinding={setActiveFindingId}
+                  onAskAgent={onAskAgent}
                 />
               </Suspense>
             ) : (
@@ -2578,13 +2589,16 @@ function DeliveryPrDiffPanel({
 export function DeliveryHubView({
   workspaceId,
   canEdit,
+  canUseEngineering = false,
   initialPrNumber,
 }: {
   workspaceId: string;
   canEdit: boolean;
+  canUseEngineering?: boolean;
   initialPrNumber?: number;
 }) {
   const client = useQueryClient();
+  const navigate = useNavigate();
   const [reviewingPr, setReviewingPr] = useState<number | null>(null);
   const [mergingPr, setMergingPr] = useState<number | null>(null);
   const [expandedDiffPrs, setExpandedDiffPrs] = useState<
@@ -2780,7 +2794,41 @@ export function DeliveryHubView({
   );
   const ungroupedPrs = prs.filter((pr) => !groupedPrNumbers.has(pr.number));
 
-  const renderReviewBlock = (review: RevEngineReview, prNumber?: number) => {
+  const askAgentToFixFinding = (
+    pr: WorkspacePullRequest,
+    finding: Pick<
+      DiffReviewFinding,
+      "severity" | "title" | "filePath" | "startLine" | "endLine" | "body"
+    >,
+  ) => {
+    const prompt = formatFindingFixPrompt(finding);
+    if (pr.workbenchThreadId) {
+      void navigate({
+        to: "/workspaces/$workspaceId/workbench",
+        params: { workspaceId },
+        search: {
+          thread: pr.workbenchThreadId,
+          draft: prompt,
+        },
+      });
+    } else {
+      void navigate({
+        to: "/workspaces/$workspaceId/workbench",
+        params: { workspaceId },
+        search: {
+          newThread: "1",
+          title: `Fix PR #${pr.number}: ${pr.title}`.slice(0, 120),
+          draft: `In PR #${pr.number} (${pr.headRef}):\n${prompt}`,
+        },
+      });
+    }
+  };
+
+  const renderReviewBlock = (
+    review: RevEngineReview,
+    pr?: WorkspacePullRequest,
+  ) => {
+    const prNumber = pr?.number;
     const openCount = review.findings.filter(
       (f) => f.decision === "open",
     ).length;
@@ -2858,6 +2906,20 @@ export function DeliveryHubView({
                       <Badge variant="outline" className="capitalize">
                         {finding.decision}
                       </Badge>
+                      {canUseEngineering &&
+                      pr &&
+                      finding.decision === "open" ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-6 gap-1 px-2 text-xs"
+                          onClick={() => askAgentToFixFinding(pr, finding)}
+                        >
+                          <SparklesIcon className="size-3 text-primary" />
+                          Ask agent to fix
+                        </Button>
+                      ) : null}
                       {canEdit ? (
                         finding.decision === "open" ? (
                           <>
@@ -2959,6 +3021,17 @@ export function DeliveryHubView({
                   {openCount} open {openCount === 1 ? "finding" : "findings"}
                 </Badge>
               ) : null}
+              {pr.workbenchThreadId ? (
+                <Link
+                  to="/workspaces/$workspaceId/workbench"
+                  params={{ workspaceId }}
+                  search={{ thread: pr.workbenchThreadId }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  <TerminalSquareIcon className="size-3" />
+                  Workbench thread
+                </Link>
+              ) : null}
               <a
                 href={browserForgejoUrl(pr.url)}
                 target="_blank"
@@ -3032,9 +3105,14 @@ export function DeliveryHubView({
             onDecideFinding={(findingId, decision) =>
               submitDecideFindingMutation({ findingId, decision })
             }
+            onAskAgent={
+              canUseEngineering
+                ? (finding) => askAgentToFixFinding(pr, finding)
+                : undefined
+            }
           />
         ) : latestReview ? (
-          renderReviewBlock(latestReview, pr.number)
+          renderReviewBlock(latestReview, pr)
         ) : (
           <p className="text-xs text-muted-foreground">
             No AI code review on this pull request yet.
@@ -3047,7 +3125,7 @@ export function DeliveryHubView({
               {attached.length - 1 === 1 ? "review" : "reviews"}
             </summary>
             <div className="mt-2 flex flex-col gap-2">
-              {attached.slice(1).map((r) => renderReviewBlock(r))}
+              {attached.slice(1).map((r) => renderReviewBlock(r, pr))}
             </div>
           </details>
         ) : null}

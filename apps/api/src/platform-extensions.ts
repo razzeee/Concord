@@ -45,6 +45,7 @@ import {
   implementStoryResponseSchema,
   importAgentSkillSchema,
   mcpTokenSchema,
+  patchWorkbenchThreadSchema,
   revEngineFindingSchema,
   revEngineReviewSchema,
   syncSkillsLockSchema,
@@ -119,6 +120,7 @@ import {
   getOrOpenInteractiveSession,
   readThreadPendingQuestionCount,
   readWorktreeDiff,
+  removeSessionStorage,
   removeSessionWorktree,
   syncAnalysisSessionToAgentsView,
   syncThreadToAgentsView,
@@ -4401,7 +4403,36 @@ export function registerPlatformExtensionRoutes(
             options.encryptionKey,
           ).token,
         );
-        const raw = await client.listPullRequests({ state: "all", limit: 30 });
+        const [raw, workspaceThreads] = await Promise.all([
+          client.listPullRequests({ state: "all", limit: 30 }),
+          db
+            .select({
+              id: interactiveThreads.id,
+              pullRequestNumber: interactiveThreads.pullRequestNumber,
+              branch: interactiveThreads.branch,
+              status: interactiveThreads.status,
+            })
+            .from(interactiveThreads)
+            .where(eq(interactiveThreads.workspaceId, ctx.workspaceId))
+            .orderBy(desc(interactiveThreads.updatedAt)),
+        ]);
+        const sortedThreads = [
+          ...workspaceThreads.filter((t) => t.status === "active"),
+          ...workspaceThreads.filter((t) => t.status !== "active"),
+        ];
+        const threadByPrNumber = new Map<number, string>();
+        const threadByBranch = new Map<string, string>();
+        for (const t of sortedThreads) {
+          if (
+            t.pullRequestNumber != null &&
+            !threadByPrNumber.has(t.pullRequestNumber)
+          ) {
+            threadByPrNumber.set(t.pullRequestNumber, t.id);
+          }
+          if (t.branch && !threadByBranch.has(t.branch)) {
+            threadByBranch.set(t.branch, t.id);
+          }
+        }
         return {
           delivery,
           repositoryFullName: fullName,
@@ -4416,6 +4447,10 @@ export function registerPlatformExtensionRoutes(
               headSha: pr.headSha,
               baseRef: pr.baseRef,
               url: pr.url,
+              workbenchThreadId:
+                threadByPrNumber.get(pr.number) ??
+                threadByBranch.get(pr.headRef) ??
+                null,
               ...(detailed && {
                 commitStatus: await client.commitStatus(pr.headSha),
                 mergeSha:
@@ -5997,6 +6032,100 @@ export function registerPlatformExtensionRoutes(
         diff,
         commands,
       };
+    },
+  );
+
+  app.patch(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot update interactive threads",
+      );
+      if (!access) return;
+      const { ctx, thread } = access;
+      const parsed = patchWorkbenchThreadSchema.safeParse(request.body ?? {});
+      if (!parsed.success) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          parsed.error.issues[0]?.message ?? "Invalid thread update",
+        );
+      }
+
+      if (parsed.data.status !== undefined && thread.status === "merged") {
+        throw new ExtensionHttpError(
+          409,
+          "invalid_state",
+          "Merged threads cannot be archived or restored",
+        );
+      }
+
+      if (parsed.data.status === "archived") {
+        await closeInteractiveSession(thread.id);
+      }
+
+      const [updated] = await db
+        .update(interactiveThreads)
+        .set({
+          ...(parsed.data.title !== undefined
+            ? { title: parsed.data.title }
+            : {}),
+          ...(parsed.data.status !== undefined
+            ? { status: parsed.data.status }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(interactiveThreads.id, thread.id),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        )
+        .returning();
+
+      return {
+        id: updated!.id,
+        title: updated!.title,
+        branch: updated!.branch,
+        baseBranch: updated!.baseBranch,
+        status: updated!.status,
+        storyArtifactId: updated!.storyArtifactId,
+        storyPath: updated!.storyPath,
+      };
+    },
+  );
+
+  app.delete(
+    "/api/workspaces/:workspaceId/workbench/threads/:threadId",
+    async (request, reply) => {
+      const access = await requireEngineeringThread(
+        request,
+        reply,
+        "Your workspace role cannot delete interactive threads",
+      );
+      if (!access) return;
+      const { ctx, thread } = access;
+
+      await closeInteractiveSession(thread.id);
+      await removeSessionWorktree(ctx.workspaceId, thread.worktreePath).catch(
+        () => {},
+      );
+      try {
+        removeSessionStorage(thread.storagePath);
+      } catch {}
+
+      await db
+        .delete(interactiveThreads)
+        .where(
+          and(
+            eq(interactiveThreads.id, thread.id),
+            eq(interactiveThreads.workspaceId, ctx.workspaceId),
+          ),
+        );
+
+      return reply.code(204).send();
     },
   );
 

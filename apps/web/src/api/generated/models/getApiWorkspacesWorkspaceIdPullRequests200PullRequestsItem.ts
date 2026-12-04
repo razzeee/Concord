@@ -20,4 +20,6 @@ export type GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItem = {
   updatedAt: string;
   mergeSha?: string | null;
   commitStatus?: GetApiWorkspacesWorkspaceIdPullRequests200PullRequestsItemCommitStatus;
+  /** @nullable */
+  workbenchThreadId?: string | null;
 };

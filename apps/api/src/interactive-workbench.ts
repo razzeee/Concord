@@ -443,6 +443,12 @@ export async function removeSessionWorktree(
   }
 }
 
+export function removeSessionStorage(storagePath: string): void {
+  if (storagePath && existsSync(storagePath)) {
+    rmSync(storagePath, { recursive: true, force: true });
+  }
+}
+
 const activeHandles = new Map<string, Promise<InteractiveSessionHandle>>();
 
 export async function getOrOpenInteractiveSession(
