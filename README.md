@@ -42,17 +42,17 @@ For Sentry or GlitchTip, see the optional settings in [`.env.example`](.env.exam
 
 ### Default ports
 
-| Service | Port | Env override |
-| --- | --- | --- |
-| Web in Compose | `4180` | `WEB_PORT` |
-| Web in dev | `5173` | Vite default |
-| API | `4100` | `API_HOST_PORT` |
-| Worker | `4101` | Internal |
-| Runner | `4102` | Loopback in dev, internal in Compose |
-| PostgreSQL | `5432` | `POSTGRES_PORT` |
-| Forgejo | `3000` | `FORGEJO_PORT` |
-| AgentsView | `8090` | `AGENTSVIEW_PORT` |
-| Penpot with `--profile penpot` | `9090` | `PENPOT_PORT` |
+| Service                        | Port   | Env override                         |
+| ------------------------------ | ------ | ------------------------------------ |
+| Web in Compose                 | `4180` | `WEB_PORT`                           |
+| Web in dev                     | `5173` | Vite default                         |
+| API                            | `4100` | `API_HOST_PORT`                      |
+| Worker                         | `4101` | Internal                             |
+| Runner                         | `4102` | Loopback in dev, internal in Compose |
+| PostgreSQL                     | `5432` | `POSTGRES_PORT`                      |
+| Forgejo                        | `3000` | `FORGEJO_PORT`                       |
+| AgentsView                     | `8090` | `AGENTSVIEW_PORT`                    |
+| Penpot with `--profile penpot` | `9090` | `PENPOT_PORT`                        |
 
 ## Single sign-on
 
@@ -120,10 +120,14 @@ Passing the diagnostic only checks host prerequisites. Pool provisioning, runtim
 Run these before submitting changes:
 
 ```sh
+pnpm format:check
+pnpm lint
 pnpm check
 pnpm test
 pnpm build
 ```
+
+Prettier and Oxlint check tracked files changed since the branch diverged from `origin/main`. Stage new files to include them in local checks. Pass a base ref as an argument to either command to compare directly against a different revision. Use `pnpm exec prettier --write <file>` to fix formatting.
 
 When API schemas change, regenerate the OpenAPI document and web client with `pnpm api:generate`.
 
