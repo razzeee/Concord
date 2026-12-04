@@ -25,11 +25,13 @@ import {
   ArchiveRestoreIcon,
   BookOpenIcon,
   BotIcon,
+  BrainIcon,
   CheckIcon,
   ChevronRightIcon,
   FileDiffIcon,
   FilePenIcon,
   FileTextIcon,
+  FolderOpenIcon,
   GitBranchIcon,
   GitMergeIcon,
   GitPullRequestIcon,
@@ -40,6 +42,7 @@ import {
   PlayIcon,
   PlusIcon,
   RefreshCwIcon,
+  SearchIcon,
   Settings2Icon,
   ShieldIcon,
   TerminalIcon,
@@ -175,7 +178,19 @@ type PairedToolStep = {
 type GroupedTurn =
   | { kind: "user"; item: NormalizedTranscriptItem }
   | { kind: "assistant"; item: NormalizedTranscriptItem }
+  | { kind: "thinking"; item: NormalizedTranscriptItem }
   | { kind: "trace"; id: string; steps: PairedToolStep[] };
+
+function formatCompactTokens(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (tokens >= 1_000) {
+    const k = tokens / 1_000;
+    return `${k >= 100 ? Math.round(k) : k.toFixed(1).replace(/\.0$/, "")}k`;
+  }
+  return String(tokens);
+}
 
 function initialsFor(name: string, email?: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -305,6 +320,25 @@ function cleanToolOutput(raw: string): string {
     .trim();
 }
 
+type ToolCategory = "read" | "edit" | "run";
+
+const TOOL_META: Record<
+  string,
+  { category: ToolCategory; verb: string; icon: typeof WrenchIcon }
+> = {
+  read: { category: "read", verb: "Read", icon: FileTextIcon },
+  grep: { category: "read", verb: "Searched", icon: SearchIcon },
+  find: { category: "read", verb: "Found", icon: SearchIcon },
+  ls: { category: "read", verb: "Listed", icon: FolderOpenIcon },
+  write: { category: "edit", verb: "Wrote", icon: FilePenIcon },
+  edit: { category: "edit", verb: "Edited", icon: FilePenIcon },
+  bash: { category: "run", verb: "Ran", icon: TerminalIcon },
+  request_command: { category: "run", verb: "Ran", icon: TerminalIcon },
+  codemode: { category: "run", verb: "Ran script", icon: WrenchIcon },
+  subagent: { category: "run", verb: "Subagent", icon: BotIcon },
+  skill: { category: "run", verb: "Loaded skill", icon: BookOpenIcon },
+};
+
 function summarizeTraceSteps(steps: PairedToolStep[]): string {
   let reads = 0;
   let edits = 0;
@@ -317,8 +351,9 @@ function summarizeTraceSteps(steps: PairedToolStep[]): string {
       continue;
     }
     if (step.isError) failures += 1;
-    if (step.toolName === "read") reads += 1;
-    else if (step.toolName === "write" || step.toolName === "edit") edits += 1;
+    const category = TOOL_META[step.toolName]?.category ?? "run";
+    if (category === "read") reads += 1;
+    else if (category === "edit") edits += 1;
     else runs += 1;
   }
   const parts: string[] = [];
@@ -359,21 +394,20 @@ function formatToolLabel(
   }
   const verb = isError
     ? "Failed"
-    : toolName === "bash" || toolName === "request_command"
-      ? "Ran"
-      : toolName === "read"
-        ? "Read"
-        : toolName === "write"
-          ? "Wrote"
-          : toolName === "edit"
-            ? "Edited"
-            : toolName === "codemode"
-              ? "Ran script"
-              : toolName === "subagent"
-                ? "Subagent"
-                : toolName === "skill"
-                  ? "Loaded skill"
-                  : `Ran ${toolName}`;
+    : (TOOL_META[toolName]?.verb ?? `Ran ${toolName}`);
+  if (toolName === "grep" && typeof parsed?.pattern === "string") {
+    const p = parsed.pattern.replace(/\s+/g, " ").trim();
+    const loc = typeof parsed.path === "string" ? ` in ${parsed.path}` : "";
+    return `${verb} "${p.length > 48 ? `${p.slice(0, 48)}...` : p}"${loc}`;
+  }
+  if (toolName === "find") {
+    const pat = typeof parsed?.pattern === "string" ? parsed.pattern : "*";
+    const loc = typeof parsed?.path === "string" ? ` in ${parsed.path}` : "";
+    return `${verb} ${pat}${loc}`;
+  }
+  if (toolName === "ls") {
+    return `${verb} ${typeof parsed?.path === "string" ? parsed.path : "."}`;
+  }
   if (toolName === "bash" && typeof parsed?.command === "string") {
     const cmd = parsed.command.replace(/\s+/g, " ").trim();
     return `${verb} ${cmd.length > 72 ? `${cmd.slice(0, 72)}...` : cmd}`;
@@ -476,6 +510,8 @@ function groupTranscriptItems(
       }
     } else if (item.kind === "user") {
       groups.push({ kind: "user", item });
+    } else if (item.kind === "thinking") {
+      groups.push({ kind: "thinking", item });
     } else {
       groups.push({ kind: "assistant", item });
     }
@@ -1373,6 +1409,23 @@ export function InteractiveWorkbenchPanel({
       },
     });
 
+  const compactThread =
+    concord.usePostApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdCompact({
+      mutation: {
+        onError: (error) =>
+          toast.add({
+            type: "error",
+            title: "Could not compact context",
+            description: error.message,
+          }),
+        onSuccess: async () => {
+          setComposer("");
+          toast.add({ title: "Compacting conversation context..." });
+          await client.invalidateQueries({ queryKey: detailKey });
+        },
+      },
+    });
+
   const renderThreadStatus = (
     status: string,
     isBusy: boolean,
@@ -2041,6 +2094,36 @@ export function InteractiveWorkbenchPanel({
                         : thread.activeModel}
                     </Badge>
                   ) : null}
+                  {view?.contextUsage ? (
+                    <span
+                      className="inline-flex items-center gap-1.5 rounded-full border bg-muted/40 px-2 py-0.5 font-mono text-[.65rem] text-muted-foreground tabular-nums"
+                      title={`Context window: ${view.contextUsage.tokens.toLocaleString()} / ${view.contextUsage.contextWindow.toLocaleString()} tokens (${view.contextUsage.percent}%). Use /compact in the composer to summarize earlier context.`}
+                      aria-label={`Context usage ${view.contextUsage.percent}%`}
+                    >
+                      <span className="h-1.5 w-10 overflow-hidden rounded-full bg-muted">
+                        <span
+                          className={cn(
+                            "block h-full rounded-full transition-[width]",
+                            view.contextUsage.percent >= 90
+                              ? "bg-destructive"
+                              : view.contextUsage.percent >= 75
+                                ? "bg-warning"
+                                : "bg-primary/70",
+                          )}
+                          style={{
+                            width: `${Math.max(2, Math.min(100, view.contextUsage.percent))}%`,
+                          }}
+                        />
+                      </span>
+                      <span>
+                        {formatCompactTokens(view.contextUsage.tokens)} /{" "}
+                        {formatCompactTokens(view.contextUsage.contextWindow)}
+                      </span>
+                      <span className="opacity-75">
+                        {Math.round(view.contextUsage.percent)}%
+                      </span>
+                    </span>
+                  ) : null}
                 </div>
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[.7rem] text-muted-foreground">
                   <span className="inline-flex min-w-0 items-center gap-1.5 font-mono">
@@ -2485,19 +2568,7 @@ export function InteractiveWorkbenchPanel({
                                 const showErrorStyle =
                                   step.isError && !step.isMissingFile;
                                 const Icon =
-                                  step.toolName === "bash" ||
-                                  step.toolName === "request_command"
-                                    ? TerminalIcon
-                                    : step.toolName === "read"
-                                      ? FileTextIcon
-                                      : step.toolName === "write" ||
-                                          step.toolName === "edit"
-                                        ? FilePenIcon
-                                        : step.toolName === "subagent"
-                                          ? BotIcon
-                                          : step.toolName === "skill"
-                                            ? BookOpenIcon
-                                            : WrenchIcon;
+                                  TOOL_META[step.toolName]?.icon ?? WrenchIcon;
                                 const cleanedResult =
                                   step.resultText !== undefined
                                     ? cleanToolOutput(step.resultText) ||
@@ -2667,6 +2738,42 @@ export function InteractiveWorkbenchPanel({
                                       {turn.steps.map(renderTraceStep)}
                                     </Trace>
                                   )}
+                                </MessageScrollerItem>
+                              );
+                            }
+
+                            if (turn.kind === "thinking") {
+                              const lineCount =
+                                turn.item.text.split("\n").length;
+                              return (
+                                <MessageScrollerItem
+                                  key={turn.item.id}
+                                  messageId={turn.item.id}
+                                >
+                                  <Trace className="pl-1">
+                                    <TraceCollapsible>
+                                      <TraceCollapsibleTrigger>
+                                        <TraceLine className="text-xs text-muted-foreground">
+                                          <TraceIcon>
+                                            <BrainIcon />
+                                          </TraceIcon>
+                                          <TraceTitle>
+                                            Thought process
+                                          </TraceTitle>
+                                          <TraceDescription>
+                                            {lineCount === 1
+                                              ? `${turn.item.text.length} chars`
+                                              : `${lineCount} lines`}
+                                          </TraceDescription>
+                                        </TraceLine>
+                                      </TraceCollapsibleTrigger>
+                                      <TraceCollapsibleContent>
+                                        <div className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/30 px-3 py-2 text-xs leading-relaxed text-muted-foreground">
+                                          {turn.item.text}
+                                        </div>
+                                      </TraceCollapsibleContent>
+                                    </TraceCollapsible>
+                                  </Trace>
                                 </MessageScrollerItem>
                               );
                             }
@@ -2850,10 +2957,18 @@ export function InteractiveWorkbenchPanel({
                     queuedInputs={view?.queuedInputs ?? 0}
                     isSending={sendMessage.isPending}
                     isAborting={abortRun.isPending}
+                    isCompacting={compactThread.isPending}
                     modelPicker={modelPicker}
                     onSend={submitSendMessage}
                     onAbort={() =>
                       abortRun.mutate({ workspaceId, threadId: activeId ?? "" })
+                    }
+                    onCompact={(instructions) =>
+                      compactThread.mutate({
+                        workspaceId,
+                        threadId: activeId ?? "",
+                        data: instructions ? { instructions } : {},
+                      })
                     }
                   />
                 ) : null;

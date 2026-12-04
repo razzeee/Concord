@@ -16525,6 +16525,39 @@
                             }
                           ]
                         },
+                        "contextUsage": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "tokens": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "contextWindow": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "percent": {
+                                  "type": "number",
+                                  "minimum": 0,
+                                  "maximum": 100
+                                }
+                              },
+                              "required": [
+                                "tokens",
+                                "contextWindow",
+                                "percent"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "items": {
                           "type": "array",
                           "items": {
@@ -16538,6 +16571,7 @@
                                 "enum": [
                                   "user",
                                   "assistant",
+                                  "thinking",
                                   "tool_call",
                                   "tool_result",
                                   "system"
@@ -20069,7 +20103,6 @@
             "required": true
           }
         ],
-        "deprecated": true,
         "security": [
           {
             "session": []

@@ -1,7 +1,8 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import type { ConversationView } from "@earendil-works/pi-durable";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   fauxAssistantMessage,
@@ -10,6 +11,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { expect, test, vi } from "vitest";
 import {
+  normalizeConversationView,
   openInteractivePiSession,
   readInteractivePendingQuestions,
 } from "./interactive.js";
@@ -287,5 +289,192 @@ test("records and recovers multiplayer user author metadata in the Workbench jou
     await session?.close();
     provider.mockRestore();
     await rm(storageDir, { recursive: true, force: true });
+  }
+});
+
+test("normalizeConversationView preserves finalized thinking blocks and extracts live context usage", () => {
+  const baseView = {
+    conversation: { id: "root" },
+    entries: [
+      {
+        id: "1",
+        kind: "pi.assistant",
+        createdAt: 1_700_000_000_000,
+        model: [
+          {
+            role: "assistant",
+            stopReason: "stop",
+            usage: {
+              input: 15_000,
+              output: 500,
+              cacheRead: 4_500,
+              cacheWrite: 0,
+              totalTokens: 20_000,
+            },
+            content: [
+              { type: "thinking", thinking: "Inspecting the schema first." },
+              { type: "text", text: "Here is the summary." },
+            ],
+          },
+        ],
+      },
+    ],
+    docs: {
+      "pi.live": {},
+      "pi.inbox": {},
+      "pi.agent": {
+        model: { provider: "anthropic", modelId: "claude-sonnet-4-5" },
+      },
+    },
+  } as unknown as ConversationView;
+
+  const normalized = normalizeConversationView(baseView, {
+    contextWindow: 200_000,
+  });
+  expect(normalized.items).toEqual([
+    expect.objectContaining({
+      kind: "thinking",
+      text: "Inspecting the schema first.",
+    }),
+    expect.objectContaining({
+      kind: "assistant",
+      text: "Here is the summary.",
+    }),
+  ]);
+  expect(normalized.contextUsage).toEqual({
+    tokens: 20_000,
+    contextWindow: 200_000,
+    percent: 10,
+  });
+
+  const liveView = {
+    ...baseView,
+    docs: {
+      ...baseView.docs,
+      "pi.live": {
+        run: { taskId: 1 },
+        generation: {
+          attempt: 1,
+          message: {
+            role: "assistant",
+            usage: {
+              input: 35_000,
+              output: 1_000,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 36_000,
+            },
+            content: [{ type: "text", text: "Streaming..." }],
+          },
+        },
+      },
+    },
+  } as unknown as ConversationView;
+  const withLive = normalizeConversationView(liveView, {
+    contextWindow: 200_000,
+  });
+  expect(withLive.streamingText).toBe("Streaming...");
+  expect(withLive.contextUsage).toEqual({
+    tokens: 36_000,
+    contextWindow: 200_000,
+    percent: 18,
+  });
+
+  const compactedView = {
+    ...baseView,
+    entries: [
+      ...(baseView.entries as unknown[]),
+      {
+        id: "2",
+        kind: "pi.compaction",
+        model: [{ role: "user", content: "Compacted summary" }],
+      },
+    ],
+  } as unknown as ConversationView;
+  expect(
+    normalizeConversationView(compactedView, { contextWindow: 200_000 })
+      .contextUsage,
+  ).toBeNull();
+});
+
+test("reviewed Workbench session provides read-only ls, find, and grep tools without shell exec", async () => {
+  const storageDir = await mkdtemp(join(tmpdir(), "concord-search-tools-"));
+  const worktreeDir = await mkdtemp(join(tmpdir(), "concord-search-wt-"));
+  await mkdir(join(worktreeDir, "src"), { recursive: true });
+  await writeFile(
+    join(worktreeDir, "src", "hello.ts"),
+    'export const greeting = "hello concord";\n',
+    "utf8",
+  );
+  await writeFile(join(worktreeDir, "README.md"), "# Demo\n", "utf8");
+
+  const config = { storageDir, model: "fixture", provider: "fixture" };
+  const models = await pi.createConfiguredModelsWithStore(config);
+  const faux = fauxProvider({
+    provider: config.provider,
+    models: [{ id: config.model }],
+  });
+  faux.setResponses([
+    fauxAssistantMessage(
+      [
+        fauxToolCall("ls", { path: "." }),
+        fauxToolCall("find", { pattern: "**/*.ts" }),
+        fauxToolCall("grep", { pattern: "hello concord", literal: true }),
+      ],
+      { stopReason: "toolUse" },
+    ),
+    fauxAssistantMessage("Explored repository"),
+  ]);
+  models.models.setProvider(faux.provider);
+  const provider = vi
+    .spyOn(pi, "createConfiguredModelsWithStore")
+    .mockResolvedValue(models);
+  const env = new NodeExecutionEnv({ cwd: worktreeDir });
+  const exec = vi.spyOn(env, "exec");
+  const requestCommand = vi.fn();
+  let session;
+  try {
+    session = await openInteractivePiSession({
+      ...config,
+      env,
+      requestCommand,
+    });
+    await session.submit("Explore the repo");
+    await session.conversation.waitForIdle(BACKGROUND_CONTEXT);
+
+    expect(exec).not.toHaveBeenCalled();
+    expect(requestCommand).not.toHaveBeenCalled();
+
+    const results = (await session.snapshot()).items.filter(
+      (item) => item.kind === "tool_result",
+    );
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        toolName: "ls",
+        isError: false,
+        text: expect.stringContaining("src/"),
+      }),
+    );
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        toolName: "find",
+        isError: false,
+        text: expect.stringContaining("src/hello.ts"),
+      }),
+    );
+    expect(results).toContainEqual(
+      expect.objectContaining({
+        toolName: "grep",
+        isError: false,
+        text: expect.stringContaining(
+          'src/hello.ts:1:export const greeting = "hello concord";',
+        ),
+      }),
+    );
+  } finally {
+    await session?.close();
+    provider.mockRestore();
+    await rm(storageDir, { recursive: true, force: true });
+    await rm(worktreeDir, { recursive: true, force: true });
   }
 });

@@ -1501,12 +1501,17 @@ function ScheduleFormDrawer({
     triggerKey !== dismissedTriggerKey &&
     composerSkills.length > 0;
   const menuItems = useMemo(
-    () => (trigger ? buildComposerMenuItems(trigger, composerSkills) : []),
+    () =>
+      trigger
+        ? buildComposerMenuItems(trigger, composerSkills, {
+            enableCompact: false,
+          })
+        : [],
     [composerSkills, trigger],
   );
 
   const handleSelectSkill = (item: ComposerMenuItem) => {
-    if (!trigger) return;
+    if (!trigger || item.kind !== "skill") return;
     const next = replaceComposerTrigger(prompt, trigger, `$${item.skill.id} `);
     setPrompt(next.text);
     setCursor(next.cursor);

@@ -10,11 +10,30 @@ export type ComposerTrigger = {
   rangeEnd: number;
 };
 
-export interface ComposerMenuItem {
-  id: string;
-  skill: ComposerSkill;
-  label: string;
-  description: string;
+export type ComposerMenuItem =
+  | {
+      kind: "skill";
+      id: string;
+      skill: ComposerSkill;
+      label: string;
+      description: string;
+    }
+  | {
+      kind: "command";
+      id: string;
+      command: "compact";
+      label: string;
+      description: string;
+    };
+
+export function parseCompactCommand(
+  input: string,
+): { instructions?: string } | null {
+  const trimmed = input.trim();
+  const match = /^\/compact(?:\s+([\s\S]*))?$/i.exec(trimmed);
+  if (!match) return null;
+  const instructions = match[1]?.trim();
+  return instructions ? { instructions } : {};
 }
 
 export function detectComposerTrigger(
@@ -97,16 +116,46 @@ export function rankComposerSkills(
 export function buildComposerMenuItems(
   trigger: ComposerTrigger,
   skills: readonly ComposerSkill[],
+  options?: { enableCompact?: boolean },
 ): ComposerMenuItem[] {
   const prefix = trigger.kind === "slash" ? "/" : "$";
-  return rankComposerSkills(skills, trigger.query).map((skill) => ({
-    id: `skill:${skill.id}`,
-    skill,
-    label: `${prefix}${skill.id}`,
-    description:
-      skill.description ||
-      (skill.source === "repo" ? "Repository skill" : "Workspace skill"),
-  }));
+  const items: ComposerMenuItem[] = [];
+
+  if (
+    trigger.kind === "slash" &&
+    trigger.rangeStart === 0 &&
+    options?.enableCompact !== false
+  ) {
+    const query = trigger.query.trim().toLowerCase();
+    const matchesCompact =
+      !query ||
+      scoreField("compact", query, 0) !== null ||
+      scoreField("summarize context", query, 10) !== null;
+    if (matchesCompact) {
+      items.push({
+        kind: "command",
+        id: "command:compact",
+        command: "compact",
+        label: "/compact",
+        description:
+          "Compact earlier conversation context (optional instructions)",
+      });
+    }
+  }
+
+  for (const skill of rankComposerSkills(skills, trigger.query)) {
+    items.push({
+      kind: "skill",
+      id: `skill:${skill.id}`,
+      skill,
+      label: `${prefix}${skill.id}`,
+      description:
+        skill.description ||
+        (skill.source === "repo" ? "Repository skill" : "Workspace skill"),
+    });
+  }
+
+  return items;
 }
 
 export function replaceComposerTrigger(

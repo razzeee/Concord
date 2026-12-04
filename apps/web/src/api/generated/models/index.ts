@@ -560,6 +560,7 @@ export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200Thread';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ThreadCreatedBy';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200View';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewActiveToolsItem';
+export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewContextUsage';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItem';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemAuthor';
 export * from './getApiWorkspacesWorkspaceIdWorkbenchThreadsThreadId200ViewItemsItemImagesItem';

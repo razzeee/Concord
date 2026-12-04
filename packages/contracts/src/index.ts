@@ -2585,6 +2585,27 @@ export const workbenchSkillSummarySchema = z
   })
   .strict();
 export type WorkbenchSkillSummary = z.infer<typeof workbenchSkillSummarySchema>;
+export const interactiveTranscriptItemKindSchema = z.enum([
+  "user",
+  "assistant",
+  "thinking",
+  "tool_call",
+  "tool_result",
+  "system",
+]);
+export type InteractiveTranscriptItemKind = z.infer<
+  typeof interactiveTranscriptItemKindSchema
+>;
+export const interactiveContextUsageSchema = z
+  .object({
+    tokens: z.number().int().nonnegative(),
+    contextWindow: z.number().int().positive(),
+    percent: z.number().min(0).max(100),
+  })
+  .strict();
+export type InteractiveContextUsage = z.infer<
+  typeof interactiveContextUsageSchema
+>;
 export * from "./prompts.js";
 export * from "./workbench-images.js";
 export * from "./workbench-question.js";
