@@ -4693,19 +4693,27 @@ export function registerPlatformExtensionRoutes(
             indexedLinks.map((link) => link.target),
           )
         : [];
+      const confirmedKeys = new Set(
+        links.map((link) => `${link.penpotSourceId}:${link.penpotObjectId}`),
+      );
       return {
-        reviewedMappings: reviewed.map((pin) => ({
-          ...pin,
-          currentSnapshotId: currentSnapshotBySource.get(pin.sourceId) ?? null,
-          unavailable: !availableObjects.some(
-            (object) =>
-              object.penpotSourceId === pin.sourceId &&
-              object.penpotObjectId === pin.objectId,
-          ),
-          stale:
-            currentSnapshotBySource.get(pin.sourceId) !== pin.snapshotId ||
-            currentArtifact?.revision !== pin.artifactRevision,
-        })),
+        reviewedMappings: reviewed
+          .filter(
+            (pin) => !confirmedKeys.has(`${pin.sourceId}:${pin.objectId}`),
+          )
+          .map((pin) => ({
+            ...pin,
+            currentSnapshotId:
+              currentSnapshotBySource.get(pin.sourceId) ?? null,
+            unavailable: !availableObjects.some(
+              (object) =>
+                object.penpotSourceId === pin.sourceId &&
+                object.penpotObjectId === pin.objectId,
+            ),
+            stale:
+              currentSnapshotBySource.get(pin.sourceId) !== pin.snapshotId ||
+              currentArtifact?.revision !== pin.artifactRevision,
+          })),
         links: links.map((link) => {
           const currentSnapshotId =
             currentSnapshotBySource.get(link.penpotSourceId) ?? null;

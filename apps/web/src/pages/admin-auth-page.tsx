@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { AdminOidcProvider } from "@concord/contracts";
 import { CheckIcon, CopyIcon, KeyRoundIcon, Trash2Icon } from "lucide-react";
 import { AdminNav } from "@/components/admin-nav";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -52,9 +53,12 @@ function OidcConfigForm({
     },
   });
 
+  const [confirmRemoveOidcOpen, setConfirmRemoveOidcOpen] = useState(false);
+
   const deleteOidc = concord.useDeleteApiAdminAuthOidc({
     mutation: {
       onSuccess: async () => {
+        setConfirmRemoveOidcOpen(false);
         toast.add({ title: "OIDC configuration removed" });
         setClientSecret("");
         await onDeleted();
@@ -213,7 +217,7 @@ function OidcConfigForm({
               variant="destructive"
               size="sm"
               disabled={deleteOidc.isPending}
-              onClick={() => deleteOidc.mutate()}
+              onClick={() => setConfirmRemoveOidcOpen(true)}
             >
               <Trash2Icon className="size-3.5" />
               {deleteOidc.isPending ? "Removing..." : "Remove configuration"}
@@ -224,6 +228,21 @@ function OidcConfigForm({
           {saveOidc.isPending ? "Saving..." : "Save configuration"}
         </Button>
       </div>
+      <ConfirmDialog
+        open={confirmRemoveOidcOpen}
+        onOpenChange={(open) => {
+          if (!open) deleteOidc.reset();
+          setConfirmRemoveOidcOpen(open);
+        }}
+        title="Remove OIDC configuration?"
+        description="Single sign-on will be disabled for all users until reconfigured. Existing local password sign-in remains available."
+        confirmLabel="Remove configuration"
+        pending={deleteOidc.isPending}
+        error={deleteOidc.error}
+        onConfirm={() => {
+          deleteOidc.mutate();
+        }}
+      />
     </form>
   );
 }

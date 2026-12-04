@@ -80,13 +80,30 @@ export function CommandPalette({
   const canListStories = !!workspace?.capabilities.includes("product");
   const canCreateStory =
     canListStories && !!workspace?.actions.includes("product.use");
+  const canEditDrafts = Boolean(
+    workspace?.actions.some(
+      (action) =>
+        action === "product.use" ||
+        action === "design.use" ||
+        action === "delivery.use",
+    ),
+  );
   const createStory = useCreateStoryDraft(workspace?.id);
-  const stories = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
+  const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId ?? "",
-    { type: "story" },
+    undefined,
     {
       query: {
-        enabled: open && canListStories,
+        enabled: open && !!workspace,
+      },
+    },
+  );
+  const drafts = concord.useGetApiWorkspacesWorkspaceIdDrafts(
+    workspaceId ?? "",
+    undefined,
+    {
+      query: {
+        enabled: open && !!workspace && canEditDrafts,
       },
     },
   );
@@ -97,6 +114,17 @@ export function CommandPalette({
         enabled: open && !!workspace,
       },
     },
+  );
+  const publishedStories = (artifacts.data?.artifacts ?? []).filter(
+    (item) => item.type === "story",
+  );
+  const publishedDocuments = (artifacts.data?.artifacts ?? []).filter(
+    (item) => item.type !== "story",
+  );
+  const activeDrafts = (drafts.data?.drafts ?? []).filter((draft) =>
+    ["draft", "stale", "conflicted", "reviewing", "publishing"].includes(
+      draft.status,
+    ),
   );
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
@@ -144,7 +172,7 @@ export function CommandPalette({
       </Button>
       <CommandDialog open={open} onOpenChange={setOpen}>
         <Command>
-          <CommandInput placeholder="Search pages, stories and threads…" />
+          <CommandInput placeholder="Search pages, documents, stories, drafts and threads…" />
           <CommandList>
             <CommandEmpty>No matches.</CommandEmpty>
             <CommandGroup heading="Actions">
@@ -245,16 +273,75 @@ export function CommandPalette({
                     New story
                   </CommandItem>
                 )}
+                {canEditDrafts && (
+                  <CommandItem
+                    value="New document create artifact draft"
+                    onSelect={() => {
+                      setOpen(false);
+                      void navigate({ href: `${base}/drafts/new` });
+                    }}
+                  >
+                    New document
+                  </CommandItem>
+                )}
               </CommandGroup>
             )}
-            {canListStories && !!stories.data?.artifacts.length && (
+            {canEditDrafts && activeDrafts.length > 0 && (
+              <CommandGroup heading="Active drafts">
+                {activeDrafts.map((draft) => {
+                  const href = `${base}/drafts/${draft.id}`;
+                  const label = draft.artifact.title || draft.path;
+                  return (
+                    <CommandItem
+                      key={href}
+                      value={`${label} ${draft.artifact.type} ${draft.status} ${draft.path} ${href}`}
+                      onSelect={() => {
+                        setOpen(false);
+                        void navigate({ href });
+                      }}
+                    >
+                      <span className="truncate">{label}</span>
+                      <span className="ml-auto text-xs capitalize text-muted-foreground">
+                        {draft.artifact.type} · {draft.status}
+                      </span>
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            )}
+            {canListStories && publishedStories.length > 0 && (
               <CommandGroup heading="Published stories">
-                {stories.data.artifacts.map((story) =>
+                {publishedStories.map((story) =>
                   item(
                     story.title ?? story.path,
                     `${base}/artifact?path=${encodeURIComponent(story.path)}`,
                   ),
                 )}
+              </CommandGroup>
+            )}
+            {publishedDocuments.length > 0 && (
+              <CommandGroup heading="Documents">
+                {publishedDocuments.map((doc) => {
+                  const href = `${base}/artifact?path=${encodeURIComponent(doc.path)}`;
+                  const label = doc.title ?? doc.path;
+                  return (
+                    <CommandItem
+                      key={href}
+                      value={`${label} ${doc.type ?? ""} ${doc.path} ${href}`}
+                      onSelect={() => {
+                        setOpen(false);
+                        void navigate({ href });
+                      }}
+                    >
+                      <span className="truncate">{label}</span>
+                      {doc.type ? (
+                        <span className="ml-auto text-xs capitalize text-muted-foreground">
+                          {doc.type}
+                        </span>
+                      ) : null}
+                    </CommandItem>
+                  );
+                })}
               </CommandGroup>
             )}
             {!!threads.data?.length && (

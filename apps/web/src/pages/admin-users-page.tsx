@@ -18,6 +18,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import { AdminNav } from "@/components/admin-nav";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -621,14 +622,16 @@ export function AdminUsersPage() {
     });
   }, [userList, searchQuery, activeRoleFilter]);
 
+  const [pendingUnlink, setPendingUnlink] = useState<{
+    user: AdminUser;
+    identity: AdminUserOidcIdentity;
+  } | null>(null);
+
   const handleUnlinkOidc = (
     user: AdminUser,
     identity: AdminUserOidcIdentity,
   ) => {
-    unlinkOidc.mutate({
-      userId: user.id,
-      data: { issuer: identity.issuer, subject: identity.subject },
-    });
+    setPendingUnlink({ user, identity });
   };
 
   const pageError =
@@ -1061,6 +1064,40 @@ export function AdminUsersPage() {
         defaultIssuer={configuredOidcIssuer ?? ""}
         onClose={() => setOidcTarget(null)}
         onLinked={refreshUsers}
+      />
+
+      <ConfirmDialog
+        open={pendingUnlink !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            unlinkOidc.reset();
+            setPendingUnlink(null);
+          }
+        }}
+        title="Unlink OIDC identity?"
+        description={
+          pendingUnlink
+            ? `Unlinking ${pendingUnlink.identity.subject} from ${pendingUnlink.user.email} prevents sign-in with this SSO identity until linked again.`
+            : ""
+        }
+        confirmLabel="Unlink identity"
+        pending={unlinkOidc.isPending}
+        error={unlinkOidc.error}
+        onConfirm={() => {
+          if (!pendingUnlink) return;
+          unlinkOidc.mutate(
+            {
+              userId: pendingUnlink.user.id,
+              data: {
+                issuer: pendingUnlink.identity.issuer,
+                subject: pendingUnlink.identity.subject,
+              },
+            },
+            {
+              onSuccess: () => setPendingUnlink(null),
+            },
+          );
+        }}
       />
     </main>
   );

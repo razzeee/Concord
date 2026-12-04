@@ -49,6 +49,7 @@ import {
 } from "@concord/contracts";
 import type {
   AnalysisSession,
+  ArtifactCollection,
   ArtifactDetail,
   ArtifactNeighborhood,
   ArtifactRelationshipType,
@@ -62,6 +63,13 @@ import type {
   Workspace,
   WorkspaceAction,
 } from "@concord/contracts";
+import { ConfirmDialog } from "@/components/confirm-dialog";
+import {
+  applyConflictChoice,
+  ConflictComparisonCard,
+  type ConflictChoice,
+  type ConflictEntry,
+} from "@/components/conflict-resolution";
 import { RelativeTime } from "@/components/relative-time";
 import { Toaster, toast } from "@/components/ui/toast";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -3341,8 +3349,15 @@ function ArtifactPage() {
                       <StoryDesignLinksCard
                         workspaceId={workspaceId}
                         storyArtifactId={artifact.id}
+                        artifactPath={artifact.path}
                         artifactRevision={detail.data.indexedRevision}
                         connectionId={detail.data.connectionId}
+                        hasDesignCapability={workspace.capabilities.includes(
+                          "design",
+                        )}
+                        canManageSources={workspace.actions.includes(
+                          "workspace.setup",
+                        )}
                         featurePath={
                           artifact.type === "feature"
                             ? artifact.path
@@ -4764,9 +4779,15 @@ function DraftPage() {
     (current?.artifact.type === "story" &&
       Boolean(workspace && !workspace.actions.includes("product.use")));
   const [accessRevoked, setAccessRevoked] = useState(false);
+  const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
   const [activeStoryFindingId, setActiveStoryFindingId] = useState<
     string | null
   >(null);
+  const fallbackActive =
+    Object.keys(returnFilters).length > 0 &&
+    workspace?.capabilities.includes("product")
+      ? "product"
+      : "artifacts";
   useEffect(() => {
     if (!denied) return;
     setAccessRevoked(true);
@@ -4796,7 +4817,7 @@ function DraftPage() {
   }, [denied, client, workspaceId, draftId]);
   if (denied || accessRevoked)
     return (
-      <WorkspaceShell workspace={workspace} active="product">
+      <WorkspaceShell workspace={workspace} active={fallbackActive}>
         <section className="px-[clamp(1.2rem,6vw,6rem)] py-10">
           <Alert variant="destructive">
             <AlertTitle>Draft access unavailable</AlertTitle>
@@ -4809,7 +4830,7 @@ function DraftPage() {
     );
   if (!current)
     return (
-      <WorkspaceShell workspace={workspace} active="product">
+      <WorkspaceShell workspace={workspace} active={fallbackActive}>
         <section className="px-[clamp(1.2rem,6vw,6rem)] py-10">
           {draft.error ? (
             <>
@@ -4830,25 +4851,20 @@ function DraftPage() {
     );
   if (current.artifact.type === "story" && current.status === "abandoned")
     return (
-      <WorkspaceShell workspace={workspace} active="product">
-        <section className="min-w-0 p-6 sm:p-10">
+      <WorkspaceShell
+        workspace={workspace}
+        active="product"
+        title={current.artifact.title || "Abandoned story draft"}
+      >
+        <section className={`${pagePad} max-w-5xl`}>
           <PageHeading>
             {current.artifact.title || "Untitled story"}
           </PageHeading>
-          <Alert className="my-6">
-            <AlertTitle>Draft closed without publishing</AlertTitle>
-            <AlertDescription>
-              Nothing was published. Your saved work stays in history.
-            </AlertDescription>
-          </Alert>
-          <Link
-            className={buttonVariants({ variant: "outline" })}
-            to="/workspaces/$workspaceId/modules/$module"
-            params={{ workspaceId, module: "product" }}
-            search={productSearch(returnFilters)}
-          >
-            Back to stories
-          </Link>
+          <AbandonedDraftView
+            workspaceId={workspaceId}
+            draft={current}
+            returnFilters={returnFilters}
+          />
         </section>
       </WorkspaceShell>
     );
@@ -4902,13 +4918,13 @@ function DraftPage() {
                 onDraftChange={setLiveArtifact}
                 onSave={async (artifact) => {
                   setLiveArtifact(artifact);
-                  return saveStory.mutateAsync({
+                  await saveStory.mutateAsync({
                     workspaceId,
                     draftId,
                     data: artifact,
                   });
+                  await previewStory.mutateAsync({ workspaceId, draftId });
                 }}
-                onPreview={() => previewStory.mutate({ workspaceId, draftId })}
                 onPublish={() =>
                   publish.mutate({
                     workspaceId,
@@ -4967,7 +4983,10 @@ function DraftPage() {
             <ReviewDraft draft={current} provider={reviewProvider} />
           ) : current.status === "conflicted" ? (
             <ConflictDraft
+              key={`${current.updatedAt}:${current.conflictRevision}`}
               draft={current}
+              features={features.data}
+              featureError={features.error}
               pending={resolve.isPending || abandon.isPending}
               onResolve={(artifact) => submitResolve(artifact)}
               onAbandon={() => abandon.mutate({ workspaceId, draftId })}
@@ -5007,10 +5026,7 @@ function DraftPage() {
                         size="sm"
                         variant="outline"
                         disabled={rebase.isPending || abandon.isPending}
-                        onClick={() => {
-                          setPreview(undefined);
-                          abandon.mutate({ workspaceId, draftId });
-                        }}
+                        onClick={() => setConfirmAbandonOpen(true)}
                       >
                         Abandon draft
                       </Button>
@@ -5023,8 +5039,21 @@ function DraftPage() {
           {current.status === "reviewing" &&
           (current.review?.state === "closed" ||
             current.review?.state === "stale") ? (
-            <RestartStoryReview draft={current} />
+            <RestartDraftReview draft={current} />
           ) : null}
+          <ConfirmDialog
+            open={confirmAbandonOpen}
+            onOpenChange={setConfirmAbandonOpen}
+            title="Abandon story draft?"
+            description="This draft will be closed without publishing. Your saved content stays in history and can be reopened in a new draft later."
+            confirmLabel="Abandon draft"
+            pending={abandon.isPending}
+            onConfirm={() => {
+              setConfirmAbandonOpen(false);
+              setPreview(undefined);
+              abandon.mutate({ workspaceId, draftId });
+            }}
+          />
         </section>
       </WorkspaceShell>
     );
@@ -5061,14 +5090,26 @@ function DraftPage() {
             </div>
             <Separator />
             {current.status === "published" ? (
-              <PublishedDraft draft={current} />
+              <div className="mt-6 flex flex-col gap-4">
+                <Link
+                  className={`${buttonVariants()} w-fit`}
+                  to="/workspaces/$workspaceId/artifact"
+                  params={{ workspaceId }}
+                  search={{
+                    path: current.path,
+                    revision: current.publishedRevision ?? undefined,
+                  }}
+                >
+                  View published document
+                </Link>
+                <PublishedDraft draft={current} />
+              </div>
             ) : current.status === "abandoned" ? (
-              <Alert className="mt-8">
-                <AlertTitle>Draft abandoned</AlertTitle>
-                <AlertDescription>
-                  Decision recorded. Git was not changed.
-                </AlertDescription>
-              </Alert>
+              <AbandonedDraftView
+                workspaceId={workspaceId}
+                draft={current}
+                returnFilters={returnFilters}
+              />
             ) : current.status === "stale" ? (
               <Alert variant="destructive" className="mt-8">
                 <AlertTitle>Context repository changed</AlertTitle>
@@ -5096,7 +5137,7 @@ function DraftPage() {
                     <Button
                       variant="outline"
                       disabled={abandon.isPending}
-                      onClick={() => abandon.mutate({ workspaceId, draftId })}
+                      onClick={() => setConfirmAbandonOpen(true)}
                     >
                       Abandon draft
                     </Button>
@@ -5105,6 +5146,7 @@ function DraftPage() {
               </Alert>
             ) : current.status === "conflicted" ? (
               <ConflictDraft
+                key={`${current.updatedAt}:${current.conflictRevision}`}
                 draft={current}
                 pending={resolve.isPending || abandon.isPending}
                 onResolve={(artifact) => submitResolve(artifact)}
@@ -5121,10 +5163,17 @@ function DraftPage() {
                 <PublicationIntent
                   mode={workspace?.contextPublicationMode}
                   provider={reviewProvider}
+                  artifactType={current.artifact.type}
                 />
               </>
             ) : current.status === "reviewing" && current.review ? (
-              <ReviewDraft draft={current} provider={reviewProvider} />
+              <>
+                <ReviewDraft draft={current} provider={reviewProvider} />
+                {current.review.state === "closed" ||
+                current.review.state === "stale" ? (
+                  <RestartDraftReview draft={current} />
+                ) : null}
+              </>
             ) : (
               <ArtifactDraftEditor
                 key={current.updatedAt}
@@ -5150,6 +5199,18 @@ function DraftPage() {
             {current.status === "stale" && current.artifact.type === "plan" && (
               <SavedImplementationPlan draft={current} />
             )}
+            <ConfirmDialog
+              open={confirmAbandonOpen}
+              onOpenChange={setConfirmAbandonOpen}
+              title="Abandon document draft?"
+              description="This draft will be closed without publishing. Your saved content stays in history and can be reopened in a new draft later."
+              confirmLabel="Abandon draft"
+              pending={abandon.isPending}
+              onConfirm={() => {
+                setConfirmAbandonOpen(false);
+                abandon.mutate({ workspaceId, draftId });
+              }}
+            />
           </>
         ) : null}
       </section>
@@ -5203,6 +5264,7 @@ function ArtifactDraftEditor({
   const providerName = gitForgeDisplayName(provider);
   const form = useRef<HTMLFormElement>(null);
   const [dirty, setDirty] = useState(false);
+  const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
   const [owners, setOwners] = useState<DraftArtifactInput["owners"]>(
     draft.artifact.owners,
   );
@@ -5283,7 +5345,11 @@ function ArtifactDraftEditor({
             markEdited(owners, next);
           }}
         />
-        <PublicationIntent mode={mode} provider={provider} />
+        <PublicationIntent
+          mode={mode}
+          provider={provider}
+          artifactType={draft.artifact.type}
+        />
         <div className="mt-6 flex flex-wrap gap-3">
           <Button type="submit" disabled={saving}>
             {saving ? "Preparing preview..." : "Save and preview"}
@@ -5308,14 +5374,30 @@ function ArtifactDraftEditor({
             type="button"
             variant="ghost"
             disabled={abandoning}
-            onClick={onAbandon}
+            onClick={() => setConfirmAbandonOpen(true)}
           >
             Abandon
           </Button>
         </div>
+        <ConfirmDialog
+          open={confirmAbandonOpen}
+          onOpenChange={setConfirmAbandonOpen}
+          title="Abandon document draft?"
+          description={
+            dirty
+              ? "You have unsaved edits in this document. Abandoning closes the draft and discards unsaved edits, though previously saved content stays in history."
+              : "This draft will be closed without publishing. Previously saved content stays in history and can be reopened later."
+          }
+          confirmLabel="Abandon draft"
+          pending={abandoning}
+          onConfirm={() => {
+            setConfirmAbandonOpen(false);
+            onAbandon();
+          }}
+        />
       </form>
       <div className="min-w-0">
-        <DraftPreview preview={preview} />
+        <DraftPreview preview={preview} artifactType={draft.artifact.type} />
         {draft.artifact.type === "plan" && (
           <SavedImplementationPlan draft={draft} />
         )}
@@ -5340,11 +5422,14 @@ function ArtifactDraftEditor({
 function PublicationIntent({
   mode,
   provider,
+  artifactType,
 }: {
   mode: Workspace["contextPublicationMode"] | undefined;
   provider?: string | null;
+  artifactType?: ContextDraft["artifact"]["type"];
 }) {
   const providerName = gitForgeDisplayName(provider);
+  const noun = artifactType === "story" ? "story" : "document";
   return (
     <Alert className="mt-6">
       <AlertTitle>
@@ -5359,9 +5444,9 @@ function PublicationIntent({
           ? "Wait for workspace settings before publishing."
           : mode === "forgejo_review"
             ? providerName
-              ? `After checking your changes, request a review. Concord opens a pull request in ${providerName}. A reviewer with merge permission must merge it before your story is published.`
-              : "After checking your changes, request a review. Concord opens a pull request on your git host. A reviewer with merge permission must merge it before your story is published."
-            : "Save your draft and check the preview. Publishing then adds the story to your team's repository without a pull request."}
+              ? `After checking your changes, request a review. Concord opens a pull request in ${providerName}. A reviewer with merge permission must merge it before your ${noun} is published.`
+              : `After checking your changes, request a review. Concord opens a pull request on your git host. A reviewer with merge permission must merge it before your ${noun} is published.`
+            : `Save your draft and check the preview. Publishing then adds the ${noun} to your team's repository without a pull request.`}
       </AlertDescription>
     </Alert>
   );
@@ -5607,10 +5692,20 @@ function ReviewDetails({ draft }: { draft: ContextDraft }) {
   );
 }
 
-function RestartStoryReview({ draft }: { draft: ContextDraft }) {
-  const restart = concord.usePostApiWorkspacesWorkspaceIdDrafts({
+function useCloneDraftFromSource(
+  draft: ContextDraft,
+  options?: {
+    returnFilters?: ReturnType<typeof productSearch>;
+    successToast?: string;
+  },
+) {
+  const isStory = draft.artifact.type === "story";
+  const mutation = concord.usePostApiWorkspacesWorkspaceIdDrafts({
     mutation: {
       onSuccess: async (next) => {
+        if (options?.successToast) {
+          toast.add({ title: options.successToast });
+        }
         await Promise.all([
           queryClient.invalidateQueries({
             queryKey: concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(
@@ -5627,50 +5722,209 @@ function RestartStoryReview({ draft }: { draft: ContextDraft }) {
         await router.navigate({
           to: "/workspaces/$workspaceId/drafts/$draftId",
           params: { workspaceId: draft.workspaceId, draftId: next.id },
-          search: productSearch(router.state.location.search),
+          search: isStory
+            ? productSearch(
+                options?.returnFilters ?? router.state.location.search,
+              )
+            : {},
         });
       },
     },
   });
+
+  function clone(restoreDeleted: boolean) {
+    mutation.mutate({
+      workspaceId: draft.workspaceId,
+      data: {
+        path: draft.path,
+        sourceDraftId: draft.id,
+        restoreDeleted,
+      },
+    });
+  }
+
+  return {
+    clone,
+    isPending: mutation.isPending,
+    error: mutation.error,
+    needsRestoreConfirmation:
+      mutation.error instanceof ApiError &&
+      mutation.error.code === "restore_confirmation_required",
+  };
+}
+
+function AbandonedDraftView({
+  workspaceId,
+  draft,
+  returnFilters,
+}: {
+  workspaceId: string;
+  draft: ContextDraft;
+  returnFilters: ReturnType<typeof productSearch>;
+}) {
+  const isStory = draft.artifact.type === "story";
+  const noun = isStory ? "story" : "document";
+  const reopen = useCloneDraftFromSource(draft, {
+    returnFilters,
+    successToast: `Reopened ${noun} in a new draft`,
+  });
+
+  return (
+    <div className="mt-6 flex min-w-0 flex-col gap-6">
+      <Alert>
+        <AlertTitle>
+          {isStory ? "Draft closed without publishing" : "Draft abandoned"}
+        </AlertTitle>
+        <AlertDescription>
+          Nothing was published to Git. Your saved draft content is preserved
+          below and can be reopened in a new draft.
+        </AlertDescription>
+      </Alert>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <Button disabled={reopen.isPending} onClick={() => reopen.clone(false)}>
+          {reopen.isPending ? "Reopening..." : "Reopen in new draft"}
+        </Button>
+        {reopen.needsRestoreConfirmation ? (
+          <Button
+            variant="outline"
+            disabled={reopen.isPending}
+            onClick={() => reopen.clone(true)}
+          >
+            Restore deleted {noun} in a new draft
+          </Button>
+        ) : null}
+        {isStory ? (
+          <Link
+            className={buttonVariants({ variant: "outline" })}
+            to="/workspaces/$workspaceId/modules/$module"
+            params={{ workspaceId, module: "product" }}
+            search={productSearch(returnFilters)}
+          >
+            Back to stories
+          </Link>
+        ) : (
+          <Link
+            className={buttonVariants({ variant: "outline" })}
+            to="/workspaces/$workspaceId/artifacts"
+            params={{ workspaceId }}
+            search={{ q: "", type: [], status: [], owner: [], capability: [] }}
+          >
+            Back to documents
+          </Link>
+        )}
+      </div>
+
+      {reopen.error ? <ErrorAlert message={reopen.error.message} /> : null}
+
+      <Card className="min-w-0">
+        <CardHeader className="border-b border-border/70 pb-4">
+          <CardTitle className="text-base font-semibold">
+            Saved draft content
+          </CardTitle>
+          <CardDescription className="font-mono text-xs">
+            {draft.path}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-5 pt-5">
+          <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-3">
+            <div>
+              <dt className="text-muted-foreground">Type</dt>
+              <dd className="mt-0.5 font-medium capitalize text-foreground">
+                {draft.artifact.type}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Status</dt>
+              <dd className="mt-0.5 font-medium capitalize text-foreground">
+                {draft.artifact.status}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-muted-foreground">Owners</dt>
+              <dd className="mt-0.5 text-foreground">
+                {draft.artifact.owners.length
+                  ? draft.artifact.owners.join(", ")
+                  : "None"}
+              </dd>
+            </div>
+          </dl>
+          {draft.artifact.relationships.length > 0 ? (
+            <div className="space-y-1.5 text-xs">
+              <p className="font-medium text-muted-foreground">Relationships</p>
+              <ul className="flex flex-wrap gap-2">
+                {draft.artifact.relationships.map((rel, index) => (
+                  <li
+                    key={`${rel.type}:${rel.target}:${index}`}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/30 px-2 py-1 font-mono"
+                  >
+                    <span className="text-muted-foreground">{rel.type}:</span>
+                    <span>{rel.target}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          <div className="border-t border-border/70 pt-4">
+            {draft.artifact.markdown.trim() ? (
+              <div className={`${markdownBody} break-words`}>
+                <Streamdown
+                  mode="static"
+                  remarkPlugins={[remarkGfm]}
+                  components={{ img: () => null }}
+                >
+                  {draft.artifact.markdown}
+                </Streamdown>
+              </div>
+            ) : (
+              <p className="text-sm italic text-muted-foreground">
+                No body content saved in this draft.
+              </p>
+            )}
+          </div>
+          {draft.markdown ? (
+            <details className="border-t border-border/70 pt-4">
+              <summary className="cursor-pointer text-xs text-muted-foreground hover:text-foreground">
+                View raw Markdown
+              </summary>
+              <pre className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap rounded-md bg-secondary p-4 font-mono text-xs">
+                {draft.markdown}
+              </pre>
+            </details>
+          ) : null}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function RestartDraftReview({ draft }: { draft: ContextDraft }) {
+  const isStory = draft.artifact.type === "story";
+  const noun = isStory ? "story" : "document";
+  const pluralNoun = isStory ? "stories" : "documents";
+  const restart = useCloneDraftFromSource(draft);
   return (
     <div className="mt-6 flex flex-col gap-3">
       <p>
-        The earlier review stays in history. Existing stories restart from the
-        latest version; new stories keep their content.
+        The earlier review stays in history. Existing {pluralNoun} restart from
+        the latest version; new {pluralNoun} keep their content.
       </p>
       <Button
+        className="w-fit"
         disabled={restart.isPending}
-        onClick={() =>
-          restart.mutate({
-            workspaceId: draft.workspaceId,
-            data: {
-              path: draft.path,
-              sourceDraftId: draft.id,
-              restoreDeleted: false,
-            },
-          })
-        }
+        onClick={() => restart.clone(false)}
       >
         Start new draft from current context
       </Button>
       {restart.error ? <ErrorAlert message={restart.error.message} /> : null}
-      {restart.error instanceof ApiError &&
-      restart.error.code === "restore_confirmation_required" ? (
+      {restart.needsRestoreConfirmation ? (
         <Button
+          className="w-fit"
           variant="outline"
           disabled={restart.isPending}
-          onClick={() =>
-            restart.mutate({
-              workspaceId: draft.workspaceId,
-              data: {
-                path: draft.path,
-                sourceDraftId: draft.id,
-                restoreDeleted: true,
-              },
-            })
-          }
+          onClick={() => restart.clone(true)}
         >
-          Restore deleted story in a new draft
+          Restore deleted {noun} in a new draft
         </Button>
       ) : null}
     </div>
@@ -5691,109 +5945,150 @@ function restoringDeletedStory(draft: ContextDraft) {
 
 function ConflictDraft({
   draft,
+  features,
+  featureError,
   pending,
   onResolve,
   onAbandon,
 }: {
   draft: ContextDraft;
+  features?: ArtifactCollection;
+  featureError?: Error | null;
   pending: boolean;
   onResolve: (artifact: DraftArtifactInput) => void;
   onAbandon: () => void;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const [resolvedArtifact, setResolvedArtifact] = useState<DraftArtifactInput>(
+    draft.artifact,
+  );
+  const [choices, setChoices] = useState<Record<string, ConflictChoice>>({});
+  const [formVersion, setFormVersion] = useState(0);
+  const [confirmAbandonOpen, setConfirmAbandonOpen] = useState(false);
+
+  const isStory = draft.artifact.type === "story";
+  const submitLabel = restoringDeletedStory(draft)
+    ? "Restore deleted story"
+    : "Validate resolution";
+
+  function readCurrentArtifact(
+    fallback: DraftArtifactInput,
+  ): DraftArtifactInput {
+    if (isStory || !formRef.current) return fallback;
+    return artifactInput(new FormData(formRef.current));
+  }
+
+  function handleChoose(conflict: ConflictEntry, choice: ConflictChoice) {
+    setResolvedArtifact((prev) =>
+      applyConflictChoice(readCurrentArtifact(prev), conflict, choice),
+    );
+    setChoices((prev) => ({ ...prev, [conflict.field]: choice }));
+    setFormVersion((v) => v + 1);
+  }
+
+  function handleChooseAll(choice: ConflictChoice) {
+    setResolvedArtifact((prev) =>
+      draft.conflicts.reduce(
+        (acc, conflict) => applyConflictChoice(acc, conflict, choice),
+        readCurrentArtifact(prev),
+      ),
+    );
+    const nextChoices: Record<string, ConflictChoice> = {};
+    for (const conflict of draft.conflicts) {
+      nextChoices[conflict.field] = choice;
+    }
+    setChoices(nextChoices);
+    setFormVersion((v) => v + 1);
+  }
+
   return (
-    <div className="mt-8 grid grid-cols-1 gap-8 2xl:grid-cols-[minmax(0,.8fr)_minmax(0,1.2fr)]">
-      <Card className="h-fit ring-destructive/40">
-        <CardHeader>
-          <CardTitle className="text-base font-semibold tracking-tight">
-            Explicit resolution required
-          </CardTitle>
-          <CardDescription>
-            The source moved to {draft.conflictRevision}. Concord kept the base,
-            your draft, and the current value for every overlap.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          <ul className="flex flex-col gap-5">
-            {draft.conflicts.map((conflict) => (
-              <li key={conflict.field}>
-                <Badge variant="outline">{conflict.field}</Badge>
-                <dl className="mt-2 grid grid-cols-1 gap-2 text-xs">
-                  <div>
-                    <dt className="text-muted-foreground">Base</dt>
-                    <dd>
-                      <pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">
-                        {JSON.stringify(conflict.base, null, 2)}
-                      </pre>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Your draft</dt>
-                    <dd>
-                      <pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">
-                        {JSON.stringify(conflict.draft, null, 2)}
-                      </pre>
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-muted-foreground">Current source</dt>
-                    <dd>
-                      <pre className="overflow-auto whitespace-pre-wrap bg-secondary p-2 font-mono">
-                        {JSON.stringify(conflict.current, null, 2)}
-                      </pre>
-                    </dd>
-                  </div>
-                </dl>
-              </li>
-            ))}
-          </ul>
-        </CardContent>
-      </Card>
-      <form
-        key={`${draft.updatedAt}:${draft.conflictRevision}`}
-        onSubmit={(event) => {
-          event.preventDefault();
-          onResolve(artifactInput(new FormData(event.currentTarget)));
-        }}
-      >
-        <FieldSet>
-          <FieldLegend>Resolved artifact</FieldLegend>
-          <ArtifactFields
+    <div className="mt-8 grid grid-cols-1 gap-8 2xl:grid-cols-[minmax(0,.9fr)_minmax(0,1.1fr)]">
+      <ConflictComparisonCard
+        draft={draft}
+        choices={choices}
+        onChoose={handleChoose}
+        onChooseAll={handleChooseAll}
+      />
+      {isStory ? (
+        <div className="min-w-0">
+          <StoryForm
+            key={`${draft.updatedAt}:${draft.conflictRevision}:${formVersion}`}
             workspaceId={draft.workspaceId}
-            artifact={draft.artifact}
+            draft={draft}
+            initialArtifact={resolvedArtifact}
+            features={features}
+            featureError={featureError}
+            pending={pending}
+            onDraftChange={setResolvedArtifact}
+            resolveMode={{
+              submitLabel,
+              onSubmit: onResolve,
+              onAbandon,
+            }}
           />
-        </FieldSet>
-        <div className="mt-6 flex flex-wrap gap-3">
-          <Button type="submit" disabled={pending}>
-            {restoringDeletedStory(draft)
-              ? "Restore deleted story"
-              : "Validate resolution"}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending}
-            onClick={onAbandon}
-          >
-            Abandon draft
-          </Button>
         </div>
-      </form>
+      ) : (
+        <form
+          ref={formRef}
+          key={`${draft.updatedAt}:${draft.conflictRevision}:${formVersion}`}
+          onSubmit={(event) => {
+            event.preventDefault();
+            onResolve(artifactInput(new FormData(event.currentTarget)));
+          }}
+        >
+          <FieldSet>
+            <FieldLegend>Resolved document</FieldLegend>
+            <ArtifactFields
+              workspaceId={draft.workspaceId}
+              artifact={resolvedArtifact}
+            />
+          </FieldSet>
+          <div className="mt-6 flex flex-wrap gap-3">
+            <Button type="submit" disabled={pending}>
+              {submitLabel}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setConfirmAbandonOpen(true)}
+            >
+              Abandon draft
+            </Button>
+          </div>
+          <ConfirmDialog
+            open={confirmAbandonOpen}
+            onOpenChange={setConfirmAbandonOpen}
+            title="Abandon conflicted draft?"
+            description="This draft will be closed without publishing. Your saved content stays in history and can be reopened later."
+            confirmLabel="Abandon draft"
+            pending={pending}
+            onConfirm={() => {
+              setConfirmAbandonOpen(false);
+              onAbandon();
+            }}
+          />
+        </form>
+      )}
     </div>
   );
 }
 
 function DraftPreview({
   preview,
+  artifactType,
 }: {
   preview: ContextDraftPreview | undefined;
+  artifactType?: ContextDraft["artifact"]["type"];
 }) {
+  const noun = artifactType === "story" ? "story" : "document";
   if (!preview)
     return (
       <Empty className="h-fit rounded-sm">
         <EmptyHeader>
           <EmptyTitle className={sectionTitle}>Preview not prepared</EmptyTitle>
           <EmptyDescription>
-            Save to check the story and see the Git diff.
+            Save to check the {noun} and see the Git diff.
           </EmptyDescription>
         </EmptyHeader>
       </Empty>
@@ -5849,6 +6144,7 @@ function DraftPreview({
 
 function PublishedDraft({ draft }: { draft: ContextDraft }) {
   const reviewed = draft.review?.state === "merged";
+  const noun = draft.artifact.type === "story" ? "story" : "document";
   return (
     <section className="mt-8 flex min-w-0 flex-col gap-5">
       <Alert>
@@ -5857,7 +6153,7 @@ function PublishedDraft({ draft }: { draft: ContextDraft }) {
           {reviewed
             ? "The pull request was merged and Concord confirmed the published version."
             : "Concord saved your changes to the repository and confirmed the published version."}{" "}
-          The story list may take a moment to refresh.
+          The {noun} list may take a moment to refresh.
         </AlertDescription>
       </Alert>
       <details>

@@ -36,6 +36,7 @@ import {
   NativeSelectOption,
 } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { RichCombobox } from "@/components/rich-combobox";
 import {
   buildStoryInlineFindings,
@@ -111,6 +112,7 @@ function SectionFindingPills({
 export function StoryForm({
   workspaceId,
   draft,
+  initialArtifact,
   features,
   featureError,
   pending,
@@ -120,15 +122,15 @@ export function StoryForm({
   onChange,
   onDraftChange,
   onSave,
-  onPreview,
   onPublish,
   onDelete,
+  resolveMode,
   activeFindingId,
   onSelectFinding,
   renderSidebar,
 }: {
   workspaceId: string;
-  renderSidebar: (
+  renderSidebar?: (
     addFinding: ((area: string, text: string) => void) | undefined,
     dirty: boolean,
     focusPassage: (section: StorySectionKey, quote: string) => void,
@@ -136,35 +138,42 @@ export function StoryForm({
   publicationMode?: "direct" | "forgejo_review";
   provider?: string | null;
   draft: ContextDraft;
+  initialArtifact?: DraftArtifactInput;
   features?: ArtifactCollection;
   featureError?: Error | null;
   pending: boolean;
   preview?: ContextDraftPreview;
-  onChange: () => void;
+  onChange?: () => void;
   onDraftChange?: (artifact: DraftArtifactInput) => void;
-  onSave: (artifact: DraftArtifactInput) => Promise<unknown>;
-  onPreview: () => void;
-  onPublish: () => void;
+  onSave?: (artifact: DraftArtifactInput) => Promise<unknown>;
+  onPublish?: () => void;
   onDelete?: () => void;
+  resolveMode?: {
+    submitLabel: string;
+    onSubmit: (artifact: DraftArtifactInput) => void;
+    onAbandon: () => void;
+  };
   activeFindingId?: string | null;
   onSelectFinding?: (id: string) => void;
 }) {
+  const startingArtifact = initialArtifact ?? draft.artifact;
   const descriptionRef = useRef<HTMLTextAreaElement>(null);
   const criteriaRef = useRef<HTMLTextAreaElement>(null);
-  const [artifact, setArtifact] = useState(draft.artifact);
+  const [artifact, setArtifact] = useState(startingArtifact);
   const [bodyFields, setBodyFields] = useState(() =>
-    projectStoryMarkdown(draft.artifact.markdown),
+    projectStoryMarkdown(startingArtifact.markdown),
   );
   const [dirty, setDirty] = useState(false);
   const [repair, setRepair] = useState(false);
   const [showMeta, setShowMeta] = useState(false);
   const [localError, setLocalError] = useState<string>();
+  const [confirmCloseOpen, setConfirmCloseOpen] = useState(false);
 
   const aiReview = concord.useGetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview(
     workspaceId,
     draft.id,
     {
-      query: { staleTime: 10_000 },
+      query: { staleTime: 10_000, enabled: !resolveMode },
     },
   );
   const descriptionBlocks = useMemo(
@@ -255,7 +264,7 @@ export function StoryForm({
       return next;
     });
     setDirty(true);
-    onChange();
+    onChange?.();
   };
 
   const errors = (field: string) =>
@@ -272,7 +281,7 @@ export function StoryForm({
   ) => {
     setBodyFields((current) => ({ ...current, [field]: value }));
     setDirty(true);
-    onChange();
+    onChange?.();
     try {
       change({
         markdown: updateStoryMarkdown(artifact.markdown, {
@@ -316,6 +325,11 @@ export function StoryForm({
         onSubmit={async (event) => {
           event.preventDefault();
           if (pending || localError) return;
+          if (resolveMode) {
+            resolveMode.onSubmit(artifact);
+            return;
+          }
+          if (!onSave) return;
           try {
             await onSave(artifact);
             setDirty(false);
@@ -325,33 +339,35 @@ export function StoryForm({
         }}
       >
         {/* Status strip */}
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Badge variant={stateBadge.variant}>{stateBadge.label}</Badge>
-            <span className="text-xs text-muted-foreground">
-              {!publicationMode
-                ? "Loading publication settings..."
-                : review
-                  ? providerName
-                    ? `Publishing opens a pull request for review in ${providerName}.`
-                    : "Publishing opens a pull request for review."
-                  : "Publishes directly to the context repository."}
-            </span>
+        {!resolveMode ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <Badge variant={stateBadge.variant}>{stateBadge.label}</Badge>
+              <span className="text-xs text-muted-foreground">
+                {!publicationMode
+                  ? "Loading publication settings..."
+                  : review
+                    ? providerName
+                      ? `Publishing opens a pull request for review in ${providerName}.`
+                      : "Publishing opens a pull request for review."
+                    : "Publishes directly to the context repository."}
+              </span>
+            </div>
+            {onDelete ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                disabled={pending}
+                onClick={() => setConfirmCloseOpen(true)}
+              >
+                <Trash2Icon className="size-3.5" />
+                Delete draft
+              </Button>
+            ) : null}
           </div>
-          {onDelete ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-              disabled={pending}
-              onClick={onDelete}
-            >
-              <Trash2Icon className="size-3.5" />
-              Delete draft
-            </Button>
-          ) : null}
-        </div>
+        ) : null}
 
         <FieldSet disabled={pending}>
           <FieldLegend className="sr-only">Story details</FieldLegend>
@@ -659,60 +675,92 @@ export function StoryForm({
           id="story-actions"
           className="flex scroll-mt-6 flex-wrap items-center gap-3 border-t border-border pt-5"
         >
-          <Button
-            type="submit"
-            variant={dirty ? "default" : "outline"}
-            disabled={pending || Boolean(localError)}
-          >
-            Save draft
-          </Button>
-          <Button
-            type="button"
-            variant={!dirty && !ready ? "default" : "outline"}
-            disabled={dirty || pending}
-            onClick={onPreview}
-          >
-            Check changes
-          </Button>
-          <Button
-            type="button"
-            variant={ready ? "default" : "outline"}
-            disabled={!ready || pending || !publicationMode}
-            onClick={onPublish}
-          >
-            {review ? "Request review" : "Publish story"}
-          </Button>
-          {preview ? (
-            <a href="#story-preview" className="text-sm text-primary underline">
-              Jump to preview
-            </a>
-          ) : null}
-          <p role="status" className="w-full text-xs text-muted-foreground">
-            {pending
-              ? "Working. Please wait..."
-              : localError
-                ? "Repair the story sections before saving."
-                : dirty
-                  ? "Save your changes before checking or publishing."
-                  : !preview
-                    ? "Run Check changes to validate format and links before publishing."
-                    : preview.errors.length
-                      ? "Fix the issues shown above, save, then check again."
-                      : !publicationMode
-                        ? "Loading publication settings..."
-                        : review
-                          ? "Checks passed. Request a review; the story publishes after the pull request is merged."
-                          : "Checks passed. Ready to publish for your team."}
-          </p>
+          {resolveMode ? (
+            <>
+              <Button type="submit" disabled={pending || Boolean(localError)}>
+                {resolveMode.submitLabel}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => setConfirmCloseOpen(true)}
+              >
+                Abandon draft
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button
+                type="submit"
+                variant={dirty || !ready ? "default" : "outline"}
+                disabled={pending || Boolean(localError)}
+              >
+                {pending ? "Saving & checking..." : "Save & preview"}
+              </Button>
+              <Button
+                type="button"
+                variant={ready ? "default" : "outline"}
+                disabled={!ready || pending || !publicationMode}
+                onClick={onPublish}
+              >
+                {review ? "Request review" : "Publish story"}
+              </Button>
+              {preview ? (
+                <a
+                  href="#story-preview"
+                  className="text-sm text-primary underline"
+                >
+                  Jump to preview
+                </a>
+              ) : null}
+              <p role="status" className="w-full text-xs text-muted-foreground">
+                {pending
+                  ? "Working. Please wait..."
+                  : localError
+                    ? "Repair the story sections before saving."
+                    : dirty || !preview
+                      ? "Save & preview to validate format and links before publishing."
+                      : preview.errors.length
+                        ? "Fix the issues shown above, then Save & preview again."
+                        : !publicationMode
+                          ? "Loading publication settings..."
+                          : review
+                            ? "Checks passed. Request a review; the story publishes after the pull request is merged."
+                            : "Checks passed. Ready to publish for your team."}
+              </p>
+            </>
+          )}
         </div>
       </form>
-      {renderSidebar(
+      {renderSidebar?.(
         pending || repair || localError || projection.errors.length
           ? undefined
           : addFinding,
         dirty,
         focusPassage,
       )}
+      <ConfirmDialog
+        open={confirmCloseOpen}
+        onOpenChange={setConfirmCloseOpen}
+        title={
+          resolveMode ? "Abandon conflicted draft?" : "Delete story draft?"
+        }
+        description={
+          resolveMode
+            ? "This draft will be closed without publishing. You can still inspect or reopen its saved content later."
+            : dirty
+              ? "You have unsaved edits in this story. Closing the draft discards unsaved edits, though previously saved content stays in history."
+              : "This draft will be closed without publishing. Previously saved content stays in history and can be reopened later."
+        }
+        confirmLabel={resolveMode ? "Abandon draft" : "Delete draft"}
+        pending={pending}
+        onConfirm={() => {
+          setConfirmCloseOpen(false);
+          if (resolveMode) resolveMode.onAbandon();
+          else onDelete?.();
+        }}
+      />
     </>
   );
 }

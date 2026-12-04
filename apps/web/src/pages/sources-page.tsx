@@ -20,6 +20,7 @@ import type {
   RepositoryConnection,
   RepositoryKind,
 } from "@concord/contracts";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -232,9 +233,12 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
         },
       },
     });
+  const [pendingRemoveKind, setPendingRemoveKind] =
+    useState<RepositoryKind | null>(null);
   const remove = concord.useDeleteApiWorkspacesWorkspaceIdRepositoriesKind({
     mutation: {
       onSuccess: async () => {
+        setPendingRemoveKind(null);
         await refresh();
         toast.add({ title: "Repository removed" });
       },
@@ -571,7 +575,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                         variant="ghost"
                         className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                         disabled={remove.isPending}
-                        onClick={() => remove.mutate({ workspaceId, kind })}
+                        onClick={() => setPendingRemoveKind(kind)}
                       >
                         {removingThis ? (
                           <Spinner data-icon="inline-start" />
@@ -597,6 +601,30 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
             <PenpotSettingsCard workspace={workspace} />
           </SettingsSection>
         ) : null}
+
+        <ConfirmDialog
+          open={pendingRemoveKind !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              remove.reset();
+              setPendingRemoveKind(null);
+            }
+          }}
+          title={
+            pendingRemoveKind
+              ? `Remove ${pendingRemoveKind} repository?`
+              : "Remove repository?"
+          }
+          description="This disconnects the repository from this workspace. The upstream Git repository itself is not deleted."
+          confirmLabel="Remove repository"
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => {
+            if (pendingRemoveKind) {
+              remove.mutate({ workspaceId, kind: pendingRemoveKind });
+            }
+          }}
+        />
       </section>
     </WorkspaceShell>
   );

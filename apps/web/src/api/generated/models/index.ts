@@ -389,6 +389,8 @@ export * from './getApiWorkspacesWorkspaceIdPenpotSources200SourcesItem';
 export * from './getApiWorkspacesWorkspaceIdPenpotSources200SourcesItemErrorCode';
 export * from './getApiWorkspacesWorkspaceIdPenpotSources200SourcesItemStatus';
 export * from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200';
+export * from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200LinkedArtifactsItem';
+export * from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200LinkedArtifactsItemSource';
 export * from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200SnapshotsItem';
 export * from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200SnapshotsItemObjectsItem';
 export * from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200SnapshotsItemObjectsItemKind';

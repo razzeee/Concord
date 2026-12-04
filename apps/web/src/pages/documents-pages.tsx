@@ -9,6 +9,7 @@ import {
   type ArtifactStatus,
   type ArtifactType,
   type Capability,
+  type ContextDraft,
 } from "@concord/contracts";
 import {
   ArrowLeftIcon,
@@ -24,6 +25,7 @@ import {
   SearchIcon,
   XIcon,
 } from "lucide-react";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import {
   OwnerChips,
   OwnerPicker,
@@ -194,6 +196,8 @@ export function DocumentsPage({
   const [abandoningDraftId, setAbandoningDraftId] = useState<string | null>(
     null,
   );
+  const [pendingAbandonDraft, setPendingAbandonDraft] =
+    useState<ContextDraft | null>(null);
   const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(
     workspaceId,
     { ...search, q: search.q || undefined },
@@ -640,13 +644,7 @@ export function DocumentsPage({
                                 size="sm"
                                 variant="ghost"
                                 disabled={abandonDraft.isPending}
-                                onClick={() => {
-                                  setAbandoningDraftId(draft.id);
-                                  abandonDraft.mutate({
-                                    workspaceId,
-                                    draftId: draft.id,
-                                  });
-                                }}
+                                onClick={() => setPendingAbandonDraft(draft)}
                               >
                                 {abandoningDraftId === draft.id
                                   ? "Abandoning..."
@@ -725,6 +723,29 @@ export function DocumentsPage({
           </div>
         )}
       </section>
+      <ConfirmDialog
+        open={pendingAbandonDraft !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingAbandonDraft(null);
+        }}
+        title="Abandon draft?"
+        description={
+          pendingAbandonDraft?.status === "reviewing"
+            ? `Abandon "${draftDisplayTitle(pendingAbandonDraft)}"? This draft is currently in review. Closing it does not merge or change Git, and saved content stays in history.`
+            : pendingAbandonDraft
+              ? `Abandon "${draftDisplayTitle(pendingAbandonDraft)}"? Nothing will be published, and saved content stays in history so it can be reopened later.`
+              : ""
+        }
+        confirmLabel="Abandon draft"
+        pending={abandonDraft.isPending}
+        onConfirm={() => {
+          if (!pendingAbandonDraft) return;
+          const id = pendingAbandonDraft.id;
+          setPendingAbandonDraft(null);
+          setAbandoningDraftId(id);
+          abandonDraft.mutate({ workspaceId, draftId: id });
+        }}
+      />
     </WorkspaceShell>
   );
 }

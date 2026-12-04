@@ -10,17 +10,10 @@ import {
   UsersIcon,
 } from "lucide-react";
 import type { WorkspaceRole } from "@concord/contracts";
+import { ConfirmDialog } from "@/components/confirm-dialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Field, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import {
@@ -108,7 +101,6 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   const [inviteRole, setInviteRole] = useState<WorkspaceRole>("viewer");
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState<WorkspaceRole | "all">("all");
-  const [confirmSelfRemove, setConfirmSelfRemove] = useState(false);
 
   const refreshMembers = () =>
     client.invalidateQueries({
@@ -159,10 +151,17 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     changeRole.mutate({ workspaceId, memberId: userId, data: { role } });
   }
 
+  const [pendingRemoveMember, setPendingRemoveMember] = useState<{
+    id: string;
+    name: string;
+    email: string;
+    isSelf: boolean;
+  } | null>(null);
+
   const remove = concord.useDeleteApiWorkspacesWorkspaceIdMembersMemberId({
     mutation: {
       onSuccess: async (_result, { memberId }) => {
-        setConfirmSelfRemove(false);
+        setPendingRemoveMember(null);
         toast.add({ title: "Member removed" });
         await refreshAccess();
         if (memberId === session.data?.user.id) await navigate({ to: "/" });
@@ -190,7 +189,7 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
     members.error ??
     add.error ??
     changeRole.error ??
-    (!confirmSelfRemove ? remove.error : null);
+    (!pendingRemoveMember ? remove.error : null);
   const isUserNotFound =
     add.error instanceof ApiError && add.error.code === "user_not_found";
   const isAdminUserNotFound =
@@ -519,15 +518,13 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
                                     : `Remove ${member.name}`
                               }
                               onClick={() => {
-                                if (isSelf) {
-                                  remove.reset();
-                                  setConfirmSelfRemove(true);
-                                } else {
-                                  remove.mutate({
-                                    workspaceId,
-                                    memberId: member.id,
-                                  });
-                                }
+                                remove.reset();
+                                setPendingRemoveMember({
+                                  id: member.id,
+                                  name: member.name,
+                                  email: member.email,
+                                  isSelf,
+                                });
                               }}
                             >
                               <Trash2Icon className="size-3.5" />
@@ -543,57 +540,41 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
             </section>
           </div>
         ) : null}
-        <Dialog
-          open={confirmSelfRemove}
-          onOpenChange={(nextOpen) => {
-            if (!nextOpen) setConfirmSelfRemove(false);
+
+        <ConfirmDialog
+          open={pendingRemoveMember !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              remove.reset();
+              setPendingRemoveMember(null);
+            }
           }}
-        >
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle>
-                Remove yourself from {workspace?.name ?? "this workspace"}?
-              </DialogTitle>
-              <DialogDescription>
-                You will immediately lose access to this workspace and its
-                repositories, stories, and threads unless another workspace
-                admin adds you back.
-              </DialogDescription>
-            </DialogHeader>
-            {remove.isError ? (
-              <Alert variant="destructive">
-                <AlertTitle>Could not remove member</AlertTitle>
-                <AlertDescription>{remove.error.message}</AlertDescription>
-              </Alert>
-            ) : null}
-            <DialogFooter>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setConfirmSelfRemove(false)}
-              >
-                Cancel
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                disabled={remove.isPending || !currentUserId}
-                onClick={() => {
-                  if (currentUserId) {
-                    remove.mutate({
-                      workspaceId,
-                      memberId: currentUserId,
-                    });
-                  }
-                }}
-              >
-                {remove.isPending ? "Removing..." : "Remove myself"}
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+          title={
+            pendingRemoveMember?.isSelf
+              ? `Remove yourself from ${workspace?.name ?? "this workspace"}?`
+              : "Remove workspace member?"
+          }
+          description={
+            pendingRemoveMember
+              ? pendingRemoveMember.isSelf
+                ? "You will immediately lose access to this workspace and its repositories, stories, and threads unless another workspace admin adds you back."
+                : `${pendingRemoveMember.name} (${pendingRemoveMember.email}) will immediately lose access to this workspace.`
+              : ""
+          }
+          confirmLabel={
+            pendingRemoveMember?.isSelf ? "Remove myself" : "Remove member"
+          }
+          pending={remove.isPending}
+          error={remove.error}
+          onConfirm={() => {
+            if (pendingRemoveMember) {
+              remove.mutate({
+                workspaceId,
+                memberId: pendingRemoveMember.id,
+              });
+            }
+          }}
+        />
       </section>
     </WorkspaceShell>
   );

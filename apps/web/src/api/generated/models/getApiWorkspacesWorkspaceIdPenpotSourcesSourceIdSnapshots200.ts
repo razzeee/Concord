@@ -4,10 +4,12 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200LinkedArtifactsItem } from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200LinkedArtifactsItem';
 import type { GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200SnapshotsItem } from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200SnapshotsItem';
 import type { GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200SourceStatus } from './getApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200SourceStatus';
 
 export type GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200 = {
   sourceStatus: GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200SourceStatus;
   snapshots: GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200SnapshotsItem[];
+  linkedArtifacts: GetApiWorkspacesWorkspaceIdPenpotSourcesSourceIdSnapshots200LinkedArtifactsItem[];
 };
