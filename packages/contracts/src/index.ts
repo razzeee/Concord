@@ -9,7 +9,10 @@ import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
 
 export * from "./admin.js";
 export * from "./commands.js";
-import { gitForgeProviderSchema } from "./delivery.js";
+import {
+  gitForgeProviderSchema,
+  workbenchPermissionModeSchema,
+} from "./delivery.js";
 export * from "./delivery.js";
 export * from "./command-execution.js";
 export * from "./command-source-preparation.js";
@@ -175,6 +178,7 @@ export const workspaceSchema = z.object({
   role: workspaceRoleSchema,
   actions: z.array(workspaceActionSchema),
   contextPublicationMode: contextPublicationModeSchema.default("direct"),
+  workbenchPermissionMode: workbenchPermissionModeSchema.default("supervised"),
   archivedAt: z.string().datetime().nullable().default(null),
   createdAt: z.string().datetime(),
 });
@@ -191,6 +195,7 @@ export const updateWorkspaceSchema = z
     name: z.string().trim().min(2).max(100).optional(),
     capabilities: capabilitiesSchema.optional(),
     contextPublicationMode: contextPublicationModeSchema.optional(),
+    workbenchPermissionMode: workbenchPermissionModeSchema.optional(),
     archived: z.boolean().optional(),
   })
   .strict()

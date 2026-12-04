@@ -10,6 +10,7 @@ import {
   ShieldIcon,
   TerminalIcon,
 } from "lucide-react";
+import type { WorkbenchPermissionMode } from "@concord/contracts";
 import type { GetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId200CommandsItem as CommandReceipt } from "@/api/generated/models";
 import { CommandReceiptCard } from "@/command-receipts";
 import { Badge } from "@/components/ui/badge";
@@ -257,10 +258,12 @@ export function ComposerCommandDock({
   userId,
   canManageReviews,
   canUseEngineering,
+  permissionMode,
   stale = false,
   cancelled = false,
   attached = true,
   onReview,
+  onApproveAndAllowThread,
   onAccessRequest,
 }: {
   workspaceId: string;
@@ -268,6 +271,7 @@ export function ComposerCommandDock({
   userId: string;
   canManageReviews: boolean;
   canUseEngineering: boolean;
+  permissionMode?: WorkbenchPermissionMode;
   stale?: boolean;
   cancelled?: boolean;
   attached?: boolean;
@@ -276,6 +280,7 @@ export function ComposerCommandDock({
     action: "approve" | "deny",
     note: string,
   ) => Promise<unknown>;
+  onApproveAndAllowThread?: () => Promise<unknown>;
   onAccessRequest?: (
     cmd: CommandReceipt,
     scope: { destination: string } | { secretName: string },
@@ -323,6 +328,15 @@ export function ComposerCommandDock({
   const activeCanReview = activeApproval
     ? canReviewCommand(activeApproval, permissions)
     : false;
+  const activeCanAllowThread = Boolean(
+    activeApproval &&
+    activeCanReview &&
+    canUseEngineering &&
+    permissionMode === "supervised" &&
+    !activeApproval.requestedDestination &&
+    !activeApproval.requestedSecretName &&
+    onApproveAndAllowThread,
+  );
   const activeIsBusy = activeApproval
     ? busyCommandId === activeApproval.id
     : false;
@@ -589,6 +603,25 @@ export function ComposerCommandDock({
                     >
                       Deny
                     </Button>
+                    {activeCanAllowThread ? (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={activeIsBusy}
+                        title="Approve and switch this thread to Full access for sandboxed commands"
+                        onClick={() => {
+                          if (!activeApproval || !onApproveAndAllowThread)
+                            return;
+                          setBusyCommandId(activeApproval.id);
+                          void onApproveAndAllowThread()
+                            .catch(() => {})
+                            .finally(() => setBusyCommandId(null));
+                        }}
+                      >
+                        Approve &amp; allow thread
+                      </Button>
+                    ) : null}
                     <Button
                       type="button"
                       size="xs"

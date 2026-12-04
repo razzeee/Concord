@@ -26,6 +26,7 @@ import {
   workspaces,
 } from "@concord/database";
 import {
+  approvePendingWorkbenchCommands,
   cancelPendingCommands,
   expireCommandReview,
   recordCommandRequest,
@@ -458,6 +459,269 @@ integration("durable command approval", () => {
     } finally {
       await other.pool.end();
     }
+  });
+
+  async function setupWorkbenchThreadFixture(options: {
+    revision: string;
+    jobId: string;
+    permissionMode: "supervised" | "full_access";
+    title: string;
+    branch: string;
+  }) {
+    const [repo] = await database.db
+      .insert(repositoryConnections)
+      .values({
+        workspaceId,
+        kind: "primary_application",
+        url: "http://forgejo.test/org/app.git",
+        ref: "main",
+        status: "current",
+      })
+      .returning();
+    const [run] = await database.db
+      .insert(applicationIndexRuns)
+      .values({
+        workspaceId,
+        connectionId: repo!.id,
+        revision: options.revision,
+        sourceUrl: "https://example.test/app",
+        sourceRef: "main",
+        jobId: options.jobId,
+      })
+      .returning();
+    const pin = {
+      kind: "code" as const,
+      availability: "available" as const,
+      connectionId: repo!.id,
+      sourceGeneration: 1,
+      snapshotId: run!.id,
+      revision: options.revision,
+    };
+    const [profile] = await database.db
+      .insert(workspaceAgentProfiles)
+      .values({
+        workspaceId,
+        createdByUserId: requesterId,
+        scope: "workspace_bot",
+        name: options.jobId,
+        provider: "fixture",
+        model: "fixture",
+      })
+      .returning();
+    const [thread] = await database.db
+      .insert(interactiveThreads)
+      .values({
+        workspaceId,
+        createdByUserId: requesterId,
+        agentProfileId: profile!.id,
+        title: options.title,
+        branch: options.branch,
+        baseRevision: options.revision,
+        worktreePath: "unused",
+        storagePath: "unused",
+        permissionMode: options.permissionMode,
+      })
+      .returning();
+    const reviewDiff = "-a\n+b\n";
+    const capture = {
+      threadId: thread!.id,
+      baseBytes: 1,
+      worktreeBytes: 1,
+      baseChecksum: commandBodyDigest("a"),
+      worktreeChecksum: commandBodyDigest("b"),
+      reviewDiffChecksum: commandBodyDigest(reviewDiff),
+      reviewDiff,
+    };
+
+    const createSession = async (instruction: string) => {
+      const sId = crypto.randomUUID();
+      const aId = crypto.randomUUID();
+      await database.db.insert(analysisSessions).values({
+        id: sId,
+        workspaceId,
+        requestedByUserId: requesterId,
+        operationId: crypto.randomUUID(),
+        origin: { kind: "task", taskId: `workbench:${thread!.id}` },
+        instruction,
+        capabilities: ["core"],
+        status: "running",
+        attemptCount: 1,
+        executionProvenance: {
+          agent: "pi-durable",
+          adapter: "test",
+          provider: "fixture",
+          model: "fixture",
+        },
+      });
+      await database.db.insert(analysisSessionAttempts).values({
+        id: aId,
+        workspaceId,
+        analysisSessionId: sId,
+        attemptNumber: 1,
+        operationId: crypto.randomUUID(),
+        status: "running",
+      });
+      await database.db.insert(analysisSessionSources).values([
+        {
+          workspaceId,
+          analysisSessionId: sId,
+          kind: "context",
+          availability: "unavailable",
+          unavailableReason: "not_connected",
+        },
+        {
+          workspaceId,
+          analysisSessionId: sId,
+          kind: "code",
+          availability: "available",
+          connectionId: repo!.id,
+          sourceGeneration: 1,
+          applicationIndexRunId: run!.id,
+          revision: options.revision,
+        },
+      ]);
+      return { sessionId: sId, attemptId: aId };
+    };
+
+    return { thread: thread!, pin, capture, createSession };
+  }
+
+  test("auto-approves sandboxed workbench commands in full_access mode while still denying disallowed commands", async () => {
+    const fixture = await setupWorkbenchThreadFixture({
+      revision: "b".repeat(40),
+      jobId: "full-access",
+      permissionMode: "full_access",
+      title: "Full access thread",
+      branch: "test-full-access",
+    });
+    const allowedSession = await fixture.createSession("Allowed command");
+    const base = request();
+    const allowedInput = commandRequestSchema.parse({
+      ...base,
+      analysisSessionId: allowedSession.sessionId,
+      attemptId: allowedSession.attemptId,
+      commandRequestId: crypto.randomUUID(),
+      sources: [base.sources[0]!, fixture.pin],
+    });
+    const command = await recordCommandRequest(
+      database.db,
+      allowedInput,
+      "capture-full-access",
+      fixture.capture,
+    );
+    expect(command.status).toBe("execution_queued");
+    const [receipt] = await readCommandReceipts(
+      database.db,
+      workspaceId,
+      allowedSession.sessionId,
+    );
+    expect(receipt?.review).toMatchObject({
+      outcome: "approved",
+      reviewerUserId: requesterId,
+      note: "Auto-approved (Full access mode)",
+    });
+    const [execution] = await database.db
+      .select()
+      .from(commandExecutions)
+      .where(eq(commandExecutions.commandId, command.id));
+    expect(execution).toBeTruthy();
+    const job = {
+      workspaceId,
+      analysisSessionId: allowedSession.sessionId,
+      attemptId: allowedSession.attemptId,
+      commandId: command.id,
+      policyDecisionId: execution!.policyDecisionId,
+      operationId: execution!.operationId,
+    };
+    const body = await prepareCommandExecution(database.db, job);
+    expect(body).toMatchObject({
+      version: "workbench-execution-v1",
+      reviewId: execution!.reviewId,
+    });
+    const digest = commandBodyDigest(JSON.stringify(body));
+    expect(
+      await verifyExecutionAuthority(
+        database.db,
+        job.policyDecisionId,
+        job.operationId,
+        digest,
+        true,
+      ),
+    ).toMatchObject({ verified: true });
+
+    const deniedSession = await fixture.createSession("Denied command");
+    const deniedInput = commandRequestSchema.parse({
+      ...allowedInput,
+      analysisSessionId: deniedSession.sessionId,
+      attemptId: deniedSession.attemptId,
+      commandRequestId: crypto.randomUUID(),
+      command: {
+        executable: "bash",
+        arguments: ["-c", "echo hi"],
+        workingDirectory: ".",
+      },
+    });
+    const denied = await recordCommandRequest(
+      database.db,
+      deniedInput,
+      "capture-full-access-denied",
+      fixture.capture,
+    );
+    expect(denied.status).toBe("policy_denied");
+  });
+
+  test("approvePendingWorkbenchCommands approves pending sandboxed commands and skips scoped access requests", async () => {
+    const fixture = await setupWorkbenchThreadFixture({
+      revision: "c".repeat(40),
+      jobId: "switch-mode",
+      permissionMode: "supervised",
+      title: "Supervised thread",
+      branch: "test-switch",
+    });
+
+    const createThreadCommand = async (tag: string) => {
+      const created = await fixture.createSession(`Command ${tag}`);
+      const base = request();
+      const input = commandRequestSchema.parse({
+        ...base,
+        analysisSessionId: created.sessionId,
+        attemptId: created.attemptId,
+        commandRequestId: crypto.randomUUID(),
+        sources: [base.sources[0]!, fixture.pin],
+      });
+      return recordCommandRequest(
+        database.db,
+        input,
+        `workbench:${fixture.thread.id}:${tag}`,
+        fixture.capture,
+      );
+    };
+
+    const sandboxed = await createThreadCommand("sandboxed");
+    const scoped = await createThreadCommand("scoped");
+    await database.db
+      .update(commandRequests)
+      .set({ requestedDestination: "https://api.example.com" })
+      .where(eq(commandRequests.id, scoped.id));
+
+    const result = await approvePendingWorkbenchCommands(database.db, {
+      workspaceId,
+      threadId: fixture.thread.id,
+      reviewerUserId: requesterId,
+      requestId: "switch-to-full-access",
+    });
+    expect(result.approvedCount).toBe(1);
+
+    const [sandboxedAfter] = await database.db
+      .select()
+      .from(commandRequests)
+      .where(eq(commandRequests.id, sandboxed.id));
+    const [scopedAfter] = await database.db
+      .select()
+      .from(commandRequests)
+      .where(eq(commandRequests.id, scoped.id));
+    expect(sandboxedAfter?.status).toBe("execution_queued");
+    expect(scopedAfter?.status).toBe("waiting_for_approval");
   });
 
   test("concurrent approval and denial consume one decision and create only the winning outbox effect", async () => {

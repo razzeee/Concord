@@ -57,10 +57,12 @@ import {
   WORKBENCH_MESSAGE_BODY_LIMIT_BYTES,
   workbenchImagesInputSchema,
   workbenchNonNegativeIntParamSchema,
+  workbenchPermissionModeSchema,
   workbenchSkillSummarySchema,
   workspacePromptKeySchema,
   type AgentSkillUseCase,
   type Capability,
+  type WorkbenchPermissionMode,
 } from "@concord/contracts";
 import {
   analysisSessionAttempts,
@@ -134,7 +136,10 @@ import {
   syncAnalysisSessionToAgentsView,
   syncThreadToAgentsView,
 } from "./interactive-workbench.js";
-import { recordCommandRequest } from "@concord/commands";
+import {
+  approvePendingWorkbenchCommands,
+  recordCommandRequest,
+} from "@concord/commands";
 import {
   retainWorkbenchCapture,
   type CommandArtifactStore,
@@ -5645,6 +5650,38 @@ export function registerPlatformExtensionRoutes(
     };
   }
 
+  const threadUpdateListeners = new Map<string, Set<() => void>>();
+  function notifyThreadUpdated(threadId: string) {
+    const listeners = threadUpdateListeners.get(threadId);
+    if (!listeners) return;
+    for (const notify of listeners) notify();
+  }
+
+  async function resolveThreadPermissionMode(
+    workspaceId: string,
+    rawMode: unknown,
+  ): Promise<WorkbenchPermissionMode> {
+    if (rawMode !== undefined) {
+      const parsedMode = workbenchPermissionModeSchema.safeParse(rawMode);
+      if (!parsedMode.success) {
+        throw new ExtensionHttpError(
+          400,
+          "invalid_request",
+          "Invalid permission mode",
+        );
+      }
+      return parsedMode.data;
+    }
+    const [workspaceDefaults] = await db
+      .select({
+        workbenchPermissionMode: workspaces.workbenchPermissionMode,
+      })
+      .from(workspaces)
+      .where(eq(workspaces.id, workspaceId))
+      .limit(1);
+    return workspaceDefaults?.workbenchPermissionMode ?? "supervised";
+  }
+
   async function countPendingWorkbenchApprovals(
     workspaceId: string,
     threadId?: string,
@@ -5790,6 +5827,7 @@ export function registerPlatformExtensionRoutes(
           pullRequestNumber: r.pullRequestNumber,
           pullRequestUrl: r.pullRequestUrl,
           status: r.status,
+          permissionMode: r.permissionMode,
           busy: liveStatusByThread.get(r.id)?.busy ?? false,
           pendingQuestionCount:
             liveStatusByThread.get(r.id)?.pendingQuestionCount ?? 0,
@@ -5894,6 +5932,7 @@ export function registerPlatformExtensionRoutes(
         agentProfileId?: string;
         model?: string;
         branch?: string;
+        permissionMode?: unknown;
       };
       const prompt =
         typeof body.prompt === "string" && body.prompt.trim()
@@ -5905,6 +5944,10 @@ export function registerPlatformExtensionRoutes(
           "invalid_request",
           "Initial prompt is required",
         );
+      const permissionMode = await resolveThreadPermissionMode(
+        ctx.workspaceId,
+        body.permissionMode,
+      );
       const modelOverride =
         typeof body.model === "string" && body.model.trim()
           ? body.model.trim().slice(0, 160)
@@ -6033,6 +6076,7 @@ export function registerPlatformExtensionRoutes(
           worktreePath,
           storagePath,
           status: "active",
+          permissionMode,
         })
         .returning();
 
@@ -6052,6 +6096,7 @@ export function registerPlatformExtensionRoutes(
           metadata: {
             title: created!.title,
             branch: created!.branch,
+            permissionMode: created!.permissionMode,
             ...(created!.storyPath ? { storyPath: created!.storyPath } : {}),
           },
         });
@@ -6066,6 +6111,7 @@ export function registerPlatformExtensionRoutes(
         storyArtifactId: created!.storyArtifactId,
         storyPath: created!.storyPath,
         status: created!.status,
+        permissionMode: created!.permissionMode,
       });
     },
   );
@@ -6199,6 +6245,7 @@ export function registerPlatformExtensionRoutes(
           pullRequestNumber: thread.pullRequestNumber,
           pullRequestUrl: thread.pullRequestUrl,
           status: thread.status,
+          permissionMode: thread.permissionMode,
           busy: view.busy,
           pendingQuestionCount: view.pendingQuestions.length,
           pendingApprovalCount: pendingApprovalsByThread.get(thread.id) ?? 0,
@@ -6244,6 +6291,18 @@ export function registerPlatformExtensionRoutes(
         );
       }
 
+      if (
+        parsed.data.permissionMode !== undefined &&
+        thread.status !== "active" &&
+        parsed.data.status !== "active"
+      ) {
+        throw new ExtensionHttpError(
+          409,
+          "invalid_state",
+          "Only active threads can change permission mode",
+        );
+      }
+
       if (parsed.data.status === "archived") {
         await closeInteractiveSession(thread.id);
       }
@@ -6257,6 +6316,9 @@ export function registerPlatformExtensionRoutes(
           ...(parsed.data.status !== undefined
             ? { status: parsed.data.status }
             : {}),
+          ...(parsed.data.permissionMode !== undefined
+            ? { permissionMode: parsed.data.permissionMode }
+            : {}),
           updatedAt: new Date(),
         })
         .where(
@@ -6267,12 +6329,49 @@ export function registerPlatformExtensionRoutes(
         )
         .returning();
 
+      const permissionModeChanged =
+        parsed.data.permissionMode !== undefined &&
+        parsed.data.permissionMode !== thread.permissionMode;
+
+      if (permissionModeChanged) {
+        await db.transaction(async (tx) => {
+          await recordAudit(tx, {
+            workspaceId: ctx.workspaceId,
+            actorId: ctx.user.id,
+            action: "workbench.thread_permission_mode_changed",
+            targetType: "interactive_thread",
+            targetId: thread.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              oldMode: thread.permissionMode,
+              newMode: updated!.permissionMode,
+            },
+          });
+        });
+      }
+
+      if (
+        parsed.data.permissionMode === "full_access" &&
+        updated!.status === "active"
+      ) {
+        await approvePendingWorkbenchCommands(db, {
+          workspaceId: ctx.workspaceId,
+          threadId: thread.id,
+          reviewerUserId: ctx.user.id,
+          requestId: request.id,
+        });
+      }
+
+      notifyThreadUpdated(thread.id);
+
       return {
         id: updated!.id,
         title: updated!.title,
         branch: updated!.branch,
         baseBranch: updated!.baseBranch,
         status: updated!.status,
+        permissionMode: updated!.permissionMode,
         storyArtifactId: updated!.storyArtifactId,
         storyPath: updated!.storyPath,
       };
@@ -6423,6 +6522,16 @@ export function registerPlatformExtensionRoutes(
         }
       });
 
+      const onThreadUpdated = () => {
+        sendEvent("thread_updated", { threadId: thread.id });
+      };
+      let listeners = threadUpdateListeners.get(thread.id);
+      if (!listeners) {
+        listeners = new Set();
+        threadUpdateListeners.set(thread.id, listeners);
+      }
+      listeners.add(onThreadUpdated);
+
       const heartbeat = setInterval(() => {
         try {
           reply.raw.write(": heartbeat\n\n");
@@ -6433,6 +6542,8 @@ export function registerPlatformExtensionRoutes(
 
       request.raw.on("close", () => {
         clearInterval(heartbeat);
+        listeners.delete(onThreadUpdated);
+        if (listeners.size === 0) threadUpdateListeners.delete(thread.id);
         void unsubscribe();
       });
 
@@ -6908,6 +7019,7 @@ export function registerPlatformExtensionRoutes(
           worktreePath,
           storagePath,
           status: "active",
+          permissionMode: parent.permissionMode,
         })
         .returning();
 
@@ -6918,6 +7030,7 @@ export function registerPlatformExtensionRoutes(
         branch: created!.branch,
         baseBranch: created!.baseBranch,
         status: created!.status,
+        permissionMode: created!.permissionMode,
       });
     },
   );
@@ -6948,7 +7061,12 @@ export function registerPlatformExtensionRoutes(
       const body = (request.body ?? {}) as {
         prompt?: string;
         agentProfileId?: string;
+        permissionMode?: unknown;
       };
+      const permissionMode = await resolveThreadPermissionMode(
+        ctx.workspaceId,
+        body.permissionMode,
+      );
 
       const [session] = await db
         .select()
@@ -7122,6 +7240,7 @@ export function registerPlatformExtensionRoutes(
           worktreePath,
           storagePath,
           status: "active",
+          permissionMode,
         })
         .returning();
 
@@ -7147,6 +7266,7 @@ export function registerPlatformExtensionRoutes(
         branch: created!.branch,
         baseBranch: created!.baseBranch,
         status: created!.status,
+        permissionMode: created!.permissionMode,
       });
     },
   );

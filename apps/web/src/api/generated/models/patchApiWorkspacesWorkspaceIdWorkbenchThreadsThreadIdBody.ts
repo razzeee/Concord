@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyPermissionMode } from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyPermissionMode';
 import type { PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyStatus } from './patchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyStatus';
 
 export type PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody = {
@@ -13,4 +14,5 @@ export type PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBody = {
      */
   title?: string;
   status?: PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyStatus;
+  permissionMode?: PatchApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdBodyPermissionMode;
 };

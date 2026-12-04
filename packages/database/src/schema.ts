@@ -89,6 +89,10 @@ export const contextPublicationMode = pgEnum("context_publication_mode", [
   "direct",
   "forge_review",
 ]);
+export const workbenchPermissionMode = pgEnum("workbench_permission_mode", [
+  "supervised",
+  "full_access",
+]);
 export const contextReviewState = pgEnum("context_review_state", [
   "open",
   "approved",
@@ -319,6 +323,11 @@ export const workspaces = pgTable(
     contextPublicationMode: contextPublicationMode("context_publication_mode")
       .notNull()
       .default("direct"),
+    workbenchPermissionMode: workbenchPermissionMode(
+      "workbench_permission_mode",
+    )
+      .notNull()
+      .default("supervised"),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -2665,6 +2674,9 @@ export const interactiveThreads = pgTable(
       .$type<"active" | "merged" | "archived">()
       .notNull()
       .default("active"),
+    permissionMode: workbenchPermissionMode("permission_mode")
+      .notNull()
+      .default("supervised"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

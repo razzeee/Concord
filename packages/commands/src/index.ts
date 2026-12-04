@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import {
   commandLimitsSchema,
   commandRequestSchema,
   workbenchCaptureSchema,
   type WorkbenchCapture,
+  type WorkbenchPermissionMode,
   type Capability,
   type NormalizedCommandRequest,
 } from "@concord/contracts";
@@ -32,6 +33,20 @@ import { hasOtherCommandReviewer } from "./review-access.js";
 
 type Database = Omit<ReturnType<typeof createDatabase>["db"], "$client">;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
+
+const FULL_ACCESS_AUTO_APPROVE_NOTE = "Auto-approved (Full access mode)";
+const IGNORED_PENDING_APPROVAL_CONFLICTS = new Set([
+  "command_already_reviewed",
+  "command_review_expired",
+  "command_state_changed",
+  "command_cancelled",
+  "command_stale",
+  "command_not_found",
+]);
+
+function isSandboxedCommandRequest(request: NormalizedCommandRequest): boolean {
+  return request.network === "none" && request.secrets.length === 0;
+}
 
 export class CommandConflict extends Error {
   constructor(readonly code: string) {
@@ -154,6 +169,7 @@ export async function recordCommandRequest(
     if (session.cancellationRequestedAt)
       throw new CommandConflict("command_cancelled");
     if (session.staleAt) throw new CommandConflict("command_stale");
+    let threadPermissionMode: WorkbenchPermissionMode = "supervised";
     if (capture) {
       const [thread] = await tx
         .select()
@@ -173,6 +189,7 @@ export async function recordCommandRequest(
         code.revision !== thread.baseRevision
       )
         throw new CommandConflict("command_pins_mismatch");
+      threadPermissionMode = thread.permissionMode;
     }
     if (
       session.status !== "running" ||
@@ -228,6 +245,11 @@ export async function recordCommandRequest(
       sql`select clock_timestamp() as now`,
     );
     const now = new Date(clock.rows[0]!.now);
+    const autoApprove =
+      policy.outcome === "approval_required" &&
+      Boolean(capture) &&
+      threadPermissionMode === "full_access" &&
+      isSandboxedCommandRequest(request);
     const [command] = await tx
       .insert(commandRequests)
       .values({
@@ -247,7 +269,7 @@ export async function recordCommandRequest(
             .update(JSON.stringify(request.sources))
             .digest("hex"),
         status:
-          policy.outcome === "approval_required"
+          policy.outcome === "approval_required" && !autoApprove
             ? "waiting_for_approval"
             : policy.outcome === "deny"
               ? "policy_denied"
@@ -289,7 +311,38 @@ export async function recordCommandRequest(
         expiresAt: expiresAt?.toISOString() ?? null,
       },
     );
-    if (expiresAt) {
+    if (autoApprove) {
+      const consumingOperationId = crypto.randomUUID();
+      const [review] = await tx
+        .insert(commandReviews)
+        .values({
+          commandId: command!.id,
+          policyDecisionId: decision!.id,
+          commandDigest: digest,
+          reviewerUserId: session.requestedByUserId,
+          outcome: "approved",
+          note: FULL_ACCESS_AUTO_APPROVE_NOTE,
+          decidedAt: now,
+          consumedAt: now,
+          consumingOperationId,
+        })
+        .returning();
+      await recordTransition(
+        tx,
+        command!,
+        "review_approved",
+        session.requestedByUserId,
+        agentEventIdentity,
+        {
+          policyDecisionId: decision!.id,
+          reviewId: review!.id,
+          note: review!.note,
+          autoApproved: true,
+          permissionMode: "full_access",
+        },
+      );
+      await queueCommandOutcome(tx, command!, now, decision!, review!);
+    } else if (expiresAt) {
       await tx
         .update(analysisSessions)
         .set({ status: "waiting_for_approval", updatedAt: now })
@@ -649,6 +702,74 @@ export async function reviewCommand(
   });
   if (result.code) throw new CommandConflict(result.code);
   return result.review!;
+}
+
+export async function approvePendingWorkbenchCommands(
+  db: Database,
+  input: {
+    workspaceId: string;
+    threadId: string;
+    reviewerUserId: string;
+    requestId: string;
+  },
+): Promise<{ approvedCount: number }> {
+  const pending = await db
+    .select({
+      commandId: commandRequests.id,
+      analysisSessionId: commandRequests.analysisSessionId,
+      digest: commandRequests.digest,
+      request: commandRequests.request,
+    })
+    .from(commandRequests)
+    .innerJoin(
+      analysisSessions,
+      and(
+        eq(commandRequests.analysisSessionId, analysisSessions.id),
+        eq(commandRequests.workspaceId, analysisSessions.workspaceId),
+      ),
+    )
+    .where(
+      and(
+        eq(commandRequests.workspaceId, input.workspaceId),
+        eq(commandRequests.status, "waiting_for_approval"),
+        eq(analysisSessions.status, "waiting_for_approval"),
+        isNull(commandRequests.requestedDestination),
+        isNull(commandRequests.requestedSecretName),
+        sql`${analysisSessions.origin}->>'taskId' = ${`workbench:${input.threadId}`}`,
+      ),
+    );
+
+  let approvedCount = 0;
+  for (const cmd of pending) {
+    const parsedRequest = commandRequestSchema.safeParse(cmd.request);
+    if (
+      !parsedRequest.success ||
+      !isSandboxedCommandRequest(parsedRequest.data)
+    ) {
+      continue;
+    }
+    try {
+      await reviewCommand(db, {
+        workspaceId: input.workspaceId,
+        analysisSessionId: cmd.analysisSessionId,
+        commandId: cmd.commandId,
+        reviewerUserId: input.reviewerUserId,
+        outcome: "approved",
+        expectedDigest: cmd.digest,
+        note: FULL_ACCESS_AUTO_APPROVE_NOTE,
+        requestId: input.requestId,
+      });
+      approvedCount += 1;
+    } catch (error) {
+      if (
+        !(error instanceof CommandConflict) ||
+        !IGNORED_PENDING_APPROVAL_CONFLICTS.has(error.code)
+      ) {
+        throw error;
+      }
+    }
+  }
+  return { approvedCount };
 }
 
 export async function expireCommandReview(

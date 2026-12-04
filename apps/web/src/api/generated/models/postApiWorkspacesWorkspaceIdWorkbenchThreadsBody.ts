@@ -4,6 +4,7 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
+import type { PostApiWorkspacesWorkspaceIdWorkbenchThreadsBodyPermissionMode } from './postApiWorkspacesWorkspaceIdWorkbenchThreadsBodyPermissionMode';
 
 export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsBody = {
   title?: string;
@@ -13,4 +14,5 @@ export type PostApiWorkspacesWorkspaceIdWorkbenchThreadsBody = {
   agentProfileId?: string;
   model?: string;
   branch?: string;
+  permissionMode?: PostApiWorkspacesWorkspaceIdWorkbenchThreadsBodyPermissionMode;
 };

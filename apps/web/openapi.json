@@ -15585,6 +15585,13 @@
                       "status": {
                         "type": "string"
                       },
+                      "permissionMode": {
+                        "type": "string",
+                        "enum": [
+                          "supervised",
+                          "full_access"
+                        ]
+                      },
                       "storyArtifactId": {
                         "type": [
                           "string",
@@ -15714,6 +15721,7 @@
                       "branch",
                       "baseBranch",
                       "status",
+                      "permissionMode",
                       "workspaceId",
                       "agentProfileId",
                       "activeProvider",
@@ -15843,6 +15851,13 @@
                   },
                   "branch": {
                     "type": "string"
+                  },
+                  "permissionMode": {
+                    "type": "string",
+                    "enum": [
+                      "supervised",
+                      "full_access"
+                    ]
                   }
                 },
                 "required": [
@@ -15897,6 +15912,13 @@
                     "status": {
                       "type": "string"
                     },
+                    "permissionMode": {
+                      "type": "string",
+                      "enum": [
+                        "supervised",
+                        "full_access"
+                      ]
+                    },
                     "storyArtifactId": {
                       "type": [
                         "string",
@@ -15916,7 +15938,8 @@
                     "title",
                     "branch",
                     "baseBranch",
-                    "status"
+                    "status",
+                    "permissionMode"
                   ],
                   "additionalProperties": false
                 }
@@ -16239,6 +16262,13 @@
                         "status": {
                           "type": "string"
                         },
+                        "permissionMode": {
+                          "type": "string",
+                          "enum": [
+                            "supervised",
+                            "full_access"
+                          ]
+                        },
                         "storyArtifactId": {
                           "type": [
                             "string",
@@ -16368,6 +16398,7 @@
                         "branch",
                         "baseBranch",
                         "status",
+                        "permissionMode",
                         "workspaceId",
                         "agentProfileId",
                         "activeProvider",
@@ -18825,6 +18856,13 @@
                       "active",
                       "archived"
                     ]
+                  },
+                  "permissionMode": {
+                    "type": "string",
+                    "enum": [
+                      "supervised",
+                      "full_access"
+                    ]
                   }
                 }
               }
@@ -18884,6 +18922,13 @@
                     "status": {
                       "type": "string"
                     },
+                    "permissionMode": {
+                      "type": "string",
+                      "enum": [
+                        "supervised",
+                        "full_access"
+                      ]
+                    },
                     "storyArtifactId": {
                       "type": [
                         "string",
@@ -18903,7 +18948,8 @@
                     "title",
                     "branch",
                     "baseBranch",
-                    "status"
+                    "status",
+                    "permissionMode"
                   ],
                   "additionalProperties": false
                 }
@@ -20277,6 +20323,13 @@
                     "status": {
                       "type": "string"
                     },
+                    "permissionMode": {
+                      "type": "string",
+                      "enum": [
+                        "supervised",
+                        "full_access"
+                      ]
+                    },
                     "storyArtifactId": {
                       "type": [
                         "string",
@@ -20296,7 +20349,8 @@
                     "title",
                     "branch",
                     "baseBranch",
-                    "status"
+                    "status",
+                    "permissionMode"
                   ],
                   "additionalProperties": false
                 }
@@ -20400,6 +20454,13 @@
                   },
                   "agentProfileId": {
                     "type": "string"
+                  },
+                  "permissionMode": {
+                    "type": "string",
+                    "enum": [
+                      "supervised",
+                      "full_access"
+                    ]
                   }
                 }
               }
@@ -20459,6 +20520,13 @@
                     "status": {
                       "type": "string"
                     },
+                    "permissionMode": {
+                      "type": "string",
+                      "enum": [
+                        "supervised",
+                        "full_access"
+                      ]
+                    },
                     "storyArtifactId": {
                       "type": [
                         "string",
@@ -20478,7 +20546,8 @@
                     "title",
                     "branch",
                     "baseBranch",
-                    "status"
+                    "status",
+                    "permissionMode"
                   ],
                   "additionalProperties": false
                 }
@@ -31865,6 +31934,14 @@
                           "forge_review"
                         ]
                       },
+                      "workbenchPermissionMode": {
+                        "default": "supervised",
+                        "type": "string",
+                        "enum": [
+                          "supervised",
+                          "full_access"
+                        ]
+                      },
                       "archivedAt": {
                         "default": null,
                         "anyOf": [
@@ -31892,6 +31969,7 @@
                       "role",
                       "actions",
                       "contextPublicationMode",
+                      "workbenchPermissionMode",
                       "archivedAt",
                       "createdAt"
                     ],
@@ -32077,6 +32155,14 @@
                         "forge_review"
                       ]
                     },
+                    "workbenchPermissionMode": {
+                      "default": "supervised",
+                      "type": "string",
+                      "enum": [
+                        "supervised",
+                        "full_access"
+                      ]
+                    },
                     "archivedAt": {
                       "default": null,
                       "anyOf": [
@@ -32104,6 +32190,7 @@
                     "role",
                     "actions",
                     "contextPublicationMode",
+                    "workbenchPermissionMode",
                     "archivedAt",
                     "createdAt"
                   ],
@@ -34043,6 +34130,13 @@
                       "forge_review"
                     ]
                   },
+                  "workbenchPermissionMode": {
+                    "type": "string",
+                    "enum": [
+                      "supervised",
+                      "full_access"
+                    ]
+                  },
                   "archived": {
                     "type": "boolean"
                   }
@@ -34137,6 +34231,14 @@
                         "forge_review"
                       ]
                     },
+                    "workbenchPermissionMode": {
+                      "default": "supervised",
+                      "type": "string",
+                      "enum": [
+                        "supervised",
+                        "full_access"
+                      ]
+                    },
                     "archivedAt": {
                       "default": null,
                       "anyOf": [
@@ -34164,6 +34266,7 @@
                     "role",
                     "actions",
                     "contextPublicationMode",
+                    "workbenchPermissionMode",
                     "archivedAt",
                     "createdAt"
                   ],

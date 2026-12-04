@@ -2212,6 +2212,7 @@ async function createOwnedApp(options: AppOptions) {
           slug: workspaces.slug,
           capabilities: workspaces.capabilities,
           contextPublicationMode: workspaces.contextPublicationMode,
+          workbenchPermissionMode: workspaces.workbenchPermissionMode,
           archivedAt: workspaces.archivedAt,
           role: workspaceMemberships.role,
           createdAt: workspaces.createdAt,
@@ -2553,6 +2554,8 @@ async function createOwnedApp(options: AppOptions) {
           patch.capabilities = input.capabilities;
         if (input.contextPublicationMode !== undefined)
           patch.contextPublicationMode = input.contextPublicationMode;
+        if (input.workbenchPermissionMode !== undefined)
+          patch.workbenchPermissionMode = input.workbenchPermissionMode;
         if (input.archived !== undefined)
           patch.archivedAt = input.archived
             ? (current.archivedAt ?? new Date())
@@ -2574,6 +2577,24 @@ async function createOwnedApp(options: AppOptions) {
             metadata: {
               oldMode: current.contextPublicationMode,
               newMode: input.contextPublicationMode,
+            },
+          });
+        }
+        if (
+          input.workbenchPermissionMode !== undefined &&
+          input.workbenchPermissionMode !== current.workbenchPermissionMode
+        ) {
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: "workspace.workbench_permission_mode_changed",
+            targetType: "workspace",
+            targetId: workspaceId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              oldMode: current.workbenchPermissionMode,
+              newMode: input.workbenchPermissionMode,
             },
           });
         }

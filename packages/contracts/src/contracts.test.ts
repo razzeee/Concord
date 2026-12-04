@@ -14,6 +14,8 @@ import {
   contextDraftPublicationJobSchema,
   contextDraftSchema,
   contextPublicationModeSchema,
+  patchWorkbenchThreadSchema,
+  workbenchPermissionModeSchema,
   contextReindexJobSchema,
   contextReviewOpeningJobSchema,
   contextReviewSchema,
@@ -202,18 +204,38 @@ describe("workspace contract", () => {
       role: "admin",
       actions: ["workspace.view"],
       contextPublicationMode: "direct",
+      workbenchPermissionMode: "supervised",
       archivedAt: null,
       createdAt: "2026-09-03T12:00:00.000Z",
     };
     expect(workspaceSchema.parse(workspace)).toEqual(workspace);
     const {
       contextPublicationMode: _,
+      workbenchPermissionMode: _permissionMode,
       archivedAt: _archivedAt,
       ...legacyWorkspace
     } = workspace;
     const parsedLegacy = workspaceSchema.parse(legacyWorkspace);
     expect(parsedLegacy.contextPublicationMode).toBe("direct");
+    expect(parsedLegacy.workbenchPermissionMode).toBe("supervised");
     expect(parsedLegacy.archivedAt).toBeNull();
+  });
+
+  it("validates workbench permission modes on workspace and thread updates", () => {
+    expect(workbenchPermissionModeSchema.options).toEqual([
+      "supervised",
+      "full_access",
+    ]);
+    expect(
+      updateWorkspaceSchema.parse({ workbenchPermissionMode: "full_access" }),
+    ).toEqual({ workbenchPermissionMode: "full_access" });
+    expect(
+      patchWorkbenchThreadSchema.parse({ permissionMode: "full_access" }),
+    ).toEqual({ permissionMode: "full_access" });
+    expect(patchWorkbenchThreadSchema.safeParse({}).success).toBe(false);
+    expect(
+      patchWorkbenchThreadSchema.safeParse({ permissionMode: "yolo" }).success,
+    ).toBe(false);
   });
 
   it("keeps repository credentials out of public connections and queued jobs", () => {
