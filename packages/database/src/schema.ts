@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   CommandPolicyDecision,
   CommandResult,
@@ -9,6 +10,7 @@ import type {
   NormalizedCommandRequest,
   WorkbenchCapture,
   PenpotObject,
+  ThemeConfig,
 } from "@concord/contracts";
 import {
   bigint,
@@ -151,6 +153,10 @@ export const users = pgTable(
     themePreference: themePreference("theme_preference")
       .notNull()
       .default("system"),
+    themeConfig: jsonb("theme_config")
+      .$type<ThemeConfig>()
+      .notNull()
+      .default(DEFAULT_THEME_CONFIG),
     avatarDataUrl: text("avatar_data_url"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

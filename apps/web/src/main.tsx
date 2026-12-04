@@ -32,9 +32,12 @@ import {
   useRouterState,
 } from "@tanstack/react-router";
 import {
+  DEFAULT_THEME_CONFIG,
   applicationRepositoryPathSchema,
   artifactSearchFiltersSchema,
   artifactTypeSchema,
+  type CustomTheme,
+  type UpdateThemePreference,
   idSchema,
   renderPromptTemplate,
   WORKSPACE_PROMPT_DEFAULTS,
@@ -52,7 +55,6 @@ import type {
   ContextDraftPreview,
   DraftArtifactInput,
   Event,
-  Session,
   Workspace,
   WorkspaceAction,
 } from "@concord/contracts";
@@ -194,7 +196,8 @@ import { Separator } from "@/components/ui/separator";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { createThemeController } from "@/theme";
+import { createThemeController, type ThemePreviewOverride } from "@/theme";
+import { useAccountTheme } from "@/theme/use-account-theme";
 import {
   ActivityIcon,
   ArchiveIcon,
@@ -258,6 +261,11 @@ import "./styles.css";
 const AccountSettingsDialog = lazy(() =>
   import("@/account-settings").then((m) => ({
     default: m.AccountSettingsDialog,
+  })),
+);
+const ThemeEditorPanel = lazy(() =>
+  import("@/components/theme-editor-panel").then((m) => ({
+    default: m.ThemeEditorPanel,
   })),
 );
 const UnifiedDiffViewer = lazy(
@@ -332,6 +340,7 @@ themeController.apply(
   bootstrappedTheme === "light" || bootstrappedTheme === "dark"
     ? bootstrappedTheme
     : "system",
+  { persistBootCache: false, preserveBootVars: true },
 );
 
 window.addEventListener("vite:preloadError", (event) => {
@@ -847,9 +856,23 @@ function AdminAuthPage() {
 function AppLayout() {
   const { data } = concord.useGetApiSession(sessionOptions);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [pendingTheme, setPendingTheme] = useState<
-    Session["user"]["themePreference"] | null
-  >(null);
+  const [editorState, setEditorState] = useState<{
+    open: boolean;
+    theme: CustomTheme | null;
+  }>({ open: false, theme: null });
+  const [pendingTheme, setPendingTheme] =
+    useState<UpdateThemePreference | null>(null);
+  const accountTheme = useAccountTheme(data?.user, {
+    onOptimisticApply: setPendingTheme,
+    onError: (msg) =>
+      toast.add({ title: "Could not save theme", description: msg }),
+  });
+  const handleEditorPreview = useCallback(
+    (preview: ThemePreviewOverride | null) => {
+      themeController.setPreview(preview);
+    },
+    [],
+  );
   const initials = (data?.user.name ?? "U")
     .split(/\s+/)
     .map((p) => p[0])
@@ -858,9 +881,16 @@ function AppLayout() {
     .toUpperCase();
   useLayoutEffect(() => {
     if (data?.user.themePreference) {
-      themeController.apply(pendingTheme ?? data.user.themePreference);
+      themeController.apply({
+        themePreference:
+          pendingTheme?.themePreference ?? data.user.themePreference,
+        themeConfig:
+          pendingTheme?.themeConfig ??
+          data.user.themeConfig ??
+          DEFAULT_THEME_CONFIG,
+      });
     }
-  }, [data?.user.themePreference, pendingTheme]);
+  }, [data?.user.themePreference, data?.user.themeConfig, pendingTheme]);
   return (
     <div className="min-h-dvh overflow-x-hidden">
       <header className="sticky top-0 z-20 flex h-13 items-center gap-4 bg-sidebar/95 px-4 backdrop-blur sm:px-6">
@@ -876,6 +906,7 @@ function AppLayout() {
               <CommandPalette
                 openSettings={() => setSettingsOpen(true)}
                 isAdministrator={data.user.isAdministrator}
+                user={data.user}
               />
               <DropdownMenu>
                 <DropdownMenuTrigger
@@ -941,6 +972,14 @@ function AppLayout() {
                       variant="destructive"
                       onClick={async () => {
                         await concord.postApiAuthLogout();
+                        themeController.clearBootCache();
+                        themeController.apply(
+                          {
+                            themePreference: "system",
+                            themeConfig: DEFAULT_THEME_CONFIG,
+                          },
+                          { persistBootCache: false },
+                        );
                         queryClient.clear();
                         window.location.assign("/login");
                       }}
@@ -961,8 +1000,31 @@ function AppLayout() {
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
             user={data.user}
-
             onPreviewTheme={setPendingTheme}
+            onOpenThemeEditor={(theme) => setEditorState({ open: true, theme })}
+          />
+        </Suspense>
+      ) : null}
+      {data && editorState.open ? (
+        <Suspense fallback={null}>
+          <ThemeEditorPanel
+            initialTheme={editorState.theme}
+            defaultAppearance={themeController.getResolvedAppearance()}
+            existingIds={accountTheme.themeConfig.customThemes.map((t) => t.id)}
+            isSaving={accountTheme.isPending}
+            onPreviewChange={handleEditorPreview}
+            onSave={async (theme) => {
+              const saved = await accountTheme.saveCustomTheme(theme, {
+                apply: true,
+              });
+              if (saved) {
+                setEditorState({ open: false, theme: null });
+              }
+            }}
+            onCancel={() => {
+              themeController.setPreview(null);
+              setEditorState({ open: false, theme: null });
+            }}
           />
         </Suspense>
       ) : null}

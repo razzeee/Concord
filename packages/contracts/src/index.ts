@@ -4,6 +4,7 @@ import {
   commandSecretNameSchema,
 } from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
+import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
 
 export * from "./admin.js";
 export * from "./commands.js";
@@ -13,6 +14,7 @@ export * from "./command-source-preparation.js";
 export { repositoryCredentialSchema } from "./repository-credential.js";
 export * from "./penpot.js";
 export * from "./pilot.js";
+export * from "./theme.js";
 
 export const idSchema = z.string().uuid();
 
@@ -29,21 +31,18 @@ export const healthSchema = z.object({
   service: z.enum(["api", "worker", "runner"]),
 });
 
-export const themePreferenceSchema = z.enum(["system", "light", "dark"]);
 export const userSchema = z.object({
   id: idSchema,
   email: z.string().email(),
   name: z.string().min(1),
   isAdministrator: z.boolean(),
   themePreference: themePreferenceSchema,
+  themeConfig: themeConfigSchema.optional(),
   avatarUrl: z.string().nullable().optional(),
 });
 
 export const sessionSchema = z.object({ user: userSchema });
 export const loginOptionsSchema = z.object({ oidcEnabled: z.boolean() });
-export const updateThemePreferenceSchema = z
-  .object({ themePreference: themePreferenceSchema })
-  .strict();
 export const updateAvatarSchema = z
   .object({
     avatarDataUrl: z
@@ -1505,8 +1504,6 @@ export const eventSchema = z.object({
 
 export type Login = z.infer<typeof loginSchema>;
 export type Session = z.infer<typeof sessionSchema>;
-export type ThemePreference = z.infer<typeof themePreferenceSchema>;
-export type UpdateThemePreference = z.infer<typeof updateThemePreferenceSchema>;
 export type Capability = z.infer<typeof capabilitySchema>;
 export type ContextPublicationMode = z.infer<
   typeof contextPublicationModeSchema

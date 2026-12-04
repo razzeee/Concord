@@ -116,7 +116,9 @@ import {
   testForgejoConnectionSchema,
   updateAvatarSchema,
   updateContextDraftSchema,
+  normalizeThemeConfig,
   updateThemePreferenceSchema,
+  validateThemeConfigReferences,
   updateWorkspaceSchema,
   workspaceModuleSchema,
   type AnalysisSessionEvent,
@@ -1939,6 +1941,7 @@ async function createOwnedApp(options: AppOptions) {
           name: user.name,
           isAdministrator: user.isAdministrator,
           themePreference: user.themePreference,
+          themeConfig: normalizeThemeConfig(user.themeConfig),
           avatarUrl: user.avatarDataUrl ?? null,
         },
       };
@@ -1958,21 +1961,48 @@ async function createOwnedApp(options: AppOptions) {
 
     app.get("/api/account/theme", async (request, reply) => {
       const user = await requireUser(request, reply);
-      return user ? { themePreference: user.themePreference } : undefined;
+      return user
+        ? {
+            themePreference: user.themePreference,
+            themeConfig: user.themeConfig,
+          }
+        : undefined;
     });
 
     app.patch("/api/account/theme", async (request, reply) => {
       const user = await requireUser(request, reply);
       if (!user) return;
       const input = updateThemePreferenceSchema.parse(request.body);
+      if (input.themeConfig) {
+        const refError = validateThemeConfigReferences(input.themeConfig);
+        if (refError) {
+          throw new HttpError(400, "invalid_theme_config", refError);
+        }
+      }
+      const updates: {
+        themePreference?: typeof users.$inferInsert.themePreference;
+        themeConfig?: typeof users.$inferInsert.themeConfig;
+      } = {};
+      if (input.themePreference !== undefined) {
+        updates.themePreference = input.themePreference;
+      }
+      if (input.themeConfig !== undefined) {
+        updates.themeConfig = input.themeConfig;
+      }
       const [updated] = await db
         .update(users)
-        .set({ themePreference: input.themePreference })
+        .set(updates)
         .where(eq(users.id, user.id))
-        .returning({ themePreference: users.themePreference });
+        .returning({
+          themePreference: users.themePreference,
+          themeConfig: users.themeConfig,
+        });
       if (!updated)
         throw new HttpError(404, "user_not_found", "Account was not found");
-      return updated;
+      return {
+        themePreference: updated.themePreference,
+        themeConfig: normalizeThemeConfig(updated.themeConfig),
+      };
     });
 
     app.patch("/api/account/avatar", async (request, reply) => {
