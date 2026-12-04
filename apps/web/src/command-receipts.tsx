@@ -313,6 +313,20 @@ export function CommandReceiptCard({
             verified isolation capabilities.
           </p>
         ) : null}
+        {receipt.capture &&
+        result?.reason === "collection_failed" &&
+        result.exitCode === null ? (
+          <p role="status">
+            The runner could not confirm how the command ended. Concord will not
+            run it again automatically.
+          </p>
+        ) : null}
+        {receipt.capture && result?.reason === "sandbox_setup_failed" ? (
+          <p role="status">
+            The command did not start. The runner could not prepare its approved
+            workspace or working directory.
+          </p>
+        ) : null}
         {preparation ? (
           <Alert
             variant={

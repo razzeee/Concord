@@ -11,6 +11,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@concord/agents": "workspace:*",
     "@concord/contracts": "workspace:*",
     "@concord/commands": "workspace:*",
     "@concord/git": "workspace:*",
