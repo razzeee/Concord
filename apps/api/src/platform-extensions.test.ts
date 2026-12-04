@@ -22,7 +22,7 @@ import {
 import {
   contextDrafts,
   createDatabase,
-  forgejoConnections,
+  gitForgeConnections,
   migrateDatabase,
   recordProfileUsage,
   repositoryConnections,
@@ -107,7 +107,7 @@ describe.skipIf(!url)(
         publicApiUrl: "https://api.test",
         cookieSecure: false,
         repositoryEncryptionKey: encryptionKey,
-        forgejoProviderFactory: () => {
+        gitForgeProviderFactory: () => {
           throw new Error("unused");
         },
         logger: false,
@@ -275,7 +275,7 @@ describe.skipIf(!url)(
           encryptionKey,
         );
         const [connection] = await database.db
-          .insert(forgejoConnections)
+          .insert(gitForgeConnections)
           .values({
             workspaceId: ws!.id,
             baseUrl: `http://127.0.0.1:${(forge.address() as { port: number }).port}`,
@@ -287,7 +287,7 @@ describe.skipIf(!url)(
           .returning();
         await database.db.insert(repositoryConnections).values({
           workspaceId: ws!.id,
-          forgejoConnectionId: connection!.id,
+          gitForgeConnectionId: connection!.id,
           fullName: "team/app",
           externalRepositoryId: 22,
           defaultBranch: "main",
@@ -1806,7 +1806,7 @@ describe.skipIf(!url)(
 
       try {
         const [fj] = await database.db
-          .insert(forgejoConnections)
+          .insert(gitForgeConnections)
           .values({
             workspaceId,
             baseUrl: `http://127.0.0.1:${forgejoPort}`,
@@ -1825,7 +1825,7 @@ describe.skipIf(!url)(
           .returning();
         await database.db.insert(repositoryConnections).values({
           workspaceId,
-          forgejoConnectionId: fj!.id,
+          gitForgeConnectionId: fj!.id,
           externalRepositoryId: 501,
           fullName: "team/app",
           defaultBranch: "main",

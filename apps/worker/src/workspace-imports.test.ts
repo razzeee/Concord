@@ -12,7 +12,7 @@ import { hashPassword } from "@concord/auth";
 import {
   auditEvents,
   createDatabase,
-  forgejoConnections,
+  gitForgeConnections,
   jobOutbox,
   migrateDatabase,
   repositoryConnections,
@@ -93,7 +93,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
     });
 
     const [fj] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         provider: "forgejo",
@@ -120,7 +120,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
         workspaceId,
         kind: "primary_application",
         managed: true,
-        forgejoConnectionId: fj!.id,
+        gitForgeConnectionId: fj!.id,
         externalRepositoryId: 10,
         fullName: "concord/app",
         defaultBranch: "main",
@@ -149,7 +149,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       workspaceId,
       kind: "context",
       managed: true,
-      forgejoConnectionId: fj!.id,
+      gitForgeConnectionId: fj!.id,
       externalRepositoryId: 11,
       fullName: "concord/context",
       defaultBranch: "main",
@@ -203,7 +203,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       { workspaceId, importId: imp!.id },
       {
         encryptionKey,
-        forgejoProviderFactory: () => ({
+        gitForgeProviderFactory: () => ({
           testConnection: async () => ({ id: 1, username: "concord" }),
           listRepositories: async () => [],
           ensureWorkspaceRepository: async () => {
@@ -277,7 +277,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
   test("executes Story import in forgejo_review mode (single PR) and direct mode (atomic commit + context-reindex) and sweeps expired credentials", async () => {
     await database.db
       .update(workspaces)
-      .set({ contextPublicationMode: "forgejo_review" })
+      .set({ contextPublicationMode: "forge_review" })
       .where(eq(workspaces.id, workspaceId));
 
     const ensurePullRequest = vi.fn(async () => ({
@@ -323,7 +323,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       { workspaceId, importId: imp!.id },
       {
         encryptionKey,
-        forgejoProviderFactory: () => ({
+        gitForgeProviderFactory: () => ({
           testConnection: async () => ({ id: 1, username: "concord" }),
           listRepositories: async () => [],
           ensureWorkspaceRepository: async () => {
@@ -432,7 +432,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       { workspaceId, importId: midFail!.id },
       {
         encryptionKey,
-        forgejoProviderFactory: () => ({
+        gitForgeProviderFactory: () => ({
           testConnection: async () => ({ id: 1, username: "concord" }),
           listRepositories: async () => [],
           ensureWorkspaceRepository: async () => {
@@ -488,7 +488,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       { workspaceId, importId: replaceImp!.id },
       {
         encryptionKey,
-        forgejoProviderFactory: () => ({
+        gitForgeProviderFactory: () => ({
           testConnection: async () => ({ id: 1, username: "concord" }),
           listRepositories: async () => [],
           ensureWorkspaceRepository: async () => {
@@ -572,7 +572,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       { workspaceId, importId: directStory!.id },
       {
         encryptionKey,
-        forgejoProviderFactory: () => ({
+        gitForgeProviderFactory: () => ({
           testConnection: async () => ({ id: 1, username: "concord" }),
           listRepositories: async () => [],
           ensureWorkspaceRepository: async () => {
@@ -633,7 +633,7 @@ describe.skipIf(!url)("Workspace Imports Worker", () => {
       { workspaceId, importId: reimp!.id },
       {
         encryptionKey,
-        forgejoProviderFactory: () => ({
+        gitForgeProviderFactory: () => ({
           testConnection: async () => ({ id: 1, username: "concord" }),
           listRepositories: async () => [],
           ensureWorkspaceRepository: async () => {

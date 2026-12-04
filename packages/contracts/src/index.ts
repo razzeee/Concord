@@ -93,10 +93,7 @@ export const capabilitySchema = z.enum([
   "design",
   "delivery",
 ]);
-export const contextPublicationModeSchema = z.enum([
-  "direct",
-  "forgejo_review",
-]);
+export const contextPublicationModeSchema = z.enum(["direct", "forge_review"]);
 export const commandAccessPolicySchema = z
   .object({
     destinations: z.array(commandDestinationSchema).max(64),
@@ -237,15 +234,20 @@ export const repositoryStatusSchema = z.enum([
   "unavailable",
   "never_synchronized",
 ]);
-export const forgejoConnectionStatusSchema = z.enum(["current", "unavailable"]);
-export const forgejoErrorCodeSchema = z.enum([
-  "forgejo_credential_revoked",
-  "forgejo_rate_limited",
-  "forgejo_unavailable",
-  "forgejo_invalid_webhook_signature",
-  "forgejo_invalid_webhook_payload",
+export const gitForgeConnectionStatusSchema = z.enum([
+  "current",
+  "unavailable",
 ]);
-const forgejoBaseUrlSchema = z
+export const gitForgeErrorCodeSchema = z.enum([
+  "git_forge_credential_revoked",
+  "git_forge_rate_limited",
+  "git_forge_unavailable",
+  "git_forge_invalid_webhook_signature",
+  "git_forge_invalid_webhook_payload",
+  "git_forge_permission_denied",
+  "git_forge_webhook_blocked",
+]);
+const gitForgeBaseUrlSchema = z
   .string()
   .trim()
   .max(2048)
@@ -256,7 +258,7 @@ const forgejoBaseUrlSchema = z
     } catch {
       context.addIssue({
         code: "custom",
-        message: "Forgejo base URL must be a valid URL",
+        message: "Git forge base URL must be a valid URL",
       });
       return z.NEVER;
     }
@@ -270,58 +272,59 @@ const forgejoBaseUrlSchema = z
       context.addIssue({
         code: "custom",
         message:
-          "Forgejo base URL must be an HTTP(S) URL without credentials, query, or fragment",
+          "Git forge base URL must be an HTTP(S) URL without credentials, query, or fragment",
       });
       return z.NEVER;
     }
     url.pathname = url.pathname.replace(/\/+$/, "");
     return url.toString().replace(/\/$/, "");
   });
-export const saveForgejoConnectionSchema = z
+export const saveGitForgeConnectionSchema = z
   .object({
-    baseUrl: forgejoBaseUrlSchema,
+    provider: gitForgeProviderSchema.default("forgejo"),
+    baseUrl: gitForgeBaseUrlSchema,
     token: z.string().min(1).max(4096),
   })
   .strict();
-export const testForgejoConnectionSchema = saveForgejoConnectionSchema;
-export const forgejoAccountSchema = z
+export const testGitForgeConnectionSchema = saveGitForgeConnectionSchema;
+export const gitForgeAccountSchema = z
   .object({
     id: z.number().int().positive().safe(),
     username: z.string().trim().min(1).max(255),
   })
   .strict();
-export const forgejoConnectionSchema = z
+export const gitForgeConnectionSchema = z
   .object({
     id: idSchema,
     workspaceId: idSchema,
-    provider: gitForgeProviderSchema.optional(),
-    baseUrl: forgejoBaseUrlSchema,
-    account: forgejoAccountSchema,
-    status: forgejoConnectionStatusSchema,
-    errorCode: forgejoErrorCodeSchema.nullable(),
+    provider: gitForgeProviderSchema,
+    baseUrl: gitForgeBaseUrlSchema,
+    account: gitForgeAccountSchema,
+    status: gitForgeConnectionStatusSchema,
+    errorCode: gitForgeErrorCodeSchema.nullable(),
     credentialConfigured: z.boolean(),
     generation: z.number().int().positive(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
   })
   .strict();
-export const forgejoWebhookDeliveryStatusSchema = z.enum([
+export const gitForgeWebhookDeliveryStatusSchema = z.enum([
   "pending",
   "processed",
   "ignored",
   "failed",
 ]);
-export const forgejoWebhookDeliveryKeySchema = z
+export const gitForgeWebhookDeliveryKeySchema = z
   .object({
     connectionId: idSchema,
     deliveryId: z.string().trim().min(1).max(255),
   })
   .strict();
-export const forgejoWebhookJobSchema = forgejoWebhookDeliveryKeySchema;
-export function forgejoWebhookDeliveryDedupeKey(
-  value: z.input<typeof forgejoWebhookDeliveryKeySchema>,
+export const gitForgeWebhookJobSchema = gitForgeWebhookDeliveryKeySchema;
+export function gitForgeWebhookDeliveryDedupeKey(
+  value: z.input<typeof gitForgeWebhookDeliveryKeySchema>,
 ): string {
-  const delivery = forgejoWebhookDeliveryKeySchema.parse(value);
+  const delivery = gitForgeWebhookDeliveryKeySchema.parse(value);
   return `${delivery.connectionId}:${delivery.deliveryId}`;
 }
 export const saveRepositoryConnectionSchema = z
@@ -351,21 +354,21 @@ export const repositoryFullNameSchema = z
       value.split("/").every((segment) => segment !== "." && segment !== ".."),
     "Repository full name must not contain dot segments",
   );
-const forgejoRepositoryIdSchema = z.number().int().positive().safe();
-export const forgejoRepositorySummarySchema = z
+const gitForgeRepositoryIdSchema = z.number().int().positive().safe();
+export const gitForgeRepositorySummarySchema = z
   .object({
-    externalRepositoryId: forgejoRepositoryIdSchema,
+    externalRepositoryId: gitForgeRepositoryIdSchema,
     fullName: repositoryFullNameSchema,
     defaultBranch: z.string().trim().min(1).max(255),
   })
   .strict();
-export const forgejoRepositorySelectionSchema = z
+export const gitForgeRepositorySelectionSchema = z
   .object({
     kind: repositoryKindSchema,
-    externalRepositoryId: forgejoRepositoryIdSchema,
+    externalRepositoryId: gitForgeRepositoryIdSchema,
   })
   .strict();
-export const repositoryProviderSchema = forgejoRepositorySummarySchema
+export const repositoryProviderSchema = gitForgeRepositorySummarySchema
   .extend({
     type: gitForgeProviderSchema,
     connectionId: idSchema,
@@ -1567,27 +1570,31 @@ export type WorkspaceJob = z.infer<typeof workspaceJobSchema>;
 export type RepositoryKind = z.infer<typeof repositoryKindSchema>;
 export type RepositoryStatus = z.infer<typeof repositoryStatusSchema>;
 export type GitForgeProviderType = z.infer<typeof gitForgeProviderSchema>;
-export type ForgejoConnectionStatus = z.infer<
-  typeof forgejoConnectionStatusSchema
+export type GitForgeConnectionStatus = z.infer<
+  typeof gitForgeConnectionStatusSchema
 >;
-export type ForgejoErrorCode = z.infer<typeof forgejoErrorCodeSchema>;
-export type SaveForgejoConnection = z.infer<typeof saveForgejoConnectionSchema>;
-export type TestForgejoConnection = z.infer<typeof testForgejoConnectionSchema>;
-export type ForgejoAccount = z.infer<typeof forgejoAccountSchema>;
-export type ForgejoConnection = z.infer<typeof forgejoConnectionSchema>;
-export type ForgejoWebhookDeliveryStatus = z.infer<
-  typeof forgejoWebhookDeliveryStatusSchema
+export type GitForgeErrorCode = z.infer<typeof gitForgeErrorCodeSchema>;
+export type SaveGitForgeConnection = z.infer<
+  typeof saveGitForgeConnectionSchema
 >;
-export type ForgejoWebhookDeliveryKey = z.infer<
-  typeof forgejoWebhookDeliveryKeySchema
+export type TestGitForgeConnection = z.infer<
+  typeof testGitForgeConnectionSchema
 >;
-export type ForgejoWebhookJob = z.infer<typeof forgejoWebhookJobSchema>;
+export type GitForgeAccount = z.infer<typeof gitForgeAccountSchema>;
+export type GitForgeConnection = z.infer<typeof gitForgeConnectionSchema>;
+export type GitForgeWebhookDeliveryStatus = z.infer<
+  typeof gitForgeWebhookDeliveryStatusSchema
+>;
+export type GitForgeWebhookDeliveryKey = z.infer<
+  typeof gitForgeWebhookDeliveryKeySchema
+>;
+export type GitForgeWebhookJob = z.infer<typeof gitForgeWebhookJobSchema>;
 export type RepositoryCredential = z.infer<typeof repositoryCredentialSchema>;
-export type ForgejoRepositorySummary = z.infer<
-  typeof forgejoRepositorySummarySchema
+export type GitForgeRepositorySummary = z.infer<
+  typeof gitForgeRepositorySummarySchema
 >;
-export type ForgejoRepositorySelection = z.infer<
-  typeof forgejoRepositorySelectionSchema
+export type GitForgeRepositorySelection = z.infer<
+  typeof gitForgeRepositorySelectionSchema
 >;
 export type RepositoryProvider = z.infer<typeof repositoryProviderSchema>;
 export type SaveRepositoryConnection = z.infer<

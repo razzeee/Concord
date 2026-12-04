@@ -89,7 +89,7 @@ export function decideSystemAction(
 }
 
 export function decideContextPublication(mode: ContextPublicationMode) {
-  return mode === "forgejo_review"
+  return mode === "forge_review"
     ? ({ outcome: "approval_required" } as const)
     : ({ outcome: "allow" } as const);
 }

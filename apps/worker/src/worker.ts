@@ -5,7 +5,7 @@ import { createDeterministicCommandAnalysisAdapter } from "@concord/agents";
 import { createPenpotProvider } from "@concord/penpot";
 import { createPenpotDocumentStorage } from "./penpot-storage.js";
 import {
-  createForgejoProvider,
+  createGitForgeProvider,
   createRunnerApplicationSnapshotReader,
   createRunnerBatchPublisher,
   createRunnerRepositoryDraftPublisher,
@@ -69,7 +69,7 @@ const stopWorker = await startWorker(
     repositoryImporter: createRunnerRepositoryImporter(runnerUrl, runnerToken),
     refsInspector: createRunnerRepositoryRefsInspector(runnerUrl, runnerToken),
     batchPublisher: createRunnerBatchPublisher(runnerUrl, runnerToken),
-    forgejoProviderFactory: createForgejoProvider,
+    gitForgeProviderFactory: createGitForgeProvider,
     encryptionKey: repositoryEncryptionKey,
     analysisAdapter:
       process.env.CONCORD_ALLOW_DETERMINISTIC_ADAPTER === "true"

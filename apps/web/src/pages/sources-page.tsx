@@ -1,8 +1,8 @@
-import { forgejoConnectionSchema } from "@concord/contracts";
+import { gitForgeConnectionSchema } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { Link } from "@tanstack/react-router";
 import { useWorkspaceSlug } from "@/lib/workspace-route";
-import { lazy, useEffect, useState } from "react";
+import { lazy, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckIcon,
@@ -16,8 +16,9 @@ import {
   UnlinkIcon,
 } from "lucide-react";
 import type {
-  ForgejoConnection,
-  ForgejoRepositorySummary,
+  GitForgeConnection,
+  GitForgeProviderType,
+  GitForgeRepositorySummary,
   RepositoryConnection,
   RepositoryKind,
 } from "@concord/contracts";
@@ -41,6 +42,10 @@ import {
 import { Checkbox } from "@/components/ui/checkbox";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import {
+  NativeSelect,
+  NativeSelectOption,
+} from "@/components/ui/native-select";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { ApiError } from "@/lib/api-client";
@@ -196,19 +201,19 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
     },
   );
   const forgejoKey =
-    concord.getGetApiWorkspacesWorkspaceIdForgejoQueryKey(workspaceId);
+    concord.getGetApiWorkspacesWorkspaceIdGitForgeQueryKey(workspaceId);
   const forgejoRepositoriesKey =
-    concord.getGetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryKey(
+    concord.getGetApiWorkspacesWorkspaceIdGitForgeRepositoriesQueryKey(
       workspaceId,
     );
-  const forgejo = concord.useGetApiWorkspacesWorkspaceIdForgejo(workspaceId, {
+  const forgejo = concord.useGetApiWorkspacesWorkspaceIdGitForge(workspaceId, {
     query: {
-      select: (connection) => forgejoConnectionSchema.parse(connection),
+      select: (connection) => gitForgeConnectionSchema.parse(connection),
       retry: false,
     },
   });
   const accessibleRepositories =
-    concord.useGetApiWorkspacesWorkspaceIdForgejoRepositories(workspaceId, {
+    concord.useGetApiWorkspacesWorkspaceIdGitForgeRepositories(workspaceId, {
       query: {
         enabled: false,
       },
@@ -246,12 +251,12 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
       },
     },
   });
-  const testForgejo = concord.usePostApiWorkspacesWorkspaceIdForgejoTest({
+  const testForgejo = concord.usePostApiWorkspacesWorkspaceIdGitForgeTest({
     mutation: {
       onSettled: () => client.invalidateQueries({ queryKey: forgejoKey }),
     },
   });
-  const saveForgejo = concord.usePutApiWorkspacesWorkspaceIdForgejo({
+  const saveForgejo = concord.usePutApiWorkspacesWorkspaceIdGitForge({
     mutation: {
       onSuccess: async (saved) => {
         const label = gitForgeDisplayName(saved.provider) ?? "Git host";
@@ -264,7 +269,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
       },
     },
   });
-  const disconnectForgejo = concord.useDeleteApiWorkspacesWorkspaceIdForgejo({
+  const disconnectForgejo = concord.useDeleteApiWorkspacesWorkspaceIdGitForge({
     mutation: {
       onSuccess: async () => {
         client.removeQueries({ queryKey: forgejoKey });
@@ -280,7 +285,7 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
     },
   });
   const connectForgejo =
-    concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories({
+    concord.usePostApiWorkspacesWorkspaceIdGitForgeRepositories({
       mutation: {
         onSuccess: async (connected) => {
           const label = gitForgeDisplayName(connected.provider?.type);
@@ -646,30 +651,31 @@ function GitForgeSection({
   onLoadRepositories,
 }: {
   workspaceId: string;
-  connection: ForgejoConnection | undefined;
+  connection: GitForgeConnection | undefined;
   managedRepositories: RepositoryConnection[];
   loadError: Error | null;
   canManage: boolean;
   loading: boolean;
   test: ReturnType<
-    typeof concord.usePostApiWorkspacesWorkspaceIdForgejoTest<ApiError>
+    typeof concord.usePostApiWorkspacesWorkspaceIdGitForgeTest<ApiError>
   >;
   save: ReturnType<
-    typeof concord.usePutApiWorkspacesWorkspaceIdForgejo<ApiError>
+    typeof concord.usePutApiWorkspacesWorkspaceIdGitForge<ApiError>
   >;
   disconnect: ReturnType<
-    typeof concord.useDeleteApiWorkspacesWorkspaceIdForgejo<ApiError>
+    typeof concord.useDeleteApiWorkspacesWorkspaceIdGitForge<ApiError>
   >;
-  repositories: ReturnType<typeof useQuery<ForgejoRepositorySummary[], Error>>;
+  repositories: ReturnType<typeof useQuery<GitForgeRepositorySummary[], Error>>;
   onLoadRepositories: () => Promise<void>;
 }) {
-  const [baseUrl, setBaseUrl] = useState("");
+  const [providerOverride, setProviderOverride] =
+    useState<GitForgeProviderType | null>(null);
+  const [baseUrlOverride, setBaseUrlOverride] = useState<string | null>(null);
   const [token, setToken] = useState("");
   const [showExternalForm, setShowExternalForm] = useState(false);
   const [disconnectOpen, setDisconnectOpen] = useState(false);
-  useEffect(() => {
-    if (connection) setBaseUrl(connection.baseUrl);
-  }, [connection]);
+  const provider = providerOverride ?? connection?.provider ?? "forgejo";
+  const baseUrl = baseUrlOverride ?? connection?.baseUrl ?? "";
 
   const mutationError =
     loadError ?? test.error ?? save.error ?? repositories.error;
@@ -797,7 +803,7 @@ function GitForgeSection({
               <form
                 onSubmit={(event) => {
                   event.preventDefault();
-                  const input = { baseUrl, token };
+                  const input = { provider, baseUrl, token };
                   const submitter = (event.nativeEvent as SubmitEvent)
                     .submitter;
                   const action =
@@ -809,12 +815,41 @@ function GitForgeSection({
                   else
                     save.mutate(
                       { workspaceId, data: input },
-                      { onSuccess: () => setToken("") },
+                      {
+                        onSuccess: () => {
+                          setToken("");
+                          setProviderOverride(null);
+                          setBaseUrlOverride(null);
+                        },
+                      },
                     );
                 }}
               >
                 <FieldGroup>
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                    <Field>
+                      <FieldLabel htmlFor="git-forge-provider">
+                        Provider
+                      </FieldLabel>
+                      <NativeSelect
+                        id="git-forge-provider"
+                        value={provider}
+                        onChange={(event) => {
+                          setProviderOverride(
+                            event.target.value as GitForgeProviderType,
+                          );
+                          test.reset();
+                        }}
+                        className="w-full"
+                      >
+                        <NativeSelectOption value="forgejo">
+                          Forgejo
+                        </NativeSelectOption>
+                        <NativeSelectOption value="gitlab">
+                          GitLab (self-hosted or gitlab.com)
+                        </NativeSelectOption>
+                      </NativeSelect>
+                    </Field>
                     <Field>
                       <FieldLabel htmlFor="forgejo-base-url">
                         Git host base URL
@@ -824,10 +859,14 @@ function GitForgeSection({
                         type="url"
                         value={baseUrl}
                         onChange={(event) => {
-                          setBaseUrl(event.target.value);
+                          setBaseUrlOverride(event.target.value);
                           test.reset();
                         }}
-                        placeholder="https://git.example.com"
+                        placeholder={
+                          provider === "gitlab"
+                            ? "https://gitlab.example.com"
+                            : "https://forgejo.example.com"
+                        }
                         required
                       />
                     </Field>
@@ -848,6 +887,18 @@ function GitForgeSection({
                       />
                     </Field>
                   </div>
+                  {provider === "gitlab" ? (
+                    <p className="text-xs leading-5 text-muted-foreground">
+                      Use a Personal, Group, or Project Access Token with{" "}
+                      <span className="font-mono">api</span> scope (Maintainer
+                      role is required on a project for Concord to register
+                      webhooks automatically). Sub-path URLs such as{" "}
+                      <span className="font-mono">
+                        https://git.example.com/gitlab
+                      </span>{" "}
+                      are supported.
+                    </p>
+                  ) : null}
                   {test.data ? (
                     <p
                       role="status"
@@ -960,7 +1011,8 @@ function GitForgeSection({
                                     onSuccess: () => {
                                       setDisconnectOpen(false);
                                       setShowExternalForm(false);
-                                      setBaseUrl("");
+                                      setBaseUrlOverride(null);
+                                      setProviderOverride(null);
                                       setToken("");
                                       toast.add({
                                         title: disconnectCopy.toast,
@@ -1020,10 +1072,10 @@ function GitForgeRepositoryForm({
   workspaceId: string;
   kind: RepositoryKind;
   provider?: string | null;
-  repositories: ForgejoRepositorySummary[] | undefined;
+  repositories: GitForgeRepositorySummary[] | undefined;
   loading: boolean;
   connect: ReturnType<
-    typeof concord.usePostApiWorkspacesWorkspaceIdForgejoRepositories<ApiError>
+    typeof concord.usePostApiWorkspacesWorkspaceIdGitForgeRepositories<ApiError>
   >;
   onLoadRepositories: () => Promise<void>;
 }) {

@@ -111,10 +111,10 @@ import {
   createContextDraftSchema,
   createWorkspaceSchema,
   draftArtifactInputSchema,
-  forgejoAccountSchema,
-  forgejoConnectionSchema,
-  forgejoRepositorySelectionSchema,
-  forgejoRepositorySummarySchema,
+  gitForgeAccountSchema,
+  gitForgeConnectionSchema,
+  gitForgeRepositorySelectionSchema,
+  gitForgeRepositorySummarySchema,
   idSchema,
   loginSchema,
   publishContextDraftSchema,
@@ -122,9 +122,9 @@ import {
   repositoryKindSchema,
   resolveContextDraftSchema,
   retryAnalysisSessionRequestSchema,
-  saveForgejoConnectionSchema,
+  saveGitForgeConnectionSchema,
   saveRepositoryConnectionSchema,
-  testForgejoConnectionSchema,
+  testGitForgeConnectionSchema,
   updateAvatarSchema,
   updateContextDraftSchema,
   normalizeThemeConfig,
@@ -162,8 +162,8 @@ import {
   contextIndexRuns,
   contextReviews,
   createDatabase,
-  forgejoConnections,
-  forgejoWebhookDeliveries,
+  gitForgeConnections,
+  gitForgeWebhookDeliveries,
   indexedApplicationFiles,
   indexedApplicationSymbols,
   indexedContextArtifacts,
@@ -182,12 +182,15 @@ import {
   workspaces,
 } from "@concord/database";
 import {
+  createGitForgeProvider,
   decryptRepositoryCredential,
   encryptRepositoryCredential,
-  ForgejoError,
+  GitForgeError,
   getGitForgeWebhookAdapter,
+  gitHttpUsername,
   parseGitForgeType,
-  type ForgejoProvider,
+  type GitForgeCoreProvider,
+  type GitForgeProviderType,
   type RepositoryDraftPreviewer,
   type RepositorySnapshotReader,
 } from "@concord/git";
@@ -238,7 +241,11 @@ export type AppOptions = {
   repositoryEncryptionKey: string;
   repositorySnapshotReader?: RepositorySnapshotReader;
   repositoryDraftPreviewer?: RepositoryDraftPreviewer;
-  forgejoProviderFactory: (baseUrl: string, token: string) => ForgejoProvider;
+  gitForgeProviderFactory?: (
+    provider: GitForgeProviderType,
+    baseUrl: string,
+    token: string,
+  ) => GitForgeCoreProvider;
   logger?: FastifyServerOptions["logger"];
   penpotProviderFactory?: PenpotApiOptions["providerFactory"];
 };
@@ -348,7 +355,7 @@ async function createOwnedApp(options: AppOptions) {
         try {
           done(null, JSON.parse(rawBody.toString("utf8")));
         } catch {
-          if (request.routeOptions.url === "/api/webhooks/forgejo/:webhookId")
+          if (request.routeOptions.url === "/api/webhooks/git-forge/:webhookId")
             done(null, rawBody);
           else
             done(
@@ -410,7 +417,8 @@ async function createOwnedApp(options: AppOptions) {
     });
     registerWorkspaceImportRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
-      forgejoProviderFactory: options.forgejoProviderFactory,
+      gitForgeProviderFactory:
+        options.gitForgeProviderFactory ?? createGitForgeProvider,
     });
     const platformExtensions = registerPlatformExtensionRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,
@@ -512,9 +520,31 @@ async function createOwnedApp(options: AppOptions) {
       return user;
     }
 
+    const gitForgeProviderFactory =
+      options.gitForgeProviderFactory ?? createGitForgeProvider;
+
+    async function loadWorkspaceForgeProviderMap(
+      workspaceId: string,
+    ): Promise<Map<string, GitForgeProviderType>> {
+      const forgeRows = await db
+        .select({
+          id: gitForgeConnections.id,
+          provider: gitForgeConnections.provider,
+        })
+        .from(gitForgeConnections)
+        .where(eq(gitForgeConnections.workspaceId, workspaceId));
+      return new Map<string, GitForgeProviderType>(
+        forgeRows.map((row) => [row.id, parseGitForgeType(row.provider)]),
+      );
+    }
+
     function publicRepository(
       connection: typeof repositoryConnections.$inferSelect,
+      providerTypeByConnectionId?: Map<string, GitForgeProviderType>,
     ) {
+      const activeForgeConnectionId = connection.pendingUrl
+        ? connection.pendingGitForgeConnectionId
+        : connection.gitForgeConnectionId;
       return repositoryConnectionSchema.parse({
         id: connection.id,
         workspaceId: connection.workspaceId,
@@ -526,16 +556,12 @@ async function createOwnedApp(options: AppOptions) {
         sourceTimestamp: connection.sourceTimestamp?.toISOString() ?? null,
         synchronizedAt: connection.synchronizedAt?.toISOString() ?? null,
         errorCode: connection.errorCode,
-        provider: (
-          connection.pendingUrl
-            ? connection.pendingForgejoConnectionId
-            : connection.forgejoConnectionId
-        )
+        provider: activeForgeConnectionId
           ? {
-              type: "forgejo",
-              connectionId:
-                connection.pendingForgejoConnectionId ??
-                connection.forgejoConnectionId,
+              type:
+                providerTypeByConnectionId?.get(activeForgeConnectionId) ??
+                "forgejo",
+              connectionId: activeForgeConnectionId,
               externalRepositoryId:
                 connection.pendingExternalRepositoryId ??
                 connection.externalRepositoryId,
@@ -547,10 +573,10 @@ async function createOwnedApp(options: AppOptions) {
       });
     }
 
-    function publicForgejoConnection(
-      connection: typeof forgejoConnections.$inferSelect,
+    function publicGitForgeConnection(
+      connection: typeof gitForgeConnections.$inferSelect,
     ) {
-      return forgejoConnectionSchema.parse({
+      return gitForgeConnectionSchema.parse({
         id: connection.id,
         workspaceId: connection.workspaceId,
         provider: parseGitForgeType(connection.provider),
@@ -570,19 +596,32 @@ async function createOwnedApp(options: AppOptions) {
 
     function providerHttpError(error: unknown) {
       const code =
-        error instanceof ForgejoError ? error.code : "forgejo_unavailable";
-      const status = code === "forgejo_rate_limited" ? 429 : 502;
+        error instanceof GitForgeError ? error.code : "git_forge_unavailable";
+      const status =
+        code === "git_forge_rate_limited"
+          ? 429
+          : code === "git_forge_permission_denied"
+            ? 403
+            : code === "git_forge_webhook_blocked"
+              ? 422
+              : 502;
+      const message =
+        error instanceof GitForgeError &&
+        error.message &&
+        error.message !== error.code
+          ? error.message
+          : code === "git_forge_permission_denied"
+            ? "The Git forge token does not have sufficient permissions for this operation."
+            : code === "git_forge_webhook_blocked"
+              ? "The Git forge rejected the webhook callback URL."
+              : "Git forge could not complete the request";
       return {
         code,
-        error: new HttpError(
-          status,
-          code,
-          "Forgejo could not complete the request",
-        ),
+        error: new HttpError(status, code, message),
       };
     }
 
-    async function recordForgejoFailure(
+    async function recordGitForgeFailure(
       userId: string,
       workspaceId: string,
       requestId: string,
@@ -591,7 +630,7 @@ async function createOwnedApp(options: AppOptions) {
       const failure = providerHttpError(error);
       await db.transaction(async (tx) => {
         await tx
-          .update(forgejoConnections)
+          .update(gitForgeConnections)
           .set({
             status: "unavailable",
             errorCode: failure.code,
@@ -599,15 +638,15 @@ async function createOwnedApp(options: AppOptions) {
           })
           .where(
             and(
-              eq(forgejoConnections.workspaceId, workspaceId),
-              eq(forgejoConnections.managed, false),
+              eq(gitForgeConnections.workspaceId, workspaceId),
+              eq(gitForgeConnections.managed, false),
             ),
           );
         await recordAudit(tx, {
           workspaceId,
           actorId: userId,
-          action: "forgejo.provider_failed",
-          targetType: "forgejo_connection",
+          action: "git_forge.provider_failed",
+          targetType: "git_forge_connection",
           targetId: workspaceId,
           requestId,
           outcome: "failed",
@@ -617,44 +656,46 @@ async function createOwnedApp(options: AppOptions) {
       throw failure.error;
     }
 
-    async function listForgejoRepositories(
+    async function listGitForgeRepositories(
       userId: string,
       workspaceId: string,
       requestId: string,
     ) {
       const [connection] = await db
         .select()
-        .from(forgejoConnections)
+        .from(gitForgeConnections)
         .where(
           and(
-            eq(forgejoConnections.workspaceId, workspaceId),
-            eq(forgejoConnections.managed, false),
+            eq(gitForgeConnections.workspaceId, workspaceId),
+            eq(gitForgeConnections.managed, false),
           ),
         )
         .limit(1);
       if (!connection || connection.managed)
         throw new HttpError(
           404,
-          "forgejo_connection_not_found",
-          "Forgejo connection was not found",
+          "git_forge_connection_not_found",
+          "Git forge connection was not found",
         );
       const token = decryptRepositoryCredential(
         connection.apiTokenEncrypted,
         options.repositoryEncryptionKey,
       ).token;
       try {
-        const repositories = await options
-          .forgejoProviderFactory(connection.baseUrl, token)
-          .listRepositories();
+        const repositories = await gitForgeProviderFactory(
+          parseGitForgeType(connection.provider),
+          connection.baseUrl,
+          token,
+        ).listRepositories();
         if (connection.status !== "current" || connection.errorCode !== null) {
           await db
-            .update(forgejoConnections)
+            .update(gitForgeConnections)
             .set({ status: "current", errorCode: null, updatedAt: new Date() })
-            .where(eq(forgejoConnections.id, connection.id));
+            .where(eq(gitForgeConnections.id, connection.id));
         }
         return { connection, token, repositories };
       } catch (error) {
-        return recordForgejoFailure(userId, workspaceId, requestId, error);
+        return recordGitForgeFailure(userId, workspaceId, requestId, error);
       }
     }
 
@@ -1813,44 +1854,47 @@ async function createOwnedApp(options: AppOptions) {
       }
     });
 
-    app.post("/api/webhooks/forgejo/:webhookId", async (request, reply) => {
+    app.post("/api/webhooks/git-forge/:webhookId", async (request, reply) => {
       const { webhookId } = request.params as { webhookId: string };
       if (!idSchema.safeParse(webhookId).success)
         throw new HttpError(
           404,
-          "forgejo_webhook_not_found",
-          "Forgejo webhook was not found",
+          "git_forge_webhook_not_found",
+          "Git forge webhook was not found",
         );
       const [connection] = await db
         .select()
-        .from(forgejoConnections)
-        .where(eq(forgejoConnections.webhookId, webhookId))
+        .from(gitForgeConnections)
+        .where(eq(gitForgeConnections.webhookId, webhookId))
         .limit(1);
       if (!connection)
         throw new HttpError(
           404,
-          "forgejo_webhook_not_found",
-          "Forgejo webhook was not found",
+          "git_forge_webhook_not_found",
+          "Git forge webhook was not found",
         );
-      const webhookAdapter = getGitForgeWebhookAdapter(
-        parseGitForgeType(connection.provider),
-      );
-      const webhookHeaders = webhookAdapter.extractHeaders(request.headers);
-      if (!webhookHeaders) {
-        throw new HttpError(
-          400,
-          "invalid_forgejo_webhook_headers",
-          "Forgejo delivery and event headers are required and must be at most 255 characters",
-        );
-      }
-      const { deliveryId, event, signature } = webhookHeaders;
       const rawBody = request.rawBody;
       if (!rawBody)
         throw new HttpError(
           400,
-          "invalid_forgejo_webhook_payload",
-          "Forgejo webhook payload must be JSON",
+          "invalid_git_forge_webhook_payload",
+          "Git forge webhook payload must be JSON",
         );
+      const webhookAdapter = getGitForgeWebhookAdapter(
+        parseGitForgeType(connection.provider),
+      );
+      const webhookHeaders = webhookAdapter.extractHeaders(
+        request.headers,
+        rawBody,
+      );
+      if (!webhookHeaders) {
+        throw new HttpError(
+          400,
+          "invalid_git_forge_webhook_headers",
+          "Git forge delivery and event headers are required and must be at most 255 characters",
+        );
+      }
+      const { deliveryId, event, signature } = webhookHeaders;
       const secret = decryptRepositoryCredential(
         connection.webhookSecretEncrypted,
         options.repositoryEncryptionKey,
@@ -1858,33 +1902,33 @@ async function createOwnedApp(options: AppOptions) {
       if (!webhookAdapter.verifySignature(rawBody, signature, secret)) {
         await db.transaction(async (tx) => {
           await tx
-            .update(forgejoConnections)
+            .update(gitForgeConnections)
             .set({
-              errorCode: "forgejo_invalid_webhook_signature",
+              errorCode: "git_forge_invalid_webhook_signature",
               updatedAt: new Date(),
             })
-            .where(eq(forgejoConnections.id, connection.id));
+            .where(eq(gitForgeConnections.id, connection.id));
           await recordAudit(tx, {
             workspaceId: connection.workspaceId,
             actorId: null,
-            action: "forgejo.webhook_rejected",
-            targetType: "forgejo_connection",
+            action: "git_forge.webhook_rejected",
+            targetType: "git_forge_connection",
             targetId: connection.id,
             requestId: request.id,
             outcome: "failed",
-            metadata: { errorCode: "forgejo_invalid_webhook_signature" },
+            metadata: { errorCode: "git_forge_invalid_webhook_signature" },
           });
         });
         throw new HttpError(
           401,
-          "forgejo_invalid_webhook_signature",
-          "Forgejo webhook signature is invalid",
+          "git_forge_invalid_webhook_signature",
+          "Git forge webhook signature is invalid",
         );
       }
-      const eventKind = webhookAdapter.classifyEvent(event);
+      const eventKind = webhookAdapter.classifyEvent(event, request.body);
       await db.transaction(async (tx) => {
         const [delivery] = await tx
-          .insert(forgejoWebhookDeliveries)
+          .insert(gitForgeWebhookDeliveries)
           .values({
             connectionId: connection.id,
             deliveryId,
@@ -1895,14 +1939,14 @@ async function createOwnedApp(options: AppOptions) {
           })
           .onConflictDoNothing({
             target: [
-              forgejoWebhookDeliveries.connectionId,
-              forgejoWebhookDeliveries.deliveryId,
+              gitForgeWebhookDeliveries.connectionId,
+              gitForgeWebhookDeliveries.deliveryId,
             ],
           })
-          .returning({ id: forgejoWebhookDeliveries.id });
+          .returning({ id: gitForgeWebhookDeliveries.id });
         if (!delivery) return;
         await tx.insert(jobOutbox).values({
-          queue: "forgejo-webhook",
+          queue: "git-forge-webhook",
           payload: { connectionId: connection.id, deliveryId },
         });
       });
@@ -2467,7 +2511,7 @@ async function createOwnedApp(options: AppOptions) {
             "Restore the workspace before changing its settings",
           );
         }
-        if (input.contextPublicationMode === "forgejo_review") {
+        if (input.contextPublicationMode === "forge_review") {
           const [repository] = await tx
             .select()
             .from(repositoryConnections)
@@ -2477,30 +2521,30 @@ async function createOwnedApp(options: AppOptions) {
                 eq(repositoryConnections.kind, "context"),
                 eq(repositoryConnections.status, "current"),
                 isNotNull(repositoryConnections.currentRevision),
-                isNotNull(repositoryConnections.forgejoConnectionId),
+                isNotNull(repositoryConnections.gitForgeConnectionId),
                 isNull(repositoryConnections.deletedAt),
               ),
             )
             .limit(1);
-          const [forgejo] = repository?.forgejoConnectionId
+          const [gitForge] = repository?.gitForgeConnectionId
             ? await tx
                 .select()
-                .from(forgejoConnections)
+                .from(gitForgeConnections)
                 .where(
                   and(
-                    eq(forgejoConnections.id, repository.forgejoConnectionId),
-                    eq(forgejoConnections.workspaceId, workspaceId),
-                    eq(forgejoConnections.managed, false),
-                    eq(forgejoConnections.status, "current"),
+                    eq(gitForgeConnections.id, repository.gitForgeConnectionId),
+                    eq(gitForgeConnections.workspaceId, workspaceId),
+                    eq(gitForgeConnections.managed, false),
+                    eq(gitForgeConnections.status, "current"),
                   ),
                 )
                 .limit(1)
             : [];
-          if (!repository || !forgejo)
+          if (!repository || !gitForge)
             throw new HttpError(
               409,
-              "forgejo_review_unavailable",
-              "Attach and synchronize the context repository through the current Forgejo connection before requiring review",
+              "forge_review_unavailable",
+              "Attach and synchronize the context repository through the current Git forge connection before requiring review",
             );
         }
         const patch: Partial<typeof workspaces.$inferInsert> = {};
@@ -2860,7 +2904,7 @@ async function createOwnedApp(options: AppOptions) {
     );
 
     app.post(
-      "/api/workspaces/:workspaceId/forgejo/test",
+      "/api/workspaces/:workspaceId/git-forge/test",
       async (request, reply) => {
         const user = await requireUser(request, reply);
         if (!user) return;
@@ -2871,12 +2915,14 @@ async function createOwnedApp(options: AppOptions) {
           workspaceId,
           "repositories.manage",
         );
-        const input = testForgejoConnectionSchema.parse(request.body);
+        const input = testGitForgeConnectionSchema.parse(request.body);
         try {
-          return forgejoAccountSchema.parse(
-            await options
-              .forgejoProviderFactory(input.baseUrl, input.token)
-              .testConnection(),
+          return gitForgeAccountSchema.parse(
+            await gitForgeProviderFactory(
+              input.provider,
+              input.baseUrl,
+              input.token,
+            ).testConnection(),
           );
         } catch (error) {
           const failure = providerHttpError(error);
@@ -2884,12 +2930,12 @@ async function createOwnedApp(options: AppOptions) {
             recordAudit(tx, {
               workspaceId,
               actorId: user.id,
-              action: "forgejo.provider_failed",
-              targetType: "forgejo_connection",
+              action: "git_forge.provider_failed",
+              targetType: "git_forge_connection",
               targetId: workspaceId,
               requestId: request.id,
               outcome: "failed",
-              metadata: { errorCode: failure.code },
+              metadata: { provider: input.provider, errorCode: failure.code },
             }),
           );
           throw failure.error;
@@ -2897,243 +2943,8 @@ async function createOwnedApp(options: AppOptions) {
       },
     );
 
-    app.put("/api/workspaces/:workspaceId/forgejo", async (request, reply) => {
-      const user = await requireUser(request, reply);
-      if (!user) return;
-      const { workspaceId } = request.params as { workspaceId: string };
-      await authorizeWorkspace(db, user.id, workspaceId, "repositories.manage");
-      const input = saveForgejoConnectionSchema.parse(request.body);
-      let account;
-      try {
-        account = forgejoAccountSchema.parse(
-          await options
-            .forgejoProviderFactory(input.baseUrl, input.token)
-            .testConnection(),
-        );
-      } catch (error) {
-        const failure = providerHttpError(error);
-        await db.transaction((tx) =>
-          recordAudit(tx, {
-            workspaceId,
-            actorId: user.id,
-            action: "forgejo.provider_failed",
-            targetType: "forgejo_connection",
-            targetId: workspaceId,
-            requestId: request.id,
-            outcome: "failed",
-            metadata: { errorCode: failure.code },
-          }),
-        );
-        throw failure.error;
-      }
-      const connection = await db.transaction(async (tx) => {
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:forgejo`}))`,
-        );
-        await authorizeWorkspace(
-          tx,
-          user.id,
-          workspaceId,
-          "repositories.manage",
-        );
-        const [existing] = await tx
-          .select()
-          .from(forgejoConnections)
-          .where(
-            and(
-              eq(forgejoConnections.workspaceId, workspaceId),
-              eq(forgejoConnections.managed, false),
-            ),
-          )
-          .limit(1)
-          .for("update");
-        const now = new Date();
-        const providerChanged = Boolean(
-          existing &&
-          (existing.baseUrl !== input.baseUrl ||
-            existing.accountId !== account.id),
-        );
-        const repositoryCredentialEncrypted = encryptRepositoryCredential(
-          { username: account.username, token: input.token },
-          options.repositoryEncryptionKey,
-        );
-        const values = {
-          workspaceId,
-          baseUrl: input.baseUrl,
-          apiTokenEncrypted: encryptRepositoryCredential(
-            { token: input.token },
-            options.repositoryEncryptionKey,
-          ),
-          webhookSecretEncrypted:
-            existing?.webhookSecretEncrypted ??
-            encryptRepositoryCredential(
-              { token: randomBytes(32).toString("base64url") },
-              options.repositoryEncryptionKey,
-            ),
-          ...(providerChanged ? { webhookId: crypto.randomUUID() } : {}),
-          accountId: account.id,
-          accountUsername: account.username,
-          managed: false,
-          status: "current" as const,
-          errorCode: null,
-          generation: existing
-            ? providerChanged
-              ? existing.generation + 1
-              : existing.generation
-            : 1,
-          updatedAt: now,
-        };
-        const [saved] = existing
-          ? await tx
-              .update(forgejoConnections)
-              .set(values)
-              .where(eq(forgejoConnections.id, existing.id))
-              .returning()
-          : await tx.insert(forgejoConnections).values(values).returning();
-        if (!saved) throw new Error("Forgejo connection was not saved");
-        if (providerChanged) {
-          await tx
-            .update(forgejoWebhookDeliveries)
-            .set({ status: "ignored", processedAt: now, updatedAt: now })
-            .where(
-              and(
-                eq(forgejoWebhookDeliveries.connectionId, saved.id),
-                eq(forgejoWebhookDeliveries.status, "pending"),
-              ),
-            );
-          const linkedProvider = eq(
-            repositoryConnections.forgejoConnectionId,
-            saved.id,
-          );
-          await tx
-            .update(repositoryConnections)
-            .set({ status: "stale", updatedAt: now })
-            .where(
-              and(
-                linkedProvider,
-                isNotNull(repositoryConnections.currentRevision),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            );
-          await tx
-            .update(repositoryConnections)
-            .set({
-              forgejoConnectionId: null,
-              externalRepositoryId: null,
-              fullName: null,
-              defaultBranch: null,
-              credentialEncrypted: null,
-              pendingUrl: null,
-              pendingRef: null,
-              pendingCredentialEncrypted: null,
-              pendingForgejoConnectionId: null,
-              pendingExternalRepositoryId: null,
-              pendingFullName: null,
-              pendingDefaultBranch: null,
-              pendingSourceGeneration: null,
-              generation: sql`${repositoryConnections.generation} + 1`,
-              updatedAt: now,
-            })
-            .where(
-              and(linkedProvider, isNull(repositoryConnections.deletedAt)),
-            );
-          await tx
-            .update(repositoryConnections)
-            .set({
-              pendingUrl: null,
-              pendingRef: null,
-              pendingCredentialEncrypted: null,
-              pendingForgejoConnectionId: null,
-              pendingExternalRepositoryId: null,
-              pendingFullName: null,
-              pendingDefaultBranch: null,
-              pendingSourceGeneration: null,
-              status: sql`case when ${repositoryConnections.currentRevision} is not null then 'current'::repository_status else 'never_synchronized'::repository_status end`,
-              generation: sql`${repositoryConnections.generation} + 1`,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(repositoryConnections.pendingForgejoConnectionId, saved.id),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            );
-        } else if (existing) {
-          await tx
-            .update(repositoryConnections)
-            .set({
-              credentialEncrypted: repositoryCredentialEncrypted,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(repositoryConnections.forgejoConnectionId, saved.id),
-                isNotNull(repositoryConnections.url),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            );
-          await tx
-            .update(repositoryConnections)
-            .set({
-              pendingCredentialEncrypted: repositoryCredentialEncrypted,
-              updatedAt: now,
-            })
-            .where(
-              and(
-                eq(repositoryConnections.pendingForgejoConnectionId, saved.id),
-                isNotNull(repositoryConnections.pendingUrl),
-                isNull(repositoryConnections.deletedAt),
-              ),
-            );
-        }
-        await recordAudit(tx, {
-          workspaceId,
-          actorId: user.id,
-          action: existing
-            ? "forgejo.connection_updated"
-            : "forgejo.connection_created",
-          targetType: "forgejo_connection",
-          targetId: saved.id,
-          requestId: request.id,
-          outcome: "succeeded",
-          metadata: {
-            baseUrl: input.baseUrl,
-            accountId: account.id,
-            accountUsername: account.username,
-            generation: saved.generation,
-          },
-        });
-        return saved;
-      });
-      return publicForgejoConnection(connection);
-    });
-
-    app.get("/api/workspaces/:workspaceId/forgejo", async (request, reply) => {
-      const user = await requireUser(request, reply);
-      if (!user) return;
-      const { workspaceId } = request.params as { workspaceId: string };
-      await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-      const [connection] = await db
-        .select()
-        .from(forgejoConnections)
-        .where(
-          and(
-            eq(forgejoConnections.workspaceId, workspaceId),
-            eq(forgejoConnections.managed, false),
-          ),
-        )
-        .limit(1);
-      if (!connection || connection.managed)
-        throw new HttpError(
-          404,
-          "forgejo_connection_not_found",
-          "Forgejo connection was not found",
-        );
-      return publicForgejoConnection(connection);
-    });
-
     app.delete(
-      "/api/workspaces/:workspaceId/forgejo",
+      "/api/workspaces/:workspaceId/git-forge",
       async (request, reply) => {
         const user = await requireUser(request, reply);
         if (!user) return;
@@ -3146,7 +2957,7 @@ async function createOwnedApp(options: AppOptions) {
         );
         await db.transaction(async (tx) => {
           await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:forgejo`}))`,
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:git-forge`}))`,
           );
           await authorizeWorkspace(
             tx,
@@ -3156,11 +2967,11 @@ async function createOwnedApp(options: AppOptions) {
           );
           const [existing] = await tx
             .select()
-            .from(forgejoConnections)
+            .from(gitForgeConnections)
             .where(
               and(
-                eq(forgejoConnections.workspaceId, workspaceId),
-                eq(forgejoConnections.managed, false),
+                eq(gitForgeConnections.workspaceId, workspaceId),
+                eq(gitForgeConnections.managed, false),
               ),
             )
             .limit(1)
@@ -3168,19 +2979,19 @@ async function createOwnedApp(options: AppOptions) {
           if (!existing)
             throw new HttpError(
               404,
-              "forgejo_not_found",
+              "git_forge_connection_not_found",
               "No external git forge connection is configured",
             );
           const now = new Date();
           const linkedProvider = eq(
-            repositoryConnections.forgejoConnectionId,
+            repositoryConnections.gitForgeConnectionId,
             existing.id,
           );
           const clearedPendingFields = {
             pendingUrl: null,
             pendingRef: null,
             pendingCredentialEncrypted: null,
-            pendingForgejoConnectionId: null,
+            pendingGitForgeConnectionId: null,
             pendingExternalRepositoryId: null,
             pendingFullName: null,
             pendingDefaultBranch: null,
@@ -3191,7 +3002,7 @@ async function createOwnedApp(options: AppOptions) {
           await tx
             .update(repositoryConnections)
             .set({
-              forgejoConnectionId: null,
+              gitForgeConnectionId: null,
               externalRepositoryId: null,
               fullName: null,
               defaultBranch: null,
@@ -3211,7 +3022,7 @@ async function createOwnedApp(options: AppOptions) {
             .where(
               and(
                 eq(
-                  repositoryConnections.pendingForgejoConnectionId,
+                  repositoryConnections.pendingGitForgeConnectionId,
                   existing.id,
                 ),
                 isNull(repositoryConnections.deletedAt),
@@ -3223,17 +3034,17 @@ async function createOwnedApp(options: AppOptions) {
             .where(
               and(
                 eq(workspaces.id, workspaceId),
-                eq(workspaces.contextPublicationMode, "forgejo_review"),
+                eq(workspaces.contextPublicationMode, "forge_review"),
               ),
             );
           await tx
-            .delete(forgejoConnections)
-            .where(eq(forgejoConnections.id, existing.id));
+            .delete(gitForgeConnections)
+            .where(eq(gitForgeConnections.id, existing.id));
           await recordAudit(tx, {
             workspaceId,
             actorId: user.id,
-            action: "forgejo.connection_deleted",
-            targetType: "forgejo_connection",
+            action: "git_forge.connection_deleted",
+            targetType: "git_forge_connection",
             targetId: existing.id,
             requestId: request.id,
             outcome: "succeeded",
@@ -3249,8 +3060,8 @@ async function createOwnedApp(options: AppOptions) {
       },
     );
 
-    app.get(
-      "/api/workspaces/:workspaceId/forgejo/repositories",
+    app.put(
+      "/api/workspaces/:workspaceId/git-forge",
       async (request, reply) => {
         const user = await requireUser(request, reply);
         if (!user) return;
@@ -3261,13 +3072,295 @@ async function createOwnedApp(options: AppOptions) {
           workspaceId,
           "repositories.manage",
         );
-        const { repositories } = await listForgejoRepositories(
+        const input = saveGitForgeConnectionSchema.parse(request.body);
+        let account;
+        try {
+          account = gitForgeAccountSchema.parse(
+            await gitForgeProviderFactory(
+              input.provider,
+              input.baseUrl,
+              input.token,
+            ).testConnection(),
+          );
+        } catch (error) {
+          const failure = providerHttpError(error);
+          await db.transaction((tx) =>
+            recordAudit(tx, {
+              workspaceId,
+              actorId: user.id,
+              action: "git_forge.provider_failed",
+              targetType: "git_forge_connection",
+              targetId: workspaceId,
+              requestId: request.id,
+              outcome: "failed",
+              metadata: { provider: input.provider, errorCode: failure.code },
+            }),
+          );
+          throw failure.error;
+        }
+        const connection = await db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtext(${`${workspaceId}:git-forge`}))`,
+          );
+          await authorizeWorkspace(
+            tx,
+            user.id,
+            workspaceId,
+            "repositories.manage",
+          );
+          const [existing] = await tx
+            .select()
+            .from(gitForgeConnections)
+            .where(
+              and(
+                eq(gitForgeConnections.workspaceId, workspaceId),
+                eq(gitForgeConnections.managed, false),
+              ),
+            )
+            .limit(1)
+            .for("update");
+          const now = new Date();
+          const providerChanged = Boolean(
+            existing &&
+            (existing.provider !== input.provider ||
+              existing.baseUrl !== input.baseUrl ||
+              existing.accountId !== account.id),
+          );
+          const repositoryCredentialEncrypted = encryptRepositoryCredential(
+            {
+              username: gitHttpUsername(input.provider, account.username),
+              token: input.token,
+            },
+            options.repositoryEncryptionKey,
+          );
+          const values = {
+            workspaceId,
+            provider: input.provider,
+            baseUrl: input.baseUrl,
+            apiTokenEncrypted: encryptRepositoryCredential(
+              { token: input.token },
+              options.repositoryEncryptionKey,
+            ),
+            webhookSecretEncrypted:
+              existing?.webhookSecretEncrypted ??
+              encryptRepositoryCredential(
+                { token: randomBytes(32).toString("base64url") },
+                options.repositoryEncryptionKey,
+              ),
+            ...(providerChanged ? { webhookId: crypto.randomUUID() } : {}),
+            accountId: account.id,
+            accountUsername: account.username,
+            managed: false,
+            status: "current" as const,
+            errorCode: null,
+            generation: existing
+              ? providerChanged
+                ? existing.generation + 1
+                : existing.generation
+              : 1,
+            updatedAt: now,
+          };
+          const [saved] = existing
+            ? await tx
+                .update(gitForgeConnections)
+                .set(values)
+                .where(eq(gitForgeConnections.id, existing.id))
+                .returning()
+            : await tx.insert(gitForgeConnections).values(values).returning();
+          if (!saved) throw new Error("Git forge connection was not saved");
+          if (providerChanged) {
+            await tx
+              .update(gitForgeWebhookDeliveries)
+              .set({ status: "ignored", processedAt: now, updatedAt: now })
+              .where(
+                and(
+                  eq(gitForgeWebhookDeliveries.connectionId, saved.id),
+                  eq(gitForgeWebhookDeliveries.status, "pending"),
+                ),
+              );
+            const linkedProvider = eq(
+              repositoryConnections.gitForgeConnectionId,
+              saved.id,
+            );
+            const [detachedContext] = await tx
+              .select({ id: repositoryConnections.id })
+              .from(repositoryConnections)
+              .where(
+                and(
+                  linkedProvider,
+                  eq(repositoryConnections.kind, "context"),
+                  isNull(repositoryConnections.deletedAt),
+                ),
+              )
+              .limit(1);
+            await tx
+              .update(repositoryConnections)
+              .set({ status: "stale", updatedAt: now })
+              .where(
+                and(
+                  linkedProvider,
+                  isNotNull(repositoryConnections.currentRevision),
+                  isNull(repositoryConnections.deletedAt),
+                ),
+              );
+            await tx
+              .update(repositoryConnections)
+              .set({
+                gitForgeConnectionId: null,
+                externalRepositoryId: null,
+                fullName: null,
+                defaultBranch: null,
+                credentialEncrypted: null,
+                pendingUrl: null,
+                pendingRef: null,
+                pendingCredentialEncrypted: null,
+                pendingGitForgeConnectionId: null,
+                pendingExternalRepositoryId: null,
+                pendingFullName: null,
+                pendingDefaultBranch: null,
+                pendingSourceGeneration: null,
+                generation: sql`${repositoryConnections.generation} + 1`,
+                updatedAt: now,
+              })
+              .where(
+                and(linkedProvider, isNull(repositoryConnections.deletedAt)),
+              );
+            await tx
+              .update(repositoryConnections)
+              .set({
+                pendingUrl: null,
+                pendingRef: null,
+                pendingCredentialEncrypted: null,
+                pendingGitForgeConnectionId: null,
+                pendingExternalRepositoryId: null,
+                pendingFullName: null,
+                pendingDefaultBranch: null,
+                pendingSourceGeneration: null,
+                status: sql`case when ${repositoryConnections.currentRevision} is not null then 'current'::repository_status else 'never_synchronized'::repository_status end`,
+                generation: sql`${repositoryConnections.generation} + 1`,
+                updatedAt: now,
+              })
+              .where(
+                and(
+                  eq(
+                    repositoryConnections.pendingGitForgeConnectionId,
+                    saved.id,
+                  ),
+                  isNull(repositoryConnections.deletedAt),
+                ),
+              );
+            if (detachedContext) {
+              await tx
+                .update(workspaces)
+                .set({ contextPublicationMode: "direct" })
+                .where(
+                  and(
+                    eq(workspaces.id, workspaceId),
+                    eq(workspaces.contextPublicationMode, "forge_review"),
+                  ),
+                );
+            }
+          } else if (existing) {
+            await tx
+              .update(repositoryConnections)
+              .set({
+                credentialEncrypted: repositoryCredentialEncrypted,
+                updatedAt: now,
+              })
+              .where(
+                and(
+                  eq(repositoryConnections.gitForgeConnectionId, saved.id),
+                  isNotNull(repositoryConnections.url),
+                  isNull(repositoryConnections.deletedAt),
+                ),
+              );
+            await tx
+              .update(repositoryConnections)
+              .set({
+                pendingCredentialEncrypted: repositoryCredentialEncrypted,
+                updatedAt: now,
+              })
+              .where(
+                and(
+                  eq(
+                    repositoryConnections.pendingGitForgeConnectionId,
+                    saved.id,
+                  ),
+                  isNotNull(repositoryConnections.pendingUrl),
+                  isNull(repositoryConnections.deletedAt),
+                ),
+              );
+          }
+          await recordAudit(tx, {
+            workspaceId,
+            actorId: user.id,
+            action: existing
+              ? "git_forge.connection_updated"
+              : "git_forge.connection_created",
+            targetType: "git_forge_connection",
+            targetId: saved.id,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              provider: input.provider,
+              baseUrl: input.baseUrl,
+              accountId: account.id,
+              accountUsername: account.username,
+              generation: saved.generation,
+            },
+          });
+          return saved;
+        });
+        return publicGitForgeConnection(connection);
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/git-forge",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+        const [connection] = await db
+          .select()
+          .from(gitForgeConnections)
+          .where(
+            and(
+              eq(gitForgeConnections.workspaceId, workspaceId),
+              eq(gitForgeConnections.managed, false),
+            ),
+          )
+          .limit(1);
+        if (!connection || connection.managed)
+          throw new HttpError(
+            404,
+            "git_forge_connection_not_found",
+            "Git forge connection was not found",
+          );
+        return publicGitForgeConnection(connection);
+      },
+    );
+
+    app.get(
+      "/api/workspaces/:workspaceId/git-forge/repositories",
+      async (request, reply) => {
+        const user = await requireUser(request, reply);
+        if (!user) return;
+        const { workspaceId } = request.params as { workspaceId: string };
+        await authorizeWorkspace(
+          db,
+          user.id,
+          workspaceId,
+          "repositories.manage",
+        );
+        const { repositories } = await listGitForgeRepositories(
           user.id,
           workspaceId,
           request.id,
         );
         return repositories.map((repository) =>
-          forgejoRepositorySummarySchema.parse({
+          gitForgeRepositorySummarySchema.parse({
             externalRepositoryId: repository.id,
             fullName: repository.fullName,
             defaultBranch: repository.defaultBranch,
@@ -3277,7 +3370,7 @@ async function createOwnedApp(options: AppOptions) {
     );
 
     app.post(
-      "/api/workspaces/:workspaceId/forgejo/repositories",
+      "/api/workspaces/:workspaceId/git-forge/repositories",
       async (request, reply) => {
         const user = await requireUser(request, reply);
         if (!user) return;
@@ -3288,8 +3381,8 @@ async function createOwnedApp(options: AppOptions) {
           workspaceId,
           "repositories.manage",
         );
-        const input = forgejoRepositorySelectionSchema.parse(request.body);
-        const providerState = await listForgejoRepositories(
+        const input = gitForgeRepositorySelectionSchema.parse(request.body);
+        const providerState = await listGitForgeRepositories(
           user.id,
           workspaceId,
           request.id,
@@ -3300,26 +3393,28 @@ async function createOwnedApp(options: AppOptions) {
         if (!repository)
           throw new HttpError(
             404,
-            "forgejo_repository_not_found",
-            "Forgejo repository was not found or is not accessible",
+            "git_forge_repository_not_found",
+            "Git forge repository was not found or is not accessible",
           );
         const webhookSecret = decryptRepositoryCredential(
           providerState.connection.webhookSecretEncrypted,
           options.repositoryEncryptionKey,
         ).token;
+        const providerType = parseGitForgeType(
+          providerState.connection.provider,
+        );
         try {
-          await options
-            .forgejoProviderFactory(
-              providerState.connection.baseUrl,
-              providerState.token,
-            )
-            .ensureRepositoryWebhook({
-              fullName: repository.fullName,
-              callbackUrl: `${publicApiUrl}/api/webhooks/forgejo/${providerState.connection.webhookId}`,
-              secret: webhookSecret,
-            });
+          await gitForgeProviderFactory(
+            providerType,
+            providerState.connection.baseUrl,
+            providerState.token,
+          ).ensureRepositoryWebhook({
+            fullName: repository.fullName,
+            callbackUrl: `${publicApiUrl}/api/webhooks/git-forge/${providerState.connection.webhookId}`,
+            secret: webhookSecret,
+          });
         } catch (error) {
-          return recordForgejoFailure(user.id, workspaceId, request.id, error);
+          return recordGitForgeFailure(user.id, workspaceId, request.id, error);
         }
         const saved = await db.transaction(async (tx) => {
           await tx.execute(
@@ -3331,26 +3426,26 @@ async function createOwnedApp(options: AppOptions) {
             workspaceId,
             "repositories.manage",
           );
-          const [currentForgejo] = await tx
+          const [currentForge] = await tx
             .select()
-            .from(forgejoConnections)
+            .from(gitForgeConnections)
             .where(
               and(
-                eq(forgejoConnections.workspaceId, workspaceId),
-                eq(forgejoConnections.managed, false),
+                eq(gitForgeConnections.workspaceId, workspaceId),
+                eq(gitForgeConnections.managed, false),
               ),
             )
             .limit(1)
             .for("update");
           if (
-            !currentForgejo ||
-            currentForgejo.id !== providerState.connection.id ||
-            currentForgejo.generation !== providerState.connection.generation
+            !currentForge ||
+            currentForge.id !== providerState.connection.id ||
+            currentForge.generation !== providerState.connection.generation
           ) {
             throw new HttpError(
               409,
-              "forgejo_connection_changed",
-              "The Forgejo connection changed while selecting the repository",
+              "git_forge_connection_changed",
+              "The Git forge connection changed while selecting the repository",
             );
           }
           const [existing] = await tx
@@ -3368,14 +3463,14 @@ async function createOwnedApp(options: AppOptions) {
           const samePendingSource =
             existing?.pendingUrl === repository.cloneUrl &&
             existing.pendingRef === repository.defaultBranch &&
-            existing.pendingForgejoConnectionId === currentForgejo.id &&
+            existing.pendingGitForgeConnectionId === currentForge.id &&
             existing.pendingExternalRepositoryId === repository.id &&
             existing.pendingFullName === repository.fullName;
           const sameCurrentSource =
             !existing?.pendingUrl &&
             existing?.url === repository.cloneUrl &&
             existing.ref === repository.defaultBranch &&
-            existing.forgejoConnectionId === currentForgejo.id &&
+            existing.gitForgeConnectionId === currentForge.id &&
             existing.externalRepositoryId === repository.id &&
             existing.fullName === repository.fullName;
           const pendingSourceGeneration = samePendingSource
@@ -3385,7 +3480,7 @@ async function createOwnedApp(options: AppOptions) {
               : (existing?.sourceGeneration ?? 0) + 1;
           const values = {
             workspaceId,
-            forgejoConnectionId: existing?.forgejoConnectionId ?? null,
+            gitForgeConnectionId: existing?.gitForgeConnectionId ?? null,
             externalRepositoryId: existing?.externalRepositoryId ?? null,
             fullName: existing?.fullName ?? null,
             defaultBranch: existing?.defaultBranch ?? null,
@@ -3397,15 +3492,18 @@ async function createOwnedApp(options: AppOptions) {
             pendingRef: repository.defaultBranch,
             pendingCredentialEncrypted: encryptRepositoryCredential(
               {
-                username: currentForgejo.accountUsername,
+                username: gitHttpUsername(
+                  parseGitForgeType(currentForge.provider),
+                  currentForge.accountUsername,
+                ),
                 token: decryptRepositoryCredential(
-                  currentForgejo.apiTokenEncrypted,
+                  currentForge.apiTokenEncrypted,
                   options.repositoryEncryptionKey,
                 ).token,
               },
               options.repositoryEncryptionKey,
             ),
-            pendingForgejoConnectionId: currentForgejo.id,
+            pendingGitForgeConnectionId: currentForge.id,
             pendingExternalRepositoryId: repository.id,
             pendingFullName: repository.fullName,
             pendingDefaultBranch: repository.defaultBranch,
@@ -3447,7 +3545,7 @@ async function createOwnedApp(options: AppOptions) {
               url: repository.cloneUrl,
               ref: repository.defaultBranch,
               generation,
-              provider: "forgejo",
+              provider: currentForge.provider,
               externalRepositoryId: repository.id,
               fullName: repository.fullName,
             },
@@ -3475,7 +3573,14 @@ async function createOwnedApp(options: AppOptions) {
           });
           return connection;
         });
-        return reply.code(202).send(publicRepository(saved));
+        return reply
+          .code(202)
+          .send(
+            publicRepository(
+              saved,
+              new Map([[providerState.connection.id, providerType]]),
+            ),
+          );
       },
     );
 
@@ -3486,17 +3591,20 @@ async function createOwnedApp(options: AppOptions) {
         if (!user) return;
         const { workspaceId } = request.params as { workspaceId: string };
         await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
-        const rows = await db
-          .select()
-          .from(repositoryConnections)
-          .where(
-            and(
-              eq(repositoryConnections.workspaceId, workspaceId),
-              isNull(repositoryConnections.deletedAt),
-            ),
-          )
-          .orderBy(asc(repositoryConnections.kind));
-        return rows.map(publicRepository);
+        const [rows, providerMap] = await Promise.all([
+          db
+            .select()
+            .from(repositoryConnections)
+            .where(
+              and(
+                eq(repositoryConnections.workspaceId, workspaceId),
+                isNull(repositoryConnections.deletedAt),
+              ),
+            )
+            .orderBy(asc(repositoryConnections.kind)),
+          loadWorkspaceForgeProviderMap(workspaceId),
+        ]);
+        return rows.map((row) => publicRepository(row, providerMap));
       },
     );
 
@@ -5011,7 +5119,7 @@ async function createOwnedApp(options: AppOptions) {
                   : null;
               if (deliveryId) {
                 await tx
-                  .update(forgejoWebhookDeliveries)
+                  .update(gitForgeWebhookDeliveries)
                   .set({
                     status: "pending",
                     attempts: 0,
@@ -5022,11 +5130,11 @@ async function createOwnedApp(options: AppOptions) {
                   .where(
                     and(
                       eq(
-                        forgejoWebhookDeliveries.connectionId,
-                        review.forgejoConnectionId,
+                        gitForgeWebhookDeliveries.connectionId,
+                        review.gitForgeConnectionId,
                       ),
-                      eq(forgejoWebhookDeliveries.deliveryId, deliveryId),
-                      eq(forgejoWebhookDeliveries.status, "failed"),
+                      eq(gitForgeWebhookDeliveries.deliveryId, deliveryId),
+                      eq(gitForgeWebhookDeliveries.status, "failed"),
                     ),
                   );
                 const queued = await tx
@@ -5034,17 +5142,17 @@ async function createOwnedApp(options: AppOptions) {
                   .set({ dispatchedAt: null })
                   .where(
                     and(
-                      eq(jobOutbox.queue, "forgejo-webhook"),
-                      sql`${jobOutbox.payload} ->> 'connectionId' = ${review.forgejoConnectionId}`,
+                      eq(jobOutbox.queue, "git-forge-webhook"),
+                      sql`${jobOutbox.payload} ->> 'connectionId' = ${review.gitForgeConnectionId}`,
                       sql`${jobOutbox.payload} ->> 'deliveryId' = ${deliveryId}`,
                     ),
                   )
                   .returning({ id: jobOutbox.id });
                 if (queued.length === 0)
                   await tx.insert(jobOutbox).values({
-                    queue: "forgejo-webhook",
+                    queue: "git-forge-webhook",
                     payload: {
-                      connectionId: review.forgejoConnectionId,
+                      connectionId: review.gitForgeConnectionId,
                       deliveryId,
                     },
                   });
@@ -5592,8 +5700,8 @@ async function createOwnedApp(options: AppOptions) {
           const selectedRef = existing?.pendingRef ?? existing?.ref;
           const directSourceSelected =
             existing &&
-            !existing.forgejoConnectionId &&
-            !existing.pendingForgejoConnectionId &&
+            !existing.gitForgeConnectionId &&
+            !existing.pendingGitForgeConnectionId &&
             !existing.fullName &&
             !existing.pendingFullName;
           const pendingSourceGeneration =
@@ -5604,7 +5712,7 @@ async function createOwnedApp(options: AppOptions) {
               : (existing?.sourceGeneration ?? 0) + 1;
           const values = {
             workspaceId,
-            forgejoConnectionId: existing?.forgejoConnectionId ?? null,
+            gitForgeConnectionId: existing?.gitForgeConnectionId ?? null,
             externalRepositoryId: existing?.externalRepositoryId ?? null,
             fullName: existing?.fullName ?? null,
             defaultBranch: existing?.defaultBranch ?? null,
@@ -5616,7 +5724,7 @@ async function createOwnedApp(options: AppOptions) {
             pendingUrl: input.url,
             pendingRef: input.ref,
             pendingCredentialEncrypted,
-            pendingForgejoConnectionId: null,
+            pendingGitForgeConnectionId: null,
             pendingExternalRepositoryId: null,
             pendingFullName: null,
             pendingDefaultBranch: null,
@@ -5673,7 +5781,8 @@ async function createOwnedApp(options: AppOptions) {
           });
           return saved;
         });
-        return reply.code(202).send(publicRepository(connection));
+        const providerMap = await loadWorkspaceForgeProviderMap(workspaceId);
+        return reply.code(202).send(publicRepository(connection, providerMap));
       },
     );
 
@@ -5793,7 +5902,8 @@ async function createOwnedApp(options: AppOptions) {
           });
           return updated!;
         });
-        return reply.code(202).send(publicRepository(connection));
+        const providerMap = await loadWorkspaceForgeProviderMap(workspaceId);
+        return reply.code(202).send(publicRepository(connection, providerMap));
       },
     );
 
@@ -5824,7 +5934,7 @@ async function createOwnedApp(options: AppOptions) {
               pendingCredentialEncrypted: null,
               pendingUrl: null,
               pendingRef: null,
-              pendingForgejoConnectionId: null,
+              pendingGitForgeConnectionId: null,
               pendingExternalRepositoryId: null,
               pendingFullName: null,
               pendingDefaultBranch: null,

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const gitForgeProviderSchema = z.enum(["forgejo"]);
+export const gitForgeProviderSchema = z.enum(["forgejo", "gitlab"]);
 export const commitShaSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);

@@ -8,7 +8,7 @@ import type {
 } from "@concord/contracts";
 import {
   createDatabase,
-  forgejoConnections,
+  gitForgeConnections,
   jobOutbox,
   repositoryConnections,
   repositoryRevisions,
@@ -40,7 +40,11 @@ type Database = ReturnType<typeof createDatabase>["db"];
 
 export interface WorkspaceImportWorkerDeps {
   encryptionKey: string;
-  forgejoProviderFactory: (baseUrl: string, token: string) => ForgejoProvider;
+  gitForgeProviderFactory: (
+    provider: import("@concord/git").GitForgeProviderType,
+    baseUrl: string,
+    token: string,
+  ) => import("@concord/git").GitForgeCoreProvider;
   repositoryImporter: RepositoryImporter;
   refsInspector?: RepositoryRefsInspector;
   snapshotReader: RepositorySnapshotReader;
@@ -303,18 +307,22 @@ async function runCodeImport(
   const previousRevision = repo.currentRevision ?? null;
 
   let forgejoProvider: ForgejoProvider | null = null;
-  if (repo.forgejoConnectionId) {
+  if (repo.gitForgeConnectionId) {
     const [fj] = await db
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.id, repo.forgejoConnectionId))
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.id, repo.gitForgeConnectionId))
       .limit(1);
     if (fj) {
       const token = decryptRepositoryCredential(
         fj.apiTokenEncrypted,
         deps.encryptionKey,
       ).token;
-      forgejoProvider = deps.forgejoProviderFactory(fj.baseUrl, token);
+      forgejoProvider = deps.gitForgeProviderFactory(
+        fj.provider === "gitlab" ? "gitlab" : "forgejo",
+        fj.baseUrl,
+        token,
+      );
     }
   }
 
@@ -686,31 +694,31 @@ async function runStoryImport(
     );
   }
 
-  let forgejoConnection: typeof forgejoConnections.$inferSelect | null = null;
-  if (workspace.contextPublicationMode === "forgejo_review") {
-    if (!contextRepo.forgejoConnectionId || !contextRepo.fullName) {
+  let forgejoConnection: typeof gitForgeConnections.$inferSelect | null = null;
+  if (workspace.contextPublicationMode === "forge_review") {
+    if (!contextRepo.gitForgeConnectionId || !contextRepo.fullName) {
       throw new ImportProcessingError(
-        "forgejo_review_unavailable",
+        "forge_review_unavailable",
         "Forgejo review publication is unavailable",
       );
     }
     const [fj] = await db
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.id, contextRepo.forgejoConnectionId))
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId))
       .limit(1);
     if (!fj || fj.status !== "current") {
       throw new ImportProcessingError(
-        "forgejo_review_unavailable",
+        "forge_review_unavailable",
         "Forgejo connection is not active",
       );
     }
     forgejoConnection = fj;
-  } else if (contextRepo.forgejoConnectionId) {
+  } else if (contextRepo.gitForgeConnectionId) {
     const [fj] = await db
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.id, contextRepo.forgejoConnectionId))
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId))
       .limit(1);
     forgejoConnection = fj ?? null;
   }
@@ -1003,7 +1011,8 @@ async function runStoryImport(
       forgejoConnection.apiTokenEncrypted,
       deps.encryptionKey,
     ).token;
-    const provider = deps.forgejoProviderFactory(
+    const provider = deps.gitForgeProviderFactory(
+      forgejoConnection.provider === "gitlab" ? "gitlab" : "forgejo",
       forgejoConnection.baseUrl,
       fjToken,
     );

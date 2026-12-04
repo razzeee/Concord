@@ -10,5 +10,5 @@ export type PostApiWorkspaces201ContextPublicationMode = typeof PostApiWorkspace
 
 export const PostApiWorkspaces201ContextPublicationMode = {
   direct: 'direct',
-  forgejo_review: 'forgejo_review',
+  forge_review: 'forge_review',
 } as const;

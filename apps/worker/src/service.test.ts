@@ -20,8 +20,8 @@ import {
   contextIndexRuns,
   contextReviews,
   createDatabase,
-  forgejoConnections,
-  forgejoWebhookDeliveries,
+  gitForgeConnections,
+  gitForgeWebhookDeliveries,
   indexedApplicationFiles,
   indexedApplicationSymbols,
   indexedContextArtifacts,
@@ -190,7 +190,7 @@ integration("workspace worker durability", () => {
   beforeEach(async () => {
     try {
       await database.db.execute(
-        sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'application-reindex', 'forgejo-webhook', 'analysis-session', 'command-review-expire', 'analysis-command-resume', 'command-execute', 'command-cancel', 'command-source-reconcile')`,
+        sql`delete from pgboss.job where name in ('workspace-created', 'repository-synchronize', 'context-draft-publish', 'context-review-open', 'context-reindex', 'application-reindex', 'git-forge-webhook', 'analysis-session', 'command-review-expire', 'analysis-command-resume', 'command-execute', 'command-cancel', 'command-source-reconcile')`,
       );
     } catch (error) {
       if (!(
@@ -201,7 +201,7 @@ integration("workspace worker durability", () => {
         throw error;
     }
     await database.db.execute(
-      sql`truncate table analysis_session_findings, analysis_session_events, analysis_session_attempts, analysis_session_sources, analysis_sessions, indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, forgejo_webhook_deliveries, repository_connections, workspace_provisioning, forgejo_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`,
+      sql`truncate table analysis_session_findings, analysis_session_events, analysis_session_attempts, analysis_session_sources, analysis_sessions, indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, git_forge_webhook_deliveries, repository_connections, workspace_provisioning, git_forge_connections, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`,
     );
     const [user] = await database.db
       .insert(users)
@@ -3449,11 +3449,11 @@ integration("workspace worker durability", () => {
     };
     await expect(
       processWorkspaceCreated(database.db, data, "missing-config"),
-    ).rejects.toMatchObject({ code: "forgejo_unavailable" });
+    ).rejects.toMatchObject({ code: "git_forge_unavailable" });
     expect(
       await database.db.select().from(workspaceProvisioning),
     ).toMatchObject([
-      { status: "failed", attempts: 1, errorCode: "forgejo_unavailable" },
+      { status: "failed", attempts: 1, errorCode: "git_forge_unavailable" },
     ]);
     expect(
       await database.db
@@ -3489,8 +3489,8 @@ integration("workspace worker durability", () => {
       },
     );
     await expect(result).rejects.toMatchObject({
-      message: "forgejo_unavailable",
-      code: "forgejo_unavailable",
+      message: "git_forge_unavailable",
+      code: "git_forge_unavailable",
     });
     expect(
       JSON.stringify({
@@ -3657,7 +3657,7 @@ integration("workspace worker durability", () => {
     ).toMatchObject([
       { status: "ready", step: "ready", attempts: 1, errorCode: null },
     ]);
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
+    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
       { managed: true, accountUsername: "concord", status: "current" },
     ]);
     expect(
@@ -3739,7 +3739,7 @@ integration("workspace worker durability", () => {
         ForgejoProvider["ensureWorkspaceRepository"]
       >(async ({ name }) => {
         if (name.endsWith("-application") && applicationAttempts++ === 0)
-          throw new ForgejoError("forgejo_unavailable");
+          throw new ForgejoError("git_forge_unavailable");
         return {
           id: name.endsWith("-context") ? 101 : 102,
           fullName: `concord/${name}`,
@@ -3778,7 +3778,7 @@ integration("workspace worker durability", () => {
 
       await expect(
         processWorkspaceCreated(database.db, data, "failed-job", options),
-      ).rejects.toMatchObject({ code: "forgejo_unavailable" });
+      ).rejects.toMatchObject({ code: "git_forge_unavailable" });
       expect(
         await database.db.select().from(workspaceProvisioning),
       ).toMatchObject([
@@ -3786,7 +3786,7 @@ integration("workspace worker durability", () => {
           status: "failed",
           step: "context_repository_ready",
           attempts: 1,
-          errorCode: "forgejo_unavailable",
+          errorCode: "git_forge_unavailable",
         },
       ]);
       expect(
@@ -3827,8 +3827,8 @@ integration("workspace worker durability", () => {
             .where(eq(repositoryConnections.id, context!.id));
         if (state === "branch_deleted") {
           const deliveryId = crypto.randomUUID();
-          await database.db.insert(forgejoWebhookDeliveries).values({
-            connectionId: context!.forgejoConnectionId!,
+          await database.db.insert(gitForgeWebhookDeliveries).values({
+            connectionId: context!.gitForgeConnectionId!,
             deliveryId,
             event: "push",
             checksum: "f".repeat(64),
@@ -3850,7 +3850,7 @@ integration("workspace worker durability", () => {
           await expect(
             processForgejoWebhookDelivery(
               database.db,
-              { connectionId: context!.forgejoConnectionId!, deliveryId },
+              { connectionId: context!.gitForgeConnectionId!, deliveryId },
               "context-branch-deleted",
               resolver,
               encryptionKey,
@@ -3860,7 +3860,7 @@ integration("workspace worker durability", () => {
           expect(
             await database.db.select().from(repositoryConnections),
           ).toMatchObject([
-            { status: "stale", errorCode: "forgejo_unavailable" },
+            { status: "stale", errorCode: "git_forge_unavailable" },
           ]);
         }
         if (state === "pending")
@@ -3897,7 +3897,7 @@ integration("workspace worker durability", () => {
             .set({
               managed: false,
               url: "https://owner.example/context.git",
-              forgejoConnectionId: null,
+              gitForgeConnectionId: null,
               externalRepositoryId: null,
               fullName: null,
               defaultBranch: null,
@@ -3928,7 +3928,7 @@ integration("workspace worker durability", () => {
       );
       if (state === "replaced_during_webhook") {
         await expect(retry).rejects.toMatchObject({
-          code: "forgejo_unavailable",
+          code: "git_forge_unavailable",
         });
         expect(
           await database.db.select().from(repositoryConnections),
@@ -3980,7 +3980,7 @@ integration("workspace worker durability", () => {
             state === "current"
               ? null
               : state === "branch_deleted"
-                ? "forgejo_unavailable"
+                ? "git_forge_unavailable"
                 : "repository_unavailable",
           ...(state.startsWith("pending")
             ? {
@@ -4064,8 +4064,8 @@ integration("workspace worker durability", () => {
           failurePending = false;
           throw new ForgejoError(
             effect === "credential"
-              ? "forgejo_credential_revoked"
-              : "forgejo_unavailable",
+              ? "git_forge_credential_revoked"
+              : "git_forge_unavailable",
           );
         }
       };
@@ -5778,7 +5778,7 @@ integration("workspace worker durability", () => {
     "managed replacement preserves its sibling, success=%s owner-provider=%s",
     async (succeeds, ownerReplacement) => {
       const [provider] = await database.db
-        .insert(forgejoConnections)
+        .insert(gitForgeConnections)
         .values({
           workspaceId,
           baseUrl: "https://forge.example.test",
@@ -5790,7 +5790,7 @@ integration("workspace worker durability", () => {
         })
         .returning();
       const [owner] = await database.db
-        .insert(forgejoConnections)
+        .insert(gitForgeConnections)
         .values({
           workspaceId,
           baseUrl: "https://owner.example.test",
@@ -5816,7 +5816,7 @@ integration("workspace worker durability", () => {
           workspaceId,
           kind: "primary_application",
           managed: true,
-          forgejoConnectionId: provider!.id,
+          gitForgeConnectionId: provider!.id,
           externalRepositoryId: 102,
           fullName: "platform/application",
           defaultBranch: "main",
@@ -5833,7 +5833,7 @@ integration("workspace worker durability", () => {
           workspaceId,
           kind: "context",
           managed: true,
-          forgejoConnectionId: provider!.id,
+          gitForgeConnectionId: provider!.id,
           externalRepositoryId: 101,
           fullName: "platform/context",
           defaultBranch: "main",
@@ -5848,7 +5848,7 @@ integration("workspace worker durability", () => {
           generation: 2,
           ...(ownerReplacement
             ? {
-                pendingForgejoConnectionId: owner!.id,
+                pendingGitForgeConnectionId: owner!.id,
                 pendingExternalRepositoryId: 201,
                 pendingFullName: "owner/context",
                 pendingDefaultBranch: "main",
@@ -5893,7 +5893,7 @@ integration("workspace worker durability", () => {
       ).toMatchObject([
         {
           managed: !succeeds,
-          forgejoConnectionId: succeeds
+          gitForgeConnectionId: succeeds
             ? ownerReplacement
               ? owner!.id
               : null
@@ -5922,8 +5922,8 @@ integration("workspace worker durability", () => {
       expect(
         await database.db
           .select()
-          .from(forgejoConnections)
-          .where(eq(forgejoConnections.id, provider!.id)),
+          .from(gitForgeConnections)
+          .where(eq(gitForgeConnections.id, provider!.id)),
       ).toEqual([provider]);
     },
   );
@@ -6098,7 +6098,7 @@ integration("workspace worker durability", () => {
   ) {
     const token = "forgejo-api-secret";
     const [forgejoConnection] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         baseUrl: "https://forge.example.test",
@@ -6118,7 +6118,7 @@ integration("workspace worker durability", () => {
       .insert(repositoryConnections)
       .values({
         workspaceId,
-        forgejoConnectionId: forgejoConnection!.id,
+        gitForgeConnectionId: forgejoConnection!.id,
         externalRepositoryId: 84,
         fullName:
           options.kind === "primary_application"
@@ -6153,7 +6153,7 @@ integration("workspace worker durability", () => {
       secret: "payload-secret",
     });
     const [delivery] = await database.db
-      .insert(forgejoWebhookDeliveries)
+      .insert(gitForgeWebhookDeliveries)
       .values({
         connectionId: forgejoConnection!.id,
         deliveryId: options.deliveryId ?? crypto.randomUUID(),
@@ -6216,11 +6216,11 @@ integration("workspace worker durability", () => {
     ).toMatchObject([
       { status: "current", currentRevision: fixture.after, errorCode: null },
     ]);
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
+    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
       { status: "current", errorCode: null },
     ]);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([
       {
         status: "processed",
@@ -6236,7 +6236,7 @@ integration("workspace worker durability", () => {
         .where(
           eq(
             sessionEvents.operationKey,
-            `forgejo-webhook:${fixture.delivery.id}:result`,
+            `git-forge-webhook:${fixture.delivery.id}:result`,
           ),
         ),
     ).toHaveLength(1);
@@ -6244,7 +6244,7 @@ integration("workspace worker durability", () => {
       await database.db
         .select()
         .from(auditEvents)
-        .where(eq(auditEvents.action, "forgejo.webhook_processed")),
+        .where(eq(auditEvents.action, "git_forge.webhook_processed")),
     ).toHaveLength(1);
   });
 
@@ -6317,7 +6317,7 @@ integration("workspace worker durability", () => {
 
     const delayedRevision = "2".repeat(40);
     const [delayed] = await database.db
-      .insert(forgejoWebhookDeliveries)
+      .insert(gitForgeWebhookDeliveries)
       .values({
         connectionId: fixture.forgejoConnection.id,
         deliveryId: "delayed-push",
@@ -6355,8 +6355,8 @@ integration("workspace worker durability", () => {
     expect(
       await database.db
         .select()
-        .from(forgejoWebhookDeliveries)
-        .where(eq(forgejoWebhookDeliveries.id, delayed!.id)),
+        .from(gitForgeWebhookDeliveries)
+        .where(eq(gitForgeWebhookDeliveries.id, delayed!.id)),
     ).toMatchObject([{ status: "processed" }]);
   });
 
@@ -6391,7 +6391,7 @@ integration("workspace worker durability", () => {
       await database.db.select().from(repositoryConnections),
     ).toMatchObject([{ currentRevision: "e".repeat(40), status: "current" }]);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([{ status: "processed" }]);
     expect(
       await database.db
@@ -6494,9 +6494,9 @@ integration("workspace worker durability", () => {
       { currentRevision: "3".repeat(40), status: "current", errorCode: null },
     ]);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([
-      { status: "failed", attempts: 3, errorCode: "forgejo_unavailable" },
+      { status: "failed", attempts: 3, errorCode: "git_forge_unavailable" },
     ]);
     expect(
       await database.db
@@ -6505,12 +6505,12 @@ integration("workspace worker durability", () => {
         .where(
           eq(
             sessionEvents.operationKey,
-            `forgejo-webhook:${fixture.delivery.id}:result`,
+            `git-forge-webhook:${fixture.delivery.id}:result`,
           ),
         ),
     ).toMatchObject([
       {
-        type: "forgejo.webhook_failed",
+        type: "git_forge.webhook_failed",
         payload: expect.objectContaining({
           reason: "repository_source_changed",
         }),
@@ -6551,9 +6551,9 @@ integration("workspace worker durability", () => {
     );
     await started;
     await database.db
-      .update(forgejoConnections)
+      .update(gitForgeConnections)
       .set({ generation: 2, baseUrl: "https://replacement.example.test" })
-      .where(eq(forgejoConnections.id, fixture.forgejoConnection.id));
+      .where(eq(gitForgeConnections.id, fixture.forgejoConnection.id));
     await database.db
       .update(repositoryConnections)
       .set({
@@ -6588,11 +6588,11 @@ integration("workspace worker durability", () => {
         errorCode: null,
       },
     ]);
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
+    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
       { generation: 2, status: "current", errorCode: null },
     ]);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([
       {
         status: "ignored",
@@ -6603,13 +6603,13 @@ integration("workspace worker durability", () => {
     ]);
     expect(await database.db.select().from(sessionEvents)).toMatchObject([
       {
-        type: "forgejo.webhook_ignored",
+        type: "git_forge.webhook_ignored",
         payload: expect.objectContaining({ reason: "superseded" }),
       },
     ]);
     expect(await database.db.select().from(auditEvents)).toMatchObject([
       {
-        action: "forgejo.webhook_ignored",
+        action: "git_forge.webhook_ignored",
         metadata: expect.objectContaining({ reason: "superseded" }),
       },
     ]);
@@ -6645,13 +6645,13 @@ integration("workspace worker durability", () => {
 
     expect(resolver).not.toHaveBeenCalled();
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([
       { status: "ignored", attempts: 1, processedAt: expect.any(Date) },
     ]);
     expect(await database.db.select().from(sessionEvents)).toMatchObject([
       {
-        type: "forgejo.webhook_ignored",
+        type: "git_forge.webhook_ignored",
         payload: expect.not.objectContaining({ rawBody: expect.anything() }),
       },
     ]);
@@ -6668,9 +6668,9 @@ integration("workspace worker durability", () => {
       .set({ status: "current", currentRevision: "b".repeat(40) })
       .where(eq(repositoryConnections.id, fixture.repository.id));
     await database.db
-      .update(forgejoConnections)
-      .set({ status: "unavailable", errorCode: "forgejo_credential_revoked" })
-      .where(eq(forgejoConnections.id, fixture.forgejoConnection.id));
+      .update(gitForgeConnections)
+      .set({ status: "unavailable", errorCode: "git_forge_credential_revoked" })
+      .where(eq(gitForgeConnections.id, fixture.forgejoConnection.id));
     const resolver = vi.fn<RepositoryResolver>(async () => ({
       revision: "c".repeat(40),
       sourceTimestamp: "2026-09-03T09:00:00.000Z",
@@ -6695,11 +6695,11 @@ integration("workspace worker durability", () => {
     ).toMatchObject([
       { status: "current", currentRevision: "c".repeat(40), errorCode: null },
     ]);
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
+    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
       { status: "current", errorCode: null },
     ]);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([{ status: "processed", attempts: 1 }]);
   });
 
@@ -6712,7 +6712,7 @@ integration("workspace worker durability", () => {
       const fixture = await createForgejoDelivery({ event });
       const revision = "d".repeat(40);
       await database.db
-        .update(forgejoWebhookDeliveries)
+        .update(gitForgeWebhookDeliveries)
         .set({
           rawBody: JSON.stringify({
             ref: "main",
@@ -6721,7 +6721,7 @@ integration("workspace worker durability", () => {
             repository: { id: 84, updated_at: "2026-09-03T10:30:00.000Z" },
           }),
         })
-        .where(eq(forgejoWebhookDeliveries.id, fixture.delivery.id));
+        .where(eq(gitForgeWebhookDeliveries.id, fixture.delivery.id));
       await database.db
         .update(repositoryConnections)
         .set({ status: "current", currentRevision: "b".repeat(40) })
@@ -6753,7 +6753,7 @@ integration("workspace worker durability", () => {
           {
             status: "stale",
             currentRevision: "b".repeat(40),
-            errorCode: "forgejo_unavailable",
+            errorCode: "git_forge_unavailable",
           },
         ]);
       } else {
@@ -6768,7 +6768,7 @@ integration("workspace worker durability", () => {
         ]);
       }
       expect(
-        await database.db.select().from(forgejoWebhookDeliveries),
+        await database.db.select().from(gitForgeWebhookDeliveries),
       ).toMatchObject([
         { status: deleted ? "pending" : "processed", attempts: 1 },
       ]);
@@ -6810,19 +6810,19 @@ integration("workspace worker durability", () => {
       {
         status: "stale",
         currentRevision: "b".repeat(40),
-        errorCode: "forgejo_unavailable",
+        errorCode: "git_forge_unavailable",
       },
     ]);
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
-      { status: "unavailable", errorCode: "forgejo_unavailable" },
+    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
+      { status: "unavailable", errorCode: "git_forge_unavailable" },
     ]);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([
       {
         status: "pending",
         attempts: 1,
-        errorCode: "forgejo_unavailable",
+        errorCode: "git_forge_unavailable",
         processedAt: null,
       },
     ]);
@@ -6840,7 +6840,7 @@ integration("workspace worker durability", () => {
       { operationId: fixture.delivery.id, revision: fixture.after },
     ]);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([{ status: "processed", attempts: 2, errorCode: null }]);
     const visibleRecords = JSON.stringify({
       events: await database.db.select().from(sessionEvents),
@@ -6853,7 +6853,7 @@ integration("workspace worker durability", () => {
   test("an exhausted Forgejo delivery retains its final attempt and error", async () => {
     const fixture = await createForgejoDelivery();
     const resolver = vi.fn<RepositoryResolver>(async () => {
-      throw new ForgejoError("forgejo_unavailable");
+      throw new ForgejoError("git_forge_unavailable");
     });
     const job = {
       connectionId: fixture.forgejoConnection.id,
@@ -6890,12 +6890,12 @@ integration("workspace worker durability", () => {
 
     expect(resolver).toHaveBeenCalledTimes(3);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([
       {
         status: "failed",
         attempts: 3,
-        errorCode: "forgejo_unavailable",
+        errorCode: "git_forge_unavailable",
         processedAt: expect.any(Date),
       },
     ]);
@@ -6906,12 +6906,12 @@ integration("workspace worker durability", () => {
         .where(
           eq(
             sessionEvents.operationKey,
-            `forgejo-webhook:${fixture.delivery.id}:result`,
+            `git-forge-webhook:${fixture.delivery.id}:result`,
           ),
         ),
     ).toMatchObject([
       {
-        type: "forgejo.webhook_failed",
+        type: "git_forge.webhook_failed",
         payload: expect.objectContaining({
           reason: "retries_exhausted",
           attempt: 3,
@@ -6988,7 +6988,7 @@ integration("workspace worker durability", () => {
                 if (change === "mode")
                   await tx
                     .update(workspaces)
-                    .set({ contextPublicationMode: "forgejo_review" })
+                    .set({ contextPublicationMode: "forge_review" })
                     .where(eq(workspaces.id, workspaceId));
                 if (change === "membership")
                   await tx
@@ -7253,7 +7253,7 @@ integration("workspace worker durability", () => {
       );
       if (!race.includes("synchronization"))
         expect(
-          await database.db.select().from(forgejoWebhookDeliveries),
+          await database.db.select().from(gitForgeWebhookDeliveries),
         ).toMatchObject([{ status: "processed" }]);
       expect(
         await database.db
@@ -7578,7 +7578,7 @@ integration("workspace worker durability", () => {
         if (change === "mode")
           await database.db
             .update(workspaces)
-            .set({ contextPublicationMode: "forgejo_review" })
+            .set({ contextPublicationMode: "forge_review" })
             .where(eq(workspaces.id, workspaceId));
         if (change === "source")
           await database.db
@@ -7641,12 +7641,12 @@ integration("workspace worker durability", () => {
       .update(workspaces)
       .set({
         capabilities: ["core", "product"],
-        contextPublicationMode: "forgejo_review",
+        contextPublicationMode: "forge_review",
       })
       .where(eq(workspaces.id, workspaceId));
     const token = "review-api-secret";
     const [forgejoConnection] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         baseUrl: "https://forge.example.test",
@@ -7675,7 +7675,7 @@ integration("workspace worker durability", () => {
       .insert(repositoryConnections)
       .values({
         workspaceId,
-        forgejoConnectionId: forgejoConnection!.id,
+        gitForgeConnectionId: forgejoConnection!.id,
         externalRepositoryId: 84,
         fullName: "worker/context",
         defaultBranch: "main",
@@ -7775,8 +7775,8 @@ integration("workspace worker durability", () => {
           .transaction(async (tx) => {
             await tx
               .select()
-              .from(forgejoConnections)
-              .where(eq(forgejoConnections.id, providerId))
+              .from(gitForgeConnections)
+              .where(eq(gitForgeConnections.id, providerId))
               .for("update");
             const pid = Number(
               (await tx.execute(sql`select pg_backend_pid() as pid`)).rows[0]!
@@ -7786,7 +7786,7 @@ integration("workspace worker durability", () => {
             let waiting = false;
             for (let attempt = 0; attempt < 150; attempt++) {
               const blocked = await database.db.execute(
-                sql`select pid from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and ${pid} = any(pg_blocking_pids(pid)) and query like '%forgejo_connections%'`,
+                sql`select pid from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and ${pid} = any(pg_blocking_pids(pid)) and query like '%git_forge_connections%'`,
               );
               if (blocked.rows.length) {
                 waiting = true;
@@ -7839,7 +7839,7 @@ integration("workspace worker durability", () => {
       expect(review).toMatchObject({
         draftId: fixture.draft.id,
         connectionId: fixture.repository.id,
-        forgejoConnectionId: fixture.forgejoConnection.id,
+        gitForgeConnectionId: fixture.forgejoConnection.id,
         operationId: fixture.operationId,
         generation: 1,
         targetBranch: "main",
@@ -7943,8 +7943,8 @@ integration("workspace worker durability", () => {
         headBranch: review!.headBranch,
         headRevision: fixture.headRevision,
         externalPullRequestId: null,
-        errorCode: "forgejo_unavailable",
-        errorMessage: "Forgejo review is temporarily unavailable",
+        errorCode: "git_forge_unavailable",
+        errorMessage: "Git forge review is temporarily unavailable",
       },
     ]);
     expect(
@@ -8189,7 +8189,7 @@ integration("workspace worker durability", () => {
       ] as const;
 
       for (const event of events) {
-        await database.db.insert(forgejoWebhookDeliveries).values({
+        await database.db.insert(gitForgeWebhookDeliveries).values({
           connectionId: fixture.forgejoConnection.id,
           deliveryId: event.deliveryId,
           event: event.event,
@@ -8226,7 +8226,7 @@ integration("workspace worker durability", () => {
     const fixture = await createReviewPublication();
     const [review] = await database.db.select().from(contextReviews);
     const deliveryId = "opened-before-persisted";
-    await database.db.insert(forgejoWebhookDeliveries).values({
+    await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId: fixture.forgejoConnection.id,
       deliveryId,
       event: "pull_request",
@@ -8258,7 +8258,7 @@ integration("workspace worker durability", () => {
       },
     ]);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([{ status: "processed" }]);
   });
 
@@ -8286,7 +8286,7 @@ integration("workspace worker durability", () => {
     );
     approvedPayload.action = "reviewed";
     approvedPayload.review = { type: "approve", content: "Looks good" };
-    await database.db.insert(forgejoWebhookDeliveries).values([
+    await database.db.insert(gitForgeWebhookDeliveries).values([
       {
         connectionId: fixture.forgejoConnection.id,
         deliveryId: "newer-approval",
@@ -8335,8 +8335,8 @@ integration("workspace worker durability", () => {
     expect(
       await database.db
         .select()
-        .from(forgejoWebhookDeliveries)
-        .where(eq(forgejoWebhookDeliveries.deliveryId, "older-open")),
+        .from(gitForgeWebhookDeliveries)
+        .where(eq(gitForgeWebhookDeliveries.deliveryId, "older-open")),
     ).toMatchObject([{ status: "ignored" }]);
   });
 
@@ -8362,7 +8362,7 @@ integration("workspace worker durability", () => {
       const pushDeliveryId = identifiersPersisted
         ? "push-after-pr"
         : "push-before-pr";
-      await database.db.insert(forgejoWebhookDeliveries).values({
+      await database.db.insert(gitForgeWebhookDeliveries).values({
         connectionId: fixture.forgejoConnection.id,
         deliveryId: pushDeliveryId,
         event: "push",
@@ -8396,7 +8396,7 @@ integration("workspace worker durability", () => {
 
       if (!identifiersPersisted) {
         const deliveryId = "opened-after-target-push";
-        await database.db.insert(forgejoWebhookDeliveries).values({
+        await database.db.insert(gitForgeWebhookDeliveries).values({
           connectionId: fixture.forgejoConnection.id,
           deliveryId,
           event: "pull_request",
@@ -8445,7 +8445,7 @@ integration("workspace worker durability", () => {
       const mergeRevision = "4".repeat(40);
       const deliveryId = "merged-review";
       const insertMerge = () =>
-        database.db.insert(forgejoWebhookDeliveries).values({
+        database.db.insert(gitForgeWebhookDeliveries).values({
           connectionId: fixture.forgejoConnection.id,
           deliveryId,
           event: "pull_request",
@@ -8481,13 +8481,13 @@ integration("workspace worker durability", () => {
         expect(
           await database.db
             .select()
-            .from(forgejoWebhookDeliveries)
-            .where(eq(forgejoWebhookDeliveries.deliveryId, deliveryId)),
+            .from(gitForgeWebhookDeliveries)
+            .where(eq(gitForgeWebhookDeliveries.deliveryId, deliveryId)),
         ).toMatchObject([{ status: "pending" }]);
       }
 
       const pushDeliveryId = "merge-push";
-      await database.db.insert(forgejoWebhookDeliveries).values({
+      await database.db.insert(gitForgeWebhookDeliveries).values({
         connectionId: fixture.forgejoConnection.id,
         deliveryId: pushDeliveryId,
         event: "push",
@@ -8587,7 +8587,7 @@ integration("workspace worker durability", () => {
       const mergeRevision = "4".repeat(40);
       const resetRevision =
         reset === "target" ? fixture.baseRevision : "5".repeat(40);
-      await database.db.insert(forgejoWebhookDeliveries).values({
+      await database.db.insert(gitForgeWebhookDeliveries).values({
         connectionId: fixture.forgejoConnection.id,
         deliveryId: "historical-merge-push",
         event: "push",
@@ -8617,7 +8617,7 @@ integration("workspace worker durability", () => {
         connectionId: fixture.forgejoConnection.id,
         deliveryId: "historical-merge",
       };
-      await database.db.insert(forgejoWebhookDeliveries).values({
+      await database.db.insert(gitForgeWebhookDeliveries).values({
         ...job,
         event: "pull_request",
         checksum: "b".repeat(64),
@@ -8663,7 +8663,7 @@ integration("workspace worker durability", () => {
       ).toMatchObject([
         { payload: expect.objectContaining({ revision: resetRevision }) },
       ]);
-      await database.db.insert(forgejoWebhookDeliveries).values({
+      await database.db.insert(gitForgeWebhookDeliveries).values({
         connectionId: fixture.forgejoConnection.id,
         deliveryId: "current-merge-push",
         event: "push",
@@ -8729,7 +8729,7 @@ integration("workspace worker durability", () => {
           pullRequestUrl: "https://forge.example.test/worker/context/pulls/12",
         })
         .where(eq(contextReviews.id, review!.id));
-      await database.db.insert(forgejoWebhookDeliveries).values({
+      await database.db.insert(gitForgeWebhookDeliveries).values({
         connectionId: fixture.forgejoConnection.id,
         deliveryId: "merge-proof",
         event: "push",
@@ -8759,7 +8759,7 @@ integration("workspace worker durability", () => {
         connectionId: fixture.forgejoConnection.id,
         deliveryId: "merge-readback",
       };
-      await database.db.insert(forgejoWebhookDeliveries).values({
+      await database.db.insert(gitForgeWebhookDeliveries).values({
         ...job,
         event: "pull_request",
         checksum: "b".repeat(64),
@@ -8781,7 +8781,7 @@ integration("workspace worker durability", () => {
         vi.fn(),
         encryptionKey,
         async () => {
-          await database.db.insert(forgejoWebhookDeliveries).values({
+          await database.db.insert(gitForgeWebhookDeliveries).values({
             connectionId: fixture.forgejoConnection.id,
             deliveryId: "newer-push",
             event: "push",
@@ -8864,11 +8864,11 @@ integration("workspace worker durability", () => {
         expect(
           await database.db
             .select()
-            .from(forgejoWebhookDeliveries)
-            .where(eq(forgejoWebhookDeliveries.deliveryId, job.deliveryId)),
+            .from(gitForgeWebhookDeliveries)
+            .where(eq(gitForgeWebhookDeliveries.deliveryId, job.deliveryId)),
         ).toMatchObject([{ status: "failed", attempts: 3 }]);
         expect(failedReader).not.toHaveBeenCalled();
-        await database.db.insert(forgejoWebhookDeliveries).values({
+        await database.db.insert(gitForgeWebhookDeliveries).values({
           connectionId: fixture.forgejoConnection.id,
           deliveryId: "restored-merge-push",
           event: "push",
@@ -8898,7 +8898,7 @@ integration("workspace worker durability", () => {
           connectionId: fixture.forgejoConnection.id,
           deliveryId: "current-merge-review",
         };
-        await database.db.insert(forgejoWebhookDeliveries).values({
+        await database.db.insert(gitForgeWebhookDeliveries).values({
           ...futureJob,
           event: "pull_request",
           checksum: "e".repeat(64),
@@ -8947,7 +8947,7 @@ integration("workspace worker durability", () => {
       .where(eq(contextReviews.id, review!.id));
     const mergeRevision = "4".repeat(40);
     const deliveryId = "merge-before-push";
-    await database.db.insert(forgejoWebhookDeliveries).values({
+    await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId: fixture.forgejoConnection.id,
       deliveryId,
       event: "pull_request",
@@ -8966,7 +8966,7 @@ integration("workspace worker durability", () => {
     const [webhookOutbox] = await database.db
       .insert(jobOutbox)
       .values({
-        queue: "forgejo-webhook",
+        queue: "git-forge-webhook",
         payload: { connectionId: fixture.forgejoConnection.id, deliveryId },
         dispatchedAt: new Date(),
       })
@@ -8981,7 +8981,7 @@ integration("workspace worker durability", () => {
     );
 
     const pushDeliveryId = "durable-merge-push";
-    await database.db.insert(forgejoWebhookDeliveries).values({
+    await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId: fixture.forgejoConnection.id,
       deliveryId: pushDeliveryId,
       event: "push",
@@ -9045,7 +9045,7 @@ integration("workspace worker durability", () => {
       .where(eq(contextReviews.id, review!.id));
     const mergeRevision = "4".repeat(40);
     const deliveryId = "stale-merge-review";
-    await database.db.insert(forgejoWebhookDeliveries).values({
+    await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId: fixture.forgejoConnection.id,
       deliveryId,
       event: "pull_request",
@@ -9072,7 +9072,7 @@ integration("workspace worker durability", () => {
     );
 
     const pushDeliveryId = "stale-merge-push";
-    await database.db.insert(forgejoWebhookDeliveries).values({
+    await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId: fixture.forgejoConnection.id,
       deliveryId: pushDeliveryId,
       event: "push",
@@ -9111,8 +9111,8 @@ integration("workspace worker durability", () => {
     expect(
       await database.db
         .select()
-        .from(forgejoWebhookDeliveries)
-        .where(eq(forgejoWebhookDeliveries.deliveryId, deliveryId)),
+        .from(gitForgeWebhookDeliveries)
+        .where(eq(gitForgeWebhookDeliveries.deliveryId, deliveryId)),
     ).toMatchObject([{ status: "processed" }]);
     expect(
       await database.db
@@ -9141,7 +9141,7 @@ integration("workspace worker durability", () => {
       })
       .where(eq(contextReviews.id, review!.id));
     const mergeRevision = "4".repeat(40);
-    await database.db.insert(forgejoWebhookDeliveries).values({
+    await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId: fixture.forgejoConnection.id,
       deliveryId: "readback-proof",
       event: "push",
@@ -9168,7 +9168,7 @@ integration("workspace worker durability", () => {
       encryptionKey,
     );
     const deliveryId = "readback-failure";
-    await database.db.insert(forgejoWebhookDeliveries).values({
+    await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId: fixture.forgejoConnection.id,
       deliveryId,
       event: "pull_request",
@@ -9225,20 +9225,20 @@ integration("workspace worker durability", () => {
       {
         state: "unavailable",
         sourceUpdatedAt: new Date("2026-09-03T11:00:00.000Z"),
-        errorCode: "forgejo_unavailable",
-        errorMessage: "Forgejo review is temporarily unavailable",
+        errorCode: "git_forge_unavailable",
+        errorMessage: "Git forge review is temporarily unavailable",
       },
     ]);
     expect(
       await database.db
         .select()
-        .from(forgejoWebhookDeliveries)
-        .where(eq(forgejoWebhookDeliveries.deliveryId, deliveryId)),
+        .from(gitForgeWebhookDeliveries)
+        .where(eq(gitForgeWebhookDeliveries.deliveryId, deliveryId)),
     ).toMatchObject([
       {
         status: "failed",
         attempts: 3,
-        errorCode: "forgejo_unavailable",
+        errorCode: "git_forge_unavailable",
         processedAt: expect.any(Date),
       },
     ]);

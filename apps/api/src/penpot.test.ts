@@ -46,7 +46,7 @@ describe.skipIf(!url)("Penpot API", () => {
       publicApiUrl: "https://api.test",
       cookieSecure: false,
       repositoryEncryptionKey: encryptionKey,
-      forgejoProviderFactory: () => {
+      gitForgeProviderFactory: () => {
         throw new Error("unused");
       },
       penpotProviderFactory: () => ({
@@ -454,7 +454,7 @@ describe.skipIf(!url)("Penpot API", () => {
       webOrigin: "http://web.test",
       cookieSecure: false,
       repositoryEncryptionKey: encryptionKey,
-      forgejoProviderFactory: () => {
+      gitForgeProviderFactory: () => {
         throw new Error("unused");
       },
       logger: {

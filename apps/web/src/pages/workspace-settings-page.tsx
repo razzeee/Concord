@@ -1,11 +1,11 @@
-import { forgejoConnectionSchema } from "@concord/contracts";
+import { gitForgeConnectionSchema } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ArchiveIcon, ArchiveRestoreIcon, ShieldCheckIcon } from "lucide-react";
 import type {
   Capability,
-  ForgejoConnection,
+  GitForgeConnection,
   RepositoryConnection,
   Workspace,
 } from "@concord/contracts";
@@ -174,9 +174,9 @@ export function WorkspaceSettingsPage({
       },
     },
   );
-  const forgejo = concord.useGetApiWorkspacesWorkspaceIdForgejo(workspaceId, {
+  const forgejo = concord.useGetApiWorkspacesWorkspaceIdGitForge(workspaceId, {
     query: {
-      select: (connection) => forgejoConnectionSchema.parse(connection),
+      select: (connection) => gitForgeConnectionSchema.parse(connection),
       retry: false,
     },
   });
@@ -589,7 +589,7 @@ function PublicationPolicySection({
 }: {
   workspaceId: string;
   workspace: Workspace | undefined;
-  forgejo: ForgejoConnection | undefined;
+  forgejo: GitForgeConnection | undefined;
   contextRepository: RepositoryConnection | undefined;
   isArchived: boolean;
   save: ReturnType<typeof concord.usePatchApiWorkspacesWorkspaceId<ApiError>>;
@@ -610,22 +610,20 @@ function PublicationPolicySection({
       title="Draft publication"
       description="Control whether validated context drafts commit straight to the branch or require a merged pull request."
       badge={
-        <Badge
-          variant={currentMode === "forgejo_review" ? "default" : "outline"}
-        >
-          {currentMode === "forgejo_review" ? "Review" : "Direct"}
+        <Badge variant={currentMode === "forge_review" ? "default" : "outline"}>
+          {currentMode === "forge_review" ? "Review" : "Direct"}
         </Badge>
       }
     >
       <div className="rounded-lg border border-border bg-card p-5">
         <div className="mb-4">
           <h3 className="text-sm font-semibold text-foreground">
-            {currentMode === "forgejo_review"
+            {currentMode === "forge_review"
               ? "Pull request review required"
               : "Direct publication"}
           </h3>
           <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            {currentMode === "forgejo_review"
+            {currentMode === "forge_review"
               ? `Validated drafts create a branch and pull request. Context becomes authoritative only after ${providerLabel ? `${providerLabel} reports the merge` : "the pull request is merged"}.`
               : "Checked drafts are committed straight to the context repository."}
           </p>
@@ -668,7 +666,7 @@ function PublicationPolicySection({
                     Publish directly
                   </NativeSelectOption>
                   <NativeSelectOption
-                    value="forgejo_review"
+                    value="forge_review"
                     disabled={!reviewAvailable}
                   >
                     Require pull request review

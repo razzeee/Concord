@@ -1,9 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { commitShaSchema, type CommitStatus } from "@concord/contracts";
 import {
+  GitForgeError,
   GitForgeRequestError,
   type GitForgeConnection,
   type GitForgeCoreProvider,
+  type GitForgeErrorCode,
   type GitForgeProvider,
   type GitForgePullRequest,
   type GitForgePullRequestDetail,
@@ -36,22 +38,18 @@ export type ForgejoPullRequestReviewEvent = GitForgePullRequestReviewEvent;
 export type ForgejoPushEvent = GitForgePushEvent;
 export type ForgejoBranchEvent = ForgejoPushEvent;
 
-export type ForgejoErrorCode =
-  "forgejo_credential_revoked" | "forgejo_rate_limited" | "forgejo_unavailable";
+export type ForgejoErrorCode = GitForgeErrorCode;
 
-export class ForgejoError extends Error {
-  constructor(
-    public readonly code: ForgejoErrorCode,
-    public readonly retryAt?: Date,
-  ) {
-    super(code);
+export class ForgejoError extends GitForgeError {
+  constructor(code: GitForgeErrorCode, retryAt?: Date) {
+    super(code, retryAt);
     this.name = "ForgejoError";
   }
 }
 
 export class ForgejoRepositoryNameConflict extends ForgejoError {
   constructor() {
-    super("forgejo_unavailable");
+    super("git_forge_unavailable");
   }
 }
 
@@ -389,19 +387,19 @@ export function createForgejoProvider(
         signal: AbortSignal.timeout(10_000),
       });
     } catch {
-      throw new ForgejoError("forgejo_unavailable");
+      throw new ForgejoError("git_forge_unavailable");
     }
     if (response.status === 401 || response.status === 403) {
-      throw new ForgejoError("forgejo_credential_revoked");
+      throw new ForgejoError("git_forge_credential_revoked");
     }
     if (response.status === 429) {
       throw new ForgejoError(
-        "forgejo_rate_limited",
+        "git_forge_rate_limited",
         parseRetryAt(response.headers.get("retry-after")),
       );
     }
     if (!response.ok && !acceptedStatuses.includes(response.status))
-      throw new ForgejoError("forgejo_unavailable");
+      throw new ForgejoError("git_forge_unavailable");
     return response;
   };
   const loadAccount = async () => {
@@ -412,7 +410,7 @@ export function createForgejoProvider(
       !Number.isInteger(body.id) ||
       typeof body.login !== "string"
     ) {
-      throw new ForgejoError("forgejo_unavailable");
+      throw new ForgejoError("git_forge_unavailable");
     }
     return { id: body.id as number, username: body.login };
   };
@@ -510,7 +508,8 @@ export function createForgejoProvider(
           `api/v1/user/repos?limit=50&page=${page}`,
         );
         const body: unknown = await readJson(response);
-        if (!Array.isArray(body)) throw new ForgejoError("forgejo_unavailable");
+        if (!Array.isArray(body))
+          throw new ForgejoError("git_forge_unavailable");
         repositories.push(...body.map(parseRepository));
         if (body.length < 50) return repositories;
       }
@@ -568,7 +567,7 @@ export function createForgejoProvider(
           ? parseProvisioningCommit(await readJson(seedResponse))
           : await loadSeedCommit();
       }
-      if (!seedCommit) throw new ForgejoError("forgejo_unavailable");
+      if (!seedCommit) throw new ForgejoError("git_forge_unavailable");
       return {
         ...repository,
         revision: seedCommit.revision,
@@ -603,7 +602,7 @@ export function createForgejoProvider(
           );
           const body: unknown = await readJson(response);
           if (!Array.isArray(body))
-            throw new ForgejoError("forgejo_unavailable");
+            throw new ForgejoError("git_forge_unavailable");
           matching.push(
             ...body
               .map(parseHook)
@@ -634,7 +633,7 @@ export function createForgejoProvider(
         .map((hook) => hook.id)
         .concat(created ? [created.id] : [])
         .toSorted((a, b) => a - b)[0];
-      if (!canonicalId) throw new ForgejoError("forgejo_unavailable");
+      if (!canonicalId) throw new ForgejoError("git_forge_unavailable");
       const response = await request(
         "PATCH",
         `${hooksPath}/${canonicalId}`,
@@ -660,7 +659,8 @@ export function createForgejoProvider(
           `${pullsPath}?state=all&limit=50&page=${page}`,
         );
         const body: unknown = await readJson(response);
-        if (!Array.isArray(body)) throw new ForgejoError("forgejo_unavailable");
+        if (!Array.isArray(body))
+          throw new ForgejoError("git_forge_unavailable");
         const pullRequests = body.map(
           (value) => parsePullRequest(value).pullRequestWithBody,
         );
@@ -939,7 +939,8 @@ export function createForgejoProvider(
           `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/branches?limit=50&page=${page}`,
         );
         const body: unknown = await readJson(res);
-        if (!Array.isArray(body)) throw new ForgejoError("forgejo_unavailable");
+        if (!Array.isArray(body))
+          throw new ForgejoError("git_forge_unavailable");
         for (const item of body) {
           if (
             isRecord(item) &&
@@ -962,7 +963,8 @@ export function createForgejoProvider(
           `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/tags?limit=50&page=${page}`,
         );
         const body: unknown = await readJson(res);
-        if (!Array.isArray(body)) throw new ForgejoError("forgejo_unavailable");
+        if (!Array.isArray(body))
+          throw new ForgejoError("git_forge_unavailable");
         for (const item of body) {
           if (
             isRecord(item) &&
@@ -1006,11 +1008,11 @@ function parseManagedRepository(
   marker: string,
 ): ForgejoRepository {
   const repository = parseRepository(value);
-  if (!isRecord(value)) throw new ForgejoError("forgejo_unavailable");
+  if (!isRecord(value)) throw new ForgejoError("git_forge_unavailable");
   if (value.private !== true || value.description !== marker)
     throw new ForgejoRepositoryNameConflict();
   if (!repository.permissions.admin || !repository.permissions.push)
-    throw new ForgejoError("forgejo_credential_revoked");
+    throw new ForgejoError("git_forge_credential_revoked");
   return repository;
 }
 
@@ -1039,11 +1041,11 @@ function parseProvisioningCommit(value: unknown): {
           ? commit.created
           : null;
   if (!revision || !validRevision(revision) || !timestamp) {
-    throw new ForgejoError("forgejo_unavailable");
+    throw new ForgejoError("git_forge_unavailable");
   }
   const milliseconds = Date.parse(timestamp);
   if (!Number.isFinite(milliseconds))
-    throw new ForgejoError("forgejo_unavailable");
+    throw new ForgejoError("git_forge_unavailable");
   return { revision, sourceTimestamp: new Date(milliseconds).toISOString() };
 }
 
@@ -1075,7 +1077,7 @@ function parseHook(value: unknown): ForgejoHook {
     !isRecord(value.config) ||
     typeof value.config.url !== "string"
   ) {
-    throw new ForgejoError("forgejo_unavailable");
+    throw new ForgejoError("git_forge_unavailable");
   }
   return {
     id: value.id as number,
@@ -1091,7 +1093,7 @@ function parseWebhook(value: unknown): ForgejoRepositoryWebhook {
     !Number.isSafeInteger(value.id) ||
     (value.id as number) <= 0
   ) {
-    throw new ForgejoError("forgejo_unavailable");
+    throw new ForgejoError("git_forge_unavailable");
   }
   return { id: value.id as number };
 }
@@ -1107,7 +1109,7 @@ function parseRepository(value: unknown): ForgejoRepository {
     typeof value.permissions.push !== "boolean" ||
     typeof value.permissions.admin !== "boolean"
   ) {
-    throw new ForgejoError("forgejo_unavailable");
+    throw new ForgejoError("git_forge_unavailable");
   }
   return {
     id: value.id as number,
@@ -1131,7 +1133,7 @@ function parsePullRequest(
 } {
   const invalid = () => {
     if (invalidMessage) throw new Error(invalidMessage);
-    throw new ForgejoError("forgejo_unavailable");
+    throw new ForgejoError("git_forge_unavailable");
   };
   if (
     !isRecord(value) ||
@@ -1186,7 +1188,7 @@ async function readJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
   } catch {
-    throw new ForgejoError("forgejo_unavailable");
+    throw new ForgejoError("git_forge_unavailable");
   }
 }
 

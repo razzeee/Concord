@@ -5,7 +5,7 @@
  * OpenAPI spec version: 1.0
  */
 
-export type GetApiWorkspacesWorkspaceIdForgejoRepositories200Item = {
+export type GetApiWorkspacesWorkspaceIdGitForgeRepositories200Item = {
   /**
      * @maximum 9007199254740991
      * @exclusiveMinimum 0

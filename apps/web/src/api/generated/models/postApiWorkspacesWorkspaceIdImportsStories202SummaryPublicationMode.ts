@@ -10,5 +10,5 @@ export type PostApiWorkspacesWorkspaceIdImportsStories202SummaryPublicationMode 
 
 export const PostApiWorkspacesWorkspaceIdImportsStories202SummaryPublicationMode = {
   direct: 'direct',
-  forgejo_review: 'forgejo_review',
+  forge_review: 'forge_review',
 } as const;

@@ -4,7 +4,7 @@ type QueueClient = Pick<PgBoss, "createQueue">;
 type Connection = NonNullable<
   Exclude<ConstructorParameters<typeof PgBoss>[0], string>["db"]
 >;
-export const forgejoWebhookRetryLimit = 2;
+export const gitForgeWebhookRetryLimit = 2;
 export const workspaceProvisioningRetryLimit = 2;
 export const contextIndexRetryDelaySeconds = 60;
 
@@ -25,8 +25,8 @@ export async function createWorkerQueues(boss: QueueClient) {
     retryDelay: contextIndexRetryDelaySeconds,
     heartbeatSeconds: 30,
   });
-  await boss.createQueue("forgejo-webhook", {
-    retryLimit: forgejoWebhookRetryLimit,
+  await boss.createQueue("git-forge-webhook", {
+    retryLimit: gitForgeWebhookRetryLimit,
   });
   await boss.createQueue("analysis-session");
   await boss.createQueue("command-output-cleanup", {

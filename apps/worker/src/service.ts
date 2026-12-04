@@ -42,7 +42,7 @@ import {
 import { PgBoss } from "pg-boss";
 import {
   createWorkerQueues,
-  forgejoWebhookRetryLimit,
+  gitForgeWebhookRetryLimit,
   workspaceProvisioningRetryLimit,
   contextIndexRetryDelaySeconds,
 } from "./queue-bootstrap.js";
@@ -76,7 +76,7 @@ import {
   contextDraftPublicationJobSchema,
   contextReindexJobSchema,
   contextReviewOpeningJobSchema,
-  forgejoWebhookJobSchema,
+  gitForgeWebhookJobSchema,
   repositorySynchronizationJobSchema,
   workspaceJobSchema,
   type AnalysisExecutionProvenance,
@@ -88,8 +88,8 @@ import {
   type ContextDraftPublicationJob,
   type ContextReindexJob,
   type ContextReviewOpeningJob,
-  type ForgejoErrorCode,
-  type ForgejoWebhookJob,
+  type GitForgeErrorCode,
+  type GitForgeWebhookJob,
   type RepositorySynchronizationJob,
   type WorkspaceJob,
 } from "@concord/contracts";
@@ -105,8 +105,8 @@ import {
   contextIndexRuns,
   contextReviews,
   createDatabase,
-  forgejoConnections,
-  forgejoWebhookDeliveries,
+  gitForgeConnections,
+  gitForgeWebhookDeliveries,
   indexedApplicationFiles,
   indexedApplicationSymbols,
   indexedContextArtifacts,
@@ -124,16 +124,17 @@ import {
 import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
-  ForgejoError,
   ForgejoRepositoryNameConflict,
+  GitForgeError,
   getGitForgeWebhookAdapter,
   parseGitForgeType,
   RepositoryPublicationError,
   type ApplicationRepositorySnapshotReader,
-  type ForgejoProvider,
-  type ForgejoPullRequestEvent,
-  type ForgejoPullRequestReviewEvent,
-  type ForgejoWorkspaceRepository,
+  type GitForgeCoreProvider,
+  type GitForgeProviderType,
+  type GitForgePullRequestEvent,
+  type GitForgePullRequestReviewEvent,
+  type GitForgeWorkspaceRepository,
   type RepositoryBatchPublisher,
   type RepositoryDraftPublisher,
   type RepositoryImporter,
@@ -157,10 +158,11 @@ type JobSender = {
     options: { singletonKey: string; heartbeatSeconds?: number },
   ): Promise<string | null>;
 };
-type ForgejoProviderFactory = (
+type GitForgeProviderFactory = (
+  provider: GitForgeProviderType,
   baseUrl: string,
   token: string,
-) => ForgejoProvider;
+) => GitForgeCoreProvider;
 const analysisCancellationPollMilliseconds = 50;
 const analysisEvidencePerSourceLimit = 500;
 
@@ -1513,7 +1515,7 @@ export type WorkspaceProvisioningOptions = {
   token: string;
   publicApiUrl: string;
   encryptionKey: string;
-  providerFactory: ForgejoProviderFactory;
+  providerFactory: GitForgeProviderFactory;
 };
 
 async function decideWorkspaceJob(tx: Transaction, data: WorkspaceJob) {
@@ -1716,8 +1718,12 @@ async function processWorkspaceProvisioning(
   if (attempt === null) return;
 
   try {
-    if (!options) throw new ForgejoError("forgejo_unavailable");
-    const provider = options.providerFactory(options.baseUrl, options.token);
+    if (!options) throw new GitForgeError("git_forge_unavailable");
+    const provider = options.providerFactory(
+      "forgejo",
+      options.baseUrl,
+      options.token,
+    );
     const account = await provider.testConnection();
     const connection = await db.transaction(async (tx) => {
       await tx.execute(
@@ -1725,11 +1731,11 @@ async function processWorkspaceProvisioning(
       );
       const [existing] = await tx
         .select()
-        .from(forgejoConnections)
+        .from(gitForgeConnections)
         .where(
           and(
-            eq(forgejoConnections.workspaceId, data.workspaceId),
-            eq(forgejoConnections.managed, true),
+            eq(gitForgeConnections.workspaceId, data.workspaceId),
+            eq(gitForgeConnections.managed, true),
           ),
         )
         .limit(1)
@@ -1740,7 +1746,7 @@ async function processWorkspaceProvisioning(
           existing.baseUrl !== options.baseUrl ||
           existing.accountId !== account.id)
       ) {
-        throw new ForgejoError("forgejo_unavailable");
+        throw new GitForgeError("git_forge_unavailable");
       }
       const values = {
         workspaceId: data.workspaceId,
@@ -1764,11 +1770,11 @@ async function processWorkspaceProvisioning(
       };
       const [saved] = existing
         ? await tx
-            .update(forgejoConnections)
+            .update(gitForgeConnections)
             .set(values)
-            .where(eq(forgejoConnections.id, existing.id))
+            .where(eq(gitForgeConnections.id, existing.id))
             .returning()
-        : await tx.insert(forgejoConnections).values(values).returning();
+        : await tx.insert(gitForgeConnections).values(values).returning();
       if (!saved) throw new Error("Managed Forgejo connection was not saved");
       return saved;
     });
@@ -1792,7 +1798,7 @@ async function processWorkspaceProvisioning(
       if (existing?.managed && existing.currentRevision && existing.fullName) {
         await provider.ensureRepositoryWebhook({
           fullName: existing.fullName,
-          callbackUrl: `${options.publicApiUrl.replace(/\/+$/, "")}/api/webhooks/forgejo/${connection.webhookId}`,
+          callbackUrl: `${options.publicApiUrl.replace(/\/+$/, "")}/api/webhooks/git-forge/${connection.webhookId}`,
           secret: webhookSecret,
         });
         await db.transaction(async (tx) => {
@@ -1810,9 +1816,9 @@ async function processWorkspaceProvisioning(
             current.ref !== existing.ref ||
             current.fullName !== existing.fullName ||
             current.externalRepositoryId !== existing.externalRepositoryId ||
-            current.forgejoConnectionId !== connection.id
+            current.gitForgeConnectionId !== connection.id
           ) {
-            throw new ForgejoError("forgejo_unavailable");
+            throw new GitForgeError("git_forge_unavailable");
           }
           await tx
             .update(repositoryConnections)
@@ -1828,7 +1834,7 @@ async function processWorkspaceProvisioning(
         continue;
       }
       if (existing && !existing.managed)
-        throw new ForgejoError("forgejo_unavailable");
+        throw new GitForgeError("git_forge_unavailable");
       const [workspaceRow] = await db
         .select({ slug: workspaces.slug })
         .from(workspaces)
@@ -1842,7 +1848,7 @@ async function processWorkspaceProvisioning(
           .slice(0, 70) || data.workspaceId.slice(0, 8);
       const suffix = kind === "context" ? "context" : "application";
       const marker = `concord-workspace:${data.workspaceId}:${kind}`;
-      let repository: ForgejoWorkspaceRepository;
+      let repository: GitForgeWorkspaceRepository;
       try {
         repository = await provider.ensureWorkspaceRepository({
           name: `${safeSlug}-${suffix}`,
@@ -1860,7 +1866,7 @@ async function processWorkspaceProvisioning(
       }
       await provider.ensureRepositoryWebhook({
         fullName: repository.fullName,
-        callbackUrl: `${options.publicApiUrl.replace(/\/+$/, "")}/api/webhooks/forgejo/${connection.webhookId}`,
+        callbackUrl: `${options.publicApiUrl.replace(/\/+$/, "")}/api/webhooks/git-forge/${connection.webhookId}`,
         secret: webhookSecret,
       });
       await saveProvisionedRepository(
@@ -1912,9 +1918,9 @@ async function processWorkspaceProvisioning(
     });
   } catch (error) {
     const errorCode =
-      error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+      error instanceof GitForgeError ? error.code : "git_forge_unavailable";
     const retryAt =
-      error instanceof ForgejoError ? (error.retryAt ?? null) : null;
+      error instanceof GitForgeError ? (error.retryAt ?? null) : null;
     const completed = await db.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${data.workspaceId}))`,
@@ -1930,12 +1936,12 @@ async function processWorkspaceProvisioning(
         .set({ status: "failed", errorCode, retryAt, updatedAt: new Date() })
         .where(eq(workspaceProvisioning.workspaceId, data.workspaceId));
       await tx
-        .update(forgejoConnections)
+        .update(gitForgeConnections)
         .set({ status: "unavailable", errorCode, updatedAt: new Date() })
         .where(
           and(
-            eq(forgejoConnections.workspaceId, data.workspaceId),
-            eq(forgejoConnections.managed, true),
+            eq(gitForgeConnections.workspaceId, data.workspaceId),
+            eq(gitForgeConnections.managed, true),
           ),
         );
       await tx
@@ -1965,15 +1971,15 @@ async function processWorkspaceProvisioning(
       return false;
     });
     if (!completed && attempt <= workspaceProvisioningRetryLimit)
-      throw new ForgejoError(errorCode, retryAt ?? undefined);
+      throw new GitForgeError(errorCode, retryAt ?? undefined);
   }
 }
 
 async function saveProvisionedRepository(
   db: Database,
   data: WorkspaceJob,
-  forgejoConnectionId: string,
-  repository: ForgejoWorkspaceRepository,
+  gitForgeConnectionId: string,
+  repository: GitForgeWorkspaceRepository,
   kind: "context" | "primary_application",
   options: WorkspaceProvisioningOptions,
   jobId: string,
@@ -2005,11 +2011,11 @@ async function saveProvisionedRepository(
       .limit(1)
       .for("update");
     if (existing && !existing.managed)
-      throw new ForgejoError("forgejo_unavailable");
+      throw new GitForgeError("git_forge_unavailable");
     const now = new Date();
     const values = {
       workspaceId: data.workspaceId,
-      forgejoConnectionId,
+      gitForgeConnectionId,
       externalRepositoryId: repository.id,
       fullName: repository.fullName,
       defaultBranch: repository.defaultBranch,
@@ -2108,7 +2114,7 @@ function repositoryObservationMatches(
     current.url === observed.url &&
     current.ref === observed.ref &&
     current.credentialEncrypted === observed.credentialEncrypted &&
-    current.forgejoConnectionId === observed.forgejoConnectionId &&
+    current.gitForgeConnectionId === observed.gitForgeConnectionId &&
     current.externalRepositoryId === observed.externalRepositoryId &&
     current.defaultBranch === observed.defaultBranch &&
     current.pendingUrl === observed.pendingUrl &&
@@ -2168,13 +2174,13 @@ export async function processRepositorySynchronization(
       current?.generation === data.generation
     ) {
       const providerId = current.pendingUrl
-        ? current.pendingForgejoConnectionId
-        : current.forgejoConnectionId;
+        ? current.pendingGitForgeConnectionId
+        : current.gitForgeConnectionId;
       const [provider] = providerId
         ? await tx
             .select()
-            .from(forgejoConnections)
-            .where(eq(forgejoConnections.id, providerId))
+            .from(gitForgeConnections)
+            .where(eq(gitForgeConnections.id, providerId))
             .limit(1)
         : [];
       return { connection: current, provider, providerId };
@@ -2264,8 +2270,8 @@ export async function processRepositorySynchronization(
     const [currentProvider] = providerId
       ? await tx
           .select()
-          .from(forgejoConnections)
-          .where(eq(forgejoConnections.id, providerId))
+          .from(gitForgeConnections)
+          .where(eq(gitForgeConnections.id, providerId))
           .limit(1)
           .for("update")
       : [];
@@ -2352,9 +2358,9 @@ export async function processRepositorySynchronization(
           credentialEncrypted: current.pendingUrl
             ? current.pendingCredentialEncrypted
             : current.credentialEncrypted,
-          forgejoConnectionId: current.pendingUrl
-            ? current.pendingForgejoConnectionId
-            : current.forgejoConnectionId,
+          gitForgeConnectionId: current.pendingUrl
+            ? current.pendingGitForgeConnectionId
+            : current.gitForgeConnectionId,
           externalRepositoryId: current.pendingUrl
             ? current.pendingExternalRepositoryId
             : current.externalRepositoryId,
@@ -2368,7 +2374,7 @@ export async function processRepositorySynchronization(
           pendingUrl: null,
           pendingRef: null,
           pendingCredentialEncrypted: null,
-          pendingForgejoConnectionId: null,
+          pendingGitForgeConnectionId: null,
           pendingExternalRepositoryId: null,
           pendingFullName: null,
           pendingDefaultBranch: null,
@@ -2420,9 +2426,9 @@ export async function processRepositorySynchronization(
           pendingCredentialEncrypted: rejectedUpdate
             ? null
             : current.pendingCredentialEncrypted,
-          pendingForgejoConnectionId: rejectedUpdate
+          pendingGitForgeConnectionId: rejectedUpdate
             ? null
-            : current.pendingForgejoConnectionId,
+            : current.pendingGitForgeConnectionId,
           pendingExternalRepositoryId: rejectedUpdate
             ? null
             : current.pendingExternalRepositoryId,
@@ -2478,7 +2484,7 @@ function mergeSourceIsCurrent(
     repository.status === "current" &&
     repository.currentRevision === mergeRevision &&
     repository.ref?.replace(/^refs\/heads\//, "") === review.targetBranch &&
-    repository.forgejoConnectionId === review.forgejoConnectionId
+    repository.gitForgeConnectionId === review.gitForgeConnectionId
   );
 }
 
@@ -2496,58 +2502,58 @@ async function isWorkspaceArchived(
 
 async function processForgejoReviewWebhookDelivery(
   db: Database,
-  data: ForgejoWebhookJob,
+  data: GitForgeWebhookJob,
   jobId: string,
   encryptionKey: string,
   reader?: RepositorySnapshotReader,
 ) {
-  const deliveryLock = `forgejo-webhook:${data.connectionId}:${data.deliveryId}`;
+  const deliveryLock = `git-forge-webhook:${data.connectionId}:${data.deliveryId}`;
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
     );
     const [delivery] = await tx
       .select()
-      .from(forgejoWebhookDeliveries)
+      .from(gitForgeWebhookDeliveries)
       .where(
         and(
-          eq(forgejoWebhookDeliveries.connectionId, data.connectionId),
-          eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId),
+          eq(gitForgeWebhookDeliveries.connectionId, data.connectionId),
+          eq(gitForgeWebhookDeliveries.deliveryId, data.deliveryId),
         ),
       )
       .limit(1);
     if (!delivery || delivery.status !== "pending") return null;
     const [connection] = await tx
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.id, delivery.connectionId))
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.id, delivery.connectionId))
       .limit(1);
     if (!connection) return null;
     const attempt = delivery.attempts + 1;
     await tx
-      .update(forgejoWebhookDeliveries)
+      .update(gitForgeWebhookDeliveries)
       .set({ attempts: attempt, updatedAt: new Date() })
-      .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
 
     const finish = async (
       status: "ignored" | "failed",
       reason: string,
-      errorCode: ForgejoErrorCode | null = null,
+      errorCode: GitForgeErrorCode | null = null,
     ) => {
       const now = new Date();
       await tx
-        .update(forgejoWebhookDeliveries)
+        .update(gitForgeWebhookDeliveries)
         .set({ status, errorCode, processedAt: now, updatedAt: now })
-        .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+        .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
       await tx
         .insert(sessionEvents)
         .values({
           workspaceId: connection.workspaceId,
           type:
             status === "ignored"
-              ? "forgejo.webhook_ignored"
-              : "forgejo.webhook_failed",
-          operationKey: `forgejo-webhook:${delivery.id}:result`,
+              ? "git_forge.webhook_ignored"
+              : "git_forge.webhook_failed",
+          operationKey: `git-forge-webhook:${delivery.id}:result`,
           payload: {
             connectionId: connection.id,
             deliveryId: delivery.deliveryId,
@@ -2562,9 +2568,9 @@ async function processForgejoReviewWebhookDelivery(
         actorId: null,
         action:
           status === "ignored"
-            ? "forgejo.webhook_ignored"
-            : "forgejo.webhook_failed",
-        targetType: "forgejo_webhook_delivery",
+            ? "git_forge.webhook_ignored"
+            : "git_forge.webhook_failed",
+        targetType: "git_forge_webhook_delivery",
         targetId: delivery.id,
         requestId: jobId,
         outcome: status,
@@ -2586,11 +2592,11 @@ async function processForgejoReviewWebhookDelivery(
     const webhookAdapter = getGitForgeWebhookAdapter(
       parseGitForgeType(connection.provider),
     );
-    let event: ForgejoPullRequestEvent | ForgejoPullRequestReviewEvent;
+    let event: GitForgePullRequestEvent | GitForgePullRequestReviewEvent;
     try {
       const payload = JSON.parse(delivery.rawBody) as unknown;
       event =
-        webhookAdapter.classifyEvent(delivery.event) === "pull_request"
+        webhookAdapter.classifyEvent(delivery.event, payload) === "pull_request"
           ? webhookAdapter.normalizePullRequestEvent(payload)
           : webhookAdapter.normalizePullRequestReviewEvent(
               payload,
@@ -2600,7 +2606,7 @@ async function processForgejoReviewWebhookDelivery(
       await finish(
         "failed",
         "invalid_payload",
-        "forgejo_invalid_webhook_payload",
+        "git_forge_invalid_webhook_payload",
       );
       return null;
     }
@@ -2609,7 +2615,7 @@ async function processForgejoReviewWebhookDelivery(
       .from(repositoryConnections)
       .where(
         and(
-          eq(repositoryConnections.forgejoConnectionId, connection.id),
+          eq(repositoryConnections.gitForgeConnectionId, connection.id),
           eq(repositoryConnections.externalRepositoryId, event.repositoryId),
           eq(repositoryConnections.kind, "context"),
           isNull(repositoryConnections.deletedAt),
@@ -2622,7 +2628,7 @@ async function processForgejoReviewWebhookDelivery(
           .from(contextReviews)
           .where(
             and(
-              eq(contextReviews.forgejoConnectionId, connection.id),
+              eq(contextReviews.gitForgeConnectionId, connection.id),
               eq(contextReviews.connectionId, repository.id),
               eq(contextReviews.externalPullRequestId, event.pullRequest.id),
             ),
@@ -2635,7 +2641,7 @@ async function processForgejoReviewWebhookDelivery(
         .from(contextReviews)
         .where(
           and(
-            eq(contextReviews.forgejoConnectionId, connection.id),
+            eq(contextReviews.gitForgeConnectionId, connection.id),
             eq(contextReviews.connectionId, repository.id),
             isNull(contextReviews.externalPullRequestId),
             eq(contextReviews.headBranch, event.pullRequest.head.ref),
@@ -2702,31 +2708,31 @@ async function processForgejoReviewWebhookDelivery(
       event.pullRequest.mergeRevision === null
         ? null
         : and(
-            eq(forgejoWebhookDeliveries.connectionId, connection.id),
-            eq(forgejoWebhookDeliveries.eventKind, "push"),
-            eq(forgejoWebhookDeliveries.status, "processed"),
+            eq(gitForgeWebhookDeliveries.connectionId, connection.id),
+            eq(gitForgeWebhookDeliveries.eventKind, "push"),
+            eq(gitForgeWebhookDeliveries.status, "processed"),
             eq(
-              forgejoWebhookDeliveries.repositoryId,
+              gitForgeWebhookDeliveries.repositoryId,
               String(event.repositoryId),
             ),
             eq(
-              forgejoWebhookDeliveries.ref,
+              gitForgeWebhookDeliveries.ref,
               `refs/heads/${review.targetBranch}`,
             ),
             eq(
-              forgejoWebhookDeliveries.afterRevision,
+              gitForgeWebhookDeliveries.afterRevision,
               event.pullRequest.mergeRevision,
             ),
           );
     const [mergePush] = mergePushConditions
       ? await tx
-          .select({ id: forgejoWebhookDeliveries.id })
-          .from(forgejoWebhookDeliveries)
+          .select({ id: gitForgeWebhookDeliveries.id })
+          .from(gitForgeWebhookDeliveries)
           .where(
             and(
               mergePushConditions,
               eq(
-                forgejoWebhookDeliveries.beforeRevision,
+                gitForgeWebhookDeliveries.beforeRevision,
                 review.targetRevision,
               ),
             ),
@@ -2737,8 +2743,8 @@ async function processForgejoReviewWebhookDelivery(
       mergePush || !mergePushConditions
         ? [mergePush]
         : await tx
-            .select({ id: forgejoWebhookDeliveries.id })
-            .from(forgejoWebhookDeliveries)
+            .select({ id: gitForgeWebhookDeliveries.id })
+            .from(gitForgeWebhookDeliveries)
             .where(mergePushConditions)
             .limit(1);
     const mergedTargetMatches = Boolean(mergePush);
@@ -2774,11 +2780,11 @@ async function processForgejoReviewWebhookDelivery(
             updatedAt: new Date(),
           })
           .where(eq(contextReviews.id, review.id));
-        if (attempt > forgejoWebhookRetryLimit) {
+        if (attempt > gitForgeWebhookRetryLimit) {
           await finish(
             "failed",
             "merge_source_not_current",
-            "forgejo_unavailable",
+            "git_forge_unavailable",
           );
           return null;
         }
@@ -2788,7 +2794,7 @@ async function processForgejoReviewWebhookDelivery(
         await finish(
           "failed",
           "repository_reader_unavailable",
-          "forgejo_unavailable",
+          "git_forge_unavailable",
         );
         return null;
       }
@@ -2847,20 +2853,20 @@ async function processForgejoReviewWebhookDelivery(
       })
       .where(eq(contextReviews.id, review.id));
     await tx
-      .update(forgejoWebhookDeliveries)
+      .update(gitForgeWebhookDeliveries)
       .set({
         status: "processed",
         errorCode: null,
         processedAt: timestamp,
         updatedAt: timestamp,
       })
-      .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
     await tx
       .insert(sessionEvents)
       .values({
         workspaceId: connection.workspaceId,
         type: `context_review.${state}`,
-        operationKey: `forgejo-webhook:${delivery.id}:result`,
+        operationKey: `git-forge-webhook:${delivery.id}:result`,
         payload: {
           reviewId: review.id,
           draftId: review.draftId,
@@ -2872,7 +2878,7 @@ async function processForgejoReviewWebhookDelivery(
     await recordAudit(tx, {
       workspaceId: connection.workspaceId,
       actorId: null,
-      action: "forgejo.webhook_processed",
+      action: "git_forge.webhook_processed",
       targetType: "context_review",
       targetId: review.id,
       requestId: jobId,
@@ -2913,8 +2919,8 @@ async function processForgejoReviewWebhookDelivery(
     if (!draft || content !== draft.renderedMarkdown)
       throw new Error("published_readback_mismatch");
   } catch (error) {
-    const errorCode: ForgejoErrorCode =
-      error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+    const errorCode: GitForgeErrorCode =
+      error instanceof GitForgeError ? error.code : "git_forge_unavailable";
     const shouldRetry = await db.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
@@ -2924,14 +2930,14 @@ async function processForgejoReviewWebhookDelivery(
       );
       const [delivery] = await tx
         .select()
-        .from(forgejoWebhookDeliveries)
-        .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id))
+        .from(gitForgeWebhookDeliveries)
+        .where(eq(gitForgeWebhookDeliveries.id, prepared.delivery.id))
         .limit(1);
       if (!delivery || delivery.status !== "pending") return false;
       const [connection] = await tx
         .select()
-        .from(forgejoConnections)
-        .where(eq(forgejoConnections.id, prepared.connection.id))
+        .from(gitForgeConnections)
+        .where(eq(gitForgeConnections.id, prepared.connection.id))
         .limit(1)
         .for("update");
       const [repository] = await tx
@@ -2954,18 +2960,18 @@ async function processForgejoReviewWebhookDelivery(
       ) {
         const ignoredAt = new Date();
         await tx
-          .update(forgejoWebhookDeliveries)
+          .update(gitForgeWebhookDeliveries)
           .set({
             status: "ignored",
             errorCode: null,
             processedAt: ignoredAt,
             updatedAt: ignoredAt,
           })
-          .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+          .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
         return false;
       }
       const failedAt = new Date();
-      const exhausted = prepared.attempt > forgejoWebhookRetryLimit;
+      const exhausted = prepared.attempt > gitForgeWebhookRetryLimit;
       if (
         connection?.generation === prepared.connection.generation &&
         review.generation === prepared.review.generation &&
@@ -2983,28 +2989,28 @@ async function processForgejoReviewWebhookDelivery(
             state: "unavailable",
             sourceUpdatedAt: eventTimestamp,
             errorCode,
-            errorMessage: "Forgejo review is temporarily unavailable",
+            errorMessage: "Git forge review is temporarily unavailable",
             errorDetails: { deliveryId: delivery.deliveryId },
             updatedAt: failedAt,
           })
           .where(eq(contextReviews.id, review.id));
       }
       await tx
-        .update(forgejoWebhookDeliveries)
+        .update(gitForgeWebhookDeliveries)
         .set({
           status: exhausted ? "failed" : "pending",
           errorCode,
           processedAt: exhausted ? failedAt : null,
           updatedAt: failedAt,
         })
-        .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+        .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
       if (exhausted) {
         await tx
           .insert(sessionEvents)
           .values({
             workspaceId: prepared.connection.workspaceId,
-            type: "forgejo.webhook_failed",
-            operationKey: `forgejo-webhook:${delivery.id}:result`,
+            type: "git_forge.webhook_failed",
+            operationKey: `git-forge-webhook:${delivery.id}:result`,
             payload: {
               connectionId: prepared.connection.id,
               deliveryId: delivery.deliveryId,
@@ -3018,7 +3024,7 @@ async function processForgejoReviewWebhookDelivery(
         await recordAudit(tx, {
           workspaceId: prepared.connection.workspaceId,
           actorId: null,
-          action: "forgejo.webhook_failed",
+          action: "git_forge.webhook_failed",
           targetType: "context_review",
           targetId: prepared.review.id,
           requestId: jobId,
@@ -3046,14 +3052,14 @@ async function processForgejoReviewWebhookDelivery(
     );
     const [delivery] = await tx
       .select()
-      .from(forgejoWebhookDeliveries)
-      .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id))
+      .from(gitForgeWebhookDeliveries)
+      .where(eq(gitForgeWebhookDeliveries.id, prepared.delivery.id))
       .limit(1)
       .for("update");
     const [connection] = await tx
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.id, prepared.connection.id))
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.id, prepared.connection.id))
       .limit(1)
       .for("update");
     const [repository] = await tx
@@ -3084,7 +3090,7 @@ async function processForgejoReviewWebhookDelivery(
       connection?.generation === prepared.connection.generation &&
       repository?.generation === prepared.repository.generation &&
       !repository.deletedAt &&
-      repository.forgejoConnectionId === prepared.connection.id &&
+      repository.gitForgeConnectionId === prepared.connection.id &&
       repository.sourceGeneration === prepared.repository.sourceGeneration &&
       repository.url === prepared.repository.url &&
       repository.ref === prepared.repository.ref &&
@@ -3103,14 +3109,14 @@ async function processForgejoReviewWebhookDelivery(
           .set({ state: "stale", updatedAt: now })
           .where(eq(contextReviews.id, prepared.review.id));
       await tx
-        .update(forgejoWebhookDeliveries)
+        .update(gitForgeWebhookDeliveries)
         .set({
           status: "ignored",
           errorCode: null,
           processedAt: now,
           updatedAt: now,
         })
-        .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+        .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
       return;
     }
     const mergedAt = mergeTimestamp;
@@ -3143,20 +3149,20 @@ async function processForgejoReviewWebhookDelivery(
       .where(eq(contextReviews.id, review.id));
     await enqueueRepositoryReindex(tx, repository, mergeRevision);
     await tx
-      .update(forgejoWebhookDeliveries)
+      .update(gitForgeWebhookDeliveries)
       .set({
         status: "processed",
         errorCode: null,
         processedAt: mergedAt,
         updatedAt: mergedAt,
       })
-      .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
     await tx
       .insert(sessionEvents)
       .values({
         workspaceId: repository.workspaceId,
         type: "context_review.merged",
-        operationKey: `forgejo-webhook:${delivery.id}:result`,
+        operationKey: `git-forge-webhook:${delivery.id}:result`,
         payload: {
           reviewId: review.id,
           draftId: draft.id,
@@ -3180,34 +3186,41 @@ async function processForgejoReviewWebhookDelivery(
 
 export async function processForgejoWebhookDelivery(
   db: Database,
-  input: ForgejoWebhookJob,
+  input: GitForgeWebhookJob,
   jobId: string,
   resolver: RepositoryResolver,
   encryptionKey: string,
   reader?: RepositorySnapshotReader,
 ) {
-  const data = forgejoWebhookJobSchema.parse(input);
+  const data = gitForgeWebhookJobSchema.parse(input);
   const [queued] = await db
     .select({
-      event: forgejoWebhookDeliveries.event,
-      provider: forgejoConnections.provider,
+      event: gitForgeWebhookDeliveries.event,
+      rawBody: gitForgeWebhookDeliveries.rawBody,
+      provider: gitForgeConnections.provider,
     })
-    .from(forgejoWebhookDeliveries)
+    .from(gitForgeWebhookDeliveries)
     .innerJoin(
-      forgejoConnections,
-      eq(forgejoConnections.id, forgejoWebhookDeliveries.connectionId),
+      gitForgeConnections,
+      eq(gitForgeConnections.id, gitForgeWebhookDeliveries.connectionId),
     )
     .where(
       and(
-        eq(forgejoWebhookDeliveries.connectionId, data.connectionId),
-        eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId),
+        eq(gitForgeWebhookDeliveries.connectionId, data.connectionId),
+        eq(gitForgeWebhookDeliveries.deliveryId, data.deliveryId),
       ),
     )
     .limit(1);
   if (queued) {
+    let parsedPayload: unknown;
+    try {
+      parsedPayload = JSON.parse(queued.rawBody) as unknown;
+    } catch {
+      parsedPayload = undefined;
+    }
     const kind = getGitForgeWebhookAdapter(
       parseGitForgeType(queued.provider),
-    ).classifyEvent(queued.event);
+    ).classifyEvent(queued.event, parsedPayload);
     if (kind === "pull_request" || kind === "pull_request_review") {
       return processForgejoReviewWebhookDelivery(
         db,
@@ -3218,58 +3231,58 @@ export async function processForgejoWebhookDelivery(
       );
     }
   }
-  const deliveryLock = `forgejo-webhook:${data.connectionId}:${data.deliveryId}`;
+  const deliveryLock = `git-forge-webhook:${data.connectionId}:${data.deliveryId}`;
   const prepared = await db.transaction(async (tx) => {
     await tx.execute(
       sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
     );
     const [delivery] = await tx
       .select()
-      .from(forgejoWebhookDeliveries)
+      .from(gitForgeWebhookDeliveries)
       .where(
         and(
-          eq(forgejoWebhookDeliveries.connectionId, data.connectionId),
-          eq(forgejoWebhookDeliveries.deliveryId, data.deliveryId),
+          eq(gitForgeWebhookDeliveries.connectionId, data.connectionId),
+          eq(gitForgeWebhookDeliveries.deliveryId, data.deliveryId),
         ),
       )
       .limit(1);
     if (!delivery || delivery.status !== "pending") return null;
     const [connection] = await tx
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.id, delivery.connectionId))
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.id, delivery.connectionId))
       .limit(1);
     if (!connection) return null;
     const attempt = delivery.attempts + 1;
     await tx
-      .update(forgejoWebhookDeliveries)
+      .update(gitForgeWebhookDeliveries)
       .set({ attempts: attempt, updatedAt: new Date() })
-      .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+      .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
 
     const finishWithoutResolution = async (
       status: "ignored" | "failed",
       reason: string,
-      errorCode: ForgejoErrorCode | null,
+      errorCode: GitForgeErrorCode | null,
     ) => {
       const completedAt = new Date();
       await tx
-        .update(forgejoWebhookDeliveries)
+        .update(gitForgeWebhookDeliveries)
         .set({
           status,
           errorCode,
           processedAt: completedAt,
           updatedAt: completedAt,
         })
-        .where(eq(forgejoWebhookDeliveries.id, delivery.id));
+        .where(eq(gitForgeWebhookDeliveries.id, delivery.id));
       await tx
         .insert(sessionEvents)
         .values({
           workspaceId: connection.workspaceId,
           type:
             status === "ignored"
-              ? "forgejo.webhook_ignored"
-              : "forgejo.webhook_failed",
-          operationKey: `forgejo-webhook:${delivery.id}:result`,
+              ? "git_forge.webhook_ignored"
+              : "git_forge.webhook_failed",
+          operationKey: `git-forge-webhook:${delivery.id}:result`,
           payload: {
             connectionId: connection.id,
             deliveryId: delivery.deliveryId,
@@ -3284,9 +3297,9 @@ export async function processForgejoWebhookDelivery(
         actorId: null,
         action:
           status === "ignored"
-            ? "forgejo.webhook_ignored"
-            : "forgejo.webhook_failed",
-        targetType: "forgejo_webhook_delivery",
+            ? "git_forge.webhook_ignored"
+            : "git_forge.webhook_failed",
+        targetType: "git_forge_webhook_delivery",
         targetId: delivery.id,
         requestId: jobId,
         outcome: status,
@@ -3308,7 +3321,16 @@ export async function processForgejoWebhookDelivery(
     const webhookAdapter = getGitForgeWebhookAdapter(
       parseGitForgeType(connection.provider),
     );
-    const eventKind = webhookAdapter.classifyEvent(delivery.event);
+    let parsedPayload: unknown;
+    try {
+      parsedPayload = JSON.parse(delivery.rawBody) as unknown;
+    } catch {
+      parsedPayload = undefined;
+    }
+    const eventKind = webhookAdapter.classifyEvent(
+      delivery.event,
+      parsedPayload,
+    );
     if (
       eventKind !== "push" &&
       eventKind !== "branch_created" &&
@@ -3319,7 +3341,10 @@ export async function processForgejoWebhookDelivery(
     }
     let event: ReturnType<typeof webhookAdapter.normalizePushEvent>;
     try {
-      const payload = JSON.parse(delivery.rawBody) as unknown;
+      const payload =
+        parsedPayload !== undefined
+          ? parsedPayload
+          : (JSON.parse(delivery.rawBody) as unknown);
       event =
         eventKind === "push"
           ? webhookAdapter.normalizePushEvent(payload)
@@ -3331,7 +3356,7 @@ export async function processForgejoWebhookDelivery(
       await finishWithoutResolution(
         "failed",
         "invalid_payload",
-        "forgejo_invalid_webhook_payload",
+        "git_forge_invalid_webhook_payload",
       );
       return null;
     }
@@ -3340,7 +3365,7 @@ export async function processForgejoWebhookDelivery(
       .from(repositoryConnections)
       .where(
         and(
-          eq(repositoryConnections.forgejoConnectionId, connection.id),
+          eq(repositoryConnections.gitForgeConnectionId, connection.id),
           eq(repositoryConnections.externalRepositoryId, event.repositoryId),
           isNull(repositoryConnections.deletedAt),
         ),
@@ -3371,7 +3396,7 @@ export async function processForgejoWebhookDelivery(
       repository &&
       connection.generation === prepared.connection.generation &&
       repository.generation === prepared.repository.generation &&
-      repository.forgejoConnectionId === prepared.connection.id &&
+      repository.gitForgeConnectionId === prepared.connection.id &&
       repository.externalRepositoryId === prepared.event.repositoryId &&
       repository.defaultBranch === prepared.repository.defaultBranch &&
       repository.url === prepared.repository.url &&
@@ -3385,25 +3410,27 @@ export async function processForgejoWebhookDelivery(
   // A changed observation must be resolved again by the durable queue. Do not
   // turn a stale read into a terminal ignored event or overwrite the winner.
   const deferChangedObservation = async (tx: Transaction) => {
-    const exhausted = prepared.attempt > forgejoWebhookRetryLimit;
+    const exhausted = prepared.attempt > gitForgeWebhookRetryLimit;
     const now = new Date();
     await tx
-      .update(forgejoWebhookDeliveries)
+      .update(gitForgeWebhookDeliveries)
       .set({
         status: exhausted ? "failed" : "pending",
-        errorCode: exhausted ? "forgejo_unavailable" : null,
+        errorCode: exhausted ? "git_forge_unavailable" : null,
         processedAt: exhausted ? now : null,
         updatedAt: now,
       })
-      .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+      .where(eq(gitForgeWebhookDeliveries.id, prepared.delivery.id));
     await tx
       .insert(sessionEvents)
       .values({
         workspaceId: prepared.connection.workspaceId,
-        type: exhausted ? "forgejo.webhook_failed" : "forgejo.webhook_retry",
+        type: exhausted
+          ? "git_forge.webhook_failed"
+          : "git_forge.webhook_retry",
         operationKey: exhausted
-          ? `forgejo-webhook:${prepared.delivery.id}:result`
-          : `forgejo-webhook:${prepared.delivery.id}:attempt:${prepared.attempt}`,
+          ? `git-forge-webhook:${prepared.delivery.id}:result`
+          : `git-forge-webhook:${prepared.delivery.id}:attempt:${prepared.attempt}`,
         payload: {
           connectionId: prepared.connection.id,
           deliveryId: prepared.delivery.deliveryId,
@@ -3415,8 +3442,10 @@ export async function processForgejoWebhookDelivery(
     await recordAudit(tx, {
       workspaceId: prepared.connection.workspaceId,
       actorId: null,
-      action: exhausted ? "forgejo.webhook_failed" : "forgejo.webhook_retry",
-      targetType: "forgejo_webhook_delivery",
+      action: exhausted
+        ? "git_forge.webhook_failed"
+        : "git_forge.webhook_retry",
+      targetType: "git_forge_webhook_delivery",
       targetId: prepared.delivery.id,
       requestId: jobId,
       outcome: exhausted ? "failed" : "succeeded",
@@ -3445,23 +3474,23 @@ export async function processForgejoWebhookDelivery(
     if (!Number.isFinite(sourceTimestamp.getTime()))
       throw new Error("invalid_source_timestamp");
   } catch (error) {
-    const errorCode: ForgejoErrorCode =
-      error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+    const errorCode: GitForgeErrorCode =
+      error instanceof GitForgeError ? error.code : "git_forge_unavailable";
     const shouldRetry = await db.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${deliveryLock}))`,
       );
       const [delivery] = await tx
         .select()
-        .from(forgejoWebhookDeliveries)
-        .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id))
+        .from(gitForgeWebhookDeliveries)
+        .where(eq(gitForgeWebhookDeliveries.id, prepared.delivery.id))
         .limit(1)
         .for("update");
       if (!delivery || delivery.status !== "pending") return false;
       const [connection] = await tx
         .select()
-        .from(forgejoConnections)
-        .where(eq(forgejoConnections.id, prepared.connection.id))
+        .from(gitForgeConnections)
+        .where(eq(gitForgeConnections.id, prepared.connection.id))
         .limit(1)
         .for("update");
       const [repository] = await tx
@@ -3473,20 +3502,20 @@ export async function processForgejoWebhookDelivery(
       const failedAt = new Date();
       if (!selectionIsCurrent(connection, repository)) {
         await tx
-          .update(forgejoWebhookDeliveries)
+          .update(gitForgeWebhookDeliveries)
           .set({
             status: "ignored",
             errorCode: null,
             processedAt: failedAt,
             updatedAt: failedAt,
           })
-          .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+          .where(eq(gitForgeWebhookDeliveries.id, prepared.delivery.id));
         await tx
           .insert(sessionEvents)
           .values({
             workspaceId: prepared.connection.workspaceId,
-            type: "forgejo.webhook_ignored",
-            operationKey: `forgejo-webhook:${prepared.delivery.id}:result`,
+            type: "git_forge.webhook_ignored",
+            operationKey: `git-forge-webhook:${prepared.delivery.id}:result`,
             payload: {
               connectionId: prepared.connection.id,
               deliveryId: prepared.delivery.deliveryId,
@@ -3499,8 +3528,8 @@ export async function processForgejoWebhookDelivery(
         await recordAudit(tx, {
           workspaceId: prepared.connection.workspaceId,
           actorId: null,
-          action: "forgejo.webhook_ignored",
-          targetType: "forgejo_webhook_delivery",
+          action: "git_forge.webhook_ignored",
+          targetType: "git_forge_webhook_delivery",
           targetId: prepared.delivery.id,
           requestId: jobId,
           outcome: "ignored",
@@ -3525,25 +3554,25 @@ export async function processForgejoWebhookDelivery(
         })
         .where(eq(repositoryConnections.id, repository!.id));
       await tx
-        .update(forgejoConnections)
+        .update(gitForgeConnections)
         .set({ status: "unavailable", errorCode, updatedAt: failedAt })
-        .where(eq(forgejoConnections.id, connection!.id));
-      const exhausted = prepared.attempt > forgejoWebhookRetryLimit;
+        .where(eq(gitForgeConnections.id, connection!.id));
+      const exhausted = prepared.attempt > gitForgeWebhookRetryLimit;
       await tx
-        .update(forgejoWebhookDeliveries)
+        .update(gitForgeWebhookDeliveries)
         .set({
           status: exhausted ? "failed" : "pending",
           errorCode,
           processedAt: exhausted ? failedAt : null,
           updatedAt: failedAt,
         })
-        .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+        .where(eq(gitForgeWebhookDeliveries.id, prepared.delivery.id));
       await tx
         .insert(sessionEvents)
         .values({
           workspaceId: prepared.connection.workspaceId,
           type: "repository.unavailable",
-          operationKey: `forgejo-webhook:${prepared.delivery.id}:attempt:${prepared.attempt}`,
+          operationKey: `git-forge-webhook:${prepared.delivery.id}:attempt:${prepared.attempt}`,
           payload: {
             connectionId: prepared.connection.id,
             deliveryId: prepared.delivery.deliveryId,
@@ -3556,8 +3585,8 @@ export async function processForgejoWebhookDelivery(
       await recordAudit(tx, {
         workspaceId: prepared.connection.workspaceId,
         actorId: null,
-        action: "forgejo.webhook_processing_failed",
-        targetType: "forgejo_webhook_delivery",
+        action: "git_forge.webhook_processing_failed",
+        targetType: "git_forge_webhook_delivery",
         targetId: prepared.delivery.id,
         requestId: jobId,
         outcome: "failed",
@@ -3574,8 +3603,8 @@ export async function processForgejoWebhookDelivery(
           .insert(sessionEvents)
           .values({
             workspaceId: prepared.connection.workspaceId,
-            type: "forgejo.webhook_failed",
-            operationKey: `forgejo-webhook:${prepared.delivery.id}:result`,
+            type: "git_forge.webhook_failed",
+            operationKey: `git-forge-webhook:${prepared.delivery.id}:result`,
             payload: {
               connectionId: prepared.connection.id,
               deliveryId: prepared.delivery.deliveryId,
@@ -3589,8 +3618,8 @@ export async function processForgejoWebhookDelivery(
         await recordAudit(tx, {
           workspaceId: prepared.connection.workspaceId,
           actorId: null,
-          action: "forgejo.webhook_failed",
-          targetType: "forgejo_webhook_delivery",
+          action: "git_forge.webhook_failed",
+          targetType: "git_forge_webhook_delivery",
           targetId: prepared.delivery.id,
           requestId: jobId,
           outcome: "failed",
@@ -3617,15 +3646,15 @@ export async function processForgejoWebhookDelivery(
     );
     const [delivery] = await tx
       .select()
-      .from(forgejoWebhookDeliveries)
-      .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id))
+      .from(gitForgeWebhookDeliveries)
+      .where(eq(gitForgeWebhookDeliveries.id, prepared.delivery.id))
       .limit(1)
       .for("update");
     if (!delivery || delivery.status !== "pending") return;
     const [connection] = await tx
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.id, prepared.connection.id))
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.id, prepared.connection.id))
       .limit(1)
       .for("update");
     const [repository] = await tx
@@ -3637,20 +3666,20 @@ export async function processForgejoWebhookDelivery(
     const synchronizedAt = new Date();
     if (!selectionIsCurrent(connection, repository)) {
       await tx
-        .update(forgejoWebhookDeliveries)
+        .update(gitForgeWebhookDeliveries)
         .set({
           status: "ignored",
           errorCode: null,
           processedAt: synchronizedAt,
           updatedAt: synchronizedAt,
         })
-        .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+        .where(eq(gitForgeWebhookDeliveries.id, prepared.delivery.id));
       await tx
         .insert(sessionEvents)
         .values({
           workspaceId: prepared.connection.workspaceId,
-          type: "forgejo.webhook_ignored",
-          operationKey: `forgejo-webhook:${prepared.delivery.id}:result`,
+          type: "git_forge.webhook_ignored",
+          operationKey: `git-forge-webhook:${prepared.delivery.id}:result`,
           payload: {
             connectionId: prepared.connection.id,
             deliveryId: prepared.delivery.deliveryId,
@@ -3663,8 +3692,8 @@ export async function processForgejoWebhookDelivery(
       await recordAudit(tx, {
         workspaceId: prepared.connection.workspaceId,
         actorId: null,
-        action: "forgejo.webhook_ignored",
-        targetType: "forgejo_webhook_delivery",
+        action: "git_forge.webhook_ignored",
+        targetType: "git_forge_webhook_delivery",
         targetId: prepared.delivery.id,
         requestId: jobId,
         outcome: "ignored",
@@ -3720,11 +3749,11 @@ export async function processForgejoWebhookDelivery(
         ),
       );
     await tx
-      .update(forgejoConnections)
+      .update(gitForgeConnections)
       .set({ status: "current", errorCode: null, updatedAt: synchronizedAt })
-      .where(eq(forgejoConnections.id, connection!.id));
+      .where(eq(gitForgeConnections.id, connection!.id));
     await tx
-      .update(forgejoWebhookDeliveries)
+      .update(gitForgeWebhookDeliveries)
       .set({
         status: "processed",
         errorCode: null,
@@ -3736,20 +3765,20 @@ export async function processForgejoWebhookDelivery(
         processedAt: synchronizedAt,
         updatedAt: synchronizedAt,
       })
-      .where(eq(forgejoWebhookDeliveries.id, prepared.delivery.id));
+      .where(eq(gitForgeWebhookDeliveries.id, prepared.delivery.id));
     await tx
       .update(jobOutbox)
       .set({ dispatchedAt: null })
       .where(
         and(
-          eq(jobOutbox.queue, "forgejo-webhook"),
+          eq(jobOutbox.queue, "git-forge-webhook"),
           sql`${jobOutbox.payload} ->> 'connectionId' = ${prepared.connection.id}`,
           sql`${jobOutbox.payload} ->> 'deliveryId' in (
-        select ${forgejoWebhookDeliveries.deliveryId}
-        from ${forgejoWebhookDeliveries}
-        where ${forgejoWebhookDeliveries.connectionId} = ${prepared.connection.id}
-          and (${forgejoWebhookDeliveries.eventKind} = 'pull_request' or (${forgejoWebhookDeliveries.eventKind} is null and ${forgejoWebhookDeliveries.event} = 'pull_request'))
-          and ${forgejoWebhookDeliveries.status} = 'pending'
+        select ${gitForgeWebhookDeliveries.deliveryId}
+        from ${gitForgeWebhookDeliveries}
+        where ${gitForgeWebhookDeliveries.connectionId} = ${prepared.connection.id}
+          and (${gitForgeWebhookDeliveries.eventKind} = 'pull_request' or (${gitForgeWebhookDeliveries.eventKind} is null and ${gitForgeWebhookDeliveries.event} = 'pull_request'))
+          and ${gitForgeWebhookDeliveries.status} = 'pending'
       )`,
         ),
       );
@@ -3758,7 +3787,7 @@ export async function processForgejoWebhookDelivery(
       .values({
         workspaceId: prepared.connection.workspaceId,
         type: "repository.synchronized",
-        operationKey: `forgejo-webhook:${prepared.delivery.id}:result`,
+        operationKey: `git-forge-webhook:${prepared.delivery.id}:result`,
         payload: {
           connectionId: prepared.connection.id,
           deliveryId: prepared.delivery.deliveryId,
@@ -3772,8 +3801,8 @@ export async function processForgejoWebhookDelivery(
     await recordAudit(tx, {
       workspaceId: prepared.connection.workspaceId,
       actorId: null,
-      action: "forgejo.webhook_processed",
-      targetType: "forgejo_webhook_delivery",
+      action: "git_forge.webhook_processed",
+      targetType: "git_forge_webhook_delivery",
       targetId: prepared.delivery.id,
       requestId: jobId,
       outcome: "succeeded",
@@ -3795,26 +3824,30 @@ export async function processForgejoWebhookDelivery(
   );
   const pendingDeliveries = await db
     .select({
-      deliveryId: forgejoWebhookDeliveries.deliveryId,
-      event: forgejoWebhookDeliveries.event,
-      rawBody: forgejoWebhookDeliveries.rawBody,
+      deliveryId: gitForgeWebhookDeliveries.deliveryId,
+      event: gitForgeWebhookDeliveries.event,
+      rawBody: gitForgeWebhookDeliveries.rawBody,
     })
-    .from(forgejoWebhookDeliveries)
+    .from(gitForgeWebhookDeliveries)
     .where(
       and(
-        eq(forgejoWebhookDeliveries.connectionId, prepared.connection.id),
-        eq(forgejoWebhookDeliveries.status, "pending"),
-        sql`(${forgejoWebhookDeliveries.eventKind} = 'pull_request' or (${forgejoWebhookDeliveries.eventKind} is null and ${forgejoWebhookDeliveries.event} = 'pull_request'))`,
+        eq(gitForgeWebhookDeliveries.connectionId, prepared.connection.id),
+        eq(gitForgeWebhookDeliveries.status, "pending"),
+        sql`(${gitForgeWebhookDeliveries.eventKind} = 'pull_request' or (${gitForgeWebhookDeliveries.eventKind} is null and ${gitForgeWebhookDeliveries.event} = 'pull_request'))`,
       ),
     );
   for (const pending of pendingDeliveries) {
-    if (webhookAdapter.classifyEvent(pending.event) !== "pull_request")
-      continue;
-    let event: ForgejoPullRequestEvent;
+    let payload: unknown;
     try {
-      event = webhookAdapter.normalizePullRequestEvent(
-        JSON.parse(pending.rawBody),
-      );
+      payload = JSON.parse(pending.rawBody) as unknown;
+    } catch {
+      continue;
+    }
+    if (webhookAdapter.classifyEvent(pending.event, payload) !== "pull_request")
+      continue;
+    let event: GitForgePullRequestEvent;
+    try {
+      event = webhookAdapter.normalizePullRequestEvent(payload);
     } catch {
       continue;
     }
@@ -3896,11 +3929,11 @@ export async function processContextDraftPublication(
           .where(eq(repositoryConnections.id, draft.connectionId))
           .limit(1)
       : [];
-    const [forgejoConnection] = connection?.forgejoConnectionId
+    const [forgejoConnection] = connection?.gitForgeConnectionId
       ? await tx
           .select()
-          .from(forgejoConnections)
-          .where(eq(forgejoConnections.id, connection.forgejoConnectionId))
+          .from(gitForgeConnections)
+          .where(eq(gitForgeConnections.id, connection.gitForgeConnectionId))
           .limit(1)
       : [];
     const [author] = await tx
@@ -3914,7 +3947,7 @@ export async function processContextDraftPublication(
     const reviewProviderValid =
       publication?.outcome !== "approval_required" ||
       Boolean(
-        connection?.forgejoConnectionId &&
+        connection?.gitForgeConnectionId &&
         connection.fullName &&
         connection.defaultBranch &&
         forgejoConnection?.status === "current",
@@ -3944,7 +3977,7 @@ export async function processContextDraftPublication(
         connection,
         advanceSource,
         forgejoConnection:
-          workspace!.contextPublicationMode === "forgejo_review"
+          workspace!.contextPublicationMode === "forge_review"
             ? forgejoConnection
             : undefined,
         mode: workspace!.contextPublicationMode,
@@ -4098,8 +4131,8 @@ export async function processContextDraftPublication(
       const [forgejoConnection] = prepared.forgejoConnection
         ? await tx
             .select()
-            .from(forgejoConnections)
-            .where(eq(forgejoConnections.id, prepared.forgejoConnection.id))
+            .from(gitForgeConnections)
+            .where(eq(gitForgeConnections.id, prepared.forgejoConnection.id))
             .limit(1)
             .for("update")
         : [];
@@ -4275,7 +4308,7 @@ export async function processContextDraftPublication(
           workspaceId: data.workspaceId,
           draftId: data.draftId,
           connectionId: prepared.connection.id,
-          forgejoConnectionId: prepared.forgejoConnection!.id,
+          gitForgeConnectionId: prepared.forgejoConnection!.id,
           operationId: data.operationId,
           generation: 1,
           targetBranch: prepared.connection.defaultBranch!,
@@ -4393,7 +4426,7 @@ export async function processContextReviewOpening(
   db: Database,
   input: ContextReviewOpeningJob,
   jobId: string,
-  providerFactory: ForgejoProviderFactory,
+  providerFactory: GitForgeProviderFactory,
   encryptionKey: string,
 ) {
   const data = contextReviewOpeningJobSchema.parse(input);
@@ -4458,14 +4491,14 @@ export async function processContextReviewOpening(
     const [forgejoConnection] = review
       ? await tx
           .select()
-          .from(forgejoConnections)
-          .where(eq(forgejoConnections.id, review.forgejoConnectionId))
+          .from(gitForgeConnections)
+          .where(eq(gitForgeConnections.id, review.gitForgeConnectionId))
           .limit(1)
       : [];
     if (review?.externalPullRequestId) return null;
     const valid =
       decision.outcome === "allow" &&
-      workspace?.contextPublicationMode === "forgejo_review" &&
+      workspace?.contextPublicationMode === "forge_review" &&
       review?.generation === data.generation &&
       review.operationId === data.operationId &&
       draft?.id === data.draftId &&
@@ -4476,7 +4509,7 @@ export async function processContextReviewOpening(
       !repository.deletedAt &&
       repository.generation === draft.baseGeneration &&
       repository.currentRevision === review.targetRevision &&
-      repository.forgejoConnectionId === forgejoConnection?.id &&
+      repository.gitForgeConnectionId === forgejoConnection?.id &&
       repository.fullName &&
       repository.defaultBranch === review.targetBranch &&
       forgejoConnection.status === "current";
@@ -4572,13 +4605,16 @@ export async function processContextReviewOpening(
   });
   if (!authorizedToOpen) return;
 
-  let pullRequest: Awaited<ReturnType<ForgejoProvider["ensurePullRequest"]>>;
+  let pullRequest: Awaited<
+    ReturnType<GitForgeCoreProvider["ensurePullRequest"]>
+  >;
   try {
     const token = decryptRepositoryCredential(
       prepared.forgejoConnection.apiTokenEncrypted,
       encryptionKey,
     ).token;
     pullRequest = await providerFactory(
+      parseGitForgeType(prepared.forgejoConnection.provider),
       prepared.forgejoConnection.baseUrl,
       token,
     ).ensurePullRequest({
@@ -4594,10 +4630,10 @@ export async function processContextReviewOpening(
       pullRequest.head.revision !== prepared.review.headRevision ||
       pullRequest.base.ref !== prepared.review.targetBranch
     )
-      throw new ForgejoError("forgejo_unavailable");
+      throw new GitForgeError("git_forge_unavailable");
   } catch (error) {
     const errorCode =
-      error instanceof ForgejoError ? error.code : "forgejo_unavailable";
+      error instanceof GitForgeError ? error.code : "git_forge_unavailable";
     await db.transaction(async (tx) => {
       await tx.execute(
         sql`select pg_advisory_xact_lock(hashtext(${reviewLock}))`,
@@ -4607,7 +4643,7 @@ export async function processContextReviewOpening(
         .set({
           state: "unavailable",
           errorCode,
-          errorMessage: "Forgejo review is temporarily unavailable",
+          errorMessage: "Git forge review is temporarily unavailable",
           errorDetails: null,
           updatedAt: new Date(),
         })
@@ -4651,8 +4687,8 @@ export async function processContextReviewOpening(
       .limit(1);
     const [forgejoConnection] = await tx
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.id, prepared.forgejoConnection.id))
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.id, prepared.forgejoConnection.id))
       .limit(1)
       .for("update");
     const [repository] = await tx
@@ -4675,7 +4711,7 @@ export async function processContextReviewOpening(
       .for("update");
     const current =
       decision.outcome === "allow" &&
-      workspace?.contextPublicationMode === "forgejo_review" &&
+      workspace?.contextPublicationMode === "forge_review" &&
       review?.generation === prepared.review.generation &&
       review.operationId === data.operationId &&
       draft?.status === "reviewing" &&
@@ -5687,7 +5723,7 @@ async function startOwnedWorker(
     repositoryImporter?: RepositoryImporter;
     refsInspector?: RepositoryRefsInspector;
     batchPublisher?: RepositoryBatchPublisher;
-    forgejoProviderFactory?: ForgejoProviderFactory;
+    gitForgeProviderFactory?: GitForgeProviderFactory;
     encryptionKey: string;
     provisioning?: Omit<
       WorkspaceProvisioningOptions,
@@ -5784,7 +5820,7 @@ async function startOwnedWorker(
           !repositoryOptions?.repositoryImporter ||
           !repositoryOptions?.snapshotReader ||
           !repositoryOptions?.batchPublisher ||
-          !repositoryOptions?.forgejoProviderFactory
+          !repositoryOptions?.gitForgeProviderFactory
         ) {
           throw new Error("workspace_import_dependencies_unavailable");
         }
@@ -5795,7 +5831,7 @@ async function startOwnedWorker(
               : 0;
           await processWorkspaceImport(db, job.data, {
             encryptionKey: repositoryOptions.encryptionKey,
-            forgejoProviderFactory: repositoryOptions.forgejoProviderFactory,
+            gitForgeProviderFactory: repositoryOptions.gitForgeProviderFactory,
             repositoryImporter: repositoryOptions.repositoryImporter,
             refsInspector: repositoryOptions.refsInspector,
             snapshotReader: repositoryOptions.snapshotReader,
@@ -5874,11 +5910,11 @@ async function startOwnedWorker(
           job.data,
           job.id,
           repositoryOptions?.provisioning &&
-            repositoryOptions.forgejoProviderFactory
+            repositoryOptions.gitForgeProviderFactory
             ? {
                 ...repositoryOptions.provisioning,
                 encryptionKey: repositoryOptions.encryptionKey,
-                providerFactory: repositoryOptions.forgejoProviderFactory,
+                providerFactory: repositoryOptions.gitForgeProviderFactory,
               }
             : undefined,
         );
@@ -5931,13 +5967,15 @@ async function startOwnedWorker(
       async (jobs) => {
         const job = jobs[0];
         if (job) {
-          if (!repositoryOptions?.forgejoProviderFactory)
-            throw new Error("Forgejo review worker configuration is required");
+          if (!repositoryOptions?.gitForgeProviderFactory)
+            throw new Error(
+              "Git forge review worker configuration is required",
+            );
           await processContextReviewOpening(
             db,
             job.data,
             job.id,
-            repositoryOptions.forgejoProviderFactory,
+            repositoryOptions.gitForgeProviderFactory,
             repositoryOptions.encryptionKey,
           );
         }
@@ -5977,7 +6015,7 @@ async function startOwnedWorker(
         }
       },
     );
-    await work<ForgejoWebhookJob>(boss, "forgejo-webhook", async (jobs) => {
+    await work<GitForgeWebhookJob>(boss, "git-forge-webhook", async (jobs) => {
       const job = jobs[0];
       if (job) {
         if (!repositoryOptions)

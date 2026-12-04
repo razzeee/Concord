@@ -17,7 +17,7 @@ import {
 import {
   applicationIndexRuns,
   createDatabase,
-  forgejoConnections,
+  gitForgeConnections,
   jobOutbox,
   repositoryConnections,
   repositoryRevisions,
@@ -28,7 +28,6 @@ import {
 import {
   decryptRepositoryCredential,
   encryptRepositoryCredential,
-  type ForgejoProvider,
   type RepositoryRefsInspector,
 } from "@concord/git";
 import { decideWorkspaceAction } from "@concord/policy";
@@ -39,7 +38,11 @@ const CREDENTIAL_TTL_MS = 30 * 60 * 1_000;
 
 export interface WorkspaceImportApiOptions {
   encryptionKey: string;
-  forgejoProviderFactory: (baseUrl: string, token: string) => ForgejoProvider;
+  gitForgeProviderFactory: (
+    provider: import("@concord/git").GitForgeProviderType,
+    baseUrl: string,
+    token: string,
+  ) => import("@concord/git").GitForgeCoreProvider;
   refsInspector?: RepositoryRefsInspector;
 }
 
@@ -342,18 +345,22 @@ export function registerWorkspaceImportRoutes(
         let tags: Array<{ name: string; revision: string }> = [];
         let inspectedRefs = false;
 
-        if (repo.forgejoConnectionId && repo.fullName) {
+        if (repo.gitForgeConnectionId && repo.fullName) {
           const [fj] = await db
             .select()
-            .from(forgejoConnections)
-            .where(eq(forgejoConnections.id, repo.forgejoConnectionId))
+            .from(gitForgeConnections)
+            .where(eq(gitForgeConnections.id, repo.gitForgeConnectionId))
             .limit(1);
           if (fj) {
             const token = decryptRepositoryCredential(
               fj.apiTokenEncrypted,
               options.encryptionKey,
             ).token;
-            const provider = options.forgejoProviderFactory(fj.baseUrl, token);
+            const provider = options.gitForgeProviderFactory(
+              fj.provider === "gitlab" ? "gitlab" : "forgejo",
+              fj.baseUrl,
+              token,
+            );
             if (
               provider.listRepositoryBranches &&
               provider.listRepositoryTags
@@ -561,23 +568,23 @@ export function registerWorkspaceImportRoutes(
           );
         }
 
-        if (workspace.contextPublicationMode === "forgejo_review") {
-          if (!contextRepo.forgejoConnectionId || !contextRepo.fullName) {
+        if (workspace.contextPublicationMode === "forge_review") {
+          if (!contextRepo.gitForgeConnectionId || !contextRepo.fullName) {
             throw new ImportHttpError(
               409,
-              "forgejo_review_unavailable",
+              "forge_review_unavailable",
               "Forgejo review publication requires an active Forgejo connection for the context repository",
             );
           }
           const [fj] = await db
-            .select({ status: forgejoConnections.status })
-            .from(forgejoConnections)
-            .where(eq(forgejoConnections.id, contextRepo.forgejoConnectionId))
+            .select({ status: gitForgeConnections.status })
+            .from(gitForgeConnections)
+            .where(eq(gitForgeConnections.id, contextRepo.gitForgeConnectionId))
             .limit(1);
           if (!fj || fj.status !== "current") {
             throw new ImportHttpError(
               409,
-              "forgejo_review_unavailable",
+              "forge_review_unavailable",
               "Forgejo connection is not active",
             );
           }

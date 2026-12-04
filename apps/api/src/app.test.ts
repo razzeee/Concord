@@ -34,8 +34,8 @@ import {
   contextDrafts,
   contextIndexRuns,
   contextReviews,
-  forgejoConnections,
-  forgejoWebhookDeliveries,
+  gitForgeConnections,
+  gitForgeWebhookDeliveries,
   jobOutbox,
   indexedContextArtifacts,
   indexedContextLinks,
@@ -103,7 +103,11 @@ integration("walking-skeleton API", () => {
         files: repositoryFiles,
       }),
       repositoryDraftPreviewer: async () => ({ diff: "exact preview" }),
-      forgejoProviderFactory: (_baseUrl, _token): ForgejoProvider => ({
+      gitForgeProviderFactory: (
+        _provider,
+        _baseUrl,
+        _token,
+      ): ForgejoProvider => ({
         testConnection: async () => {
           if (forgejoFailure) throw forgejoFailure;
           return forgejoAccount;
@@ -138,7 +142,7 @@ integration("walking-skeleton API", () => {
     duringForgejoWebhook = undefined;
     forgejoWebhookCalls = [];
     await database.db.execute(
-      sql`truncate table analysis_session_findings, analysis_session_events, analysis_session_attempts, analysis_session_sources, analysis_sessions, indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, repository_connections, forgejo_webhook_deliveries, workspace_provisioning, forgejo_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`,
+      sql`truncate table analysis_session_findings, analysis_session_events, analysis_session_attempts, analysis_session_sources, analysis_sessions, indexed_application_symbols, indexed_application_files, application_index_runs, indexed_context_relationships, indexed_context_links, indexed_context_artifacts, context_index_runs, context_reviews, context_drafts, repository_revisions, repository_connections, git_forge_webhook_deliveries, workspace_provisioning, git_forge_connections, login_attempts, job_outbox, session_events, audit_events, workspace_memberships, workspaces, sessions, users restart identity cascade`,
     );
   });
 
@@ -536,11 +540,11 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}`,
       headers: { cookie: ownerCookie, origin },
-      payload: { contextPublicationMode: "forgejo_review" },
+      payload: { contextPublicationMode: "forge_review" },
     });
     expect(unavailable.statusCode).toBe(409);
     expect(unavailable.json()).toMatchObject({
-      error: { code: "forgejo_review_unavailable" },
+      error: { code: "forge_review_unavailable" },
     });
     expect(
       (
@@ -554,7 +558,7 @@ integration("walking-skeleton API", () => {
     ).toBe(403);
 
     const [forgejo] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         baseUrl: "https://forge.example.test",
@@ -567,7 +571,7 @@ integration("walking-skeleton API", () => {
       .returning();
     await database.db.insert(repositoryConnections).values({
       workspaceId,
-      forgejoConnectionId: forgejo!.id,
+      gitForgeConnectionId: forgejo!.id,
       externalRepositoryId: 101,
       fullName: "team/context",
       defaultBranch: "main",
@@ -584,13 +588,13 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}`,
       headers: { cookie: ownerCookie, origin },
-      payload: { contextPublicationMode: "forgejo_review" },
+      payload: { contextPublicationMode: "forge_review" },
     });
     expect(enabled.statusCode, enabled.body).toBe(200);
     expect(enabled.json()).toMatchObject({
       id: workspaceId,
       role: "admin",
-      contextPublicationMode: "forgejo_review",
+      contextPublicationMode: "forge_review",
     });
     await database.db
       .update(repositoryConnections)
@@ -615,12 +619,12 @@ integration("walking-skeleton API", () => {
       {
         workspaceId,
         outcome: "succeeded",
-        metadata: { oldMode: "direct", newMode: "forgejo_review" },
+        metadata: { oldMode: "direct", newMode: "forge_review" },
       },
       {
         workspaceId,
         outcome: "succeeded",
-        metadata: { oldMode: "forgejo_review", newMode: "direct" },
+        metadata: { oldMode: "forge_review", newMode: "direct" },
       },
     ]);
   });
@@ -802,7 +806,7 @@ integration("walking-skeleton API", () => {
       webOrigin: origin,
       cookieSecure: false,
       repositoryEncryptionKey: Buffer.alloc(32, 7).toString("base64"),
-      forgejoProviderFactory: () => {
+      gitForgeProviderFactory: () => {
         throw new Error("creation must not contact Forgejo");
       },
       provisioningEnabled: true,
@@ -842,7 +846,7 @@ integration("walking-skeleton API", () => {
     }
   });
 
-  test.each(["forgejo_credential_revoked", "workspace_setup_denied"])(
+  test.each(["git_forge_credential_revoked", "workspace_setup_denied"])(
     "only administrators redrive failed provisioning: %s",
     async (errorCode) => {
       const cookie = await signIn();
@@ -890,7 +894,9 @@ integration("walking-skeleton API", () => {
         action: "workspace.setup",
         systemOperation: true,
       });
-      expect(JSON.stringify(jobs)).not.toContain("forgejo_credential_revoked");
+      expect(JSON.stringify(jobs)).not.toContain(
+        "git_forge_credential_revoked",
+      );
       expect(
         await database.db
           .select()
@@ -3215,18 +3221,20 @@ integration("walking-skeleton API", () => {
 
     const tested = await app.inject({
       method: "POST",
-      url: `/api/workspaces/${workspaceId}/forgejo/test`,
+      url: `/api/workspaces/${workspaceId}/git-forge/test`,
       headers: { cookie: ownerCookie, origin },
       payload: { baseUrl: "https://forge.example.test/", token },
     });
     expect(tested.statusCode, tested.body).toBe(200);
     expect(tested.json()).toEqual({ id: 42, username: "acceptance" });
-    expect(await database.db.select().from(forgejoConnections)).toHaveLength(0);
+    expect(await database.db.select().from(gitForgeConnections)).toHaveLength(
+      0,
+    );
     expect(
       (
         await app.inject({
           method: "POST",
-          url: `/api/workspaces/${workspaceId}/forgejo/test`,
+          url: `/api/workspaces/${workspaceId}/git-forge/test`,
           headers: { cookie: viewerCookie, origin },
           payload: { baseUrl: "https://forge.example.test", token },
         })
@@ -3235,7 +3243,7 @@ integration("walking-skeleton API", () => {
 
     const saved = await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie: ownerCookie, origin },
       payload: { baseUrl: "https://forge.example.test/", token },
     });
@@ -3267,7 +3275,7 @@ integration("walking-skeleton API", () => {
 
     const viewed = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie: viewerCookie },
     });
     expect(viewed.statusCode, viewed.body).toBe(200);
@@ -3277,14 +3285,14 @@ integration("walking-skeleton API", () => {
       (
         await app.inject({
           method: "PUT",
-          url: `/api/workspaces/${workspaceId}/forgejo`,
+          url: `/api/workspaces/${workspaceId}/git-forge`,
           headers: { cookie: viewerCookie, origin },
           payload: { baseUrl: "https://forge.example.test", token },
         })
       ).statusCode,
     ).toBe(403);
 
-    const [stored] = await database.db.select().from(forgejoConnections);
+    const [stored] = await database.db.select().from(gitForgeConnections);
     expect(stored?.apiTokenEncrypted).toBeTruthy();
     expect(stored?.webhookSecretEncrypted).toBeTruthy();
     expect(JSON.stringify(stored)).not.toContain(token);
@@ -3300,7 +3308,7 @@ integration("walking-skeleton API", () => {
     const originalWebhookSecretEncrypted = stored!.webhookSecretEncrypted;
     const updated = await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie: ownerCookie, origin },
       payload: {
         baseUrl: "https://forge.example.test",
@@ -3312,13 +3320,13 @@ integration("walking-skeleton API", () => {
       id: saved.json<{ id: string }>().id,
       generation: 1,
     });
-    const connections = await database.db.select().from(forgejoConnections);
+    const connections = await database.db.select().from(gitForgeConnections);
     expect(connections).toHaveLength(1);
     expect(connections[0]?.webhookSecretEncrypted).toBe(
       originalWebhookSecretEncrypted,
     );
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toHaveLength(0);
   });
 
@@ -3332,7 +3340,7 @@ integration("walking-skeleton API", () => {
     });
     const workspaceId = created.json<{ id: string }>().id;
     const secret = "platform-service-secret";
-    await database.db.insert(forgejoConnections).values({
+    await database.db.insert(gitForgeConnections).values({
       workspaceId,
       baseUrl: "https://forge.example.test",
       apiTokenEncrypted: encryptRepositoryCredential(
@@ -3350,12 +3358,12 @@ integration("walking-skeleton API", () => {
 
     const connection = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie },
     });
     const repositories = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
       headers: { cookie },
     });
 
@@ -3378,7 +3386,7 @@ integration("walking-skeleton API", () => {
         })
       ).json<{ id: string }>().id;
       const [provider] = await database.db
-        .insert(forgejoConnections)
+        .insert(gitForgeConnections)
         .values({
           workspaceId,
           baseUrl: "https://forge.example.test",
@@ -3398,7 +3406,7 @@ integration("walking-skeleton API", () => {
         workspaceId,
         kind: "context",
         managed: true,
-        forgejoConnectionId: provider!.id,
+        gitForgeConnectionId: provider!.id,
         externalRepositoryId: 101,
         fullName: "platform/context",
         defaultBranch: "main",
@@ -3428,7 +3436,7 @@ integration("walking-skeleton API", () => {
       ).toMatchObject([
         {
           managed: true,
-          forgejoConnectionId: provider!.id,
+          gitForgeConnectionId: provider!.id,
           fullName: "platform/context",
           externalRepositoryId: 101,
           defaultBranch: "main",
@@ -3453,7 +3461,7 @@ integration("walking-skeleton API", () => {
     ).json().id;
     const key = Buffer.alloc(32, 7).toString("base64");
     const [managed] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         baseUrl: "https://platform.example.test",
@@ -3477,7 +3485,7 @@ integration("walking-skeleton API", () => {
           workspaceId,
           kind: kind as "context" | "primary_application",
           managed: true,
-          forgejoConnectionId: managed!.id,
+          gitForgeConnectionId: managed!.id,
           externalRepositoryId: 100 + index,
           fullName: `platform/${kind}`,
           defaultBranch: "main",
@@ -3495,7 +3503,7 @@ integration("walking-skeleton API", () => {
 
     const saved = await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: { baseUrl: "https://owner.example.test", token: "owner-secret" },
     });
@@ -3507,14 +3515,14 @@ integration("walking-skeleton API", () => {
     expect(
       await database.db
         .select()
-        .from(forgejoConnections)
-        .where(eq(forgejoConnections.id, managed!.id)),
+        .from(gitForgeConnections)
+        .where(eq(gitForgeConnections.id, managed!.id)),
     ).toEqual([managed]);
     expect(
       (
         await app.inject({
           method: "GET",
-          url: `/api/workspaces/${workspaceId}/forgejo`,
+          url: `/api/workspaces/${workspaceId}/git-forge`,
           headers: { cookie },
         })
       ).json().id,
@@ -3531,7 +3539,7 @@ integration("walking-skeleton API", () => {
     ];
     const selected = await app.inject({
       method: "POST",
-      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
       headers: { cookie, origin },
       payload: { kind: "context", externalRepositoryId: 500 },
     });
@@ -3542,9 +3550,9 @@ integration("walking-skeleton API", () => {
       .where(eq(repositoryConnections.id, sources[0]!.id));
     expect(candidate).toMatchObject({
       managed: true,
-      forgejoConnectionId: managed!.id,
+      gitForgeConnectionId: managed!.id,
       credentialEncrypted: sources[0]!.credentialEncrypted,
-      pendingForgejoConnectionId: saved.json().id,
+      pendingGitForgeConnectionId: saved.json().id,
     });
     expect(
       decryptRepositoryCredential(candidate!.pendingCredentialEncrypted!, key)
@@ -3559,7 +3567,7 @@ integration("walking-skeleton API", () => {
     const payload = JSON.stringify({ zen: "still connected" });
     const callback = await app.inject({
       method: "POST",
-      url: `/api/webhooks/forgejo/${managed!.webhookId}`,
+      url: `/api/webhooks/git-forge/${managed!.webhookId}`,
       headers: {
         "content-type": "application/json",
         "x-forgejo-delivery": "managed-ping",
@@ -3573,7 +3581,7 @@ integration("walking-skeleton API", () => {
     expect(callback.statusCode).toBe(202);
     const changedOwner = await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: {
         baseUrl: "https://other-owner.example.test",
@@ -3589,7 +3597,7 @@ integration("walking-skeleton API", () => {
     ).toMatchObject([
       {
         managed: true,
-        forgejoConnectionId: managed!.id,
+        gitForgeConnectionId: managed!.id,
         fullName: sources[0]!.fullName,
         credentialEncrypted: sources[0]!.credentialEncrypted,
         pendingUrl: null,
@@ -3602,17 +3610,17 @@ integration("walking-skeleton API", () => {
         .from(repositoryConnections)
         .where(eq(repositoryConnections.id, sources[1]!.id)),
     ).toEqual([sources[1]]);
-    forgejoFailure = new ForgejoError("forgejo_credential_revoked");
+    forgejoFailure = new ForgejoError("git_forge_credential_revoked");
     await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
       headers: { cookie },
     });
     expect(
       await database.db
         .select()
-        .from(forgejoConnections)
-        .where(eq(forgejoConnections.id, managed!.id)),
+        .from(gitForgeConnections)
+        .where(eq(gitForgeConnections.id, managed!.id)),
     ).toEqual([managed]);
   });
 
@@ -3643,7 +3651,7 @@ integration("walking-skeleton API", () => {
 
     const key = Buffer.alloc(32, 7).toString("base64");
     const [managed] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         baseUrl: "http://forgejo.internal:3000",
@@ -3684,7 +3692,7 @@ integration("walking-skeleton API", () => {
         { username: "reviewer", token: "external-token" },
         key,
       ),
-      forgejoConnectionId: externalId,
+      gitForgeConnectionId: externalId,
       externalRepositoryId: 77,
       fullName: "team/context",
       defaultBranch: "main",
@@ -3730,7 +3738,7 @@ integration("walking-skeleton API", () => {
       .where(eq(repositoryConnections.workspaceId, workspaceId));
     expect(contextRepo).toMatchObject({
       status: "stale",
-      forgejoConnectionId: null,
+      gitForgeConnectionId: null,
       externalRepositoryId: null,
       fullName: null,
       defaultBranch: null,
@@ -3740,8 +3748,8 @@ integration("walking-skeleton API", () => {
     expect(
       await database.db
         .select()
-        .from(forgejoConnections)
-        .where(eq(forgejoConnections.id, managed!.id)),
+        .from(gitForgeConnections)
+        .where(eq(gitForgeConnections.id, managed!.id)),
     ).toEqual([managed]);
   });
 
@@ -3823,7 +3831,7 @@ integration("walking-skeleton API", () => {
         payload: { name: "Rotation", slug: "rotation", capabilities: ["core"] },
       })
     ).json().id;
-    const url = `/api/workspaces/${workspaceId}/forgejo`;
+    const url = `/api/workspaces/${workspaceId}/git-forge`;
     await app.inject({
       method: "PUT",
       url,
@@ -3890,15 +3898,15 @@ integration("walking-skeleton API", () => {
     ).json<{ id: string }>().id;
     await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: { baseUrl: "https://forge.example.test", token: "saved-token" },
     });
-    forgejoFailure = new ForgejoError("forgejo_credential_revoked");
+    forgejoFailure = new ForgejoError("git_forge_credential_revoked");
 
     const tested = await app.inject({
       method: "POST",
-      url: `/api/workspaces/${workspaceId}/forgejo/test`,
+      url: `/api/workspaces/${workspaceId}/git-forge/test`,
       headers: { cookie, origin },
       payload: {
         baseUrl: "https://replacement.example.test",
@@ -3907,14 +3915,14 @@ integration("walking-skeleton API", () => {
     });
 
     expect(tested.statusCode).toBe(502);
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
+    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
       { status: "current", errorCode: null },
     ]);
     expect(
       await database.db
         .select()
         .from(auditEvents)
-        .where(eq(auditEvents.action, "forgejo.provider_failed")),
+        .where(eq(auditEvents.action, "git_forge.provider_failed")),
     ).toHaveLength(1);
   });
 
@@ -3934,14 +3942,14 @@ integration("walking-skeleton API", () => {
     ).json<{ id: string }>().id;
     await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: { baseUrl: "https://old.example.test", token: "old-token" },
     });
-    const [original] = await database.db.select().from(forgejoConnections);
+    const [original] = await database.db.select().from(gitForgeConnections);
     await database.db.insert(repositoryConnections).values({
       workspaceId,
-      forgejoConnectionId: original!.id,
+      gitForgeConnectionId: original!.id,
       externalRepositoryId: 101,
       fullName: "team/context",
       defaultBranch: "main",
@@ -3955,7 +3963,7 @@ integration("walking-skeleton API", () => {
       status: "current",
       currentRevision: "a".repeat(40),
     });
-    await database.db.insert(forgejoWebhookDeliveries).values({
+    await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId: original!.id,
       deliveryId: "accepted-before-replacement",
       event: "push",
@@ -3965,13 +3973,13 @@ integration("walking-skeleton API", () => {
 
     const updated = await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: { baseUrl: "https://new.example.test", token: "new-token" },
     });
 
     expect(updated.statusCode).toBe(200);
-    const [replacement] = await database.db.select().from(forgejoConnections);
+    const [replacement] = await database.db.select().from(gitForgeConnections);
     expect(replacement).toMatchObject({ id: original!.id, generation: 2 });
     expect(replacement!.webhookId).not.toBe(original!.webhookId);
     expect(replacement!.webhookSecretEncrypted).toBe(
@@ -3981,7 +3989,7 @@ integration("walking-skeleton API", () => {
       await database.db.select().from(repositoryConnections),
     ).toMatchObject([
       {
-        forgejoConnectionId: null,
+        gitForgeConnectionId: null,
         externalRepositoryId: null,
         fullName: null,
         defaultBranch: null,
@@ -3995,11 +4003,11 @@ integration("walking-skeleton API", () => {
       },
     ]);
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toMatchObject([{ status: "ignored", processedAt: expect.any(Date) }]);
     const oldCallback = await app.inject({
       method: "POST",
-      url: `/api/webhooks/forgejo/${original!.webhookId}`,
+      url: `/api/webhooks/git-forge/${original!.webhookId}`,
       headers: {
         "content-type": "application/json",
         "x-forgejo-delivery": "old-delivery",
@@ -4023,16 +4031,16 @@ integration("walking-skeleton API", () => {
     ).json<{ id: string }>().id;
     await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: { baseUrl: "https://forge.example.test", token: "old-token" },
     });
-    const [connection] = await database.db.select().from(forgejoConnections);
+    const [connection] = await database.db.select().from(gitForgeConnections);
     const [application] = await database.db
       .insert(repositoryConnections)
       .values({
         workspaceId,
-        forgejoConnectionId: connection!.id,
+        gitForgeConnectionId: connection!.id,
         externalRepositoryId: 101,
         fullName: "team/application",
         defaultBranch: "main",
@@ -4077,14 +4085,14 @@ integration("walking-skeleton API", () => {
 
     await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: { baseUrl: "https://forge.example.test", token: "new-token" },
     });
 
     const [repository] = await database.db.select().from(repositoryConnections);
     expect(repository).toMatchObject({
-      forgejoConnectionId: connection!.id,
+      gitForgeConnectionId: connection!.id,
       generation: 1,
       sourceGeneration: 1,
       status: "current",
@@ -4147,7 +4155,7 @@ integration("walking-skeleton API", () => {
     ];
     await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie: ownerCookie, origin },
       payload: {
         baseUrl: "https://forge.example.test",
@@ -4157,7 +4165,7 @@ integration("walking-skeleton API", () => {
 
     const listed = await app.inject({
       method: "GET",
-      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
       headers: { cookie: ownerCookie },
     });
     expect(listed.statusCode, listed.body).toBe(200);
@@ -4178,7 +4186,7 @@ integration("walking-skeleton API", () => {
       (
         await app.inject({
           method: "GET",
-          url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+          url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
           headers: { cookie: viewerCookie },
         })
       ).statusCode,
@@ -4186,17 +4194,17 @@ integration("walking-skeleton API", () => {
 
     const missing = await app.inject({
       method: "POST",
-      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
       headers: { cookie: ownerCookie, origin },
       payload: { kind: "context", externalRepositoryId: 999 },
     });
     expect(missing.statusCode).toBe(404);
     expect(missing.json()).toMatchObject({
-      error: { code: "forgejo_repository_not_found" },
+      error: { code: "git_forge_repository_not_found" },
     });
     const selected = await app.inject({
       method: "POST",
-      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
       headers: { cookie: ownerCookie, origin },
       payload: { kind: "context", externalRepositoryId: 101 },
     });
@@ -4218,11 +4226,11 @@ integration("walking-skeleton API", () => {
     });
     const [stored] = await database.db.select().from(repositoryConnections);
     expect(stored).toMatchObject({
-      forgejoConnectionId: null,
+      gitForgeConnectionId: null,
       externalRepositoryId: null,
       fullName: null,
       defaultBranch: null,
-      pendingForgejoConnectionId: expect.any(String),
+      pendingGitForgeConnectionId: expect.any(String),
       pendingExternalRepositoryId: 101,
       pendingFullName: "team/context",
       pendingDefaultBranch: "main",
@@ -4233,8 +4241,8 @@ integration("walking-skeleton API", () => {
     expect(stored?.pendingCredentialEncrypted).toBeTruthy();
     const [forgejoConnection] = await database.db
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.workspaceId, workspaceId));
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.workspaceId, workspaceId));
     const webhookSecret = decryptRepositoryCredential(
       forgejoConnection!.webhookSecretEncrypted,
       Buffer.alloc(32, 7).toString("base64"),
@@ -4242,7 +4250,7 @@ integration("walking-skeleton API", () => {
     expect(forgejoWebhookCalls).toEqual([
       {
         fullName: "team/context",
-        callbackUrl: `https://api.example.test/base/api/webhooks/forgejo/${forgejoConnection!.webhookId}`,
+        callbackUrl: `https://api.example.test/base/api/webhooks/git-forge/${forgejoConnection!.webhookId}`,
         secret: webhookSecret,
       },
     ]);
@@ -4256,7 +4264,7 @@ integration("walking-skeleton API", () => {
       (
         await app.inject({
           method: "POST",
-          url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+          url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
           headers: { cookie: viewerCookie, origin },
           payload: { kind: "primary_application", externalRepositoryId: 202 },
         })
@@ -4309,24 +4317,24 @@ integration("walking-skeleton API", () => {
     ];
     await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: {
         baseUrl: "https://forge.example.test",
         token: "registration-token",
       },
     });
-    forgejoWebhookFailure = new ForgejoError("forgejo_unavailable");
+    forgejoWebhookFailure = new ForgejoError("git_forge_unavailable");
 
     const response = await app.inject({
       method: "POST",
-      url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+      url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
       headers: { cookie, origin },
       payload: { kind: "context", externalRepositoryId: 101 },
     });
     expect(response.statusCode).toBe(502);
     expect(response.json()).toMatchObject({
-      error: { code: "forgejo_unavailable" },
+      error: { code: "git_forge_unavailable" },
     });
     expect(await database.db.select().from(repositoryConnections)).toHaveLength(
       0,
@@ -4341,19 +4349,19 @@ integration("walking-skeleton API", () => {
       (
         await database.db
           .select()
-          .from(forgejoConnections)
-          .where(eq(forgejoConnections.workspaceId, workspaceId))
+          .from(gitForgeConnections)
+          .where(eq(gitForgeConnections.workspaceId, workspaceId))
       )[0],
     ).toMatchObject({
       status: "unavailable",
-      errorCode: "forgejo_unavailable",
+      errorCode: "git_forge_unavailable",
     });
   });
 
   test.each([
-    ["forgejo_credential_revoked", 502],
-    ["forgejo_rate_limited", 429],
-    ["forgejo_unavailable", 502],
+    ["git_forge_credential_revoked", 502],
+    ["git_forge_rate_limited", 429],
+    ["git_forge_unavailable", 502],
   ] as const)(
     "provider failure %s has a stable response and sanitized visible status",
     async (errorCode, statusCode) => {
@@ -4373,7 +4381,7 @@ integration("walking-skeleton API", () => {
       const token = "provider-failure-secret";
       await app.inject({
         method: "PUT",
-        url: `/api/workspaces/${workspaceId}/forgejo`,
+        url: `/api/workspaces/${workspaceId}/git-forge`,
         headers: { cookie, origin },
         payload: { baseUrl: "https://forge.example.test", token },
       });
@@ -4381,21 +4389,21 @@ integration("walking-skeleton API", () => {
 
       const response = await app.inject({
         method: "GET",
-        url: `/api/workspaces/${workspaceId}/forgejo/repositories`,
+        url: `/api/workspaces/${workspaceId}/git-forge/repositories`,
         headers: { cookie },
       });
       expect(response.statusCode, response.body).toBe(statusCode);
       expect(response.json()).toMatchObject({
         error: {
           code: errorCode,
-          message: "Forgejo could not complete the request",
+          message: "Git forge could not complete the request",
           requestId: expect.any(String),
         },
       });
       expect(response.body).not.toContain(token);
       const visible = await app.inject({
         method: "GET",
-        url: `/api/workspaces/${workspaceId}/forgejo`,
+        url: `/api/workspaces/${workspaceId}/git-forge`,
         headers: { cookie },
       });
       expect(visible.json()).toMatchObject({
@@ -4409,7 +4417,7 @@ integration("walking-skeleton API", () => {
       expect(audits).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
-            action: "forgejo.provider_failed",
+            action: "git_forge.provider_failed",
             outcome: "failed",
             metadata: { errorCode },
           }),
@@ -4431,7 +4439,7 @@ integration("walking-skeleton API", () => {
     ).json<{ id: string }>().id;
     await app.inject({
       method: "PUT",
-      url: `/api/workspaces/${workspaceId}/forgejo`,
+      url: `/api/workspaces/${workspaceId}/git-forge`,
       headers: { cookie, origin },
       payload: {
         baseUrl: "https://forge.example.test",
@@ -4440,8 +4448,8 @@ integration("walking-skeleton API", () => {
     });
     const [connection] = await database.db
       .select()
-      .from(forgejoConnections)
-      .where(eq(forgejoConnections.workspaceId, workspaceId));
+      .from(gitForgeConnections)
+      .where(eq(gitForgeConnections.workspaceId, workspaceId));
     const webhookId = connection!.webhookId;
     const webhookSecret = decryptRepositoryCredential(
       connection!.webhookSecretEncrypted,
@@ -4452,7 +4460,7 @@ integration("walking-skeleton API", () => {
 
     const invalid = await app.inject({
       method: "POST",
-      url: `/api/webhooks/forgejo/${webhookId}`,
+      url: `/api/webhooks/git-forge/${webhookId}`,
       headers: {
         "content-type": "application/json",
         "x-forgejo-delivery": "delivery-invalid",
@@ -4463,33 +4471,33 @@ integration("walking-skeleton API", () => {
     });
     expect(invalid.statusCode).toBe(401);
     expect(invalid.json()).toMatchObject({
-      error: { code: "forgejo_invalid_webhook_signature" },
+      error: { code: "git_forge_invalid_webhook_signature" },
     });
     expect(
-      await database.db.select().from(forgejoWebhookDeliveries),
+      await database.db.select().from(gitForgeWebhookDeliveries),
     ).toHaveLength(0);
     const invalidAudit = (
       await database.db
         .select()
         .from(auditEvents)
         .where(eq(auditEvents.workspaceId, workspaceId))
-    ).find(({ action }) => action === "forgejo.webhook_rejected");
+    ).find(({ action }) => action === "git_forge.webhook_rejected");
     expect(invalidAudit).toMatchObject({
       actorId: null,
       outcome: "failed",
-      metadata: { errorCode: "forgejo_invalid_webhook_signature" },
+      metadata: { errorCode: "git_forge_invalid_webhook_signature" },
     });
     expect(JSON.stringify(invalidAudit)).not.toContain(rawBody.trim());
     expect(JSON.stringify(invalidAudit)).not.toContain("0".repeat(64));
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
-      { status: "current", errorCode: "forgejo_invalid_webhook_signature" },
+    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
+      { status: "current", errorCode: "git_forge_invalid_webhook_signature" },
     ]);
 
     const signature = `sha256=${createHmac("sha256", webhookSecret).update(rawBody).digest("hex")}`;
     const request = () =>
       app.inject({
         method: "POST" as const,
-        url: `/api/webhooks/forgejo/${webhookId}`,
+        url: `/api/webhooks/git-forge/${webhookId}`,
         headers: {
           "content-type": "application/json",
           "x-forgejo-delivery": "delivery-1",
@@ -4504,7 +4512,7 @@ integration("walking-skeleton API", () => {
     expect((await request()).statusCode).toBe(202);
     const deliveries = await database.db
       .select()
-      .from(forgejoWebhookDeliveries);
+      .from(gitForgeWebhookDeliveries);
     expect(deliveries).toMatchObject([
       {
         connectionId: connection!.id,
@@ -4517,7 +4525,7 @@ integration("walking-skeleton API", () => {
     const outbox = await database.db
       .select()
       .from(jobOutbox)
-      .where(eq(jobOutbox.queue, "forgejo-webhook"));
+      .where(eq(jobOutbox.queue, "git-forge-webhook"));
     expect(outbox).toHaveLength(1);
     expect(outbox[0]?.payload).toEqual({
       connectionId: connection!.id,
@@ -4525,13 +4533,13 @@ integration("walking-skeleton API", () => {
     });
 
     await database.db
-      .update(forgejoConnections)
-      .set({ status: "unavailable", errorCode: "forgejo_unavailable" })
-      .where(eq(forgejoConnections.id, connection!.id));
+      .update(gitForgeConnections)
+      .set({ status: "unavailable", errorCode: "git_forge_unavailable" })
+      .where(eq(gitForgeConnections.id, connection!.id));
     const malformedBody = '{"ref":';
     const malformed = await app.inject({
       method: "POST",
-      url: `/api/webhooks/forgejo/${webhookId}`,
+      url: `/api/webhooks/git-forge/${webhookId}`,
       headers: {
         "content-type": "application/json",
         "x-forgejo-delivery": "delivery-malformed",
@@ -4546,16 +4554,16 @@ integration("walking-skeleton API", () => {
     expect(
       await database.db
         .select()
-        .from(forgejoWebhookDeliveries)
-        .where(eq(forgejoWebhookDeliveries.deliveryId, "delivery-malformed")),
+        .from(gitForgeWebhookDeliveries)
+        .where(eq(gitForgeWebhookDeliveries.deliveryId, "delivery-malformed")),
     ).toMatchObject([{ rawBody: malformedBody, status: "pending" }]);
-    expect(await database.db.select().from(forgejoConnections)).toMatchObject([
-      { status: "unavailable", errorCode: "forgejo_unavailable" },
+    expect(await database.db.select().from(gitForgeConnections)).toMatchObject([
+      { status: "unavailable", errorCode: "git_forge_unavailable" },
     ]);
 
     const oversizedHeader = await app.inject({
       method: "POST",
-      url: `/api/webhooks/forgejo/${webhookId}`,
+      url: `/api/webhooks/git-forge/${webhookId}`,
       headers: {
         "content-type": "application/json",
         "x-forgejo-delivery": "x".repeat(256),
@@ -4566,7 +4574,7 @@ integration("walking-skeleton API", () => {
     });
     expect(oversizedHeader.statusCode).toBe(400);
     expect(oversizedHeader.json()).toMatchObject({
-      error: { code: "invalid_forgejo_webhook_headers" },
+      error: { code: "invalid_git_forge_webhook_headers" },
     });
   });
 
@@ -7729,7 +7737,7 @@ integration("walking-skeleton API", () => {
         })
       ).json().id;
       const [forgejo] = await database.db
-        .insert(forgejoConnections)
+        .insert(gitForgeConnections)
         .values({
           workspaceId,
           baseUrl: "https://forge.example.test",
@@ -7777,7 +7785,7 @@ integration("walking-skeleton API", () => {
         workspaceId,
         draftId: prior.id,
         connectionId: repository!.id,
-        forgejoConnectionId: forgejo!.id,
+        gitForgeConnectionId: forgejo!.id,
         operationId: crypto.randomUUID(),
         targetBranch: "main",
         targetRevision: pinnedRevision,
@@ -7899,7 +7907,7 @@ integration("walking-skeleton API", () => {
       })
     ).json<{ id: string }>().id;
     const [forgejo] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         baseUrl: "https://forge.example.test",
@@ -7914,7 +7922,7 @@ integration("walking-skeleton API", () => {
       .insert(repositoryConnections)
       .values({
         workspaceId,
-        forgejoConnectionId: forgejo!.id,
+        gitForgeConnectionId: forgejo!.id,
         externalRepositoryId: 101,
         fullName: "team/context",
         defaultBranch: "main",
@@ -7930,7 +7938,7 @@ integration("walking-skeleton API", () => {
       method: "PATCH",
       url: `/api/workspaces/${workspaceId}`,
       headers: { cookie, origin },
-      payload: { contextPublicationMode: "forgejo_review" },
+      payload: { contextPublicationMode: "forge_review" },
     });
     const path = "context/product/features/payments.md";
     repositoryFiles = [
@@ -7992,14 +8000,14 @@ integration("walking-skeleton API", () => {
         workspaceId,
         draftId: draft.id,
         connectionId: repository!.id,
-        forgejoConnectionId: forgejo!.id,
+        gitForgeConnectionId: forgejo!.id,
         operationId,
         targetBranch: "main",
         targetRevision: pinnedRevision,
         headBranch: `concord/${draft.id}`,
         state: "unavailable",
-        errorCode: "forgejo_unavailable",
-        errorMessage: "Forgejo review is temporarily unavailable",
+        errorCode: "git_forge_unavailable",
+        errorMessage: "Git forge review is temporarily unavailable",
         errorDetails: {
           token: "super-secret-token",
           response: { authorization: "Bearer super-secret-token" },
@@ -8022,8 +8030,8 @@ integration("walking-skeleton API", () => {
         head: { branch: `concord/${draft.id}`, revision: null },
         pullRequest: null,
         error: {
-          code: "forgejo_unavailable",
-          message: "Forgejo review is temporarily unavailable",
+          code: "git_forge_unavailable",
+          message: "Git forge review is temporarily unavailable",
           details: null,
         },
       },
@@ -8092,7 +8100,7 @@ integration("walking-skeleton API", () => {
         errorDetails: { deliveryId: mergeDeliveryId },
       })
       .where(eq(contextReviews.id, review!.id));
-    await database.db.insert(forgejoWebhookDeliveries).values({
+    await database.db.insert(gitForgeWebhookDeliveries).values({
       connectionId: forgejo!.id,
       deliveryId: mergeDeliveryId,
       event: "pull_request",
@@ -8100,13 +8108,13 @@ integration("walking-skeleton API", () => {
       checksum: "f".repeat(64),
       status: "failed",
       attempts: 3,
-      errorCode: "forgejo_unavailable",
+      errorCode: "git_forge_unavailable",
       processedAt: new Date(),
     });
     const [mergeOutbox] = await database.db
       .insert(jobOutbox)
       .values({
-        queue: "forgejo-webhook",
+        queue: "git-forge-webhook",
         payload: { connectionId: forgejo!.id, deliveryId: mergeDeliveryId },
         dispatchedAt: new Date(),
       })
@@ -8122,8 +8130,8 @@ integration("walking-skeleton API", () => {
     expect(
       await database.db
         .select()
-        .from(forgejoWebhookDeliveries)
-        .where(eq(forgejoWebhookDeliveries.deliveryId, mergeDeliveryId)),
+        .from(gitForgeWebhookDeliveries)
+        .where(eq(gitForgeWebhookDeliveries.deliveryId, mergeDeliveryId)),
     ).toMatchObject([
       { status: "pending", attempts: 0, errorCode: null, processedAt: null },
     ]);

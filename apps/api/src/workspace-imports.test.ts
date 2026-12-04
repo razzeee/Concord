@@ -12,7 +12,7 @@ import { hashPassword } from "@concord/auth";
 import {
   auditEvents,
   createDatabase,
-  forgejoConnections,
+  gitForgeConnections,
   jobOutbox,
   migrateDatabase,
   repositoryConnections,
@@ -67,7 +67,7 @@ describe.skipIf(!url)("Workspace Imports API", () => {
       publicApiUrl: "https://api.test",
       cookieSecure: false,
       repositoryEncryptionKey: encryptionKey,
-      forgejoProviderFactory: () => ({
+      gitForgeProviderFactory: () => ({
         testConnection: async () => ({ id: 1, username: "concord" }),
         listRepositories: async () => [],
         ensureWorkspaceRepository: async () => {
@@ -161,7 +161,7 @@ describe.skipIf(!url)("Workspace Imports API", () => {
       attempts: 1,
     });
     const [fj] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         provider: "forgejo",
@@ -187,7 +187,7 @@ describe.skipIf(!url)("Workspace Imports API", () => {
         workspaceId,
         kind: "primary_application",
         managed: true,
-        forgejoConnectionId: fj!.id,
+        gitForgeConnectionId: fj!.id,
         externalRepositoryId: 10,
         fullName: "concord/app",
         defaultBranch: "main",
@@ -213,7 +213,7 @@ describe.skipIf(!url)("Workspace Imports API", () => {
       workspaceId,
       kind: "context",
       managed: true,
-      forgejoConnectionId: fj!.id,
+      gitForgeConnectionId: fj!.id,
       externalRepositoryId: 11,
       fullName: "concord/context",
       defaultBranch: "main",

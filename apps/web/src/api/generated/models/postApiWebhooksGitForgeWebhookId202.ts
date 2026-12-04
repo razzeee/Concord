@@ -5,6 +5,6 @@
  * OpenAPI spec version: 1.0
  */
 
-export type PostApiWebhooksForgejoWebhookId202 = {
+export type PostApiWebhooksGitForgeWebhookId202 = {
   accepted: true;
 };

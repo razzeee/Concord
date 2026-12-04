@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { createDatabase } from "@concord/database";
 import {
-  forgejoConnections,
+  gitForgeConnections,
   repositoryConnections,
   workspaceAgentProfiles,
   workspaceScheduleRuns,
@@ -286,7 +286,7 @@ export async function sweepDueSchedules(
       const [repo] = await tx
         .select({
           id: repositoryConnections.id,
-          forgejoConnectionId: repositoryConnections.forgejoConnectionId,
+          gitForgeConnectionId: repositoryConnections.gitForgeConnectionId,
           fullName: repositoryConnections.fullName,
         })
         .from(repositoryConnections)
@@ -299,14 +299,14 @@ export async function sweepDueSchedules(
         .limit(1);
 
       let hasForgejo = false;
-      if (repo?.forgejoConnectionId && repo.fullName) {
+      if (repo?.gitForgeConnectionId && repo.fullName) {
         const [forgejo] = await tx
-          .select({ id: forgejoConnections.id })
-          .from(forgejoConnections)
+          .select({ id: gitForgeConnections.id })
+          .from(gitForgeConnections)
           .where(
             and(
-              eq(forgejoConnections.id, repo.forgejoConnectionId),
-              eq(forgejoConnections.workspaceId, schedule.workspaceId),
+              eq(gitForgeConnections.id, repo.gitForgeConnectionId),
+              eq(gitForgeConnections.workspaceId, schedule.workspaceId),
             ),
           )
           .limit(1);

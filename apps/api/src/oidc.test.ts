@@ -8,7 +8,7 @@ import {
   oidcProviders,
   users,
 } from "@concord/database";
-import { createForgejoProvider } from "@concord/git";
+import { createGitForgeProvider } from "@concord/git";
 import { eq } from "drizzle-orm";
 import {
   afterAll,
@@ -29,7 +29,7 @@ const options = {
   webOrigin: "https://concord.example.test",
   logger: false,
   repositoryEncryptionKey: "unused",
-  forgejoProviderFactory: createForgejoProvider,
+  gitForgeProviderFactory: createGitForgeProvider,
 };
 const callback = "/api/auth/oidc/callback";
 

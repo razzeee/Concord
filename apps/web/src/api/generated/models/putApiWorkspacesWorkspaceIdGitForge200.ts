@@ -4,21 +4,21 @@
  * Concord API
  * OpenAPI spec version: 1.0
  */
-import type { PutApiWorkspacesWorkspaceIdForgejo200Account } from './putApiWorkspacesWorkspaceIdForgejo200Account';
-import type { PutApiWorkspacesWorkspaceIdForgejo200ErrorCode } from './putApiWorkspacesWorkspaceIdForgejo200ErrorCode';
-import type { PutApiWorkspacesWorkspaceIdForgejo200Provider } from './putApiWorkspacesWorkspaceIdForgejo200Provider';
-import type { PutApiWorkspacesWorkspaceIdForgejo200Status } from './putApiWorkspacesWorkspaceIdForgejo200Status';
+import type { PutApiWorkspacesWorkspaceIdGitForge200Account } from './putApiWorkspacesWorkspaceIdGitForge200Account';
+import type { PutApiWorkspacesWorkspaceIdGitForge200ErrorCode } from './putApiWorkspacesWorkspaceIdGitForge200ErrorCode';
+import type { PutApiWorkspacesWorkspaceIdGitForge200Provider } from './putApiWorkspacesWorkspaceIdGitForge200Provider';
+import type { PutApiWorkspacesWorkspaceIdGitForge200Status } from './putApiWorkspacesWorkspaceIdGitForge200Status';
 
-export type PutApiWorkspacesWorkspaceIdForgejo200 = {
+export type PutApiWorkspacesWorkspaceIdGitForge200 = {
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   id: string;
   /** @pattern ^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$ */
   workspaceId: string;
-  provider?: PutApiWorkspacesWorkspaceIdForgejo200Provider;
+  provider: PutApiWorkspacesWorkspaceIdGitForge200Provider;
   baseUrl: unknown;
-  account: PutApiWorkspacesWorkspaceIdForgejo200Account;
-  status: PutApiWorkspacesWorkspaceIdForgejo200Status;
-  errorCode: PutApiWorkspacesWorkspaceIdForgejo200ErrorCode;
+  account: PutApiWorkspacesWorkspaceIdGitForge200Account;
+  status: PutApiWorkspacesWorkspaceIdGitForge200Status;
+  errorCode: PutApiWorkspacesWorkspaceIdGitForge200ErrorCode;
   credentialConfigured: boolean;
   /**
      * @maximum 9007199254740991

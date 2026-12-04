@@ -591,7 +591,7 @@ const repositoriesRoute = createRoute({
       ),
     );
     void queryClient.prefetchQuery(
-      concord.getGetApiWorkspacesWorkspaceIdForgejoQueryOptions(workspaceId),
+      concord.getGetApiWorkspacesWorkspaceIdGitForgeQueryOptions(workspaceId),
     );
   },
   component: RepositoriesPage,
@@ -1335,7 +1335,7 @@ function WorkspaceCard({ workspace }: { workspace: Workspace }) {
             </span>
             {archived
               ? " · Read-only"
-              : `, ${workspace.contextPublicationMode === "forgejo_review" ? "pull request review required" : "direct publish"}`}
+              : `, ${workspace.contextPublicationMode === "forge_review" ? "pull request review required" : "direct publish"}`}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -5213,7 +5213,7 @@ function DraftPage() {
     {
       query: {
         enabled:
-          workspace?.contextPublicationMode === "forgejo_review" ||
+          workspace?.contextPublicationMode === "forge_review" ||
           current?.status === "reviewing",
       },
     },
@@ -5845,7 +5845,7 @@ function ArtifactDraftEditor({
           >
             {publishing
               ? "Queuing..."
-              : mode === "forgejo_review"
+              : mode === "forge_review"
                 ? providerName
                   ? `Send for ${providerName} review`
                   : "Send for pull request review"
@@ -5916,14 +5916,14 @@ function PublicationIntent({
       <AlertTitle>
         {!mode
           ? "Loading publication settings"
-          : mode === "forgejo_review"
+          : mode === "forge_review"
             ? "This workspace requires a review"
             : "You can publish directly"}
       </AlertTitle>
       <AlertDescription>
         {!mode
           ? "Wait for workspace settings before publishing."
-          : mode === "forgejo_review"
+          : mode === "forge_review"
             ? providerName
               ? `After checking your changes, request a review. Concord opens a pull request in ${providerName}. A reviewer with merge permission must merge it before your ${noun} is published.`
               : `After checking your changes, request a review. Concord opens a pull request on your git host. A reviewer with merge permission must merge it before your ${noun} is published.`

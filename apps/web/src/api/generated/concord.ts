@@ -70,8 +70,8 @@ import type {
   GetApiWorkspacesWorkspaceIdDraftsDraftId200,
   GetApiWorkspacesWorkspaceIdDraftsDraftIdAiReview200,
   GetApiWorkspacesWorkspaceIdDraftsParams,
-  GetApiWorkspacesWorkspaceIdForgejo200,
-  GetApiWorkspacesWorkspaceIdForgejoRepositories200Item,
+  GetApiWorkspacesWorkspaceIdGitForge200,
+  GetApiWorkspacesWorkspaceIdGitForgeRepositories200Item,
   GetApiWorkspacesWorkspaceIdImports200,
   GetApiWorkspacesWorkspaceIdImportsCodePreflight200,
   GetApiWorkspacesWorkspaceIdMcpTokens200Item,
@@ -157,7 +157,7 @@ import type {
   PostApiSystemWorkspacesWorkspaceIdProvisioningRetry202,
   PostApiSystemWorkspacesWorkspaceIdWorktreesCleanup200,
   PostApiSystemWorkspacesWorkspaceIdWorktreesCleanupBody,
-  PostApiWebhooksForgejoWebhookId202,
+  PostApiWebhooksGitForgeWebhookId202,
   PostApiWebhooksPenpotWebhookIdSecretBody,
   PostApiWorkspaces201,
   PostApiWorkspacesBody,
@@ -203,10 +203,10 @@ import type {
   PostApiWorkspacesWorkspaceIdDraftsDraftIdRebase200,
   PostApiWorkspacesWorkspaceIdDraftsDraftIdResolve200,
   PostApiWorkspacesWorkspaceIdDraftsDraftIdResolveBody,
-  PostApiWorkspacesWorkspaceIdForgejoRepositories202,
-  PostApiWorkspacesWorkspaceIdForgejoRepositoriesBody,
-  PostApiWorkspacesWorkspaceIdForgejoTest200,
-  PostApiWorkspacesWorkspaceIdForgejoTestBody,
+  PostApiWorkspacesWorkspaceIdGitForgeRepositories202,
+  PostApiWorkspacesWorkspaceIdGitForgeRepositoriesBody,
+  PostApiWorkspacesWorkspaceIdGitForgeTest200,
+  PostApiWorkspacesWorkspaceIdGitForgeTestBody,
   PostApiWorkspacesWorkspaceIdImplementationPlans201,
   PostApiWorkspacesWorkspaceIdImplementationPlansBody,
   PostApiWorkspacesWorkspaceIdImportsCode202,
@@ -280,8 +280,8 @@ import type {
   PutApiAdminAuthOidcBody,
   PutApiWorkspacesWorkspaceIdCommandAccessPolicy200,
   PutApiWorkspacesWorkspaceIdCommandAccessPolicyBody,
-  PutApiWorkspacesWorkspaceIdForgejo200,
-  PutApiWorkspacesWorkspaceIdForgejoBody,
+  PutApiWorkspacesWorkspaceIdGitForge200,
+  PutApiWorkspacesWorkspaceIdGitForgeBody,
   PutApiWorkspacesWorkspaceIdPenpot200,
   PutApiWorkspacesWorkspaceIdPenpotBody,
   PutApiWorkspacesWorkspaceIdPromptsPromptKey200,
@@ -8525,23 +8525,23 @@ export function useGetHealthReady<TData = Awaited<ReturnType<typeof getHealthRea
 
 
 
-export const getPostApiWebhooksForgejoWebhookIdUrl = (webhookId: string,) => {
+export const getPostApiWebhooksGitForgeWebhookIdUrl = (webhookId: string,) => {
 
 
 
 
-  return `/api/webhooks/forgejo/${webhookId}`
+  return `/api/webhooks/git-forge/${webhookId}`
 }
 
-export const postApiWebhooksForgejoWebhookId = async (webhookId: string,
-    postApiWebhooksForgejoWebhookIdBody: unknown, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWebhooksForgejoWebhookId202> => {
+export const postApiWebhooksGitForgeWebhookId = async (webhookId: string,
+    postApiWebhooksGitForgeWebhookIdBody: unknown, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWebhooksGitForgeWebhookId202> => {
 
-  return concordFetch<PostApiWebhooksForgejoWebhookId202>(getPostApiWebhooksForgejoWebhookIdUrl(webhookId),
+  return concordFetch<PostApiWebhooksGitForgeWebhookId202>(getPostApiWebhooksGitForgeWebhookIdUrl(webhookId),
   {
     ...options,
     method: 'POST',
     headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(postApiWebhooksForgejoWebhookIdBody)
+    body: JSON.stringify(postApiWebhooksGitForgeWebhookIdBody)
   }
 );}
 
@@ -8549,13 +8549,13 @@ export const postApiWebhooksForgejoWebhookId = async (webhookId: string,
 
 
 
-export const getPostApiWebhooksForgejoWebhookIdMutationKey = () => ['postApiWebhooksForgejoWebhookId'] as const;
+export const getPostApiWebhooksGitForgeWebhookIdMutationKey = () => ['postApiWebhooksGitForgeWebhookId'] as const;
 
-export const getPostApiWebhooksForgejoWebhookIdMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWebhooksForgejoWebhookId>>, TError,PostApiWebhooksForgejoWebhookIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof postApiWebhooksForgejoWebhookId>>, TError,PostApiWebhooksForgejoWebhookIdMutationVariables, TContext> => {
+export const getPostApiWebhooksGitForgeWebhookIdMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWebhooksGitForgeWebhookId>>, TError,PostApiWebhooksGitForgeWebhookIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWebhooksGitForgeWebhookId>>, TError,PostApiWebhooksGitForgeWebhookIdMutationVariables, TContext> => {
 
-const mutationKey = getPostApiWebhooksForgejoWebhookIdMutationKey();
+const mutationKey = getPostApiWebhooksGitForgeWebhookIdMutationKey();
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -8565,10 +8565,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWebhooksForgejoWebhookId>>, PostApiWebhooksForgejoWebhookIdMutationVariables> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWebhooksGitForgeWebhookId>>, PostApiWebhooksGitForgeWebhookIdMutationVariables> = (props) => {
           const {webhookId,data} = props ?? {};
 
-          return  postApiWebhooksForgejoWebhookId(webhookId,data,requestOptions)
+          return  postApiWebhooksGitForgeWebhookId(webhookId,data,requestOptions)
         }
 
 
@@ -8578,20 +8578,20 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type PostApiWebhooksForgejoWebhookIdMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWebhooksForgejoWebhookId>>>
-    export type PostApiWebhooksForgejoWebhookIdMutationBody = unknown
-    export type PostApiWebhooksForgejoWebhookIdMutationError = ErrorType<ApiError>
-    export type PostApiWebhooksForgejoWebhookIdMutationVariables = {webhookId: string;data: unknown}
+    export type PostApiWebhooksGitForgeWebhookIdMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWebhooksGitForgeWebhookId>>>
+    export type PostApiWebhooksGitForgeWebhookIdMutationBody = unknown
+    export type PostApiWebhooksGitForgeWebhookIdMutationError = ErrorType<ApiError>
+    export type PostApiWebhooksGitForgeWebhookIdMutationVariables = {webhookId: string;data: unknown}
 
-    export const usePostApiWebhooksForgejoWebhookId = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWebhooksForgejoWebhookId>>, TError,PostApiWebhooksForgejoWebhookIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+    export const usePostApiWebhooksGitForgeWebhookId = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWebhooksGitForgeWebhookId>>, TError,PostApiWebhooksGitForgeWebhookIdMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof postApiWebhooksForgejoWebhookId>>,
+        Awaited<ReturnType<typeof postApiWebhooksGitForgeWebhookId>>,
         TError,
-        PostApiWebhooksForgejoWebhookIdMutationVariables,
+        PostApiWebhooksGitForgeWebhookIdMutationVariables,
         TContext
       > => {
-      return useMutation(getPostApiWebhooksForgejoWebhookIdMutationOptions(options), queryClient);
+      return useMutation(getPostApiWebhooksGitForgeWebhookIdMutationOptions(options), queryClient);
     }
 
 export const getGetApiAuthOptionsUrl = () => {
@@ -11102,23 +11102,23 @@ export function useGetApiWorkspacesWorkspaceIdModulesModule<TData = Awaited<Retu
 
 
 
-export const getPostApiWorkspacesWorkspaceIdForgejoTestUrl = (workspaceId: string,) => {
+export const getPostApiWorkspacesWorkspaceIdGitForgeTestUrl = (workspaceId: string,) => {
 
 
 
 
-  return `/api/workspaces/${workspaceId}/forgejo/test`
+  return `/api/workspaces/${workspaceId}/git-forge/test`
 }
 
-export const postApiWorkspacesWorkspaceIdForgejoTest = async (workspaceId: string,
-    postApiWorkspacesWorkspaceIdForgejoTestBody: PostApiWorkspacesWorkspaceIdForgejoTestBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdForgejoTest200> => {
+export const postApiWorkspacesWorkspaceIdGitForgeTest = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdGitForgeTestBody: PostApiWorkspacesWorkspaceIdGitForgeTestBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdGitForgeTest200> => {
 
-  return concordFetch<PostApiWorkspacesWorkspaceIdForgejoTest200>(getPostApiWorkspacesWorkspaceIdForgejoTestUrl(workspaceId),
+  return concordFetch<PostApiWorkspacesWorkspaceIdGitForgeTest200>(getPostApiWorkspacesWorkspaceIdGitForgeTestUrl(workspaceId),
   {
     ...options,
     method: 'POST',
     headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(postApiWorkspacesWorkspaceIdForgejoTestBody)
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdGitForgeTestBody)
   }
 );}
 
@@ -11126,13 +11126,13 @@ export const postApiWorkspacesWorkspaceIdForgejoTest = async (workspaceId: strin
 
 
 
-export const getPostApiWorkspacesWorkspaceIdForgejoTestMutationKey = () => ['postApiWorkspacesWorkspaceIdForgejoTest'] as const;
+export const getPostApiWorkspacesWorkspaceIdGitForgeTestMutationKey = () => ['postApiWorkspacesWorkspaceIdGitForgeTest'] as const;
 
-export const getPostApiWorkspacesWorkspaceIdForgejoTestMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoTest>>, TError,PostApiWorkspacesWorkspaceIdForgejoTestMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoTest>>, TError,PostApiWorkspacesWorkspaceIdForgejoTestMutationVariables, TContext> => {
+export const getPostApiWorkspacesWorkspaceIdGitForgeTestMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeTest>>, TError,PostApiWorkspacesWorkspaceIdGitForgeTestMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeTest>>, TError,PostApiWorkspacesWorkspaceIdGitForgeTestMutationVariables, TContext> => {
 
-const mutationKey = getPostApiWorkspacesWorkspaceIdForgejoTestMutationKey();
+const mutationKey = getPostApiWorkspacesWorkspaceIdGitForgeTestMutationKey();
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -11142,10 +11142,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoTest>>, PostApiWorkspacesWorkspaceIdForgejoTestMutationVariables> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeTest>>, PostApiWorkspacesWorkspaceIdGitForgeTestMutationVariables> = (props) => {
           const {workspaceId,data} = props ?? {};
 
-          return  postApiWorkspacesWorkspaceIdForgejoTest(workspaceId,data,requestOptions)
+          return  postApiWorkspacesWorkspaceIdGitForgeTest(workspaceId,data,requestOptions)
         }
 
 
@@ -11155,196 +11155,33 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type PostApiWorkspacesWorkspaceIdForgejoTestMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoTest>>>
-    export type PostApiWorkspacesWorkspaceIdForgejoTestMutationBody = PostApiWorkspacesWorkspaceIdForgejoTestBody
-    export type PostApiWorkspacesWorkspaceIdForgejoTestMutationError = ErrorType<ApiError>
-    export type PostApiWorkspacesWorkspaceIdForgejoTestMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdForgejoTestBody}
+    export type PostApiWorkspacesWorkspaceIdGitForgeTestMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeTest>>>
+    export type PostApiWorkspacesWorkspaceIdGitForgeTestMutationBody = PostApiWorkspacesWorkspaceIdGitForgeTestBody
+    export type PostApiWorkspacesWorkspaceIdGitForgeTestMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdGitForgeTestMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdGitForgeTestBody}
 
-    export const usePostApiWorkspacesWorkspaceIdForgejoTest = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoTest>>, TError,PostApiWorkspacesWorkspaceIdForgejoTestMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+    export const usePostApiWorkspacesWorkspaceIdGitForgeTest = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeTest>>, TError,PostApiWorkspacesWorkspaceIdGitForgeTestMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoTest>>,
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeTest>>,
         TError,
-        PostApiWorkspacesWorkspaceIdForgejoTestMutationVariables,
+        PostApiWorkspacesWorkspaceIdGitForgeTestMutationVariables,
         TContext
       > => {
-      return useMutation(getPostApiWorkspacesWorkspaceIdForgejoTestMutationOptions(options), queryClient);
+      return useMutation(getPostApiWorkspacesWorkspaceIdGitForgeTestMutationOptions(options), queryClient);
     }
 
-export const getPutApiWorkspacesWorkspaceIdForgejoUrl = (workspaceId: string,) => {
+export const getDeleteApiWorkspacesWorkspaceIdGitForgeUrl = (workspaceId: string,) => {
 
 
 
 
-  return `/api/workspaces/${workspaceId}/forgejo`
+  return `/api/workspaces/${workspaceId}/git-forge`
 }
 
-export const putApiWorkspacesWorkspaceIdForgejo = async (workspaceId: string,
-    putApiWorkspacesWorkspaceIdForgejoBody: PutApiWorkspacesWorkspaceIdForgejoBody, options?: Parameters<typeof concordFetch>[1]): Promise<PutApiWorkspacesWorkspaceIdForgejo200> => {
+export const deleteApiWorkspacesWorkspaceIdGitForge = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
 
-  return concordFetch<PutApiWorkspacesWorkspaceIdForgejo200>(getPutApiWorkspacesWorkspaceIdForgejoUrl(workspaceId),
-  {
-    ...options,
-    method: 'PUT',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(putApiWorkspacesWorkspaceIdForgejoBody)
-  }
-);}
-
-
-
-
-
-export const getPutApiWorkspacesWorkspaceIdForgejoMutationKey = () => ['putApiWorkspacesWorkspaceIdForgejo'] as const;
-
-export const getPutApiWorkspacesWorkspaceIdForgejoMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdForgejo>>, TError,PutApiWorkspacesWorkspaceIdForgejoMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdForgejo>>, TError,PutApiWorkspacesWorkspaceIdForgejoMutationVariables, TContext> => {
-
-const mutationKey = getPutApiWorkspacesWorkspaceIdForgejoMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdForgejo>>, PutApiWorkspacesWorkspaceIdForgejoMutationVariables> = (props) => {
-          const {workspaceId,data} = props ?? {};
-
-          return  putApiWorkspacesWorkspaceIdForgejo(workspaceId,data,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type PutApiWorkspacesWorkspaceIdForgejoMutationResult = NonNullable<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdForgejo>>>
-    export type PutApiWorkspacesWorkspaceIdForgejoMutationBody = PutApiWorkspacesWorkspaceIdForgejoBody
-    export type PutApiWorkspacesWorkspaceIdForgejoMutationError = ErrorType<ApiError>
-    export type PutApiWorkspacesWorkspaceIdForgejoMutationVariables = {workspaceId: string;data: PutApiWorkspacesWorkspaceIdForgejoBody}
-
-    export const usePutApiWorkspacesWorkspaceIdForgejo = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdForgejo>>, TError,PutApiWorkspacesWorkspaceIdForgejoMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdForgejo>>,
-        TError,
-        PutApiWorkspacesWorkspaceIdForgejoMutationVariables,
-        TContext
-      > => {
-      return useMutation(getPutApiWorkspacesWorkspaceIdForgejoMutationOptions(options), queryClient);
-    }
-
-export const getGetApiWorkspacesWorkspaceIdForgejoUrl = (workspaceId: string,) => {
-
-
-
-
-  return `/api/workspaces/${workspaceId}/forgejo`
-}
-
-export const getApiWorkspacesWorkspaceIdForgejo = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdForgejo200> => {
-
-  return concordFetch<GetApiWorkspacesWorkspaceIdForgejo200>(getGetApiWorkspacesWorkspaceIdForgejoUrl(workspaceId),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getGetApiWorkspacesWorkspaceIdForgejoQueryKey = (workspaceId: string,) => {
-    return [
-    'api','workspaces',workspaceId,'forgejo'
-    ] as const;
-    }
-
-
-export const getGetApiWorkspacesWorkspaceIdForgejoQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdForgejoQueryKey(workspaceId);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>> = ({ signal }) => getApiWorkspacesWorkspaceIdForgejo(workspaceId, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type GetApiWorkspacesWorkspaceIdForgejoQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>>
-export type GetApiWorkspacesWorkspaceIdForgejoQueryError = ErrorType<ApiError>
-
-
-export function useGetApiWorkspacesWorkspaceIdForgejo<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError = ErrorType<ApiError>>(
- workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>,
-          TError,
-          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof concordFetch>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiWorkspacesWorkspaceIdForgejo<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError = ErrorType<ApiError>>(
- workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>,
-          TError,
-          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof concordFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiWorkspacesWorkspaceIdForgejo<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError = ErrorType<ApiError>>(
- workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiWorkspacesWorkspaceIdForgejo<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError = ErrorType<ApiError>>(
- workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejo>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getGetApiWorkspacesWorkspaceIdForgejoQueryOptions(workspaceId,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-
-
-
-
-
-
-export const getDeleteApiWorkspacesWorkspaceIdForgejoUrl = (workspaceId: string,) => {
-
-
-
-
-  return `/api/workspaces/${workspaceId}/forgejo`
-}
-
-export const deleteApiWorkspacesWorkspaceIdForgejo = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<void> => {
-
-  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdForgejoUrl(workspaceId),
+  return concordFetch<void>(getDeleteApiWorkspacesWorkspaceIdGitForgeUrl(workspaceId),
   {
     ...options,
     method: 'DELETE'
@@ -11357,13 +11194,13 @@ export const deleteApiWorkspacesWorkspaceIdForgejo = async (workspaceId: string,
 
 
 
-export const getDeleteApiWorkspacesWorkspaceIdForgejoMutationKey = () => ['deleteApiWorkspacesWorkspaceIdForgejo'] as const;
+export const getDeleteApiWorkspacesWorkspaceIdGitForgeMutationKey = () => ['deleteApiWorkspacesWorkspaceIdGitForge'] as const;
 
-export const getDeleteApiWorkspacesWorkspaceIdForgejoMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>, TError,DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>, TError,DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables, TContext> => {
+export const getDeleteApiWorkspacesWorkspaceIdGitForgeMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForge>>, TError,DeleteApiWorkspacesWorkspaceIdGitForgeMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForge>>, TError,DeleteApiWorkspacesWorkspaceIdGitForgeMutationVariables, TContext> => {
 
-const mutationKey = getDeleteApiWorkspacesWorkspaceIdForgejoMutationKey();
+const mutationKey = getDeleteApiWorkspacesWorkspaceIdGitForgeMutationKey();
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -11373,10 +11210,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>, DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForge>>, DeleteApiWorkspacesWorkspaceIdGitForgeMutationVariables> = (props) => {
           const {workspaceId} = props ?? {};
 
-          return  deleteApiWorkspacesWorkspaceIdForgejo(workspaceId,requestOptions)
+          return  deleteApiWorkspacesWorkspaceIdGitForge(workspaceId,requestOptions)
         }
 
 
@@ -11386,33 +11223,102 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type DeleteApiWorkspacesWorkspaceIdForgejoMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>>
+    export type DeleteApiWorkspacesWorkspaceIdGitForgeMutationResult = NonNullable<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForge>>>
 
-    export type DeleteApiWorkspacesWorkspaceIdForgejoMutationError = ErrorType<ApiError>
-    export type DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables = {workspaceId: string}
+    export type DeleteApiWorkspacesWorkspaceIdGitForgeMutationError = ErrorType<ApiError>
+    export type DeleteApiWorkspacesWorkspaceIdGitForgeMutationVariables = {workspaceId: string}
 
-    export const useDeleteApiWorkspacesWorkspaceIdForgejo = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>, TError,DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+    export const useDeleteApiWorkspacesWorkspaceIdGitForge = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForge>>, TError,DeleteApiWorkspacesWorkspaceIdGitForgeMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdForgejo>>,
+        Awaited<ReturnType<typeof deleteApiWorkspacesWorkspaceIdGitForge>>,
         TError,
-        DeleteApiWorkspacesWorkspaceIdForgejoMutationVariables,
+        DeleteApiWorkspacesWorkspaceIdGitForgeMutationVariables,
         TContext
       > => {
-      return useMutation(getDeleteApiWorkspacesWorkspaceIdForgejoMutationOptions(options), queryClient);
+      return useMutation(getDeleteApiWorkspacesWorkspaceIdGitForgeMutationOptions(options), queryClient);
     }
 
-export const getGetApiWorkspacesWorkspaceIdForgejoRepositoriesUrl = (workspaceId: string,) => {
+export const getPutApiWorkspacesWorkspaceIdGitForgeUrl = (workspaceId: string,) => {
 
 
 
 
-  return `/api/workspaces/${workspaceId}/forgejo/repositories`
+  return `/api/workspaces/${workspaceId}/git-forge`
 }
 
-export const getApiWorkspacesWorkspaceIdForgejoRepositories = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdForgejoRepositories200Item[]> => {
+export const putApiWorkspacesWorkspaceIdGitForge = async (workspaceId: string,
+    putApiWorkspacesWorkspaceIdGitForgeBody: PutApiWorkspacesWorkspaceIdGitForgeBody, options?: Parameters<typeof concordFetch>[1]): Promise<PutApiWorkspacesWorkspaceIdGitForge200> => {
 
-  return concordFetch<GetApiWorkspacesWorkspaceIdForgejoRepositories200Item[]>(getGetApiWorkspacesWorkspaceIdForgejoRepositoriesUrl(workspaceId),
+  return concordFetch<PutApiWorkspacesWorkspaceIdGitForge200>(getPutApiWorkspacesWorkspaceIdGitForgeUrl(workspaceId),
+  {
+    ...options,
+    method: 'PUT',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(putApiWorkspacesWorkspaceIdGitForgeBody)
+  }
+);}
+
+
+
+
+
+export const getPutApiWorkspacesWorkspaceIdGitForgeMutationKey = () => ['putApiWorkspacesWorkspaceIdGitForge'] as const;
+
+export const getPutApiWorkspacesWorkspaceIdGitForgeMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForge>>, TError,PutApiWorkspacesWorkspaceIdGitForgeMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForge>>, TError,PutApiWorkspacesWorkspaceIdGitForgeMutationVariables, TContext> => {
+
+const mutationKey = getPutApiWorkspacesWorkspaceIdGitForgeMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForge>>, PutApiWorkspacesWorkspaceIdGitForgeMutationVariables> = (props) => {
+          const {workspaceId,data} = props ?? {};
+
+          return  putApiWorkspacesWorkspaceIdGitForge(workspaceId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PutApiWorkspacesWorkspaceIdGitForgeMutationResult = NonNullable<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForge>>>
+    export type PutApiWorkspacesWorkspaceIdGitForgeMutationBody = PutApiWorkspacesWorkspaceIdGitForgeBody
+    export type PutApiWorkspacesWorkspaceIdGitForgeMutationError = ErrorType<ApiError>
+    export type PutApiWorkspacesWorkspaceIdGitForgeMutationVariables = {workspaceId: string;data: PutApiWorkspacesWorkspaceIdGitForgeBody}
+
+    export const usePutApiWorkspacesWorkspaceIdGitForge = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForge>>, TError,PutApiWorkspacesWorkspaceIdGitForgeMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof putApiWorkspacesWorkspaceIdGitForge>>,
+        TError,
+        PutApiWorkspacesWorkspaceIdGitForgeMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPutApiWorkspacesWorkspaceIdGitForgeMutationOptions(options), queryClient);
+    }
+
+export const getGetApiWorkspacesWorkspaceIdGitForgeUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/git-forge`
+}
+
+export const getApiWorkspacesWorkspaceIdGitForge = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdGitForge200> => {
+
+  return concordFetch<GetApiWorkspacesWorkspaceIdGitForge200>(getGetApiWorkspacesWorkspaceIdGitForgeUrl(workspaceId),
   {
     ...options,
     method: 'GET'
@@ -11425,65 +11331,65 @@ export const getApiWorkspacesWorkspaceIdForgejoRepositories = async (workspaceId
 
 
 
-export const getGetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryKey = (workspaceId: string,) => {
+export const getGetApiWorkspacesWorkspaceIdGitForgeQueryKey = (workspaceId: string,) => {
     return [
-    'api','workspaces',workspaceId,'forgejo','repositories'
+    'api','workspaces',workspaceId,'git-forge'
     ] as const;
     }
 
 
-export const getGetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+export const getGetApiWorkspacesWorkspaceIdGitForgeQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
 
-  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryKey(workspaceId);
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdGitForgeQueryKey(workspaceId);
 
 
 
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>> = ({ signal }) => getApiWorkspacesWorkspaceIdForgejoRepositories(workspaceId, { signal, ...requestOptions });
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>> = ({ signal }) => getApiWorkspacesWorkspaceIdGitForge(workspaceId, { signal, ...requestOptions });
 
 
 
 
 
-   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
 }
 
-export type GetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>>
-export type GetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryError = ErrorType<ApiError>
+export type GetApiWorkspacesWorkspaceIdGitForgeQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>>
+export type GetApiWorkspacesWorkspaceIdGitForgeQueryError = ErrorType<ApiError>
 
 
-export function useGetApiWorkspacesWorkspaceIdForgejoRepositories<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError = ErrorType<ApiError>>(
- workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError, TData>> & Pick<
+export function useGetApiWorkspacesWorkspaceIdGitForge<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>,
           TError,
-          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>
         > , 'initialData'
       >, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiWorkspacesWorkspaceIdForgejoRepositories<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError = ErrorType<ApiError>>(
- workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError, TData>> & Pick<
+export function useGetApiWorkspacesWorkspaceIdGitForge<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>,
           TError,
-          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>
         > , 'initialData'
       >, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiWorkspacesWorkspaceIdForgejoRepositories<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError = ErrorType<ApiError>>(
- workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+export function useGetApiWorkspacesWorkspaceIdGitForge<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGetApiWorkspacesWorkspaceIdForgejoRepositories<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError = ErrorType<ApiError>>(
- workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdForgejoRepositories>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+export function useGetApiWorkspacesWorkspaceIdGitForge<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForge>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
 
-  const queryOptions = getGetApiWorkspacesWorkspaceIdForgejoRepositoriesQueryOptions(workspaceId,options)
+  const queryOptions = getGetApiWorkspacesWorkspaceIdGitForgeQueryOptions(workspaceId,options)
 
   const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
 
@@ -11496,23 +11402,22 @@ export function useGetApiWorkspacesWorkspaceIdForgejoRepositories<TData = Awaite
 
 
 
-export const getPostApiWorkspacesWorkspaceIdForgejoRepositoriesUrl = (workspaceId: string,) => {
+export const getGetApiWorkspacesWorkspaceIdGitForgeRepositoriesUrl = (workspaceId: string,) => {
 
 
 
 
-  return `/api/workspaces/${workspaceId}/forgejo/repositories`
+  return `/api/workspaces/${workspaceId}/git-forge/repositories`
 }
 
-export const postApiWorkspacesWorkspaceIdForgejoRepositories = async (workspaceId: string,
-    postApiWorkspacesWorkspaceIdForgejoRepositoriesBody: PostApiWorkspacesWorkspaceIdForgejoRepositoriesBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdForgejoRepositories202> => {
+export const getApiWorkspacesWorkspaceIdGitForgeRepositories = async (workspaceId: string, options?: Parameters<typeof concordFetch>[1]): Promise<GetApiWorkspacesWorkspaceIdGitForgeRepositories200Item[]> => {
 
-  return concordFetch<PostApiWorkspacesWorkspaceIdForgejoRepositories202>(getPostApiWorkspacesWorkspaceIdForgejoRepositoriesUrl(workspaceId),
+  return concordFetch<GetApiWorkspacesWorkspaceIdGitForgeRepositories200Item[]>(getGetApiWorkspacesWorkspaceIdGitForgeRepositoriesUrl(workspaceId),
   {
     ...options,
-    method: 'POST',
-    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
-    body: JSON.stringify(postApiWorkspacesWorkspaceIdForgejoRepositoriesBody)
+    method: 'GET'
+
+
   }
 );}
 
@@ -11520,13 +11425,108 @@ export const postApiWorkspacesWorkspaceIdForgejoRepositories = async (workspaceI
 
 
 
-export const getPostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationKey = () => ['postApiWorkspacesWorkspaceIdForgejoRepositories'] as const;
+export const getGetApiWorkspacesWorkspaceIdGitForgeRepositoriesQueryKey = (workspaceId: string,) => {
+    return [
+    'api','workspaces',workspaceId,'git-forge','repositories'
+    ] as const;
+    }
 
-export const getPostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationOptions = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoRepositories>>, TError,PostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoRepositories>>, TError,PostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationVariables, TContext> => {
 
-const mutationKey = getPostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationKey();
+export const getGetApiWorkspacesWorkspaceIdGitForgeRepositoriesQueryOptions = <TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError = ErrorType<ApiError>>(workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetApiWorkspacesWorkspaceIdGitForgeRepositoriesQueryKey(workspaceId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>> = ({ signal }) => getApiWorkspacesWorkspaceIdGitForgeRepositories(workspaceId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: workspaceId !== null && workspaceId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetApiWorkspacesWorkspaceIdGitForgeRepositoriesQueryResult = NonNullable<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>>
+export type GetApiWorkspacesWorkspaceIdGitForgeRepositoriesQueryError = ErrorType<ApiError>
+
+
+export function useGetApiWorkspacesWorkspaceIdGitForgeRepositories<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdGitForgeRepositories<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>,
+          TError,
+          Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdGitForgeRepositories<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetApiWorkspacesWorkspaceIdGitForgeRepositories<TData = Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError = ErrorType<ApiError>>(
+ workspaceId: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError, TData>>, request?: SecondParameter<typeof concordFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetApiWorkspacesWorkspaceIdGitForgeRepositoriesQueryOptions(workspaceId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdGitForgeRepositoriesUrl = (workspaceId: string,) => {
+
+
+
+
+  return `/api/workspaces/${workspaceId}/git-forge/repositories`
+}
+
+export const postApiWorkspacesWorkspaceIdGitForgeRepositories = async (workspaceId: string,
+    postApiWorkspacesWorkspaceIdGitForgeRepositoriesBody: PostApiWorkspacesWorkspaceIdGitForgeRepositoriesBody, options?: Parameters<typeof concordFetch>[1]): Promise<PostApiWorkspacesWorkspaceIdGitForgeRepositories202> => {
+
+  return concordFetch<PostApiWorkspacesWorkspaceIdGitForgeRepositories202>(getPostApiWorkspacesWorkspaceIdGitForgeRepositoriesUrl(workspaceId),
+  {
+    ...options,
+    method: 'POST',
+    headers: getHeaders({ 'Content-Type': 'application/json' }, options?.headers),
+    body: JSON.stringify(postApiWorkspacesWorkspaceIdGitForgeRepositoriesBody)
+  }
+);}
+
+
+
+
+
+export const getPostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationKey = () => ['postApiWorkspacesWorkspaceIdGitForgeRepositories'] as const;
+
+export const getPostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError,PostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError,PostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationVariables, TContext> => {
+
+const mutationKey = getPostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationKey();
 const {mutation: mutationOptions, request: requestOptions} = options ?
       options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
       options
@@ -11536,10 +11536,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoRepositories>>, PostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationVariables> = (props) => {
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeRepositories>>, PostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationVariables> = (props) => {
           const {workspaceId,data} = props ?? {};
 
-          return  postApiWorkspacesWorkspaceIdForgejoRepositories(workspaceId,data,requestOptions)
+          return  postApiWorkspacesWorkspaceIdGitForgeRepositories(workspaceId,data,requestOptions)
         }
 
 
@@ -11549,20 +11549,20 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
   return  { mutationFn, ...mutationOptions }}
 
-    export type PostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoRepositories>>>
-    export type PostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationBody = PostApiWorkspacesWorkspaceIdForgejoRepositoriesBody
-    export type PostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationError = ErrorType<ApiError>
-    export type PostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdForgejoRepositoriesBody}
+    export type PostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationResult = NonNullable<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeRepositories>>>
+    export type PostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationBody = PostApiWorkspacesWorkspaceIdGitForgeRepositoriesBody
+    export type PostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationError = ErrorType<ApiError>
+    export type PostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationVariables = {workspaceId: string;data: PostApiWorkspacesWorkspaceIdGitForgeRepositoriesBody}
 
-    export const usePostApiWorkspacesWorkspaceIdForgejoRepositories = <TError = ErrorType<ApiError>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoRepositories>>, TError,PostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
+    export const usePostApiWorkspacesWorkspaceIdGitForgeRepositories = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeRepositories>>, TError,PostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationVariables, TContext>, request?: SecondParameter<typeof concordFetch>}
  , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdForgejoRepositories>>,
+        Awaited<ReturnType<typeof postApiWorkspacesWorkspaceIdGitForgeRepositories>>,
         TError,
-        PostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationVariables,
+        PostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationVariables,
         TContext
       > => {
-      return useMutation(getPostApiWorkspacesWorkspaceIdForgejoRepositoriesMutationOptions(options), queryClient);
+      return useMutation(getPostApiWorkspacesWorkspaceIdGitForgeRepositoriesMutationOptions(options), queryClient);
     }
 
 export const getGetApiWorkspacesWorkspaceIdRepositoriesUrl = (workspaceId: string,) => {

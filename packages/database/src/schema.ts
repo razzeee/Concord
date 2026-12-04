@@ -87,7 +87,7 @@ export const draftStatus = pgEnum("draft_status", [
 ]);
 export const contextPublicationMode = pgEnum("context_publication_mode", [
   "direct",
-  "forgejo_review",
+  "forge_review",
 ]);
 export const contextReviewState = pgEnum("context_review_state", [
   "open",
@@ -97,19 +97,21 @@ export const contextReviewState = pgEnum("context_review_state", [
   "stale",
   "unavailable",
 ]);
-export const forgejoConnectionStatus = pgEnum("forgejo_connection_status", [
+export const gitForgeConnectionStatus = pgEnum("git_forge_connection_status", [
   "current",
   "unavailable",
 ]);
-export const forgejoErrorCode = pgEnum("forgejo_error_code", [
-  "forgejo_credential_revoked",
-  "forgejo_rate_limited",
-  "forgejo_unavailable",
-  "forgejo_invalid_webhook_signature",
-  "forgejo_invalid_webhook_payload",
+export const gitForgeErrorCode = pgEnum("git_forge_error_code", [
+  "git_forge_credential_revoked",
+  "git_forge_rate_limited",
+  "git_forge_unavailable",
+  "git_forge_invalid_webhook_signature",
+  "git_forge_invalid_webhook_payload",
+  "git_forge_permission_denied",
+  "git_forge_webhook_blocked",
 ]);
-export const forgejoWebhookDeliveryStatus = pgEnum(
-  "forgejo_webhook_delivery_status",
+export const gitForgeWebhookDeliveryStatus = pgEnum(
+  "git_forge_webhook_delivery_status",
   ["pending", "processed", "ignored", "failed"],
 );
 export const workspaceProvisioningStatus = pgEnum(
@@ -444,8 +446,8 @@ export const jobOutbox = pgTable(
   ],
 );
 
-export const forgejoConnections = pgTable(
-  "forgejo_connections",
+export const gitForgeConnections = pgTable(
+  "git_forge_connections",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     workspaceId: uuid("workspace_id")
@@ -459,8 +461,8 @@ export const forgejoConnections = pgTable(
     accountId: bigint("account_id", { mode: "number" }).notNull(),
     accountUsername: text("account_username").notNull(),
     managed: boolean("managed").notNull().default(false),
-    status: forgejoConnectionStatus("status").notNull().default("current"),
-    errorCode: forgejoErrorCode("error_code"),
+    status: gitForgeConnectionStatus("status").notNull().default("current"),
+    errorCode: gitForgeErrorCode("error_code"),
     generation: integer("generation").notNull().default(1),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -470,20 +472,20 @@ export const forgejoConnections = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("forgejo_connection_workspace_managed_unique").on(
+    uniqueIndex("git_forge_connection_workspace_managed_unique").on(
       table.workspaceId,
       table.managed,
     ),
     check(
-      "forgejo_connection_provider_valid",
-      sql`${table.provider} in ('forgejo')`,
+      "git_forge_connection_provider_valid",
+      sql`${table.provider} in ('forgejo', 'gitlab')`,
     ),
     check(
-      "forgejo_connection_account_id_positive",
+      "git_forge_connection_account_id_positive",
       sql`${table.accountId} > 0`,
     ),
     check(
-      "forgejo_connection_generation_positive",
+      "git_forge_connection_generation_positive",
       sql`${table.generation} > 0`,
     ),
   ],
@@ -668,8 +670,8 @@ export const repositoryConnections = pgTable(
     workspaceId: uuid("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    forgejoConnectionId: uuid("forgejo_connection_id").references(
-      () => forgejoConnections.id,
+    gitForgeConnectionId: uuid("git_forge_connection_id").references(
+      () => gitForgeConnections.id,
       { onDelete: "set null" },
     ),
     externalRepositoryId: bigint("external_repository_id", { mode: "number" }),
@@ -683,9 +685,9 @@ export const repositoryConnections = pgTable(
     pendingUrl: text("pending_url"),
     pendingRef: text("pending_ref"),
     pendingCredentialEncrypted: text("pending_credential_encrypted"),
-    pendingForgejoConnectionId: uuid(
-      "pending_forgejo_connection_id",
-    ).references(() => forgejoConnections.id, { onDelete: "set null" }),
+    pendingGitForgeConnectionId: uuid(
+      "pending_git_forge_connection_id",
+    ).references(() => gitForgeConnections.id, { onDelete: "set null" }),
     pendingExternalRepositoryId: bigint("pending_external_repository_id", {
       mode: "number",
     }),
@@ -717,9 +719,9 @@ export const repositoryConnections = pgTable(
       table.id,
     ),
     check(
-      "repository_connection_forgejo_metadata_complete",
+      "repository_connection_git_forge_metadata_complete",
       sql`
-    ${table.forgejoConnectionId} is null
+    ${table.gitForgeConnectionId} is null
     or (${table.externalRepositoryId} is not null and ${table.externalRepositoryId} > 0 and ${table.fullName} is not null and ${table.defaultBranch} is not null)
   `,
     ),
@@ -797,13 +799,13 @@ export const workspaceProvisioning = pgTable(
   ],
 );
 
-export const forgejoWebhookDeliveries = pgTable(
-  "forgejo_webhook_deliveries",
+export const gitForgeWebhookDeliveries = pgTable(
+  "git_forge_webhook_deliveries",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     connectionId: uuid("connection_id")
       .notNull()
-      .references(() => forgejoConnections.id, { onDelete: "cascade" }),
+      .references(() => gitForgeConnections.id, { onDelete: "cascade" }),
     deliveryId: text("delivery_id").notNull(),
     event: text("event").notNull(),
     eventKind: text("event_kind"),
@@ -813,8 +815,10 @@ export const forgejoWebhookDeliveries = pgTable(
     ref: text("ref"),
     beforeRevision: text("before_revision"),
     afterRevision: text("after_revision"),
-    status: forgejoWebhookDeliveryStatus("status").notNull().default("pending"),
-    errorCode: forgejoErrorCode("error_code"),
+    status: gitForgeWebhookDeliveryStatus("status")
+      .notNull()
+      .default("pending"),
+    errorCode: gitForgeErrorCode("error_code"),
     attempts: integer("attempts").notNull().default(0),
     processedAt: timestamp("processed_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -825,15 +829,15 @@ export const forgejoWebhookDeliveries = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("forgejo_webhook_delivery_connection_delivery_unique").on(
+    uniqueIndex("git_forge_webhook_delivery_connection_delivery_unique").on(
       table.connectionId,
       table.deliveryId,
     ),
-    index("forgejo_webhook_delivery_pending_idx").on(
+    index("git_forge_webhook_delivery_pending_idx").on(
       table.status,
       table.createdAt,
     ),
-    index("forgejo_webhook_delivery_push_lookup_idx").on(
+    index("git_forge_webhook_delivery_push_lookup_idx").on(
       table.connectionId,
       table.eventKind,
       table.status,
@@ -842,11 +846,11 @@ export const forgejoWebhookDeliveries = pgTable(
       table.afterRevision,
     ),
     check(
-      "forgejo_webhook_delivery_attempts_nonnegative",
+      "git_forge_webhook_delivery_attempts_nonnegative",
       sql`${table.attempts} >= 0`,
     ),
     check(
-      "forgejo_webhook_delivery_checksum_valid",
+      "git_forge_webhook_delivery_checksum_valid",
       sql`${table.checksum} ~ '^[0-9a-f]{64}$'`,
     ),
   ],
@@ -1317,9 +1321,9 @@ export const contextReviews = pgTable(
     connectionId: uuid("connection_id")
       .notNull()
       .references(() => repositoryConnections.id, { onDelete: "cascade" }),
-    forgejoConnectionId: uuid("forgejo_connection_id")
+    gitForgeConnectionId: uuid("git_forge_connection_id")
       .notNull()
-      .references(() => forgejoConnections.id, { onDelete: "cascade" }),
+      .references(() => gitForgeConnections.id, { onDelete: "cascade" }),
     operationId: uuid("operation_id").notNull().unique(),
     generation: integer("generation").notNull().default(1),
     targetBranch: text("target_branch").notNull(),
@@ -1354,7 +1358,7 @@ export const contextReviews = pgTable(
       table.generation,
     ),
     uniqueIndex("context_review_pull_request_unique").on(
-      table.forgejoConnectionId,
+      table.gitForgeConnectionId,
       table.externalPullRequestId,
     ),
     index("context_review_workspace_updated_idx").on(

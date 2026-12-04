@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, count, desc, eq, inArray } from "drizzle-orm";
 import type { createDatabase } from "@concord/database";
 import {
-  forgejoConnections,
+  gitForgeConnections,
   interactiveThreads,
   repositoryConnections,
   users,
@@ -482,14 +482,14 @@ export function registerScheduleRoutes(
         ),
       )
       .limit(1);
-    if (!repo?.forgejoConnectionId || !repo.fullName) return null;
+    if (!repo?.gitForgeConnectionId || !repo.fullName) return null;
     const [forgejo] = await db
       .select()
-      .from(forgejoConnections)
+      .from(gitForgeConnections)
       .where(
         and(
-          eq(forgejoConnections.id, repo.forgejoConnectionId),
-          eq(forgejoConnections.workspaceId, workspaceId),
+          eq(gitForgeConnections.id, repo.gitForgeConnectionId),
+          eq(gitForgeConnections.workspaceId, workspaceId),
         ),
       )
       .limit(1);

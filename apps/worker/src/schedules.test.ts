@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { desc, eq } from "drizzle-orm";
 import {
   createDatabase,
-  forgejoConnections,
+  gitForgeConnections,
   migrateDatabase,
   repositoryConnections,
   users,
@@ -57,7 +57,7 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
     });
 
     const [forgejo] = await database.db
-      .insert(forgejoConnections)
+      .insert(gitForgeConnections)
       .values({
         workspaceId,
         provider: "forgejo",
@@ -79,7 +79,7 @@ describe.skipIf(!url)("Worker due-schedule sweep integration", () => {
     await database.db.insert(repositoryConnections).values({
       workspaceId,
       kind: "primary_application",
-      forgejoConnectionId: forgejo!.id,
+      gitForgeConnectionId: forgejo!.id,
       externalRepositoryId: 202,
       fullName: "acme/worker-app",
       url: "http://127.0.0.1:1/acme/worker-app.git",

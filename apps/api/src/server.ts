@@ -3,7 +3,11 @@ import { createApp } from "./app.js";
 import { readOidcOptions } from "./oidc.js";
 import { createCommandArtifactStore } from "@concord/commands/artifact-store";
 import { createPenpotProvider } from "@concord/penpot";
-import { createForgejoProvider, createRunnerRepositoryDraftPreviewer, createRunnerRepositorySnapshotReader } from "@concord/git";
+import {
+  createGitForgeProvider,
+  createRunnerRepositoryDraftPreviewer,
+  createRunnerRepositorySnapshotReader,
+} from "@concord/git";
 
 await initReporting("api");
 const databaseUrl = process.env.DATABASE_URL;
@@ -13,16 +17,42 @@ const webOrigin = process.env.WEB_ORIGIN ?? "http://localhost:5173";
 const publicApiUrl = process.env.PUBLIC_API_URL ?? webOrigin;
 const cookieSecure = process.env.COOKIE_SECURE !== "false";
 const repositoryEncryptionKey = process.env.REPOSITORY_ENCRYPTION_KEY;
-if (!repositoryEncryptionKey) throw new Error("REPOSITORY_ENCRYPTION_KEY is required");
+if (!repositoryEncryptionKey)
+  throw new Error("REPOSITORY_ENCRYPTION_KEY is required");
 const runnerToken = process.env.RUNNER_TOKEN;
 if (!runnerToken) throw new Error("RUNNER_TOKEN is required");
-const repositorySnapshotReader = createRunnerRepositorySnapshotReader(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
-const repositoryDraftPreviewer = createRunnerRepositoryDraftPreviewer(process.env.RUNNER_URL ?? "http://127.0.0.1:4102", runnerToken);
+const repositorySnapshotReader = createRunnerRepositorySnapshotReader(
+  process.env.RUNNER_URL ?? "http://127.0.0.1:4102",
+  runnerToken,
+);
+const repositoryDraftPreviewer = createRunnerRepositoryDraftPreviewer(
+  process.env.RUNNER_URL ?? "http://127.0.0.1:4102",
+  runnerToken,
+);
 const commandArtifacts = createCommandArtifactStore();
-const allowDeterministicFallback = process.env.CONCORD_ALLOW_DETERMINISTIC_ADAPTER === "true";
-const app = await createApp({ databaseUrl, oidc: readOidcOptions(process.env), runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN, commandArtifacts, webOrigin, publicApiUrl, provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL), allowDeterministicFallback, cookieSecure, repositoryEncryptionKey, repositorySnapshotReader, repositoryDraftPreviewer, forgejoProviderFactory: createForgejoProvider, penpotProviderFactory: createPenpotProvider });
+const allowDeterministicFallback =
+  process.env.CONCORD_ALLOW_DETERMINISTIC_ADAPTER === "true";
+const app = await createApp({
+  databaseUrl,
+  oidc: readOidcOptions(process.env),
+  runnerVerificationToken: process.env.RUNNER_VERIFICATION_TOKEN,
+  commandArtifacts,
+  webOrigin,
+  publicApiUrl,
+  provisioningEnabled: Boolean(process.env.PROVISIONING_FORGEJO_URL),
+  allowDeterministicFallback,
+  cookieSecure,
+  repositoryEncryptionKey,
+  repositorySnapshotReader,
+  repositoryDraftPreviewer,
+  gitForgeProviderFactory: createGitForgeProvider,
+  penpotProviderFactory: createPenpotProvider,
+});
 
-await app.listen({ host: "0.0.0.0", port: Number(process.env.API_PORT ?? 4100) });
+await app.listen({
+  host: "0.0.0.0",
+  port: Number(process.env.API_PORT ?? 4100),
+});
 
 async function shutdown() {
   await app.close();
