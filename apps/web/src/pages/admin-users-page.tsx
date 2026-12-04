@@ -1,0 +1,761 @@
+import * as concord from "@/api/generated/concord";
+import { useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import type { AdminUser, AdminUserOidcIdentity } from "@concord/contracts";
+import {
+  KeyRoundIcon,
+  Link2Icon,
+  PlusIcon,
+  SearchIcon,
+  ShieldCheckIcon,
+  ShieldIcon,
+  ShieldOffIcon,
+  UnlinkIcon,
+  UsersIcon,
+} from "lucide-react";
+import { AdminNav } from "@/components/admin-nav";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Field, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
+import { RelativeTime } from "@/components/relative-time";
+import {
+  ErrorAlert,
+  pagePad,
+  pageTitle,
+  sessionOptions,
+  useDocumentTitle,
+} from "@/lib/page-primitives";
+
+function initialsFor(name: string, email: string): string {
+  const source = name.trim() || email;
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase();
+  return source.slice(0, 2).toUpperCase();
+}
+
+type RoleFilter = "all" | "admin" | "oidc";
+
+function CreateUserDialog({
+  open,
+  onOpenChange,
+  onCreated,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onCreated: () => Promise<unknown>;
+}) {
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [isAdministrator, setIsAdministrator] = useState(false);
+
+  const createUser = concord.usePostApiAdminUsers({
+    mutation: {
+      onSuccess: async (created) => {
+        toast.add({ title: `Created account for ${created.email}` });
+        setName("");
+        setEmail("");
+        setPassword("");
+        setIsAdministrator(false);
+        onOpenChange(false);
+        await onCreated();
+      },
+    },
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) createUser.reset();
+        onOpenChange(nextOpen);
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>New local user</DialogTitle>
+          <DialogDescription>
+            Create a local Concord account. You can add them to workspaces from
+            each workspace&apos;s Members page.
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            createUser.mutate({
+              data: { name, email, password, isAdministrator },
+            });
+          }}
+        >
+          {createUser.error ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not create user</AlertTitle>
+              <AlertDescription>{createUser.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          <Field>
+            <FieldLabel htmlFor="new-user-name">Name</FieldLabel>
+            <Input
+              id="new-user-name"
+              value={name}
+              onChange={(event) => setName(event.target.value)}
+              placeholder="Ada Lovelace"
+              required
+              autoFocus
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="new-user-email">Email</FieldLabel>
+            <Input
+              id="new-user-email"
+              type="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+              placeholder="ada@company.com"
+              required
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="new-user-password">
+              Initial password
+            </FieldLabel>
+            <Input
+              id="new-user-password"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="At least 12 characters"
+              minLength={12}
+              maxLength={256}
+              autoComplete="new-password"
+              required
+            />
+          </Field>
+          <label className="flex cursor-pointer items-center gap-2.5 text-sm">
+            <Checkbox
+              checked={isAdministrator}
+              onCheckedChange={(checked) =>
+                setIsAdministrator(Boolean(checked))
+              }
+            />
+            <span>Grant administrator access</span>
+          </label>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="submit" disabled={createUser.isPending}>
+              {createUser.isPending ? "Creating..." : "Create user"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ResetPasswordDialog({
+  target,
+  onClose,
+  onReset,
+}: {
+  target: AdminUser | null;
+  onClose: () => void;
+  onReset: () => Promise<unknown>;
+}) {
+  const [password, setPassword] = useState("");
+  const resetPassword = concord.usePatchApiAdminUsersUserId({
+    mutation: {
+      onSuccess: async (updated) => {
+        toast.add({ title: `Password reset for ${updated.email}` });
+        setPassword("");
+        onClose();
+        await onReset();
+      },
+    },
+  });
+
+  return (
+    <Dialog
+      open={Boolean(target)}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          setPassword("");
+          resetPassword.reset();
+          onClose();
+        }
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Reset password</DialogTitle>
+          <DialogDescription>
+            {target
+              ? `Set a new local password for ${target.name} (${target.email}). Existing sessions for this account will be signed out.`
+              : null}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!target) return;
+            resetPassword.mutate({ userId: target.id, data: { password } });
+          }}
+        >
+          {resetPassword.error ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not reset password</AlertTitle>
+              <AlertDescription>{resetPassword.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          <Field>
+            <FieldLabel htmlFor="reset-user-password">New password</FieldLabel>
+            <Input
+              id="reset-user-password"
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              placeholder="At least 12 characters"
+              minLength={12}
+              maxLength={256}
+              autoComplete="new-password"
+              required
+              autoFocus
+            />
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={resetPassword.isPending}>
+              {resetPassword.isPending ? "Resetting..." : "Reset password"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function LinkOidcDialog({
+  target,
+  defaultIssuer,
+  onClose,
+  onLinked,
+}: {
+  target: AdminUser | null;
+  defaultIssuer: string;
+  onClose: () => void;
+  onLinked: () => Promise<unknown>;
+}) {
+  const [issuer, setIssuer] = useState(defaultIssuer);
+  const [subject, setSubject] = useState("");
+
+  const linkOidc = concord.usePostApiAdminUsersUserIdOidcIdentities({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "OIDC identity linked" });
+        setSubject("");
+        onClose();
+        await onLinked();
+      },
+    },
+  });
+
+  return (
+    <Dialog
+      open={Boolean(target)}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          setSubject("");
+          linkOidc.reset();
+          onClose();
+        }
+      }}
+    >
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Link OIDC identity</DialogTitle>
+          <DialogDescription>
+            {target
+              ? `Link an OpenID Connect issuer and client-specific subject to ${target.name} (${target.email}). Email matches never auto-link.`
+              : null}
+          </DialogDescription>
+        </DialogHeader>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (!target) return;
+            linkOidc.mutate({ userId: target.id, data: { issuer, subject } });
+          }}
+        >
+          {linkOidc.error ? (
+            <Alert variant="destructive">
+              <AlertTitle>Could not link OIDC identity</AlertTitle>
+              <AlertDescription>{linkOidc.error.message}</AlertDescription>
+            </Alert>
+          ) : null}
+          <Field>
+            <FieldLabel htmlFor="oidc-issuer">Issuer URL</FieldLabel>
+            <Input
+              id="oidc-issuer"
+              type="url"
+              value={issuer}
+              onChange={(event) => setIssuer(event.target.value)}
+              placeholder="https://identity.example.org"
+              required
+              autoFocus={!issuer}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="oidc-subject">Subject (sub)</FieldLabel>
+            <Input
+              id="oidc-subject"
+              value={subject}
+              onChange={(event) => setSubject(event.target.value)}
+              placeholder="provider-subject"
+              required
+              autoFocus={Boolean(issuer)}
+            />
+          </Field>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={linkOidc.isPending}>
+              {linkOidc.isPending ? "Linking..." : "Link identity"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export function AdminUsersPage() {
+  useDocumentTitle("Users", "Admin");
+
+  const client = useQueryClient();
+  const session = concord.useGetApiSession(sessionOptions);
+  const currentUser = session.data?.user;
+  const isAdministrator = currentUser?.isAdministrator ?? false;
+
+  const usersQuery = concord.useGetApiAdminUsers({
+    query: { enabled: isAdministrator },
+  });
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
+  const [oidcTarget, setOidcTarget] = useState<AdminUser | null>(null);
+
+  const refreshUsers = () =>
+    client.invalidateQueries({
+      queryKey: concord.getGetApiAdminUsersQueryKey(),
+    });
+
+  const toggleAdmin = concord.usePatchApiAdminUsersUserId({
+    mutation: {
+      onSuccess: async (updated, input) => {
+        toast.add({
+          title: updated.isAdministrator
+            ? `${updated.name} is now an administrator`
+            : `Removed administrator access from ${updated.name}`,
+        });
+        await refreshUsers();
+        if (input.userId === currentUser?.id) {
+          await client.invalidateQueries({
+            queryKey: concord.getGetApiSessionQueryKey(),
+          });
+        }
+      },
+    },
+  });
+
+  const unlinkOidc = concord.usePostApiAdminUsersUserIdOidcIdentitiesUnlink({
+    mutation: {
+      onSuccess: async () => {
+        toast.add({ title: "OIDC identity unlinked" });
+        await refreshUsers();
+      },
+    },
+  });
+
+  const userList = usersQuery.data?.users ?? [];
+  const configuredOidcIssuer = usersQuery.data?.configuredOidcIssuer ?? null;
+  const adminCount = userList.filter((user) => user.isAdministrator).length;
+  const oidcLinkedCount = userList.filter(
+    (user) => user.oidcIdentities.length > 0,
+  ).length;
+  const showOidcControls = Boolean(configuredOidcIssuer) || oidcLinkedCount > 0;
+  const activeRoleFilter: RoleFilter =
+    !showOidcControls && roleFilter === "oidc" ? "all" : roleFilter;
+
+  const filteredUsers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return userList.filter((user) => {
+      if (activeRoleFilter === "admin" && !user.isAdministrator) return false;
+      if (activeRoleFilter === "oidc" && user.oidcIdentities.length === 0)
+        return false;
+      if (!q) return true;
+      return (
+        user.name.toLowerCase().includes(q) ||
+        user.email.toLowerCase().includes(q) ||
+        user.oidcIdentities.some(
+          (id) =>
+            id.issuer.toLowerCase().includes(q) ||
+            id.subject.toLowerCase().includes(q),
+        )
+      );
+    });
+  }, [userList, searchQuery, activeRoleFilter]);
+
+  const handleUnlinkOidc = (
+    user: AdminUser,
+    identity: AdminUserOidcIdentity,
+  ) => {
+    unlinkOidc.mutate({
+      userId: user.id,
+      data: { issuer: identity.issuer, subject: identity.subject },
+    });
+  };
+
+  const pageError = usersQuery.error ?? unlinkOidc.error ?? toggleAdmin.error;
+
+  return (
+    <main className={`mx-auto max-w-5xl ${pagePad}`}>
+      <AdminNav active="users" />
+
+      <header className="flex flex-col gap-4 pb-7 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <div className="mb-1 text-xs font-medium text-muted-foreground">
+            Admin
+          </div>
+          <h1 className={pageTitle}>Users</h1>
+          <p className="mt-1.5 max-w-[66ch] text-sm leading-6 text-muted-foreground">
+            Provision local accounts, reset passwords, and manage administrator
+            access. Configure SSO and automatic user creation in{" "}
+            <Link
+              to="/admin/auth"
+              className="font-medium text-foreground underline underline-offset-4"
+            >
+              Authentication
+            </Link>
+            .
+          </p>
+        </div>
+        {isAdministrator ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 sm:pt-1">
+            {usersQuery.isSuccess ? (
+              <>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground tabular-nums">
+                  <UsersIcon className="size-3.5 text-muted-foreground" />
+                  {userList.length} {userList.length === 1 ? "user" : "users"}
+                </span>
+                <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground tabular-nums">
+                  <ShieldIcon className="size-3.5" />
+                  {adminCount} {adminCount === 1 ? "admin" : "admins"}
+                </span>
+              </>
+            ) : null}
+            <Button size="sm" onClick={() => setCreateOpen(true)}>
+              <PlusIcon className="size-4" />
+              New user
+            </Button>
+          </div>
+        ) : null}
+      </header>
+
+      {session.isSuccess && !isAdministrator ? (
+        <ErrorAlert message="Administrator access is required to manage users." />
+      ) : null}
+
+      {isAdministrator && pageError ? (
+        <div className="mb-6">
+          <ErrorAlert message={pageError.message} />
+        </div>
+      ) : null}
+
+      {isAdministrator ? (
+        <section
+          aria-labelledby="users-directory-heading"
+          className="space-y-3.5"
+        >
+          <h2 id="users-directory-heading" className="sr-only">
+            Local users
+          </h2>
+
+          {userList.length > 1 ? (
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+              <div className="relative w-full sm:max-w-xs">
+                <SearchIcon className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="Filter by name, email, or OIDC..."
+                  aria-label="Filter users"
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { value: "all", label: `All (${userList.length})` },
+                    { value: "admin", label: `Admins (${adminCount})` },
+                    ...(showOidcControls
+                      ? [
+                          {
+                            value: "oidc" as const,
+                            label: `OIDC linked (${oidcLinkedCount})`,
+                          },
+                        ]
+                      : []),
+                  ] as const
+                ).map((option) => (
+                  <button
+                    key={option.value}
+                    type="button"
+                    onClick={() => setRoleFilter(option.value)}
+                    className={`inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium transition-colors ${
+                      activeRoleFilter === option.value
+                        ? "bg-foreground text-background"
+                        : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="overflow-hidden rounded-lg border border-border bg-card">
+            {usersQuery.isPending ? (
+              <div className="flex flex-col gap-3 p-5">
+                <Skeleton className="h-16 w-full rounded-md" />
+                <Skeleton className="h-16 w-full rounded-md" />
+              </div>
+            ) : filteredUsers.length === 0 ? (
+              <div className="px-5 py-10 text-center text-sm text-muted-foreground">
+                {userList.length === 0
+                  ? "No local users found."
+                  : "No users match your filter."}
+              </div>
+            ) : (
+              <div className="divide-y divide-border/80">
+                {filteredUsers.map((user) => {
+                  const isSelf = user.id === currentUser?.id;
+                  const isLastAdmin = user.isAdministrator && adminCount <= 1;
+                  const isTogglingThisUser =
+                    toggleAdmin.isPending &&
+                    toggleAdmin.variables?.userId === user.id;
+
+                  return (
+                    <article
+                      key={user.id}
+                      className="flex flex-col gap-3.5 px-5 py-4"
+                    >
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                        <div className="flex min-w-0 items-start gap-3">
+                          <Avatar className="mt-0.5 size-8 shrink-0">
+                            <AvatarFallback className="bg-muted text-xs font-medium text-foreground">
+                              {initialsFor(user.name, user.email)}
+                            </AvatarFallback>
+                          </Avatar>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="truncate text-sm font-medium text-foreground">
+                                {user.name}
+                              </h3>
+                              {user.isAdministrator ? (
+                                <Badge
+                                  variant="default"
+                                  className="gap-1 text-[0.68rem]"
+                                >
+                                  <ShieldCheckIcon className="size-3" />
+                                  Admin
+                                </Badge>
+                              ) : null}
+                              {isSelf ? (
+                                <span className="rounded-full border border-border bg-muted/60 px-2 py-0.25 text-[0.68rem] font-medium text-muted-foreground">
+                                  You
+                                </span>
+                              ) : null}
+                            </div>
+                            <p className="truncate text-xs text-muted-foreground">
+                              {user.email}
+                            </p>
+                            <p className="mt-0.5 text-[0.7rem] text-muted-foreground">
+                              Created <RelativeTime iso={user.createdAt} />
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => setResetTarget(user)}
+                          >
+                            <KeyRoundIcon className="size-3.5" />
+                            Reset password
+                          </Button>
+                          {showOidcControls ? (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setOidcTarget(user)}
+                            >
+                              <Link2Icon className="size-3.5" />
+                              Link OIDC
+                            </Button>
+                          ) : null}
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={user.isAdministrator ? "ghost" : "outline"}
+                            disabled={isLastAdmin || isTogglingThisUser}
+                            title={
+                              isLastAdmin
+                                ? "Concord must retain at least one administrator"
+                                : user.isAdministrator
+                                  ? "Remove administrator role"
+                                  : "Grant administrator role"
+                            }
+                            onClick={() =>
+                              toggleAdmin.mutate({
+                                userId: user.id,
+                                data: {
+                                  isAdministrator: !user.isAdministrator,
+                                },
+                              })
+                            }
+                          >
+                            {user.isAdministrator ? (
+                              <>
+                                <ShieldOffIcon className="size-3.5" />
+                                Remove admin
+                              </>
+                            ) : (
+                              <>
+                                <ShieldIcon className="size-3.5" />
+                                Make admin
+                              </>
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+
+                      {user.oidcIdentities.length > 0 ? (
+                        <div className="space-y-1.5 sm:pl-11">
+                          <div className="text-[0.7rem] font-medium uppercase tracking-wider text-muted-foreground">
+                            Linked OIDC identities
+                          </div>
+                          <ul className="space-y-1.5">
+                            {user.oidcIdentities.map((identity) => {
+                              const isUnlinking =
+                                unlinkOidc.isPending &&
+                                unlinkOidc.variables?.userId === user.id &&
+                                unlinkOidc.variables.data.issuer ===
+                                  identity.issuer &&
+                                unlinkOidc.variables.data.subject ===
+                                  identity.subject;
+                              return (
+                                <li
+                                  key={`${identity.issuer}::${identity.subject}`}
+                                  className="flex flex-col gap-2 rounded-md border border-border/70 bg-muted/30 px-3 py-2 text-xs sm:flex-row sm:items-center sm:justify-between"
+                                >
+                                  <div className="min-w-0 space-y-0.5 font-mono">
+                                    <div
+                                      className="truncate text-foreground"
+                                      title={identity.subject}
+                                    >
+                                      <span className="text-muted-foreground">
+                                        sub:{" "}
+                                      </span>
+                                      {identity.subject}
+                                    </div>
+                                    <div
+                                      className="truncate text-[0.7rem] text-muted-foreground"
+                                      title={identity.issuer}
+                                    >
+                                      <span>iss: </span>
+                                      {identity.issuer}
+                                    </div>
+                                  </div>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={isUnlinking}
+                                    aria-label={`Unlink OIDC identity ${identity.subject} from ${user.email}`}
+                                    onClick={() =>
+                                      handleUnlinkOidc(user, identity)
+                                    }
+                                  >
+                                    <UnlinkIcon className="size-3.5" />
+                                    {isUnlinking ? "Unlinking..." : "Unlink"}
+                                  </Button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </article>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      ) : null}
+
+      <CreateUserDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        onCreated={refreshUsers}
+      />
+
+      <ResetPasswordDialog
+        key={resetTarget?.id ?? "none"}
+        target={resetTarget}
+        onClose={() => setResetTarget(null)}
+        onReset={refreshUsers}
+      />
+
+      <LinkOidcDialog
+        key={`${oidcTarget?.id ?? "none"}:${configuredOidcIssuer ?? ""}`}
+        target={oidcTarget}
+        defaultIssuer={configuredOidcIssuer ?? ""}
+        onClose={() => setOidcTarget(null)}
+        onLinked={refreshUsers}
+      />
+    </main>
+  );
+}

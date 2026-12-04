@@ -1,6 +1,6 @@
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { bootstrapAdministrator, sessionCookieName } from "@concord/auth";
-import { createDatabase, migrateDatabase, oidcIdentities, oidcLoginAttempts, users } from "@concord/database";
+import { createDatabase, migrateDatabase, oidcIdentities, oidcLoginAttempts, oidcProviders, users } from "@concord/database";
 import { createForgejoProvider } from "@concord/git";
 import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from "vitest";
@@ -165,5 +165,162 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("OIDC authorization code sign-in
     await database.db.update(oidcLoginAttempts).set({ expiresAt: new Date(0) }).where(eq(oidcLoginAttempts.cookieHash, hash));
     expect((await app.inject({ url: expired.path, cookies: expired.cookies })).headers.location).toBe("/login?oidc=failed");
     expect(expired.tokenRequests()).toBe(0);
+  });
+});
+
+describe.skipIf(!process.env.TEST_DATABASE_URL)("DB-configured OIDC provider with JIT auto-provisioning", () => {
+  const database = createDatabase(process.env.TEST_DATABASE_URL ?? "postgres://unused@localhost/unused");
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jitIssuer = "https://jit-id.example.test";
+  const adminEmail = `jit-admin-${randomUUID()}@example.test`;
+  const jitUserEmail = `jit-new-${randomUUID()}@acme.test`;
+  const jitDeniedEmail = `jit-denied-${randomUUID()}@other.test`;
+  const adminPassword = "admin-account-password";
+  let app: Awaited<ReturnType<typeof createApp>>;
+  let adminCookie: string;
+
+  beforeAll(async () => {
+    await migrateDatabase(process.env.TEST_DATABASE_URL!);
+    await database.db.delete(oidcProviders);
+    app = await createApp({
+      ...options,
+      repositoryEncryptionKey: Buffer.alloc(32, 9).toString("base64"),
+      databaseUrl: process.env.TEST_DATABASE_URL!,
+      rateLimitEnabled: false,
+    });
+    await bootstrapAdministrator(database.db, adminEmail, adminPassword);
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: { origin: options.webOrigin },
+      payload: { email: adminEmail, password: adminPassword },
+    });
+    expect(login.statusCode).toBe(200);
+    const cookie = login.cookies.find(c => c.name === sessionCookieName)!;
+    adminCookie = `${cookie.name}=${cookie.value}`;
+  });
+
+  afterEach(() => vi.restoreAllMocks());
+  afterAll(async () => {
+    await app?.close();
+    await database.db.delete(oidcProviders);
+    await database.db.delete(users).where(eq(users.email, adminEmail));
+    await database.db.delete(users).where(eq(users.email, jitUserEmail));
+    await database.db.delete(users).where(eq(users.email, jitDeniedEmail));
+    await database.pool.end();
+  });
+
+  async function runOidcFlow(claimsOverride: Record<string, unknown>) {
+    let nonce = "";
+    let challenge = "";
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      switch (String(input)) {
+        case `${jitIssuer}/.well-known/openid-configuration`:
+          return Response.json({
+            issuer: jitIssuer,
+            authorization_endpoint: `${jitIssuer}/authorize`,
+            token_endpoint: `${jitIssuer}/token`,
+            jwks_uri: `${jitIssuer}/keys`,
+            id_token_signing_alg_values_supported: ["RS256"],
+          });
+        case `${jitIssuer}/keys`:
+          return Response.json({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "jit-key", use: "sig", alg: "RS256" }] });
+        case `${jitIssuer}/token`: {
+          const body = new URLSearchParams(String(init?.body));
+          expect(createHash("sha256").update(body.get("code_verifier")!).digest("base64url")).toBe(challenge);
+          const now = Math.floor(Date.now() / 1000);
+          const claims = {
+            iss: jitIssuer,
+            sub: `sub-${randomUUID()}`,
+            aud: "concord-jit",
+            nonce,
+            exp: now + 300,
+            iat: now,
+            email: jitUserEmail,
+            email_verified: true,
+            name: "JIT User",
+            ...claimsOverride,
+          };
+          const unsigned = [
+            Buffer.from(JSON.stringify({ alg: "RS256", kid: "jit-key", typ: "JWT" })).toString("base64url"),
+            Buffer.from(JSON.stringify(claims)).toString("base64url"),
+          ].join(".");
+          const signature = sign("RSA-SHA256", Buffer.from(unsigned), privateKey).toString("base64url");
+          return Response.json({ access_token: "unused", token_type: "Bearer", id_token: `${unsigned}.${signature}` });
+        }
+        default:
+          throw new Error(`Unexpected fetch ${String(input)}`);
+      }
+    });
+    const started = await app.inject("/api/auth/oidc/start");
+    expect(started.statusCode).toBe(302);
+    const url = new URL(started.headers.location as string);
+    expect(url.searchParams.get("scope")).toBe("openid profile email");
+    nonce = url.searchParams.get("nonce")!;
+    challenge = url.searchParams.get("code_challenge")!;
+    const cookie = started.cookies[0]!;
+    return app.inject({
+      url: `${callback}?code=jit-code&state=${url.searchParams.get("state")}`,
+      cookies: { [cookie.name]: cookie.value },
+    });
+  }
+
+  test("saves provider config, auto-provisions verified allowed users, rejects unverified/disallowed, and removes config", async () => {
+    expect((await app.inject("/api/auth/options")).json()).toEqual({ oidcEnabled: false });
+
+    const saved = await app.inject({
+      method: "PUT",
+      url: "/api/admin/auth/oidc",
+      headers: { cookie: adminCookie, origin: options.webOrigin },
+      payload: {
+        enabled: true,
+        issuer: jitIssuer,
+        clientId: "concord-jit",
+        clientSecret: "super-secret-client-secret",
+        autoProvisionUsers: true,
+        allowedEmailDomains: ["acme.test"],
+      },
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({
+      source: "database",
+      enabled: true,
+      issuer: jitIssuer,
+      clientId: "concord-jit",
+      clientSecretConfigured: true,
+      autoProvisionUsers: true,
+      allowedEmailDomains: ["acme.test"],
+    });
+    expect(saved.body).not.toContain("super-secret-client-secret");
+    expect((await app.inject("/api/auth/options")).json()).toEqual({ oidcEnabled: true });
+
+    const unverified = await runOidcFlow({ email_verified: false });
+    expect(unverified.headers.location).toBe("/login?oidc=failed");
+
+    const wrongDomain = await runOidcFlow({ email: jitDeniedEmail, email_verified: true });
+    expect(wrongDomain.headers.location).toBe("/login?oidc=failed");
+
+    const existingLocal = await runOidcFlow({ email: adminEmail, email_verified: true });
+    expect(existingLocal.headers.location).toBe("/login?oidc=failed");
+
+    const subjectId = `jit-sub-${randomUUID()}`;
+    const provisioned = await runOidcFlow({ sub: subjectId, email: jitUserEmail, email_verified: true, name: "JIT User" });
+    expect(provisioned.headers.location).toBe("/");
+    const sessionCookie = provisioned.cookies.find(c => c.name === sessionCookieName)!;
+    const session = await app.inject({ url: "/api/session", cookies: { [sessionCookie.name]: sessionCookie.value } });
+    expect(session.statusCode).toBe(200);
+    expect(session.json()).toMatchObject({
+      user: { email: jitUserEmail, name: "JIT User", isAdministrator: false },
+    });
+    const workspacesRes = await app.inject({ url: "/api/workspaces", cookies: { [sessionCookie.name]: sessionCookie.value } });
+    expect(workspacesRes.json()).toEqual([]);
+
+    const deleted = await app.inject({
+      method: "DELETE",
+      url: "/api/admin/auth/oidc",
+      headers: { cookie: adminCookie, origin: options.webOrigin },
+    });
+    expect(deleted.statusCode).toBe(204);
+    expect((await app.inject("/api/auth/options")).json()).toEqual({ oidcEnabled: false });
   });
 });

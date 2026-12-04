@@ -5,6 +5,7 @@ import {
 } from "./commands.js";
 import { repositoryCredentialSchema } from "./repository-credential.js";
 
+export * from "./admin.js";
 export * from "./commands.js";
 export * from "./delivery.js";
 export * from "./command-execution.js";

@@ -1,0 +1,639 @@
+import { recordAudit } from "@concord/audit";
+import {
+  getSessionUser,
+  hashPassword,
+  revokeUserSessions,
+  sessionCookieName,
+} from "@concord/auth";
+import {
+  adminOidcProviderSchema,
+  adminUserOidcIdentitySchema,
+  adminUserSchema,
+  adminUsersResponseSchema,
+  createAdminUserSchema,
+  idSchema,
+  linkOidcIdentitySchema,
+  saveAdminOidcProviderSchema,
+  unlinkOidcIdentitySchema,
+  updateAdminUserSchema,
+} from "@concord/contracts";
+import {
+  oidcIdentities,
+  oidcProviders,
+  users,
+  type createDatabase,
+} from "@concord/database";
+import { encryptRepositoryCredential } from "@concord/git";
+import { decideSystemAction } from "@concord/policy";
+import { and, asc, eq, sql } from "drizzle-orm";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { isOidcHttpsReady, oidcCallbackUrl, type OidcOptions } from "./oidc.js";
+
+type Database = ReturnType<typeof createDatabase>["db"];
+
+class AdminHttpError extends Error {
+  constructor(
+    public statusCode: number,
+    public errorCode: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  if ("code" in error && error.code === "23505") return true;
+  if (
+    "cause" in error &&
+    error.cause &&
+    typeof error.cause === "object" &&
+    "code" in error.cause
+  ) {
+    return error.cause.code === "23505";
+  }
+  return false;
+}
+
+function parseUserId(params: unknown): string {
+  const userId = (params as { userId?: string }).userId ?? "";
+  if (!idSchema.safeParse(userId).success) {
+    throw new AdminHttpError(400, "invalid_user_id", "User ID is invalid");
+  }
+  return userId;
+}
+
+export function registerAdminRoutes(
+  app: FastifyInstance,
+  db: Database,
+  options: {
+    oidc?: OidcOptions;
+    webOrigin: string;
+    cookieSecure: boolean;
+    repositoryEncryptionKey: string;
+  },
+) {
+  const callbackUrl = oidcCallbackUrl(options.webOrigin);
+  const httpsReady = isOidcHttpsReady(options);
+
+  async function requireAdministrator(
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) {
+    const user = await getSessionUser(db, request.cookies[sessionCookieName]);
+    if (!user) {
+      await reply
+        .code(401)
+        .send({
+          error: {
+            code: "unauthorized",
+            message: "Sign in to continue",
+            requestId: request.id,
+          },
+        });
+      return null;
+    }
+    const decision = decideSystemAction(user.isAdministrator, "system.operate");
+    if (decision.outcome !== "allow") {
+      throw new AdminHttpError(
+        403,
+        decision.reason,
+        "Administrator access is required",
+      );
+    }
+    return user;
+  }
+
+  function formatOidcProvider(
+    row: typeof oidcProviders.$inferSelect | undefined,
+  ) {
+    if (options.oidc) {
+      return adminOidcProviderSchema.parse({
+        source: "environment",
+        enabled: true,
+        issuer: options.oidc.issuer,
+        clientId: options.oidc.clientId,
+        clientSecretConfigured: true,
+        autoProvisionUsers: false,
+        allowedEmailDomains: [],
+        callbackUrl,
+        httpsReady,
+        updatedAt: null,
+      });
+    }
+    if (!row) {
+      return adminOidcProviderSchema.parse({
+        source: "none",
+        enabled: false,
+        issuer: null,
+        clientId: null,
+        clientSecretConfigured: false,
+        autoProvisionUsers: true,
+        allowedEmailDomains: [],
+        callbackUrl,
+        httpsReady,
+        updatedAt: null,
+      });
+    }
+    return adminOidcProviderSchema.parse({
+      source: "database",
+      enabled: row.enabled,
+      issuer: row.issuer,
+      clientId: row.clientId,
+      clientSecretConfigured: Boolean(row.clientSecretEncrypted),
+      autoProvisionUsers: row.autoProvisionUsers,
+      allowedEmailDomains: row.allowedEmailDomains,
+      callbackUrl,
+      httpsReady,
+      updatedAt: row.updatedAt.toISOString(),
+    });
+  }
+
+  app.get("/api/admin/auth/oidc", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    if (options.oidc) return formatOidcProvider(undefined);
+    const [saved] = await db
+      .select()
+      .from(oidcProviders)
+      .where(eq(oidcProviders.singleton, 1))
+      .limit(1);
+    return formatOidcProvider(saved);
+  });
+
+  app.put("/api/admin/auth/oidc", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    if (options.oidc) {
+      throw new AdminHttpError(
+        409,
+        "oidc_managed_by_environment",
+        "OIDC is currently configured via environment variables. Remove OIDC_* variables and restart the API to manage it here.",
+      );
+    }
+    const input = saveAdminOidcProviderSchema.parse(request.body);
+    if (input.enabled && !httpsReady) {
+      throw new AdminHttpError(
+        409,
+        "oidc_requires_https",
+        "OIDC sign-in requires an HTTPS WEB_ORIGIN and COOKIE_SECURE=true. Save with OIDC disabled until HTTPS is configured.",
+      );
+    }
+    const saved = await db.transaction(async (tx) => {
+      const [existing] = await tx
+        .select()
+        .from(oidcProviders)
+        .where(eq(oidcProviders.singleton, 1))
+        .limit(1);
+      if (!existing && !input.clientSecret) {
+        throw new AdminHttpError(
+          400,
+          "client_secret_required",
+          "Client secret is required when setting up OIDC",
+        );
+      }
+      const clientSecretEncrypted = input.clientSecret
+        ? encryptRepositoryCredential(
+            { token: input.clientSecret },
+            options.repositoryEncryptionKey,
+          )
+        : existing!.clientSecretEncrypted;
+      const now = new Date();
+      const [row] = await tx
+        .insert(oidcProviders)
+        .values({
+          singleton: 1,
+          enabled: input.enabled,
+          issuer: input.issuer,
+          clientId: input.clientId,
+          clientSecretEncrypted,
+          autoProvisionUsers: input.autoProvisionUsers,
+          allowedEmailDomains: input.allowedEmailDomains,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: oidcProviders.singleton,
+          set: {
+            enabled: input.enabled,
+            issuer: input.issuer,
+            clientId: input.clientId,
+            clientSecretEncrypted,
+            autoProvisionUsers: input.autoProvisionUsers,
+            allowedEmailDomains: input.allowedEmailDomains,
+            updatedAt: now,
+          },
+        })
+        .returning();
+      await recordAudit(tx, {
+        workspaceId: null,
+        actorId: actor.id,
+        action: "admin.oidc_provider_saved",
+        targetType: "oidc_provider",
+        targetId: "singleton",
+        requestId: request.id,
+        outcome: "succeeded",
+        metadata: {
+          enabled: row!.enabled,
+          issuer: row!.issuer,
+          clientId: row!.clientId,
+          autoProvisionUsers: row!.autoProvisionUsers,
+          allowedEmailDomains: row!.allowedEmailDomains,
+          rotatedSecret: Boolean(input.clientSecret),
+        },
+      });
+      return row!;
+    });
+    return formatOidcProvider(saved);
+  });
+
+  app.delete("/api/admin/auth/oidc", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    if (options.oidc) {
+      throw new AdminHttpError(
+        409,
+        "oidc_managed_by_environment",
+        "OIDC is currently configured via environment variables.",
+      );
+    }
+    await db.transaction(async (tx) => {
+      const [removed] = await tx
+        .delete(oidcProviders)
+        .where(eq(oidcProviders.singleton, 1))
+        .returning({ issuer: oidcProviders.issuer });
+      if (removed) {
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: actor.id,
+          action: "admin.oidc_provider_deleted",
+          targetType: "oidc_provider",
+          targetId: "singleton",
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { issuer: removed.issuer },
+        });
+      }
+    });
+    return reply.code(204).send();
+  });
+
+  app.get("/api/admin/users", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const [userRows, identityRows, savedProviderRows] = await Promise.all([
+      db
+        .select({
+          id: users.id,
+          email: users.email,
+          name: users.name,
+          isAdministrator: users.isAdministrator,
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .orderBy(asc(users.name), asc(users.email)),
+      db
+        .select({
+          userId: oidcIdentities.userId,
+          issuer: oidcIdentities.issuer,
+          subject: oidcIdentities.subject,
+        })
+        .from(oidcIdentities)
+        .orderBy(asc(oidcIdentities.issuer), asc(oidcIdentities.subject)),
+      options.oidc
+        ? Promise.resolve([])
+        : db
+            .select({ issuer: oidcProviders.issuer })
+            .from(oidcProviders)
+            .where(eq(oidcProviders.singleton, 1))
+            .limit(1),
+    ]);
+    const identitiesByUser = new Map<
+      string,
+      { issuer: string; subject: string }[]
+    >();
+    for (const row of identityRows) {
+      const list = identitiesByUser.get(row.userId) ?? [];
+      list.push({ issuer: row.issuer, subject: row.subject });
+      identitiesByUser.set(row.userId, list);
+    }
+    const configuredOidcIssuer =
+      options.oidc?.issuer ?? savedProviderRows[0]?.issuer ?? null;
+    return adminUsersResponseSchema.parse({
+      users: userRows.map((row) => ({
+        id: row.id,
+        email: row.email,
+        name: row.name,
+        isAdministrator: row.isAdministrator,
+        createdAt: row.createdAt.toISOString(),
+        oidcIdentities: identitiesByUser.get(row.id) ?? [],
+      })),
+      configuredOidcIssuer,
+    });
+  });
+
+  app.post("/api/admin/users", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const input = createAdminUserSchema.parse(request.body);
+    const passwordHash = await hashPassword(input.password);
+    try {
+      const created = await db.transaction(async (tx) => {
+        const [inserted] = await tx
+          .insert(users)
+          .values({
+            name: input.name,
+            email: input.email,
+            passwordHash,
+            isAdministrator: input.isAdministrator,
+          })
+          .returning({
+            id: users.id,
+            email: users.email,
+            name: users.name,
+            isAdministrator: users.isAdministrator,
+            createdAt: users.createdAt,
+          });
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: actor.id,
+          action: "admin.user_created",
+          targetType: "user",
+          targetId: inserted!.id,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            email: inserted!.email,
+            isAdministrator: inserted!.isAdministrator,
+          },
+        });
+        return inserted!;
+      });
+      return reply.code(201).send(
+        adminUserSchema.parse({
+          id: created.id,
+          email: created.email,
+          name: created.name,
+          isAdministrator: created.isAdministrator,
+          createdAt: created.createdAt.toISOString(),
+          oidcIdentities: [],
+        }),
+      );
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new AdminHttpError(
+          409,
+          "email_already_exists",
+          "A local account with that email address already exists",
+        );
+      }
+      throw error;
+    }
+  });
+
+  app.patch("/api/admin/users/:userId", async (request, reply) => {
+    const actor = await requireAdministrator(request, reply);
+    if (!actor) return;
+    const userId = parseUserId(request.params);
+    const input = updateAdminUserSchema.parse(request.body);
+    const passwordHash =
+      input.password !== undefined
+        ? await hashPassword(input.password)
+        : undefined;
+    const updated = await db.transaction(async (tx) => {
+      await tx.execute(
+        sql`select pg_advisory_xact_lock(hashtext('admin-users'))`,
+      );
+      const [currentActor] = await tx
+        .select({ isAdministrator: users.isAdministrator })
+        .from(users)
+        .where(eq(users.id, actor.id))
+        .limit(1);
+      if (!currentActor?.isAdministrator)
+        throw new AdminHttpError(
+          403,
+          "role_forbidden",
+          "Administrator access is required",
+        );
+      const [target] = await tx
+        .select({
+          id: users.id,
+          email: users.email,
+          name: users.name,
+          isAdministrator: users.isAdministrator,
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .where(eq(users.id, userId))
+        .limit(1);
+      if (!target)
+        throw new AdminHttpError(404, "user_not_found", "User was not found");
+      if (input.isAdministrator === false && target.isAdministrator) {
+        const admins = await tx.execute<{ count: string }>(
+          sql`select count(*)::text as count from ${users} where ${users.isAdministrator} = true`,
+        );
+        if (Number(admins.rows[0]?.count) <= 1) {
+          throw new AdminHttpError(
+            409,
+            "last_administrator",
+            "Concord must retain at least one administrator",
+          );
+        }
+      }
+      const nextIsAdministrator =
+        input.isAdministrator ?? target.isAdministrator;
+      const updates: Partial<typeof users.$inferInsert> = {};
+      if (
+        input.isAdministrator !== undefined &&
+        input.isAdministrator !== target.isAdministrator
+      ) {
+        updates.isAdministrator = input.isAdministrator;
+      }
+      if (passwordHash !== undefined) {
+        updates.passwordHash = passwordHash;
+      }
+      if (Object.keys(updates).length > 0) {
+        await tx.update(users).set(updates).where(eq(users.id, userId));
+      }
+      if (passwordHash !== undefined) {
+        await revokeUserSessions(
+          tx,
+          userId,
+          userId === actor.id ? request.cookies[sessionCookieName] : undefined,
+        );
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: actor.id,
+          action: "admin.user_password_reset",
+          targetType: "user",
+          targetId: userId,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: { email: target.email },
+        });
+      }
+      if (
+        input.isAdministrator !== undefined &&
+        input.isAdministrator !== target.isAdministrator
+      ) {
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: actor.id,
+          action: "admin.user_role_changed",
+          targetType: "user",
+          targetId: userId,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            email: target.email,
+            oldIsAdministrator: target.isAdministrator,
+            newIsAdministrator: input.isAdministrator,
+          },
+        });
+      }
+      const identities = await tx
+        .select({
+          issuer: oidcIdentities.issuer,
+          subject: oidcIdentities.subject,
+        })
+        .from(oidcIdentities)
+        .where(eq(oidcIdentities.userId, userId))
+        .orderBy(asc(oidcIdentities.issuer), asc(oidcIdentities.subject));
+      return {
+        id: target.id,
+        email: target.email,
+        name: target.name,
+        isAdministrator: nextIsAdministrator,
+        createdAt: target.createdAt.toISOString(),
+        oidcIdentities: identities,
+      };
+    });
+    return adminUserSchema.parse(updated);
+  });
+
+  app.post(
+    "/api/admin/users/:userId/oidc-identities",
+    async (request, reply) => {
+      const actor = await requireAdministrator(request, reply);
+      if (!actor) return;
+      const userId = parseUserId(request.params);
+      const input = linkOidcIdentitySchema.parse(request.body);
+      try {
+        await db.transaction(async (tx) => {
+          const [target] = await tx
+            .select({ id: users.id, email: users.email })
+            .from(users)
+            .where(eq(users.id, userId))
+            .limit(1);
+          if (!target)
+            throw new AdminHttpError(
+              404,
+              "user_not_found",
+              "User was not found",
+            );
+          await tx.insert(oidcIdentities).values({
+            issuer: input.issuer,
+            subject: input.subject,
+            userId,
+          });
+          await recordAudit(tx, {
+            workspaceId: null,
+            actorId: actor.id,
+            action: "admin.user_oidc_linked",
+            targetType: "user",
+            targetId: userId,
+            requestId: request.id,
+            outcome: "succeeded",
+            metadata: {
+              email: target.email,
+              issuer: input.issuer,
+              subject: input.subject,
+            },
+          });
+        });
+      } catch (error) {
+        if (isUniqueViolation(error)) {
+          const [existing] = await db
+            .select({ userId: oidcIdentities.userId })
+            .from(oidcIdentities)
+            .where(
+              and(
+                eq(oidcIdentities.issuer, input.issuer),
+                eq(oidcIdentities.subject, input.subject),
+              ),
+            )
+            .limit(1);
+          throw new AdminHttpError(
+            409,
+            "oidc_identity_already_linked",
+            existing?.userId === userId
+              ? "This OIDC identity is already linked to this user"
+              : "This OIDC identity is already linked to another user",
+          );
+        }
+        throw error;
+      }
+      return reply
+        .code(201)
+        .send(
+          adminUserOidcIdentitySchema.parse({
+            issuer: input.issuer,
+            subject: input.subject,
+          }),
+        );
+    },
+  );
+
+  app.post(
+    "/api/admin/users/:userId/oidc-identities/unlink",
+    async (request, reply) => {
+      const actor = await requireAdministrator(request, reply);
+      if (!actor) return;
+      const userId = parseUserId(request.params);
+      const input = unlinkOidcIdentitySchema.parse(request.body);
+      await db.transaction(async (tx) => {
+        const [target] = await tx
+          .select({ id: users.id, email: users.email })
+          .from(users)
+          .where(eq(users.id, userId))
+          .limit(1);
+        if (!target)
+          throw new AdminHttpError(404, "user_not_found", "User was not found");
+        const [removed] = await tx
+          .delete(oidcIdentities)
+          .where(
+            and(
+              eq(oidcIdentities.userId, userId),
+              eq(oidcIdentities.issuer, input.issuer),
+              eq(oidcIdentities.subject, input.subject),
+            ),
+          )
+          .returning({
+            issuer: oidcIdentities.issuer,
+            subject: oidcIdentities.subject,
+          });
+        if (!removed)
+          throw new AdminHttpError(
+            404,
+            "oidc_identity_not_found",
+            "OIDC identity link was not found for this user",
+          );
+        await recordAudit(tx, {
+          workspaceId: null,
+          actorId: actor.id,
+          action: "admin.user_oidc_unlinked",
+          targetType: "user",
+          targetId: userId,
+          requestId: request.id,
+          outcome: "succeeded",
+          metadata: {
+            email: target.email,
+            issuer: input.issuer,
+            subject: input.subject,
+          },
+        });
+      });
+      return reply.code(204).send();
+    },
+  );
+}

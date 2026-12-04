@@ -1,0 +1,141 @@
+import { z } from "zod";
+
+const uuidSchema = z.string().uuid();
+
+export const normalizedEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email()
+  .max(320);
+
+export const oidcIssuerSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2048)
+  .refine((value) => {
+    const url = URL.parse(value);
+    return Boolean(
+      url &&
+      url.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      !value.includes("/.well-known/"),
+    );
+  }, "OIDC issuer must be an HTTPS issuer URL without credentials, query, fragment, or /.well-known/");
+
+export const oidcSubjectSchema = z.string().trim().min(1).max(255);
+
+export const adminUserOidcIdentitySchema = z
+  .object({
+    issuer: z.string().min(1),
+    subject: z.string().min(1),
+  })
+  .strict();
+
+export const adminUserSchema = z
+  .object({
+    id: uuidSchema,
+    email: z.string().email(),
+    name: z.string().min(1),
+    isAdministrator: z.boolean(),
+    createdAt: z.string().datetime(),
+    oidcIdentities: z.array(adminUserOidcIdentitySchema),
+  })
+  .strict();
+
+export const adminUsersResponseSchema = z
+  .object({
+    users: z.array(adminUserSchema),
+    configuredOidcIssuer: z.string().nullable(),
+  })
+  .strict();
+
+export const createAdminUserSchema = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    email: normalizedEmailSchema,
+    password: z.string().min(12).max(256),
+    isAdministrator: z.boolean().default(false),
+  })
+  .strict();
+
+export const updateAdminUserSchema = z
+  .object({
+    isAdministrator: z.boolean().optional(),
+    password: z.string().min(12).max(256).optional(),
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.isAdministrator !== undefined || value.password !== undefined,
+    { message: "Provide a password reset or administrator status update" },
+  );
+
+export const linkOidcIdentitySchema = z
+  .object({
+    issuer: oidcIssuerSchema,
+    subject: oidcSubjectSchema,
+  })
+  .strict();
+
+export const unlinkOidcIdentitySchema = z
+  .object({
+    issuer: z.string().min(1).max(2048),
+    subject: z.string().min(1).max(255),
+  })
+  .strict();
+
+export const oidcEmailDomainSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1)
+  .max(253)
+  .regex(
+    /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/,
+    "Email domain must be a valid domain name such as company.com",
+  );
+
+export const adminOidcProviderSchema = z
+  .object({
+    source: z.enum(["none", "environment", "database"]),
+    enabled: z.boolean(),
+    issuer: z.string().nullable(),
+    clientId: z.string().nullable(),
+    clientSecretConfigured: z.boolean(),
+    autoProvisionUsers: z.boolean(),
+    allowedEmailDomains: z.array(z.string()),
+    callbackUrl: z.string(),
+    httpsReady: z.boolean(),
+    updatedAt: z.string().datetime().nullable(),
+  })
+  .strict();
+
+export const saveAdminOidcProviderSchema = z
+  .object({
+    enabled: z.boolean().default(true),
+    issuer: oidcIssuerSchema,
+    clientId: z.string().trim().min(1).max(255),
+    clientSecret: z.string().trim().min(1).max(4096).optional(),
+    autoProvisionUsers: z.boolean().default(true),
+    allowedEmailDomains: z
+      .array(oidcEmailDomainSchema)
+      .max(64)
+      .default([])
+      .transform((domains) => [...new Set(domains)]),
+  })
+  .strict();
+
+export type AdminUserOidcIdentity = z.infer<typeof adminUserOidcIdentitySchema>;
+export type AdminUser = z.infer<typeof adminUserSchema>;
+export type AdminUsersResponse = z.infer<typeof adminUsersResponseSchema>;
+export type CreateAdminUser = z.infer<typeof createAdminUserSchema>;
+export type UpdateAdminUser = z.infer<typeof updateAdminUserSchema>;
+export type LinkOidcIdentity = z.infer<typeof linkOidcIdentitySchema>;
+export type UnlinkOidcIdentity = z.infer<typeof unlinkOidcIdentitySchema>;
+export type AdminOidcProvider = z.infer<typeof adminOidcProviderSchema>;
+export type SaveAdminOidcProvider = z.infer<typeof saveAdminOidcProviderSchema>;

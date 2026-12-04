@@ -1,7 +1,7 @@
 import * as concord from "@/api/generated/concord";
 import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import {
   SearchIcon,
   ShieldIcon,
@@ -10,6 +10,7 @@ import {
   UsersIcon,
 } from "lucide-react";
 import type { WorkspaceRole } from "@concord/contracts";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Field, FieldLabel } from "@/components/ui/field";
@@ -20,6 +21,7 @@ import {
 } from "@/components/ui/native-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { toast } from "@/components/ui/toast";
+import { ApiError } from "@/lib/api-client";
 import {
   ErrorAlert,
   pagePad,
@@ -174,6 +176,10 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
   }, [memberList, searchQuery, roleFilter]);
 
   const error = members.error ?? add.error ?? changeRole.error ?? remove.error;
+  const isAdminUserNotFound =
+    Boolean(session.data?.user.isAdministrator)
+    && add.error instanceof ApiError
+    && add.error.code === "user_not_found";
 
   return (
     <WorkspaceShell workspace={workspace} active="members">
@@ -207,7 +213,20 @@ export function MembersPage({ workspaceId }: { workspaceId: string }) {
 
         {error ? (
           <div className="mb-6">
-            <ErrorAlert message={error.message} />
+            {isAdminUserNotFound ? (
+              <Alert variant="destructive">
+                <AlertTitle>User not found</AlertTitle>
+                <AlertDescription>
+                  <span>{error.message}. </span>
+                  <Link to="/admin/users" className="font-medium underline underline-offset-4">
+                    Create a local account in Admin → Users
+                  </Link>
+                  <span> first, then add them to this workspace.</span>
+                </AlertDescription>
+              </Alert>
+            ) : (
+              <ErrorAlert message={error.message} />
+            )}
           </div>
         ) : null}
 

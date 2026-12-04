@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
-import { verify } from "argon2";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { hash, verify } from "argon2";
+import { and, eq, gt, ne, sql } from "drizzle-orm";
 import type { Capability, WorkspaceRole } from "@concord/contracts";
 import { sessions, users, workspaceMemberships, workspaces, type createDatabase } from "@concord/database";
 
@@ -11,6 +11,10 @@ type SqlExecutor = Pick<Database, "execute">;
 const sessionLifetimeMs = 1000 * 60 * 60 * 24 * 14;
 export const sessionCookieName = "concord_session";
 export const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+export async function hashPassword(password: string) {
+  return hash(password);
+}
 
 export async function authenticatePassword(db: Database, email: string, password: string) {
   const [user] = await db.select().from(users).where(eq(sql`lower(${users.email})`, email.toLowerCase())).limit(1);
@@ -52,4 +56,12 @@ export async function loadWorkspaceAccess(executor: SqlExecutor, userId: string,
 
 export async function revokeSession(db: Pick<Database, "delete">, token: string | undefined) {
   if (token) await db.delete(sessions).where(eq(sessions.tokenHash, hashToken(token)));
+}
+
+export async function revokeUserSessions(db: Pick<Database, "delete">, userId: string, exceptToken?: string) {
+  if (exceptToken) {
+    await db.delete(sessions).where(and(eq(sessions.userId, userId), ne(sessions.tokenHash, hashToken(exceptToken))));
+  } else {
+    await db.delete(sessions).where(eq(sessions.userId, userId));
+  }
 }

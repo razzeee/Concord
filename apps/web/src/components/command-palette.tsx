@@ -39,7 +39,7 @@ const destinations: Array<{
   { label: "Members", path: "/members", actions: ["members.manage"] },
 ];
 
-export function CommandPalette({ openSettings }: { openSettings: () => void }) {
+export function CommandPalette({ openSettings, isAdministrator = false }: { openSettings: () => void; isAdministrator?: boolean }) {
   const [open, setOpen] = useState(false);
   const { workspaceId } = useParams({ strict: false });
   const navigate = useNavigate();
@@ -131,6 +131,30 @@ export function CommandPalette({ openSettings }: { openSettings: () => void }) {
                 Account settings
               </CommandItem>
             </CommandGroup>
+            {isAdministrator ? (
+              <CommandGroup heading="Admin">
+                <CommandItem
+                  key="/admin/users"
+                  value="Admin Users user management accounts password /admin/users"
+                  onSelect={() => {
+                    setOpen(false);
+                    void navigate({ to: "/admin/users" });
+                  }}
+                >
+                  Users
+                </CommandItem>
+                <CommandItem
+                  key="/admin/auth"
+                  value="Admin Authentication SSO OIDC identity provider login /admin/auth"
+                  onSelect={() => {
+                    setOpen(false);
+                    void navigate({ to: "/admin/auth" });
+                  }}
+                >
+                  Authentication
+                </CommandItem>
+              </CommandGroup>
+            ) : null}
             {workspace && (
               <CommandGroup heading={workspace.name}>
                 {destinations

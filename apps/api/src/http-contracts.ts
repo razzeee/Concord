@@ -201,6 +201,33 @@ export const publicContracts: Record<string, HttpContract> = {
     c.workspaceSchema,
     c.createWorkspaceSchema,
   ),
+  "GET /api/admin/auth/oidc": read(c.adminOidcProviderSchema),
+  "PUT /api/admin/auth/oidc": response(
+    200,
+    c.adminOidcProviderSchema,
+    c.saveAdminOidcProviderSchema,
+  ),
+  "DELETE /api/admin/auth/oidc": noContent,
+  "GET /api/admin/users": read(c.adminUsersResponseSchema),
+  "POST /api/admin/users": response(
+    201,
+    c.adminUserSchema,
+    c.createAdminUserSchema,
+  ),
+  "PATCH /api/admin/users/:userId": response(
+    200,
+    c.adminUserSchema,
+    c.updateAdminUserSchema,
+  ),
+  "POST /api/admin/users/:userId/oidc-identities": response(
+    201,
+    c.adminUserOidcIdentitySchema,
+    c.linkOidcIdentitySchema,
+  ),
+  "POST /api/admin/users/:userId/oidc-identities/unlink": {
+    ...noContent,
+    body: c.unlinkOidcIdentitySchema,
+  },
   "POST /api/system/workspaces/:workspaceId/provisioning/retry": response(
     202,
     object({ workspaceId: string, operationId: string, status: string }),
