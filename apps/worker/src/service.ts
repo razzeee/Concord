@@ -31,6 +31,10 @@ import { reconcileStaleCommands } from "@concord/commands/execution";
 import { commandReviewExpiryJobSchema } from "@concord/contracts";
 import { commandRequests } from "@concord/database";
 import { registerPenpotWorkers, type PenpotWorkerOptions } from "./penpot.js";
+import {
+  processWorkspaceImport,
+  sweepExpiredImportCredentials,
+} from "./workspace-imports.js";
 import { PgBoss } from "pg-boss";
 import {
   createWorkerQueues,
@@ -126,7 +130,10 @@ import {
   type ForgejoPullRequestEvent,
   type ForgejoPullRequestReviewEvent,
   type ForgejoWorkspaceRepository,
+  type RepositoryBatchPublisher,
   type RepositoryDraftPublisher,
+  type RepositoryImporter,
+  type RepositoryRefsInspector,
   type RepositoryResolver,
   type RepositorySnapshotReader,
 } from "@concord/git";
@@ -5673,6 +5680,9 @@ async function startOwnedWorker(
     snapshotReader?: RepositorySnapshotReader;
     applicationSnapshotReader?: ApplicationRepositorySnapshotReader;
     draftPublisher?: RepositoryDraftPublisher;
+    repositoryImporter?: RepositoryImporter;
+    refsInspector?: RepositoryRefsInspector;
+    batchPublisher?: RepositoryBatchPublisher;
     forgejoProviderFactory?: ForgejoProviderFactory;
     encryptionKey: string;
     provisioning?: Omit<
@@ -5751,6 +5761,35 @@ async function startOwnedWorker(
     `);
     });
     await boss.schedule("workspace-event-cleanup", "45 * * * *");
+    await sweepExpiredImportCredentials(db).catch(() => {});
+    await work(boss, "import-credential-sweep", async () => {
+      await sweepExpiredImportCredentials(db);
+    });
+    await boss.schedule("import-credential-sweep", "*/10 * * * *");
+    await work<{ workspaceId: string; importId: string }>(
+      boss,
+      "workspace-import",
+      async (jobs) => {
+        if (
+          !repositoryOptions?.repositoryImporter ||
+          !repositoryOptions?.snapshotReader ||
+          !repositoryOptions?.batchPublisher ||
+          !repositoryOptions?.forgejoProviderFactory
+        ) {
+          throw new Error("workspace_import_dependencies_unavailable");
+        }
+        for (const job of jobs) {
+          await processWorkspaceImport(db, job.data, {
+            encryptionKey: repositoryOptions.encryptionKey,
+            forgejoProviderFactory: repositoryOptions.forgejoProviderFactory,
+            repositoryImporter: repositoryOptions.repositoryImporter,
+            refsInspector: repositoryOptions.refsInspector,
+            snapshotReader: repositoryOptions.snapshotReader,
+            batchPublisher: repositoryOptions.batchPublisher,
+          });
+        }
+      },
+    );
     await work(boss, "command-source-reconcile", async (jobs) => {
       if (!repositoryOptions?.commandRunner)
         throw new Error("command_runner_unavailable");

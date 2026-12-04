@@ -204,6 +204,7 @@ import {
   type PenpotApiOptions,
 } from "./penpot.js";
 import { registerPlatformExtensionRoutes } from "./platform-extensions.js";
+import { registerWorkspaceImportRoutes } from "./workspace-imports.js";
 import {
   cancelPendingCommands,
   CommandConflict,
@@ -401,6 +402,10 @@ async function createOwnedApp(options: AppOptions) {
       encryptionKey: options.repositoryEncryptionKey,
       publicApiUrl,
       providerFactory: options.penpotProviderFactory,
+    });
+    registerWorkspaceImportRoutes(app, db, {
+      encryptionKey: options.repositoryEncryptionKey,
+      forgejoProviderFactory: options.forgejoProviderFactory,
     });
     registerPlatformExtensionRoutes(app, db, {
       encryptionKey: options.repositoryEncryptionKey,

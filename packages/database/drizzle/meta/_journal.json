@@ -372,6 +372,13 @@
       "when": 1796400000004,
       "tag": "0053_user_deactivated_at",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796400000005,
+      "tag": "0054_chemical_mattie_franklin",
+      "breakpoints": true
     }
   ]
 }

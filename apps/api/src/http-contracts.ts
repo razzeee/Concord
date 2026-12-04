@@ -722,6 +722,19 @@ export const workspaceContracts: Record<string, HttpContract> = {
     c.deliveryPullRequestsSchema,
     object({ delivery: z.literal("true").optional() }),
   ),
+  "GET /imports": read(c.workspaceImportListResponseSchema),
+  "GET /imports/code/preflight": read(c.codeImportPreflightResponseSchema),
+  "POST /imports/code": response(
+    202,
+    c.workspaceImportRunSchema,
+    c.createCodeImportRequestSchema,
+  ),
+  "POST /imports/stories": response(
+    202,
+    c.workspaceImportRunSchema,
+    c.createStoryImportRequestSchema,
+  ),
+  "POST /imports/:importId/cancel": response(200, c.workspaceImportRunSchema),
   "GET /pull-requests/:number/diff": read(
     object({
       pullRequestNumber: number,

@@ -922,6 +922,82 @@ export function createForgejoProvider(
       });
       await assertOk(res);
     },
+    async updateRepositoryDefaultBranch(fullName, defaultBranch) {
+      const [owner, repository] = repositoryParts(fullName);
+      await request(
+        "PATCH",
+        `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}`,
+        { default_branch: defaultBranch },
+      );
+    },
+    async listRepositoryBranches(fullName) {
+      const [owner, repository] = repositoryParts(fullName);
+      const branches: Array<{ name: string; revision: string }> = [];
+      for (let page = 1; ; page += 1) {
+        const res = await request(
+          "GET",
+          `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/branches?limit=50&page=${page}`,
+        );
+        const body: unknown = await readJson(res);
+        if (!Array.isArray(body)) throw new ForgejoError("forgejo_unavailable");
+        for (const item of body) {
+          if (
+            isRecord(item) &&
+            typeof item.name === "string" &&
+            isRecord(item.commit) &&
+            typeof item.commit.id === "string"
+          ) {
+            branches.push({ name: item.name, revision: item.commit.id });
+          }
+        }
+        if (body.length < 50) return branches;
+      }
+    },
+    async listRepositoryTags(fullName) {
+      const [owner, repository] = repositoryParts(fullName);
+      const tags: Array<{ name: string; revision: string }> = [];
+      for (let page = 1; ; page += 1) {
+        const res = await request(
+          "GET",
+          `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/tags?limit=50&page=${page}`,
+        );
+        const body: unknown = await readJson(res);
+        if (!Array.isArray(body)) throw new ForgejoError("forgejo_unavailable");
+        for (const item of body) {
+          if (
+            isRecord(item) &&
+            typeof item.name === "string" &&
+            isRecord(item.commit) &&
+            typeof item.commit.sha === "string"
+          ) {
+            tags.push({ name: item.name, revision: item.commit.sha });
+          }
+        }
+        if (body.length < 50) return tags;
+      }
+    },
+    async deleteRepositoryBranch(fullName, branch) {
+      const [owner, repository] = repositoryParts(fullName);
+      const encodedBranch = branch
+        .split("/")
+        .map((segment) => encodeURIComponent(segment))
+        .join("/");
+      await request(
+        "DELETE",
+        `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/branches/${encodedBranch}`,
+        undefined,
+        [404],
+      );
+    },
+    async deleteRepositoryTag(fullName, tag) {
+      const [owner, repository] = repositoryParts(fullName);
+      await request(
+        "DELETE",
+        `api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repository)}/tags/${encodeURIComponent(tag)}`,
+        undefined,
+        [404],
+      );
+    },
   };
 }
 

@@ -1,5 +1,6 @@
 import { forgejoConnectionSchema } from "@concord/contracts";
 import * as concord from "@/api/generated/concord";
+import { Link } from "@tanstack/react-router";
 import { lazy, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -7,6 +8,7 @@ import {
   CopyIcon,
   FolderGit2Icon,
   GitCommitHorizontalIcon,
+  ImportIcon,
   RefreshCwIcon,
   ServerIcon,
   Trash2Icon,
@@ -292,6 +294,16 @@ export function RepositoriesPage({ workspaceId }: { workspaceId: string }) {
                 {syncedCount}/{repositoryKinds.length} synced
               </span>
             </span>
+            {(canManage || workspace?.actions.includes("product.use")) && (
+              <Link
+                to="/workspaces/$workspaceId/import"
+                params={{ workspaceId }}
+                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground no-underline hover:bg-primary/90"
+              >
+                <ImportIcon className="size-3.5" />
+                Import existing sources
+              </Link>
+            )}
           </div>
         </header>
 

@@ -48,6 +48,11 @@ import type {
   Capability,
   ContextDraftConflict,
   DraftArtifactInput,
+  WorkspaceImportProgress,
+  WorkspaceImportSourceConfig,
+  WorkspaceImportStage,
+  WorkspaceImportSummary,
+  WorkspaceImportWarning,
 } from "@concord/contracts";
 
 export const workspaceRole = pgEnum("workspace_role", [
@@ -2611,3 +2616,83 @@ export const userPenpotAccounts = pgTable("user_penpot_accounts", {
     .notNull()
     .defaultNow(),
 });
+
+export const workspaceImportKind = pgEnum("workspace_import_kind", [
+  "code",
+  "stories",
+]);
+
+export const workspaceImportProvider = pgEnum("workspace_import_provider", [
+  "git",
+  "github",
+  "jira",
+  "gitlab",
+]);
+
+export const workspaceImportStatus = pgEnum("workspace_import_status", [
+  "queued",
+  "running",
+  "succeeded",
+  "failed",
+  "cancelled",
+]);
+
+export const workspaceImports = pgTable(
+  "workspace_imports",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    workspaceId: uuid("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    kind: workspaceImportKind("kind").notNull(),
+    provider: workspaceImportProvider("provider").notNull(),
+    status: workspaceImportStatus("status").notNull().default("queued"),
+    stage: text("stage")
+      .$type<WorkspaceImportStage>()
+      .notNull()
+      .default("queued"),
+    sourceConfig: jsonb("source_config")
+      .$type<WorkspaceImportSourceConfig>()
+      .notNull()
+      .default({}),
+    progress: jsonb("progress")
+      .$type<WorkspaceImportProgress>()
+      .notNull()
+      .default({}),
+    summary: jsonb("summary").$type<WorkspaceImportSummary | null>(),
+    warnings: jsonb("warnings")
+      .$type<WorkspaceImportWarning[]>()
+      .notNull()
+      .default([]),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    createdByUserId: uuid("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    startedAt: timestamp("started_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+    cancelRequestedAt: timestamp("cancel_requested_at", { withTimezone: true }),
+    credentialEncrypted: text("credential_encrypted"),
+    credentialExpiresAt: timestamp("credential_expires_at", {
+      withTimezone: true,
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("workspace_imports_active_kind_unique")
+      .on(table.workspaceId, table.kind)
+      .where(sql`${table.status} in ('queued', 'running')`),
+    index("workspace_imports_workspace_created_idx").on(
+      table.workspaceId,
+      table.createdAt,
+    ),
+    index("workspace_imports_credential_expiry_idx")
+      .on(table.credentialExpiresAt)
+      .where(sql`${table.credentialEncrypted} is not null`),
+  ],
+);

@@ -35,6 +35,17 @@ const destinations: Array<{
   { label: "AgentsView", path: "/agentsview" },
   { label: "Sources", path: "/repositories", actions: ["workspace.setup"] },
   {
+    label: "Import code",
+    path: "/import",
+    actions: ["repositories.manage"],
+  },
+  {
+    label: "Import stories",
+    path: "/import",
+    capability: "product",
+    actions: ["product.use"],
+  },
+  {
     label: "Agents & skills",
     path: "/agents",
     actions: ["engineering.use", "product.use", "workspace.setup"],
