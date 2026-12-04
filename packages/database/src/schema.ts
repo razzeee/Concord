@@ -1,4 +1,5 @@
 import { sql } from "drizzle-orm";
+import { DEFAULT_THEME_CONFIG } from "@concord/contracts";
 import type {
   CommandPolicyDecision,
   CommandResult,
@@ -155,11 +156,7 @@ export const users = pgTable(
     themeConfig: jsonb("theme_config")
       .$type<ThemeConfig>()
       .notNull()
-      .default({
-        lightThemeId: "default",
-        darkThemeId: "default",
-        customThemes: [],
-      }),
+      .default(DEFAULT_THEME_CONFIG),
     avatarDataUrl: text("avatar_data_url"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

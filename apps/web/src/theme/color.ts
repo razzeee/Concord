@@ -226,7 +226,14 @@ export function ensureContrast(
 ): string {
   if (contrastRatio(fgHex, bgHex) >= minRatio) return fgHex;
   const bgLum = relativeLuminance(bgHex);
-  const goLight = preferLight ?? bgLum < 0.35;
+  const whiteRatio = contrastRatio("#ffffff", bgHex);
+  const blackRatio = contrastRatio("#000000", bgHex);
+  let goLight = preferLight ?? bgLum < 0.35;
+  if (goLight && whiteRatio < minRatio && blackRatio > whiteRatio) {
+    goLight = false;
+  } else if (!goLight && blackRatio < minRatio && whiteRatio > blackRatio) {
+    goLight = true;
+  }
   const start = hexToOklch(fgHex);
 
   let low = 0;
@@ -267,9 +274,12 @@ export function deriveThemeColors(
   backgroundInput: string,
   accentInput: string,
 ): ThemeColors {
-  const isDark = appearance === "dark";
-  const bgRaw = parseColorToHex(backgroundInput) ?? (isDark ? "#0e1116" : "#f8f9fb");
-  const accentRaw = parseColorToHex(accentInput) ?? (isDark ? "#60a5fa" : "#1d4ed8");
+  const defaultDark = appearance === "dark";
+  const bgRaw =
+    parseColorToHex(backgroundInput) ?? (defaultDark ? "#0e1116" : "#f8f9fb");
+  const accentRaw =
+    parseColorToHex(accentInput) ?? (defaultDark ? "#60a5fa" : "#1d4ed8");
+  const isDark = relativeLuminance(bgRaw) < 0.35;
 
   const bgLch = hexToOklch(bgRaw);
   const accLch = hexToOklch(accentRaw);

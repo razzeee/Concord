@@ -698,6 +698,17 @@ const builtinMap = new Map<string, BuiltinThemePreset>(
   BUILTIN_THEMES.map((preset) => [preset.id, preset]),
 );
 
+export function getCustomThemePolarities(custom: CustomTheme): {
+  light?: ThemeColors;
+  dark?: ThemeColors;
+} {
+  return {
+    light:
+      custom.appearance === "light" ? custom.colors : custom.variants?.light,
+    dark: custom.appearance === "dark" ? custom.colors : custom.variants?.dark,
+  };
+}
+
 export function resolveThemeColors(
   themeId: string,
   appearance: ThemeAppearance,
@@ -713,11 +724,8 @@ export function resolveThemeColors(
   }
   const custom = customThemes.find((t) => t.id === themeId);
   if (!custom) return null;
-  if (custom.appearance === appearance) {
-    return { id: custom.id, colors: custom.colors };
-  }
-  const variant = custom.variants?.[appearance];
-  return variant ? { id: custom.id, colors: variant } : null;
+  const colors = getCustomThemePolarities(custom)[appearance];
+  return colors ? { id: custom.id, colors } : null;
 }
 
 export function getThemeLabel(
@@ -729,6 +737,14 @@ export function getThemeLabel(
   return customThemes.find((t) => t.id === themeId)?.name ?? "Concord Default";
 }
 
+const CHART_CSS_VAR_KEYS: ReadonlyArray<readonly [string, ThemeColorKey]> = [
+  ["--chart-1", "primary"],
+  ["--chart-2", "success"],
+  ["--chart-3", "warning"],
+  ["--chart-4", "destructive"],
+  ["--chart-5", "mutedForeground"],
+];
+
 export function themeColorsToCssVars(
   colors: ThemeColors,
 ): Record<string, string> {
@@ -738,19 +754,13 @@ export function themeColorsToCssVars(
   >) {
     vars[cssVar] = colors[key];
   }
-  vars["--chart-1"] = colors.primary;
-  vars["--chart-2"] = colors.success;
-  vars["--chart-3"] = colors.warning;
-  vars["--chart-4"] = colors.destructive;
-  vars["--chart-5"] = colors.mutedForeground;
+  for (const [cssVar, key] of CHART_CSS_VAR_KEYS) {
+    vars[cssVar] = colors[key];
+  }
   return vars;
 }
 
 export const ALL_THEME_CSS_VARS: readonly string[] = [
   ...Object.values(THEME_CSS_VAR_MAP),
-  "--chart-1",
-  "--chart-2",
-  "--chart-3",
-  "--chart-4",
-  "--chart-5",
+  ...CHART_CSS_VAR_KEYS.map(([cssVar]) => cssVar),
 ];

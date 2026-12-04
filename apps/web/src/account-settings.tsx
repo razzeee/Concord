@@ -41,7 +41,11 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ThemeImportDialog } from "@/components/theme-import-dialog";
 import { ThemePreviewCard } from "@/components/theme-preview-card";
 import { exportConcordTheme } from "@/theme/import-export";
-import { BUILTIN_THEMES, getThemeLabel } from "@/theme/palettes";
+import {
+  BUILTIN_THEMES,
+  getCustomThemePolarities,
+  getThemeLabel,
+} from "@/theme/palettes";
 import {
   getResolvedAppearance,
   useAccountTheme,
@@ -530,14 +534,8 @@ export function AccountSettingsDialog({
                 ) : (
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     {activeConfig.customThemes.map((custom) => {
-                      const lightColors =
-                        custom.appearance === "light"
-                          ? custom.colors
-                          : custom.variants?.light;
-                      const darkColors =
-                        custom.appearance === "dark"
-                          ? custom.colors
-                          : custom.variants?.dark;
+                      const { light: lightColors, dark: darkColors } =
+                        getCustomThemePolarities(custom);
                       const isDeleting = confirmDeleteId === custom.id;
 
                       return (

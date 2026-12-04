@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { PaletteIcon, SearchIcon } from "lucide-react";
 import type { Capability, Session, WorkspaceAction } from "@concord/contracts";
+import { toast } from "@/components/ui/toast";
 import { BUILTIN_THEMES } from "@/theme/palettes";
 import { useAccountTheme } from "@/theme/use-account-theme";
 import { Button } from "@/components/ui/button";
@@ -52,7 +53,10 @@ export function CommandPalette({
   user?: Session["user"];
 }) {
   const [open, setOpen] = useState(false);
-  const accountTheme = useAccountTheme(user);
+  const accountTheme = useAccountTheme(user, {
+    onError: (msg) =>
+      toast.add({ title: "Could not update theme", description: msg }),
+  });
   const { workspaceId } = useParams({ strict: false });
   const navigate = useNavigate();
   const base = `/workspaces/${workspaceId}`;

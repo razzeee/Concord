@@ -30,6 +30,8 @@ describe("color math and theme derivation", () => {
       { appearance: "dark" as const, bg: "#002b36", accent: "#268bd2" },
       { appearance: "light" as const, bg: "#eff1f5", accent: "#8839ef" },
       { appearance: "light" as const, bg: "#fdf6e3", accent: "#b58900" },
+      { appearance: "light" as const, bg: "#1a1b26", accent: "#7aa2f7" },
+      { appearance: "dark" as const, bg: "#f8f9fb", accent: "#1d4ed8" },
     ];
     for (const seed of seeds) {
       const colors = deriveThemeColors(seed.appearance, seed.bg, seed.accent);

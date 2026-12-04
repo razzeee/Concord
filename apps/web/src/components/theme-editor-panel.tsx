@@ -26,7 +26,10 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { deriveThemeColors, parseColorToHex } from "@/theme/color";
 import { slugifyThemeId } from "@/theme/import-export";
-import { THEME_TOKEN_GROUPS } from "@/theme/palettes";
+import {
+  THEME_TOKEN_GROUPS,
+  getCustomThemePolarities,
+} from "@/theme/palettes";
 import type { ThemePreviewOverride } from "@/theme";
 
 const DEFAULT_SEEDS: Record<ThemeAppearance, { bg: string; accent: string }> = {
@@ -82,12 +85,20 @@ function ColorTokenInput({
   const displayed = draft ?? value;
 
   const commitText = (raw: string) => {
-    const parsed = parseColorToHex(raw);
-    if (parsed) {
+    const trimmed = raw.trim();
+    if (/^#[0-9a-f]{6}$/i.test(trimmed)) {
       setDraft(null);
-      onChange(parsed);
+      onChange(trimmed.toLowerCase());
     } else {
       setDraft(raw);
+    }
+  };
+
+  const handleBlur = () => {
+    if (draft !== null) {
+      const parsed = parseColorToHex(draft);
+      if (parsed) onChange(parsed);
+      setDraft(null);
     }
   };
 
@@ -111,7 +122,7 @@ function ColorTokenInput({
           id={id}
           value={displayed}
           onChange={(e) => commitText(e.target.value)}
-          onBlur={() => setDraft(null)}
+          onBlur={handleBlur}
           spellCheck={false}
           className="w-24 font-mono text-xs"
         />
@@ -166,26 +177,24 @@ export function ThemeEditorPanel({
     initialTheme && !initialTheme.managed ? "advanced" : "simple",
   );
 
-  const initialDark =
-    initialTheme?.appearance === "dark"
-      ? initialTheme.colors
-      : initialTheme?.variants?.dark ?? null;
-  const initialLight =
-    initialTheme?.appearance === "light"
-      ? initialTheme.colors
-      : initialTheme?.variants?.light ?? null;
+  const initialPolarities = initialTheme
+    ? getCustomThemePolarities(initialTheme)
+    : {};
+  const [includeOppositeVariant, setIncludeOppositeVariant] = useState(
+    Boolean(initialPolarities.light && initialPolarities.dark),
+  );
 
   const initialPaletteMap: {
     light: ThemeColors | null;
     dark: ThemeColors | null;
   } = {
     light:
-      initialLight ??
+      initialPolarities.light ??
       (defaultAppearance === "light" && !initialTheme
         ? deriveThemeColors("light", DEFAULT_SEEDS.light.bg, DEFAULT_SEEDS.light.accent)
         : null),
     dark:
-      initialDark ??
+      initialPolarities.dark ??
       (defaultAppearance === "dark" && !initialTheme
         ? deriveThemeColors("dark", DEFAULT_SEEDS.dark.bg, DEFAULT_SEEDS.dark.accent)
         : null),
@@ -218,7 +227,21 @@ export function ThemeEditorPanel({
 
   const oppositePolarity: ThemeAppearance =
     baseAppearance === "dark" ? "light" : "dark";
-  const hasOppositeVariant = Boolean(palettes[oppositePolarity]);
+  const hasOppositeVariant = includeOppositeVariant;
+
+  const ensurePolarityInitialized = (target: ThemeAppearance) => {
+    if (palettes[target]) return;
+    const derived = deriveThemeColors(
+      target,
+      DEFAULT_SEEDS[target].bg,
+      activeColors.primary,
+    );
+    setPalettes((prev) => ({ ...prev, [target]: derived }));
+    setBaselinePalettes((prev) => ({
+      ...prev,
+      [target]: prev[target] ?? derived,
+    }));
+  };
 
   const updateActiveColors = (next: ThemeColors, nextManaged: boolean) => {
     setManaged(nextManaged);
@@ -245,45 +268,21 @@ export function ThemeEditorPanel({
   };
 
   const handleSwitchPolarity = (next: ThemeAppearance) => {
-    if (!palettes[next]) {
-      const derived = deriveThemeColors(
-        next,
-        DEFAULT_SEEDS[next].bg,
-        activeColors.primary,
-      );
-      if (!hasOppositeVariant) {
-        setBaseAppearance(next);
-        setPalettes({
-          light: next === "light" ? derived : null,
-          dark: next === "dark" ? derived : null,
-        });
-      } else {
-        setPalettes((prev) => ({ ...prev, [next]: derived }));
-      }
-      setBaselinePalettes((prev) => ({
-        ...prev,
-        [next]: prev[next] ?? derived,
-      }));
+    ensurePolarityInitialized(next);
+    if (!includeOppositeVariant) {
+      setBaseAppearance(next);
     }
     setActivePolarity(next);
   };
 
   const handleAddOppositeVariant = () => {
-    const derived = deriveThemeColors(
-      oppositePolarity,
-      DEFAULT_SEEDS[oppositePolarity].bg,
-      activeColors.primary,
-    );
-    setPalettes((prev) => ({ ...prev, [oppositePolarity]: derived }));
-    setBaselinePalettes((prev) => ({
-      ...prev,
-      [oppositePolarity]: prev[oppositePolarity] ?? derived,
-    }));
+    ensurePolarityInitialized(oppositePolarity);
+    setIncludeOppositeVariant(true);
     setActivePolarity(oppositePolarity);
   };
 
   const handleRemoveOppositeVariant = () => {
-    setPalettes((prev) => ({ ...prev, [oppositePolarity]: null }));
+    setIncludeOppositeVariant(false);
     setActivePolarity(baseAppearance);
   };
 
@@ -291,7 +290,9 @@ export function ThemeEditorPanel({
     const trimmedName = name.trim() || "Custom Theme";
     const baseColors = palettes[baseAppearance];
     if (!baseColors) return;
-    const otherColors = palettes[oppositePolarity];
+    const otherColors = includeOppositeVariant
+      ? palettes[oppositePolarity]
+      : null;
     const id =
       initialTheme?.id ?? slugifyThemeId(trimmedName, existingIds);
 
