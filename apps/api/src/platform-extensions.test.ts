@@ -1485,9 +1485,73 @@ describe.skipIf(!url)(
         payload: { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} },
       });
       expect(mcpTools.statusCode).toBe(200);
+      const toolList = mcpTools.json().result.tools as Array<
+        Record<string, unknown>
+      >;
+      const toolNames = toolList.map((t) => t.name);
+      expect(toolNames).toContain("list_code_reviews");
+      expect(toolNames).toContain("list_agent_profiles");
+      expect(toolNames).toContain("list_workbench_threads");
+      expect(toolNames).toContain("get_workbench_thread");
+      expect(toolNames).toContain("start_workbench_thread");
+      expect(toolNames).toContain("send_workbench_message");
+      expect(toolNames).toContain("wait_for_workbench_thread");
+      expect(toolNames).toContain("abort_workbench_thread");
+      for (const tool of toolList) {
+        expect(tool).not.toHaveProperty("replay");
+      }
+
+      const mcpListProfiles = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          jsonrpc: "2.0",
+          id: 200,
+          method: "tools/call",
+          params: { name: "list_agent_profiles", arguments: {} },
+        },
+      });
+      expect(mcpListProfiles.statusCode).toBe(200);
+      const listedProfiles = JSON.parse(
+        mcpListProfiles.json().result.content[0].text,
+      ).profiles as Array<Record<string, unknown>>;
+      expect(Array.isArray(listedProfiles)).toBe(true);
+      for (const p of listedProfiles) {
+        expect(p).not.toHaveProperty("encryptedCredential");
+      }
+
+      const mcpListThreads = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          jsonrpc: "2.0",
+          id: 201,
+          method: "tools/call",
+          params: { name: "list_workbench_threads", arguments: {} },
+        },
+      });
+      expect(mcpListThreads.statusCode).toBe(200);
       expect(
-        mcpTools.json().result.tools.map((t: { name: string }) => t.name),
-      ).toContain("list_code_reviews");
+        Array.isArray(
+          JSON.parse(mcpListThreads.json().result.content[0].text).threads,
+        ),
+      ).toBe(true);
+
+      const mcpStartThreadMissingPrompt = await app.inject({
+        method: "POST",
+        url: `/api/workspaces/${workspaceId}/mcp`,
+        headers: { cookie: engineerCookie },
+        payload: {
+          jsonrpc: "2.0",
+          id: 202,
+          method: "tools/call",
+          params: { name: "start_workbench_thread", arguments: { prompt: "" } },
+        },
+      });
+      expect(mcpStartThreadMissingPrompt.statusCode).toBe(200);
+      expect(mcpStartThreadMissingPrompt.json().error.code).toBe(-32602);
 
       const mcpCall = await app.inject({
         method: "POST",

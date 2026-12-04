@@ -2646,6 +2646,11 @@ export const interactiveThreads = pgTable(
       onDelete: "set null",
     }),
     scheduleRunId: uuid("schedule_run_id"),
+    parentThreadId: uuid("parent_thread_id").references(
+      (): AnyPgColumn => interactiveThreads.id,
+      { onDelete: "set null" },
+    ),
+    clientRequestId: text("client_request_id"),
     title: text("title").notNull(),
     storyArtifactId: text("story_artifact_id"),
     storyPath: text("story_path"),
@@ -2681,6 +2686,10 @@ export const interactiveThreads = pgTable(
       table.number,
     ),
     check("interactive_threads_number_positive", sql`${table.number} > 0`),
+    index("interactive_thread_parent_idx").on(table.parentThreadId),
+    uniqueIndex("interactive_thread_workspace_client_request_uidx")
+      .on(table.workspaceId, table.clientRequestId)
+      .where(sql`${table.clientRequestId} is not null`),
   ],
 );
 
