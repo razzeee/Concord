@@ -20,7 +20,6 @@ import {
 } from "@/lib/diff-annotations";
 import {
   AlertCircleIcon,
-  ArrowUpIcon,
   BookOpenIcon,
   BotIcon,
   CheckIcon,
@@ -65,19 +64,8 @@ import {
   EmptyHeader,
   EmptyTitle,
 } from "@/components/ui/empty";
-import {
-  InputGroup,
-  InputGroupAddon,
-  InputGroupButton,
-  InputGroupText,
-  InputGroupTextarea,
-} from "@/components/ui/input-group";
 import { Marker, MarkerContent, MarkerIcon } from "@/components/ui/marker";
-import {
-  Message,
-  MessageContent,
-  MessageHeader,
-} from "@/components/ui/message";
+import { Message, MessageContent } from "@/components/ui/message";
 import {
   MessageScroller,
   MessageScrollerButton,
@@ -111,6 +99,7 @@ import {
   WorkspaceModelPicker,
   type SelectedModel,
 } from "@/components/ai-elements";
+import { WorkbenchAnalysisView } from "@/components/workbench-analysis-view";
 import { NewAnalysisDialog } from "@/components/new-analysis-dialog";
 import { QuestionComposer } from "@/components/question-composer";
 import {
@@ -118,10 +107,6 @@ import {
   partitionThreadCommands,
 } from "@/components/composer-command-dock";
 import { WorkbenchSkillComposer } from "@/components/workbench-skill-composer";
-import {
-  ComposerMentionMenu,
-  useComposerMentions,
-} from "@/components/composer-mention-menu";
 import { FormattedMessage, splitInstruction } from "@/formatted-message";
 import { parseInvokedSkillBlocks } from "@/lib/composer-skills";
 import { sessionOptions, useWorkspace } from "@/lib/page-primitives";
@@ -434,13 +419,6 @@ export function InteractiveWorkbenchPanel({
   const activeAnalysisId =
     effectiveSelection?.kind === "analysis" ? effectiveSelection.id : null;
 
-  const mentions = useComposerMentions({
-    workspaceId,
-    value: composer,
-    onChange: setComposer,
-    enabled: canEdit && Boolean(activeAnalysisId),
-  });
-
   const detailKey =
     concord.getGetApiWorkspacesWorkspaceIdWorkbenchThreadsThreadIdQueryKey(
       workspaceId,
@@ -479,22 +457,6 @@ export function InteractiveWorkbenchPanel({
     concord.getGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionIdQueryKey(
       workspaceId,
       activeAnalysisId ?? "",
-    );
-  const analysisDetailQuery =
-    concord.useGetApiWorkspacesWorkspaceIdAnalysisSessionsSessionId(
-      workspaceId,
-      activeAnalysisId ?? "",
-      {
-        query: {
-          enabled: Boolean(activeAnalysisId),
-          refetchInterval: (q) =>
-            ["queued", "running", "waiting_for_approval"].includes(
-              q.state.data?.session.status ?? "",
-            )
-              ? 3_000
-              : false,
-        },
-      },
     );
 
   const refreshAnalysis = () =>
@@ -2051,236 +2013,31 @@ export function InteractiveWorkbenchPanel({
               })()}
             </div>
           </div>
-        ) : activeAnalysisId && analysisDetailQuery.data ? (
-          (() => {
-            const s = analysisDetailQuery.data.session;
-            const findings = analysisDetailQuery.data.findings;
-            const commands = analysisDetailQuery.data.commands ?? [];
-            const { headline, details } = splitInstruction(s.instruction);
-            return (
-              <div className="flex min-h-[540px] flex-1 flex-col overflow-hidden bg-background lg:min-h-0">
-                <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card/60 px-4 py-2.5">
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <Badge
-                        variant="outline"
-                        className="h-5 px-1.5 text-[.65rem]"
-                      >
-                        Analysis
-                      </Badge>
-                      <span className="font-mono text-[11px]">
-                        {s.executionProvenance.model}
-                      </span>
-                    </div>
-                    <h2 className="truncate text-sm font-semibold tracking-tight text-foreground">
-                      {headline}
-                    </h2>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge
-                      variant={
-                        s.status === "failed" ? "destructive" : "secondary"
-                      }
-                      className="h-5 px-1.5 text-[.65rem] capitalize"
-                    >
-                      {s.status.replaceAll("_", " ")}
-                    </Badge>
-                    <Link
-                      to="/workspaces/$workspaceId/sessions/$sessionId"
-                      params={{ workspaceId, sessionId: s.id }}
-                      className={cn(
-                        buttonVariants({ size: "sm", variant: "ghost" }),
-                        "h-7 px-2 text-xs",
-                      )}
-                    >
-                      Full session
-                    </Link>
-                    {canEdit ? (
-                      <Button
-                        size="sm"
-                        className="h-7 px-2.5 text-xs"
-                        disabled={continueAnalysis.isPending}
-                        onClick={() =>
-                          submitContinueAnalysis({ sessionId: s.id })
-                        }
-                      >
-                        {continueAnalysis.isPending ? (
-                          <Spinner data-icon="inline-start" />
-                        ) : (
-                          <PlayIcon data-icon="inline-start" />
-                        )}
-                        {continueAnalysis.isPending
-                          ? "Starting worktree..."
-                          : "Continue in worktree"}
-                      </Button>
-                    ) : null}
-                  </div>
-                </header>
-                <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 py-4">
-                  <div className="min-h-0 flex-1">
-                    <MessageScrollerProvider autoScroll>
-                      <MessageScroller>
-                        <MessageScrollerViewport className="pr-2">
-                          <MessageScrollerContent className="mx-auto max-w-3xl gap-4 pb-4">
-                            <MessageScrollerItem
-                              messageId={`${s.id}-prompt`}
-                              scrollAnchor
-                            >
-                              <Message align="end">
-                                <MessageContent>
-                                  <MessageHeader>Prompt</MessageHeader>
-                                  <Bubble variant="default" align="end">
-                                    <BubbleContent>
-                                      <FormattedMessage
-                                        text={
-                                          details
-                                            ? `${headline}\n${details}`
-                                            : headline
-                                        }
-                                      />
-                                    </BubbleContent>
-                                  </Bubble>
-                                </MessageContent>
-                              </Message>
-                            </MessageScrollerItem>
-                            {findings.map((f) => (
-                              <MessageScrollerItem key={f.id} messageId={f.id}>
-                                <Message align="start">
-                                  <MessageContent>
-                                    <MessageHeader>{f.title}</MessageHeader>
-                                    <Bubble variant="muted" align="start">
-                                      <BubbleContent>
-                                        <FormattedMessage text={f.summary} />
-                                      </BubbleContent>
-                                    </Bubble>
-                                  </MessageContent>
-                                </Message>
-                              </MessageScrollerItem>
-                            ))}
-                          </MessageScrollerContent>
-                        </MessageScrollerViewport>
-                        <MessageScrollerButton />
-                      </MessageScroller>
-                    </MessageScrollerProvider>
-                  </div>
-
-                  {canEdit || commands.length > 0 ? (
-                    <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col">
-                      <ComposerCommandDock
-                        key={s.id}
-                        workspaceId={workspaceId}
-                        commands={commands}
-                        userId={currentUserId}
-                        canManageReviews={canManageReviews}
-                        canUseEngineering={canUseEngineering}
-                        stale={s.stale}
-                        cancelled={Boolean(s.cancellation)}
-                        attached={canEdit}
-                        onReview={reviewCommandReceipt}
-                        onAccessRequest={requestCommandAccess}
-                      />
-                      {canEdit ? (
-                        <>
-                          <div className="relative">
-                            {mentions.activeMention ? (
-                              <ComposerMentionMenu
-                                items={mentions.items}
-                                activeIndex={mentions.activeIndex}
-                                isFetching={mentions.isFetching}
-                                query={mentions.activeMention.query}
-                                onHover={mentions.setActiveIndex}
-                                onSelect={mentions.select}
-                              />
-                            ) : null}
-                            <InputGroup className="rounded-xl bg-card shadow-xs">
-                              <InputGroupTextarea
-                                ref={mentions.textareaRef}
-                                rows={2}
-                                placeholder={
-                                  partitionThreadCommands(
-                                    commands,
-                                    Date.now(),
-                                    {
-                                      stale: s.stale,
-                                      cancelled: Boolean(s.cancellation),
-                                    },
-                                  ).pendingApprovals.length > 0
-                                    ? "Resolve this approval request to continue"
-                                    : "Continue this analysis session directly in an interactive git worktree... (@ to mention files or symbols)"
-                                }
-                                value={composer}
-                                onChange={(e) =>
-                                  mentions.handleChange(
-                                    e.target.value,
-                                    e.target.selectionStart,
-                                  )
-                                }
-                                onClick={(e) =>
-                                  mentions.handleCursorSync(
-                                    e.currentTarget.selectionStart,
-                                  )
-                                }
-                                onKeyUp={mentions.handleKeyUp}
-                                onKeyDown={(e) => {
-                                  if (e.nativeEvent.isComposing) return;
-                                  if (mentions.handleKeyDown(e)) return;
-                                  if (
-                                    e.key === "Enter" &&
-                                    !e.shiftKey &&
-                                    composer.trim()
-                                  ) {
-                                    e.preventDefault();
-                                    submitContinueAnalysis({
-                                      sessionId: s.id,
-                                      prompt: composer.trim(),
-                                    });
-                                  }
-                                }}
-                              />
-                              <InputGroupAddon
-                                align="block-end"
-                                className="justify-between"
-                              >
-                                <InputGroupText className="font-mono text-[.68rem]">
-                                  @ mention · Spawns a git worktree carrying
-                                  forward this session&apos;s findings
-                                </InputGroupText>
-                                <InputGroupButton
-                                  variant="default"
-                                  size="sm"
-                                  disabled={continueAnalysis.isPending}
-                                  onClick={() =>
-                                    submitContinueAnalysis({
-                                      sessionId: s.id,
-                                      prompt: composer.trim() || undefined,
-                                    })
-                                  }
-                                >
-                                  {continueAnalysis.isPending ? (
-                                    <Spinner data-icon="inline-start" />
-                                  ) : (
-                                    <ArrowUpIcon data-icon="inline-start" />
-                                  )}
-                                  {continueAnalysis.isPending
-                                    ? "Continuing..."
-                                    : "Continue in worktree"}
-                                </InputGroupButton>
-                              </InputGroupAddon>
-                            </InputGroup>
-                          </div>
-                          {continueAnalysis.isError ? (
-                            <p className="mt-1.5 text-xs text-destructive">
-                              {continueAnalysis.error.message}
-                            </p>
-                          ) : null}
-                        </>
-                      ) : null}
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            );
-          })()
+        ) : activeAnalysisId ? (
+          <WorkbenchAnalysisView
+            key={activeAnalysisId}
+            workspaceId={workspaceId}
+            sessionId={activeAnalysisId}
+            canEdit={canEdit}
+            currentUserId={currentUserId}
+            isAdmin={Boolean(account.data?.user.isAdministrator)}
+            hasAccount={Boolean(account.data)}
+            canManageReviews={canManageReviews}
+            canUseEngineering={canUseEngineering}
+            composer={composer}
+            onComposerChange={setComposer}
+            onRefresh={refreshAnalysis}
+            onSelectSession={(sessionId) =>
+              setSelection({ kind: "analysis", id: sessionId })
+            }
+            onContinue={submitContinueAnalysis}
+            continuePending={continueAnalysis.isPending}
+            continueError={
+              continueAnalysis.isError ? continueAnalysis.error : null
+            }
+            onReviewCommand={reviewCommandReceipt}
+            onAccessRequest={requestCommandAccess}
+          />
         ) : (
           <Empty className="flex-1 py-20">
             <EmptyHeader>
