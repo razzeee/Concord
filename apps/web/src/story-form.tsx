@@ -49,6 +49,7 @@ import {
   OwnerPicker,
   RelationshipPicker,
 } from "@/components/document-pickers";
+import { gitForgeDisplayName } from "@/lib/git-forge";
 
 function SectionFindingPills({
   findings,
@@ -115,6 +116,7 @@ export function StoryForm({
   pending,
   preview,
   publicationMode,
+  provider,
   onChange,
   onDraftChange,
   onSave,
@@ -132,6 +134,7 @@ export function StoryForm({
     focusPassage: (section: StorySectionKey, quote: string) => void,
   ) => React.ReactNode;
   publicationMode?: "direct" | "forgejo_review";
+  provider?: string | null;
   draft: ContextDraft;
   features?: ArtifactCollection;
   featureError?: Error | null;
@@ -219,6 +222,7 @@ export function StoryForm({
 
   const projection = projectStoryMarkdown(artifact.markdown);
   const review = publicationMode === "forgejo_review";
+  const providerName = gitForgeDisplayName(provider);
   const ready = !dirty && Boolean(preview && !preview.errors.length);
   const hasErrors = !dirty && Boolean(preview && preview.errors.length > 0);
   const feature =
@@ -328,7 +332,9 @@ export function StoryForm({
               {!publicationMode
                 ? "Loading publication settings..."
                 : review
-                  ? "Publishing opens a pull request for review in Forgejo."
+                  ? providerName
+                    ? `Publishing opens a pull request for review in ${providerName}.`
+                    : "Publishing opens a pull request for review."
                   : "Publishes directly to the context repository."}
             </span>
           </div>

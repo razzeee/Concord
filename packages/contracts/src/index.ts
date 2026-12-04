@@ -9,6 +9,7 @@ import { themeConfigSchema, themePreferenceSchema } from "./theme.js";
 
 export * from "./admin.js";
 export * from "./commands.js";
+import { gitForgeProviderSchema } from "./delivery.js";
 export * from "./delivery.js";
 export * from "./command-execution.js";
 export * from "./command-source-preparation.js";
@@ -273,6 +274,7 @@ export const forgejoConnectionSchema = z
   .object({
     id: idSchema,
     workspaceId: idSchema,
+    provider: gitForgeProviderSchema.optional(),
     baseUrl: forgejoBaseUrlSchema,
     account: forgejoAccountSchema,
     status: forgejoConnectionStatusSchema,
@@ -318,7 +320,6 @@ export const saveRepositoryConnectionSchema = z
     clearCredential: z.boolean().optional(),
   })
   .strict();
-export const gitForgeProviderSchema = z.enum(["forgejo"]);
 export const repositoryFullNameSchema = z
   .string()
   .trim()

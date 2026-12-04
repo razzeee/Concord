@@ -10,7 +10,7 @@ import {
 } from "@/components/review-findings-bar";
 import UnifiedDiffViewer from "@/components/unified-diff-viewer";
 import { RelativeTime } from "@/components/relative-time";
-import { browserForgejoUrl } from "@/lib/forgejo";
+import { browserForgeUrl } from "@/lib/git-forge";
 import {
   formatFindingFixPrompt,
   normalizeDiffPath,
@@ -1305,7 +1305,7 @@ export function InteractiveWorkbenchPanel({
             title:
               res.contextUpdated && res.updatedStoryPath
                 ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
-                : `Merged PR #${res.pullRequestNumber} in Forgejo.`,
+                : `Merged PR #${res.pullRequestNumber}.`,
           });
           await Promise.all([
             client.invalidateQueries({ queryKey: threadsKey }),
@@ -1949,7 +1949,7 @@ export function InteractiveWorkbenchPanel({
                 ) : null}
                 {thread.pullRequestUrl && thread.pullRequestNumber ? (
                   <a
-                    href={browserForgejoUrl(thread.pullRequestUrl)}
+                    href={browserForgeUrl(thread.pullRequestUrl)}
                     target="_blank"
                     rel="noreferrer"
                     className="px-1.5 font-mono text-xs text-primary hover:underline"

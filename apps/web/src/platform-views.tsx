@@ -14,7 +14,12 @@ import {
 } from "@/components/rich-combobox";
 import { RelativeTime } from "@/components/relative-time";
 import { DeliveryRevision } from "./delivery-revisions";
-import { browserForgejoUrl } from "@/lib/forgejo";
+import {
+  browserForgeUrl,
+  forgePullRequestsUrl,
+  gitForgeDisplayName,
+  openInForgeLabel,
+} from "@/lib/git-forge";
 import { DesignImpact, type MappedFeature } from "./design-impact.js";
 import {
   SaveImpactDraft,
@@ -1422,8 +1427,6 @@ export function DraftAiReviewCard({
   );
 }
 
-// ==================== 5. IN-APP STORY IMPLEMENTATION (BRANCH + FORGEJO PR) ====================
-
 export function ImplementStoryCard({
   workspaceId,
   artifactId,
@@ -1652,12 +1655,15 @@ export function ImplementStoryCard({
               </ul>
             </div>
             <a
-              href={browserForgejoUrl(result.pullRequestUrl)}
+              href={browserForgeUrl(result.pullRequestUrl)}
               target="_blank"
               rel="noreferrer"
               className="inline-flex items-center gap-1.5 text-xs font-medium text-primary hover:underline"
             >
-              Open PR #{result.pullRequestNumber} in Forgejo
+              {openInForgeLabel(
+                prsQuery.data?.provider,
+                `PR #${result.pullRequestNumber}`,
+              )}
               <ExternalLinkIcon className="size-3" />
             </a>
           </div>
@@ -1683,7 +1689,7 @@ export function ImplementStoryCard({
                   >
                     <div className="min-w-0 space-y-0.5">
                       <a
-                        href={browserForgejoUrl(pr.url)}
+                        href={browserForgeUrl(pr.url)}
                         target="_blank"
                         rel="noreferrer"
                         className="inline-flex max-w-full items-center gap-1.5 font-medium text-foreground hover:text-primary hover:underline"
@@ -2523,7 +2529,7 @@ function DeliveryPrDiffPanel({
           role="status"
           className="px-4 py-8 text-center text-xs text-muted-foreground"
         >
-          Loading pull request diff from Forgejo...
+          Loading pull request diff...
         </p>
       ) : diffQuery.isError ? (
         <div className="p-4">
@@ -2696,6 +2702,7 @@ export function DeliveryHubView({
       data: { decision },
     });
   }
+  const deliveryForgeName = gitForgeDisplayName(prsQuery.data?.provider);
   const mergePrMutation =
     concord.usePostApiWorkspacesWorkspaceIdPullRequestsNumberMerge({
       mutation: {
@@ -2710,7 +2717,9 @@ export function DeliveryHubView({
             title:
               res.contextUpdated && res.updatedStoryPath
                 ? `Merged PR #${res.pullRequestNumber} and updated ${res.updatedStoryPath} in tandem.`
-                : `Merged PR #${res.pullRequestNumber} in Forgejo.`,
+                : deliveryForgeName
+                  ? `Merged PR #${res.pullRequestNumber} in ${deliveryForgeName}.`
+                  : `Merged PR #${res.pullRequestNumber}.`,
           });
           await Promise.all([
             client.invalidateQueries({
@@ -3033,12 +3042,12 @@ export function DeliveryHubView({
                 </Link>
               ) : null}
               <a
-                href={browserForgejoUrl(pr.url)}
+                href={browserForgeUrl(pr.url)}
                 target="_blank"
                 rel="noreferrer"
                 className="text-xs text-muted-foreground hover:text-foreground hover:underline"
               >
-                Open in Forgejo
+                {openInForgeLabel(prsQuery.data?.provider)}
               </a>
             </div>
             <p className="mt-1 font-mono text-xs text-muted-foreground">
@@ -3144,7 +3153,7 @@ export function DeliveryHubView({
             <CardDescription className="wrap-break-word">
               {prsQuery.data?.repositoryFullName
                 ? `Repository: ${prsQuery.data.repositoryFullName}`
-                : "Connect a Forgejo application repository in Sources to track pull requests."}
+                : "Connect an application repository from a git host in Sources to track pull requests."}
             </CardDescription>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -3163,12 +3172,19 @@ export function DeliveryHubView({
             </Link>
             {prsQuery.data?.repositoryUrl ? (
               <a
-                href={browserForgejoUrl(`${prsQuery.data.repositoryUrl}/pulls`)}
+                href={forgePullRequestsUrl(
+                  prsQuery.data.repositoryUrl,
+                  prsQuery.data.provider,
+                )}
                 target="_blank"
                 rel="noreferrer"
                 className={buttonVariants({ variant: "ghost" })}
               >
-                Open in Forgejo
+                {openInForgeLabel(
+                  prsQuery.data.provider,
+                  undefined,
+                  "Open pull requests",
+                )}
               </a>
             ) : null}
           </div>
@@ -3210,7 +3226,11 @@ export function DeliveryHubView({
             </div>
           ) : null}
           {prsQuery.isError || prsQuery.data?.delivery?.unavailable ? (
-            <p role="alert">Could not load pull requests from Forgejo.</p>
+            <p role="alert">
+              {deliveryForgeName
+                ? `Could not load pull requests from ${deliveryForgeName}.`
+                : "Could not load pull requests from the git host."}
+            </p>
           ) : prsQuery.isPending ? (
             <p role="status">Loading pull requests...</p>
           ) : prs.length === 0 ? (

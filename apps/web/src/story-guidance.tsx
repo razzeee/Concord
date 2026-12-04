@@ -1,4 +1,5 @@
 import type { ContextDraft } from "@concord/contracts";
+import { gitForgeDisplayName } from "@/lib/git-forge";
 
 export function draftTypeLabel(draft: ContextDraft) {
   return draft.artifact.type.replaceAll("-", " ");
@@ -8,8 +9,9 @@ export function draftDisplayTitle(draft: ContextDraft) {
   return draft.artifact.title || `Untitled ${draftTypeLabel(draft)}`;
 }
 
-export function draftGuidance(draft: ContextDraft) {
+export function draftGuidance(draft: ContextDraft, provider?: string | null) {
   const isStory = draft.artifact.type === "story";
+  const host = gitForgeDisplayName(provider);
   if (draft.status === "published")
     return isStory
       ? "Published. Open the story to read this version."
@@ -31,11 +33,15 @@ export function draftGuidance(draft: ContextDraft) {
       case "unavailable":
         return "Review status is unavailable. Concord is checking again.";
       case "approved":
-        return "Approved. A reviewer with merge permission must merge the pull request in Forgejo.";
+        return host
+          ? `Approved. A reviewer with merge permission must merge the pull request in ${host}.`
+          : "Approved. A reviewer with merge permission must merge the pull request.";
       case "merged":
         return "Review merged. Concord is confirming publication.";
       default:
-        return "Waiting for review. Open the pull request in Forgejo to review and merge it.";
+        return host
+          ? `Waiting for review. Open the pull request in ${host} to review and merge it.`
+          : "Waiting for review. Open the pull request to review and merge it.";
     }
   }
   return isStory
