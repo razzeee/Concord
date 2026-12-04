@@ -1,7 +1,16 @@
 import type { ContextDraft } from "@concord/contracts";
 
+export function draftTypeLabel(draft: ContextDraft) {
+  return draft.artifact.type.replaceAll("-", " ");
+}
+
+export function draftDisplayTitle(draft: ContextDraft) {
+  return draft.artifact.title || `Untitled ${draftTypeLabel(draft)}`;
+}
+
 export function draftGuidance(draft: ContextDraft) {
-  if (draft.status === "published") return "Published. Open the story to read this version.";
+  const isStory = draft.artifact.type === "story";
+  if (draft.status === "published") return isStory ? "Published. Open the story to read this version." : "Published. Open the document to read this version.";
   if (draft.status === "abandoned") return "Closed without publishing. Your saved work remains in history.";
   if (draft.status === "stale") return "The source changed since you started. Update your draft before continuing.";
   if (draft.status === "conflicted") return "Changes overlap. Compare them and choose what to keep.";
@@ -16,5 +25,5 @@ export function draftGuidance(draft: ContextDraft) {
       default: return "Waiting for review. Open the pull request in Forgejo to review and merge it.";
     }
   }
-  return "Edit your story below, save when ready, and check changes before publishing.";
+  return isStory ? "Edit your story below, save when ready, and check changes before publishing." : "Edit your draft, save when ready, and check changes before publishing.";
 }

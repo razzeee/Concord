@@ -14,7 +14,7 @@ import { removeExpiredWorktrees } from "./interactive-workbench.js";
 import { commandAccessPolicySchema, requestCommandDestinationSchema, requestCommandSecretSchema } from "@concord/contracts";
 import { reviewedDesignMappings } from "@concord/penpot/design-context";
 import { implementationPlanEvidence } from "./requirement-impact.js";
-import { analysisSessionJobSchema, createStoryDraftSchema, startImplementationPlanSchema, storyDraftCollectionSchema } from "@concord/contracts";
+import { analysisSessionJobSchema, contextDraftCollectionSchema, createStoryDraftSchema, draftStatusSchema, startImplementationPlanSchema, storyDraftCollectionSchema } from "@concord/contracts";
 import Fastify, { type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { apiLogger } from "./logging.js";
 import { cancelOidcLogin, registerOidcRoutes, type OidcOptions } from "./oidc.js";
@@ -1500,6 +1500,12 @@ async function createOwnedApp(options: AppOptions) {
     }
   });
 
+  function withDraftStaleness(draft: typeof contextDrafts.$inferSelect, connections: Array<typeof repositoryConnections.$inferSelect>) {
+    const connection = connections.find((item) => item.id === draft.connectionId);
+    const stale = draft.status === "draft" && (!connection || connection.deletedAt || connection.currentRevision !== draft.baseRevision || connection.generation !== draft.baseGeneration);
+    return stale ? { ...draft, status: "stale" as const, conflictRevision: connection?.currentRevision ?? null } : draft;
+  }
+
   app.get("/api/workspaces/:workspaceId/stories/drafts", async (request, reply) => {
     const user = await requireUser(request, reply);
     if (!user) return;
@@ -1507,11 +1513,7 @@ async function createOwnedApp(options: AppOptions) {
     await authorizeWorkspace(db, user.id, workspaceId, "product.use");
     const rows = await db.select().from(contextDrafts).where(and(eq(contextDrafts.workspaceId, workspaceId), sql`${contextDrafts.path} like 'context/product/stories/%'`, sql`${contextDrafts.artifact}->>'type' = 'story'`)).orderBy(desc(contextDrafts.updatedAt));
     const connections = await db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, workspaceId));
-    return storyDraftCollectionSchema.parse({ drafts: await Promise.all(rows.map((draft) => {
-      const connection = connections.find((item) => item.id === draft.connectionId);
-      const stale = draft.status === "draft" && (!connection || connection.deletedAt || connection.currentRevision !== draft.baseRevision || connection.generation !== draft.baseGeneration);
-      return publicDraft(stale ? { ...draft, status: "stale", conflictRevision: connection?.currentRevision ?? null } : draft);
-    })) });
+    return storyDraftCollectionSchema.parse({ drafts: await Promise.all(rows.map((draft) => publicDraft(withDraftStaleness(draft, connections)))) });
   });
 
   app.post("/api/workspaces/:workspaceId/stories/drafts", async (request, reply) => {
@@ -1597,6 +1599,45 @@ async function createOwnedApp(options: AppOptions) {
       return created!;
     });
     return reply.code(201).send(await publicDraft(draft));
+  });
+
+  app.get("/api/workspaces/:workspaceId/drafts", async (request, reply) => {
+    const user = await requireUser(request, reply);
+    if (!user) return;
+    const { workspaceId } = request.params as { workspaceId: string };
+    const access = await authorizeWorkspace(db, user.id, workspaceId, "workspace.view");
+    const draftDomainDecisions = (["product", "design", "delivery"] as const).map((domain) => ({
+      domain,
+      decision: decideWorkspaceAction(access.role, access.capabilities, `${domain}.use`),
+    }));
+    const allowedDomains = draftDomainDecisions
+      .filter(({ decision }) => decision.outcome === "allow")
+      .map(({ domain }) => domain);
+    if (allowedDomains.length === 0) {
+      const reason = draftDomainDecisions.some(({ decision }) => decision.outcome === "deny" && decision.reason === "capability_disabled")
+        ? "capability_disabled"
+        : "role_forbidden";
+      throw new HttpError(403, reason, "You do not have permission to perform this action");
+    }
+    const query = request.query as Record<string, unknown>;
+    const types = repeatedQueryValue(query, "type").map((value) => artifactTypeSchema.parse(value));
+    const statuses = repeatedQueryValue(query, "status").map((value) => draftStatusSchema.parse(value));
+    const domainConditions = allowedDomains.map((domain) => sql`${contextDrafts.path} like ${`context/${domain}/%`}`);
+    const conditions = [
+      eq(contextDrafts.workspaceId, workspaceId),
+      domainConditions.length === 1 ? domainConditions[0]! : or(...domainConditions)!,
+    ];
+    if (!allowedDomains.includes("product")) {
+      conditions.push(sql`${contextDrafts.artifact}->>'type' <> 'story'`);
+    }
+    if (types.length > 0) {
+      conditions.push(sql`${contextDrafts.artifact}->>'type' in (${sql.join(types.map((t) => sql`${t}`), sql`, `)})`);
+    }
+    const rows = await db.select().from(contextDrafts).where(and(...conditions)).orderBy(desc(contextDrafts.updatedAt));
+    const connections = await db.select().from(repositoryConnections).where(eq(repositoryConnections.workspaceId, workspaceId));
+    const effective = rows.map((draft) => withDraftStaleness(draft, connections));
+    const filtered = statuses.length > 0 ? effective.filter((draft) => statuses.includes(draft.status)) : effective;
+    return contextDraftCollectionSchema.parse({ drafts: await Promise.all(filtered.map((draft) => publicDraft(draft))) });
   });
 
   app.post("/api/workspaces/:workspaceId/drafts", async (request, reply) => {

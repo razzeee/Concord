@@ -1,5 +1,6 @@
 import * as concord from "@/api/generated/concord";
 import { useEffect, useMemo, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import {
   artifactRelationshipTypeSchema,
@@ -28,8 +29,8 @@ import {
 } from "lucide-react";
 import { RichCombobox, RichOptionContent, type RichComboboxOption } from "@/components/rich-combobox";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
@@ -37,7 +38,9 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/in
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/toast";
 import { ErrorAlert, pagePad, pageTitle, sectionTitle, sessionOptions, SourceNotice, studioContainer, surfaceCard, useWorkspace, WorkspaceShell } from "@/lib/page-primitives";
+import { draftDisplayTitle, draftGuidance, draftTypeLabel } from "@/story-guidance";
 
 const artifactTypes = artifactTypeSchema.options;
 const artifactStatuses = artifactStatusSchema.options;
@@ -415,10 +418,28 @@ export function DocumentsPage({
   search: DocumentsSearchParams;
 }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { data: workspace } = useWorkspace(workspaceId);
+  const [viewTab, setViewTab] = useState<"published" | "drafts">("published");
+  const [abandoningDraftId, setAbandoningDraftId] = useState<string | null>(null);
   const artifacts = concord.useGetApiWorkspacesWorkspaceIdArtifacts(workspaceId, { ...search, q: search.q || undefined });
 
-  const canCreate = Boolean(workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use"));
+  const canEditDrafts = Boolean(workspace?.actions.some((action) => action === "product.use" || action === "design.use" || action === "delivery.use"));
+  const drafts = concord.useGetApiWorkspacesWorkspaceIdDrafts(workspaceId, undefined, { query: {
+    enabled: canEditDrafts,
+  } });
+  const abandonDraft = concord.usePostApiWorkspacesWorkspaceIdDraftsDraftIdAbandon({ mutation: {
+    onSuccess: async () => {
+      toast.add({ title: "Draft abandoned" });
+      await queryClient.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId) });
+    },
+    onSettled: () => setAbandoningDraftId(null),
+  } });
+
+  const nonStoryDrafts = (drafts.data?.drafts ?? []).filter((d) => d.artifact.type !== "story");
+  const activeDrafts = nonStoryDrafts.filter((d) => !["published", "abandoned"].includes(d.status));
+  const abandonedDrafts = nonStoryDrafts.filter((d) => d.status === "abandoned");
+  const activeTab = canEditDrafts ? viewTab : "published";
   const activeTypeTab = search.type.length === 1 ? search.type[0]! : "all";
   const hasFilters = Boolean(search.q || search.type.length || search.status.length || search.owner.length || search.capability.length);
 
@@ -447,7 +468,7 @@ export function DocumentsPage({
               Features, requirements, architecture decisions, and plans stored as versioned Markdown in Git.
             </p>
           </div>
-          {canCreate ? (
+          {canEditDrafts ? (
             <Button size="default" render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>
               <PlusIcon data-icon="inline-start" />
               New document
@@ -455,7 +476,24 @@ export function DocumentsPage({
           ) : null}
         </header>
 
-        <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <Tabs value={activeTab} onValueChange={(v) => setViewTab(v as "published" | "drafts")}>
+            <TabsList>
+              <TabsTrigger value="published">
+                Published {artifacts.data ? <Badge variant="secondary" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{artifacts.data.artifacts.length}</Badge> : null}
+              </TabsTrigger>
+              {canEditDrafts ? (
+                <TabsTrigger value="drafts">
+                  Drafts {activeDrafts.length > 0 ? <Badge variant="default" className="ml-1.5 h-4 px-1.5 text-[.65rem] tabular-nums">{activeDrafts.length}</Badge> : null}
+                </TabsTrigger>
+              ) : null}
+            </TabsList>
+          </Tabs>
+        </div>
+
+        {activeTab === "published" ? (
+          <>
+            <div className="flex min-w-0 flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
           <div className="min-w-0 max-w-full overflow-x-auto pb-0.5 xl:pb-0">
             <Tabs
               value={activeTypeTab}
@@ -597,7 +635,7 @@ export function DocumentsPage({
                           : "Create your first feature, requirement, decision, or plan."}
                       </EmptyDescription>
                     </EmptyHeader>
-                    {canCreate ? (
+                    {canEditDrafts ? (
                       <Button size="sm" render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>
                         <PlusIcon data-icon="inline-start" />
                         New document
@@ -609,6 +647,119 @@ export function DocumentsPage({
             </Card>
           </>
         ) : null}
+          </>
+        ) : (
+          <div id="drafts" className="flex flex-col gap-5">
+            {abandonDraft.error ? <ErrorAlert message={abandonDraft.error.message} /> : null}
+            {drafts.isPending ? (
+              <p role="status" className="text-sm text-muted-foreground">Loading drafts...</p>
+            ) : drafts.error ? (
+              <div className="flex flex-col gap-3">
+                <ErrorAlert message={drafts.error.message} />
+                <Button variant="outline" size="sm" className="w-fit" onClick={() => void drafts.refetch()}>Retry</Button>
+              </div>
+            ) : (
+              <>
+                {activeDrafts.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    {activeDrafts.map((draft) => {
+                      const canAbandon = draft.status !== "publishing" && draft.status !== "published";
+                      return (
+                        <Card key={draft.id}>
+                          <CardHeader className="pb-2">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 space-y-1">
+                                <CardTitle className="text-base font-semibold">
+                                  <Link
+                                    to="/workspaces/$workspaceId/drafts/$draftId"
+                                    params={{ workspaceId, draftId: draft.id }}
+                                    search={{}}
+                                    className="no-underline hover:text-primary"
+                                  >
+                                    {draftDisplayTitle(draft)}
+                                  </Link>
+                                </CardTitle>
+                                <code className="block truncate font-mono text-[0.68rem] text-muted-foreground">{draft.path}</code>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <Badge variant="outline" className="capitalize text-[0.65rem]">{draftTypeLabel(draft)}</Badge>
+                                <Badge variant={draft.status === "conflicted" || draft.status === "stale" ? "destructive" : "secondary"} className="capitalize">
+                                  {draft.status}
+                                </Badge>
+                              </div>
+                            </div>
+                            <CardDescription>{draftGuidance(draft)}</CardDescription>
+                          </CardHeader>
+                          <CardFooter className="flex items-center justify-between gap-2 border-t pt-3">
+                            <Link
+                              to="/workspaces/$workspaceId/drafts/$draftId"
+                              params={{ workspaceId, draftId: draft.id }}
+                              search={{}}
+                              className={buttonVariants({ size: "sm", variant: "outline" })}
+                            >
+                              Resume draft
+                            </Link>
+                            {canAbandon ? (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                disabled={abandonDraft.isPending}
+                                onClick={() => {
+                                  setAbandoningDraftId(draft.id);
+                                  abandonDraft.mutate({ workspaceId, draftId: draft.id });
+                                }}
+                              >
+                                {abandoningDraftId === draft.id ? "Abandoning..." : "Abandon"}
+                              </Button>
+                            ) : null}
+                          </CardFooter>
+                        </Card>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <Empty className="border py-12">
+                    <EmptyHeader>
+                      <EmptyTitle>No active drafts</EmptyTitle>
+                      <EmptyDescription>Create a new document or open a published document to draft an update.</EmptyDescription>
+                    </EmptyHeader>
+                    <Button size="sm" render={<Link to="/workspaces/$workspaceId/drafts/new" params={{ workspaceId }} />}>
+                      <PlusIcon data-icon="inline-start" />
+                      New document
+                    </Button>
+                  </Empty>
+                )}
+
+                {abandonedDrafts.length > 0 ? (
+                  <details className="rounded-md border bg-card/40 px-4 py-3 text-sm">
+                    <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                      Abandoned drafts ({abandonedDrafts.length})
+                    </summary>
+                    <ul className="mt-3 flex flex-col gap-2 border-t pt-3">
+                      {abandonedDrafts.map((draft) => (
+                        <li key={draft.id} className="flex items-center justify-between gap-3 text-xs">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <Link
+                              className="truncate font-medium text-primary hover:underline"
+                              to="/workspaces/$workspaceId/drafts/$draftId"
+                              params={{ workspaceId, draftId: draft.id }}
+                              search={{}}
+                            >
+                              {draftDisplayTitle(draft)}
+                            </Link>
+                            <Badge variant="outline" className="shrink-0 capitalize text-[0.65rem]">{draftTypeLabel(draft)}</Badge>
+                          </div>
+                          <Badge variant="outline" className="shrink-0 capitalize">{draft.status}</Badge>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+              </>
+            )}
+          </div>
+        )}
       </section>
     </WorkspaceShell>
   );
@@ -616,6 +767,7 @@ export function DocumentsPage({
 
 export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { data: workspace } = useWorkspace(workspaceId);
   const { currentUserEmail } = useWorkspaceMembersDirectory(workspaceId);
 
@@ -655,8 +807,10 @@ export function NewDocumentDraftPage({ workspaceId }: { workspaceId: string }) {
   };
 
   const create = concord.usePostApiWorkspacesWorkspaceIdDrafts({ mutation: {
-    onSuccess: (draft) =>
-      navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } }),
+    onSuccess: async (draft) => {
+      await queryClient.invalidateQueries({ queryKey: concord.getGetApiWorkspacesWorkspaceIdDraftsQueryKey(workspaceId) });
+      await navigate({ to: "/workspaces/$workspaceId/drafts/$draftId", params: { workspaceId, draftId: draft.id } });
+    },
   } });
 
   return (

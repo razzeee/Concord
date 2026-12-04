@@ -111,6 +111,7 @@ export const workspaceContracts: Record<string, HttpContract> = {
   "GET /artifacts/:artifactId/neighborhood": read(c.artifactNeighborhoodSchema, object({ depth: optionalString, type: repeatedText })),
   "GET /stories/drafts": read(c.storyDraftCollectionSchema),
   "POST /stories/drafts": response(201, c.contextDraftSchema, c.createStoryDraftSchema),
+  "GET /drafts": read(c.contextDraftCollectionSchema, object({ type: repeatedText, status: repeatedText })),
   "POST /drafts": response(201, c.contextDraftSchema, c.createContextDraftSchema),
   "POST /implementation-plans": response(201, c.contextDraftSchema, c.startImplementationPlanSchema),
   "GET /drafts/:draftId": read(c.contextDraftSchema),

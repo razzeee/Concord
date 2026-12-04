@@ -520,7 +520,8 @@ export const contextDraftPreviewSchema = z.object({
   diff: z.string(),
   errors: z.array(artifactValidationErrorSchema),
 }).strict();
-export const storyDraftCollectionSchema = z.object({ drafts: z.array(contextDraftSchema) }).strict();
+export const contextDraftCollectionSchema = z.object({ drafts: z.array(contextDraftSchema) }).strict();
+export const storyDraftCollectionSchema = contextDraftCollectionSchema;
 export const publishContextDraftSchema = z.object({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) }).strict();
 export const resolveContextDraftSchema = z.object({ targetRevision: runnerCheckoutSchema.shape.revision, artifact: draftArtifactInputSchema, restoreDeleted: z.boolean().optional() }).strict();
 export const contextDraftPublicationJobSchema = z.object({
@@ -908,6 +909,7 @@ export type ContextDraftConflict = z.infer<typeof contextDraftConflictSchema>;
 export type ContextReviewState = z.infer<typeof contextReviewStateSchema>;
 export type ContextReview = z.infer<typeof contextReviewSchema>;
 export type ContextDraft = z.infer<typeof contextDraftSchema>;
+export type ContextDraftCollection = z.infer<typeof contextDraftCollectionSchema>;
 export type ContextDraftPreview = z.infer<typeof contextDraftPreviewSchema>;
 export type ContextDraftPublicationJob = z.infer<typeof contextDraftPublicationJobSchema>;
 export type ContextReviewOpeningJob = z.infer<typeof contextReviewOpeningJobSchema>;
